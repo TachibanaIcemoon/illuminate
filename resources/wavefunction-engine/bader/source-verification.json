@@ -1,0 +1,164 @@
+[
+  {
+    "file": "automatedcp_mod.f90",
+    "upstreamSHA256": "8ccad8e29621698aedbe6d8b199fd2497951a0af512fa68b2728ce43b5dac414",
+    "localSHA256": "8ccad8e29621698aedbe6d8b199fd2497951a0af512fa68b2728ce43b5dac414",
+    "identical": true
+  },
+  {
+    "file": "bader_mod.f90",
+    "upstreamSHA256": "d7346f5d46de558b41b380605ecb67fb04c39881b8d841d08ce120d29ebc602c",
+    "localSHA256": "d7346f5d46de558b41b380605ecb67fb04c39881b8d841d08ce120d29ebc602c",
+    "identical": true
+  },
+  {
+    "file": "charge_mod.f90",
+    "upstreamSHA256": "a8be8aefd1aa3a68eef896126dc1e808714f218a428b1ceea04ec1bd520c56fe",
+    "localSHA256": "a8be8aefd1aa3a68eef896126dc1e808714f218a428b1ceea04ec1bd520c56fe",
+    "identical": true
+  },
+  {
+    "file": "chgcar_mod.f90",
+    "upstreamSHA256": "c4f549e137d3760fabdadc6abc3ccb5db6eb3a496aa38b16b27237e59839210b",
+    "localSHA256": "98e795546e9ca28ba1b58fbf24b9fce4b87caa907c37dc2f073595bc66c21f3d",
+    "identical": false
+  },
+  {
+    "file": "command_arg.f90",
+    "upstreamSHA256": "ee9c3bd73f0c1615f4158057120ae769109e6fc23808a957e82bc2b957bba2e7",
+    "localSHA256": "ee9c3bd73f0c1615f4158057120ae769109e6fc23808a957e82bc2b957bba2e7",
+    "identical": true
+  },
+  {
+    "file": "critpoint_mod.f90",
+    "upstreamSHA256": "4f017b9ffa43daed9c471b1111ef3c2543c6ca5715ffd03262a39dd33233bb25",
+    "localSHA256": "4f017b9ffa43daed9c471b1111ef3c2543c6ca5715ffd03262a39dd33233bb25",
+    "identical": true
+  },
+  {
+    "file": "cube_mod.f90",
+    "upstreamSHA256": "bd9b9910e2bb5435529a112c82a09d27cfbd33bd1a43ae79c32725ade64c350d",
+    "localSHA256": "bd9b9910e2bb5435529a112c82a09d27cfbd33bd1a43ae79c32725ade64c350d",
+    "identical": true
+  },
+  {
+    "file": "dsyevj3_mod.f",
+    "upstreamSHA256": "8be8b9113c733fe62d7c69df4677ea40f0b4caaf4d9b878581eba8283cd4782e",
+    "localSHA256": "8be8b9113c733fe62d7c69df4677ea40f0b4caaf4d9b878581eba8283cd4782e",
+    "identical": true
+  },
+  {
+    "file": "io_mod.f90",
+    "upstreamSHA256": "7ce9488e518817ce9adf6b5430e7e02232ca4f0cfed9db229688a0fa6d6947c4",
+    "localSHA256": "7ce9488e518817ce9adf6b5430e7e02232ca4f0cfed9db229688a0fa6d6947c4",
+    "identical": true
+  },
+  {
+    "file": "ions_mod.f90",
+    "upstreamSHA256": "b242993d415b0904320769ac18026614ee9b39a10a47dc19e91ce712593354df",
+    "localSHA256": "b242993d415b0904320769ac18026614ee9b39a10a47dc19e91ce712593354df",
+    "identical": true
+  },
+  {
+    "file": "jacobi_mod.f90",
+    "upstreamSHA256": "1da3d015b54b15aa3ea7915429a30167c0f78e73b3f817d66f5b3f706127bcdf",
+    "localSHA256": "1da3d015b54b15aa3ea7915429a30167c0f78e73b3f817d66f5b3f706127bcdf",
+    "identical": true
+  },
+  {
+    "file": "kind_mod.f90",
+    "upstreamSHA256": "ea3e9df89adb798cbbf97dcc4196e084ad68e50e81357f3337a409f557ce3c8e",
+    "localSHA256": "ea3e9df89adb798cbbf97dcc4196e084ad68e50e81357f3337a409f557ce3c8e",
+    "identical": true
+  },
+  {
+    "file": "linsolve_mod.f90",
+    "upstreamSHA256": "6e753518c5edb165547fcd5c11450906549a19dc3dea9b2f21008d80cc0bf026",
+    "localSHA256": "6e753518c5edb165547fcd5c11450906549a19dc3dea9b2f21008d80cc0bf026",
+    "identical": true
+  },
+  {
+    "file": "main.f90",
+    "upstreamSHA256": "ae3e2c1ba67d9cfcb8eb578aa47609136ad1ed33812fe776c6c6d2a5a1e83fd5",
+    "localSHA256": "ae3e2c1ba67d9cfcb8eb578aa47609136ad1ed33812fe776c6c6d2a5a1e83fd5",
+    "identical": true
+  },
+  {
+    "file": "makefile.lnx_ifort",
+    "upstreamSHA256": "4307b52cc4fb74e06ae01bef991c7cc188dff27e09d27be710e19486ce26ef23",
+    "localSHA256": "4307b52cc4fb74e06ae01bef991c7cc188dff27e09d27be710e19486ce26ef23",
+    "identical": true
+  },
+  {
+    "file": "makefile.osx_gfortran",
+    "upstreamSHA256": "fa347bd0f22106c373604bdf616ba40c514cc34e1e4380a9c75f8a4f79f3be29",
+    "localSHA256": "fa347bd0f22106c373604bdf616ba40c514cc34e1e4380a9c75f8a4f79f3be29",
+    "identical": true
+  },
+  {
+    "file": "makefile.osx_ifort",
+    "upstreamSHA256": "d7a6912d62069f68f101a9864d1d350e20e3e6dad275798d114a1c8890826d8c",
+    "localSHA256": "d7a6912d62069f68f101a9864d1d350e20e3e6dad275798d114a1c8890826d8c",
+    "identical": true
+  },
+  {
+    "file": "matrix_mod.f90",
+    "upstreamSHA256": "4c7440be7a26cce40458a7cc0e99ea2b0e0c65b21f49678ac32e40823527f9ea",
+    "localSHA256": "4c7440be7a26cce40458a7cc0e99ea2b0e0c65b21f49678ac32e40823527f9ea",
+    "identical": true
+  },
+  {
+    "file": "multipole_mod.f90",
+    "upstreamSHA256": "07490d2bcd414e10f98811f7539c5dc3b7ac751bd10912533e12ec4c5ec905dc",
+    "localSHA256": "07490d2bcd414e10f98811f7539c5dc3b7ac751bd10912533e12ec4c5ec905dc",
+    "identical": true
+  },
+  {
+    "file": "options_mod.f90",
+    "upstreamSHA256": "96f5cd08f1f1984cd9b1e24149bcc3934f13b4cf45ba930dbf26cbdbfc8135ba",
+    "localSHA256": "96f5cd08f1f1984cd9b1e24149bcc3934f13b4cf45ba930dbf26cbdbfc8135ba",
+    "identical": true
+  },
+  {
+    "file": "qsort_inline_index.inc",
+    "upstreamSHA256": "1103c098253f41bccb0cdee0a4ade1abb878d1ab01ac75ac02ef9dddee4c9f25",
+    "localSHA256": "1103c098253f41bccb0cdee0a4ade1abb878d1ab01ac75ac02ef9dddee4c9f25",
+    "identical": true
+  },
+  {
+    "file": "qsort_inline.inc",
+    "upstreamSHA256": "0f1d30cc0e623c1aeb3f3e0d506000fb745c12f0521c7ac56dcd0dee43d44d68",
+    "localSHA256": "0f1d30cc0e623c1aeb3f3e0d506000fb745c12f0521c7ac56dcd0dee43d44d68",
+    "identical": true
+  },
+  {
+    "file": "README.md",
+    "upstreamSHA256": "0c456339b91ced803bb9978cb8366ff3b24e7cd5a004ff9be0ec2412b1ab76d2",
+    "localSHA256": "0c456339b91ced803bb9978cb8366ff3b24e7cd5a004ff9be0ec2412b1ab76d2",
+    "identical": true
+  },
+  {
+    "file": "results_mod.f90",
+    "upstreamSHA256": "c1dc767ff626fd9cf64c1179d4761a8af95b08c0fa1cf414b03520e65cd34458",
+    "localSHA256": "c1dc767ff626fd9cf64c1179d4761a8af95b08c0fa1cf414b03520e65cd34458",
+    "identical": true
+  },
+  {
+    "file": "voronoi_mod.f90",
+    "upstreamSHA256": "8a92f90bab6797b66fb0b0655b7c7210b4422ad0d134433458b5f921aa57b6d6",
+    "localSHA256": "8a92f90bab6797b66fb0b0655b7c7210b4422ad0d134433458b5f921aa57b6d6",
+    "identical": true
+  },
+  {
+    "file": "wavecar_mod.f90",
+    "upstreamSHA256": "d5a4f898da93ce9f81617d6133eb645af8d1869c212abf787c22de73cf5dd32b",
+    "localSHA256": "d5a4f898da93ce9f81617d6133eb645af8d1869c212abf787c22de73cf5dd32b",
+    "identical": true
+  },
+  {
+    "file": "weight_mod.f90",
+    "upstreamSHA256": "501114846274b5adad0022e2826eefab921db45c291c424af79aacb873002fcf",
+    "localSHA256": "501114846274b5adad0022e2826eefab921db45c291c424af79aacb873002fcf",
+    "identical": true
+  }
+]

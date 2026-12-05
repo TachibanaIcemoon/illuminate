@@ -1,0 +1,79 @@
+{
+  "name": "Henkelman Bader",
+  "version": "1.05",
+  "platform": "win32",
+  "arch": "x64",
+  "source": {
+    "repository": "https://github.com/henkelmangroup/bader",
+    "commit": "ede5282a8e6b2a7a45724125043771761ef7f6c0",
+    "commitDate": "2026-10-08T16:49:49Z",
+    "correspondingSource": "Bader-source.zip",
+    "patch": "chgcar-free-format.patch",
+    "upstreamChangedFileSHA256": "c4f549e137d3760fabdadc6abc3ccb5db6eb3a496aa38b16b27237e59839210b",
+    "patchedChangedFileSHA256": "98e795546e9ca28ba1b58fbf24b9fce4b87caa907c37dc2f073595bc66c21f3d"
+  },
+  "build": {
+    "date": "2026-10-24",
+    "compiler": "GNU Fortran (Rev2, Built by MSYS2 project) 14.2.0",
+    "target": "x86_64-w64-mingw32",
+    "binutils": "2.43.1-1",
+    "mingwCRT": "12.0.0.r423.g8bcd5fc1a-1",
+    "flags": [
+      "-O2",
+      "-std=legacy",
+      "-static",
+      "-static-libgfortran",
+      "-static-libgcc",
+      "-Wl,--no-insert-timestamp"
+    ],
+    "postprocess": "strip --strip-unneeded --preserve-dates",
+    "recipe": "BUILD.ps1",
+    "compilerPackages": [
+      {
+        "sha256": "76594c51e4ec6497df57587c60d38cf1415074aad7d1f3e7f67f5f8e14c13353",
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gcc-fortran-14.2.0-2-any.pkg.tar.zst",
+        "bytes": 13374122
+      },
+      {
+        "sha256": "42a3e8b20318a492aff3d83b11f8ef1c1951a553d68471a202114ffe33680978",
+        "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gcc-libgfortran-14.2.0-2-any.pkg.tar.zst",
+        "bytes": 929220
+      }
+    ],
+    "reproducibleBuildVerified": true
+  },
+  "importedDLLs": [
+    "KERNEL32.dll",
+    "api-ms-win-crt-convert-l1-1-0.dll",
+    "api-ms-win-crt-environment-l1-1-0.dll",
+    "api-ms-win-crt-filesystem-l1-1-0.dll",
+    "api-ms-win-crt-heap-l1-1-0.dll",
+    "api-ms-win-crt-locale-l1-1-0.dll",
+    "api-ms-win-crt-math-l1-1-0.dll",
+    "api-ms-win-crt-private-l1-1-0.dll",
+    "api-ms-win-crt-runtime-l1-1-0.dll",
+    "api-ms-win-crt-stdio-l1-1-0.dll",
+    "api-ms-win-crt-string-l1-1-0.dll",
+    "api-ms-win-crt-time-l1-1-0.dll",
+    "api-ms-win-crt-utility-l1-1-0.dll"
+  ],
+  "license": "GPL-3.0-or-later",
+  "files": {
+    "Bader-source.zip": "67cf4a91a048195c74000e70b8060ac80f76ea1554d176edbaacd73c21d00c8a",
+    "bader.exe": "d0c61fe6486f55b9c666e9bc12bf8b513ccb9372da43d006e5fb35f03f72a7b1",
+    "BUILD.ps1": "87f3d2ff418d33b47d95aa52de403d6ad5a2e4cba85457bc9bb3a70b3e8e5268",
+    "chgcar-free-format.patch": "6ca5188f616fbca9062742aa1d017aecd9d02a7a0ee2a85d234ed681d1197ca9",
+    "COPYING": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "COPYING.MinGW-w64-runtime.txt": "e9b2dc02451ea29092a1f25fa0f3c07207ed421f1807dffb0c4e6dce69dee7bd",
+    "COPYING.MinGW-w64.txt": "f38e6194bd3bfa1b654f118e5acefe0aead437bbe669eee43957ccc65a7127f1",
+    "GCC-COPYING3.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "GCC-RUNTIME-LIBRARY-EXCEPTION.txt": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+    "MinGW-COPYING.txt": "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f",
+    "NOTICE.txt": "ebb8757abf5a7e83c59e243967eb7dbdaedc2930a06c2dfe39250721a7a7e81d",
+    "source-verification.json": "8ce42d95407348f7e3a641f57209403588bd936bbbea00d9c6677096740b9f07",
+    "winpthreads-COPYING.txt": "63263614cdd29f2f93cba85e992f041b31f9fc7b4033692f31269489a8a1b177",
+    "verification.json": "7ea5a2525826cc1e8b7c4f913da67366ef851713ffd4690995d67f2e062d7664",
+    "verification-ACF.dat": "6e0a2991c37b38d657c30e6194f8e02d7a1d44842c11451d904c92d921cbf7cd",
+    "verification-engine.log": "6e23999f9cd074f5e6b30e5786be1a3553c3e96d44b6d8ab0706e899d3f565bb"
+  }
+}

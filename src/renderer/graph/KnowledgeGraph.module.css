@@ -1,0 +1,644 @@
+.root {
+  --graph-paper: #f7f9fc;
+  --graph-canvas: #eef2f7;
+  --graph-ink: #17202a;
+  --graph-secondary: #5e6875;
+  --graph-border: #c9d2dd;
+  --graph-control: rgba(255, 255, 255, 0.9);
+  --graph-control-hover: #e8eef6;
+  --graph-selection: #1769e0;
+  --graph-label: rgba(255, 255, 255, 0.94);
+  --graph-danger: #b42318;
+  --graph-shadow: 0 8px 24px rgba(34, 51, 72, 0.12);
+  display: flex;
+  min-width: 0;
+  min-height: 360px;
+  height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--graph-ink);
+  background: var(--graph-paper);
+  font-family: "Segoe UI Variable", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+}
+
+.root[data-theme="dark"] {
+  --graph-paper: #20242a;
+  --graph-canvas: #252a31;
+  --graph-ink: #e8edf3;
+  --graph-secondary: #a5afbc;
+  --graph-border: #4b5562;
+  --graph-control: rgba(47, 53, 61, 0.94);
+  --graph-control-hover: #3b434d;
+  --graph-selection: #63a7ff;
+  --graph-label: rgba(49, 55, 64, 0.96);
+  --graph-danger: #ff9b91;
+  --graph-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.toolbar {
+  z-index: 4;
+  display: flex;
+  min-height: 52px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--graph-border) 72%, transparent);
+  background: var(--graph-paper);
+}
+
+.searchField {
+  position: relative;
+  display: flex;
+  min-width: 150px;
+  max-width: 320px;
+  flex: 1 1 220px;
+  align-items: center;
+}
+
+.searchField input {
+  width: 100%;
+  height: 32px;
+  padding: 0 30px 0 32px;
+  border: 1px solid var(--graph-border);
+  border-radius: 8px;
+  outline: none;
+  color: var(--graph-ink);
+  background: var(--graph-control);
+  font: inherit;
+  font-size: 13px;
+}
+
+.searchField input:focus,
+.limitField input:focus,
+.appearanceField select:focus,
+.modeSwitch button:focus-visible,
+.controlDock button:focus-visible,
+.noResults button:focus-visible,
+.sourceList button:focus-visible,
+.flatGraph:focus-visible,
+.flatNode:focus-visible {
+  border-color: var(--graph-selection);
+  outline: 2px solid color-mix(in srgb, var(--graph-selection) 28%, transparent);
+  outline-offset: 1px;
+}
+
+.searchIcon {
+  position: absolute;
+  z-index: 1;
+  left: 10px;
+  color: var(--graph-secondary);
+  font-size: 18px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.switchLabel {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  color: var(--graph-ink);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switchLabel input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  opacity: 0;
+}
+
+.switchTrack {
+  display: inline-flex;
+  width: 28px;
+  height: 16px;
+  box-sizing: border-box;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--graph-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--graph-secondary) 18%, transparent);
+}
+
+.switchTrack span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--graph-secondary);
+  transition: transform 160ms ease, background-color 160ms ease;
+}
+
+.switchLabel input:checked + .switchTrack {
+  border-color: var(--graph-selection);
+  background: var(--graph-selection);
+}
+
+.switchLabel input:checked + .switchTrack span {
+  transform: translateX(12px);
+  background: white;
+}
+
+.switchLabel input:focus-visible + .switchTrack {
+  outline: 2px solid color-mix(in srgb, var(--graph-selection) 35%, transparent);
+  outline-offset: 2px;
+}
+
+.limitField input {
+  width: 48px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border: 1px solid var(--graph-border);
+  border-radius: 7px;
+  outline: none;
+  color: var(--graph-ink);
+  background: var(--graph-control);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.count {
+  color: var(--graph-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.limitNotice {
+  color: var(--graph-secondary);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.toolbarSpacer {
+  flex: 1 1 12px;
+}
+
+.modeSwitch {
+  display: inline-grid;
+  flex: 0 0 auto;
+  grid-template-columns: 1fr 1fr;
+  padding: 2px;
+  border: 1px solid var(--graph-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--graph-secondary) 9%, transparent);
+}
+
+.modeSwitch button {
+  min-width: 36px;
+  height: 25px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--graph-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.modeSwitch button[aria-pressed="true"] {
+  color: var(--graph-ink);
+  background: var(--graph-control);
+  box-shadow: 0 1px 4px rgba(31, 48, 67, 0.12);
+}
+
+.appearanceField {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--graph-secondary);
+  font-size: 12px;
+}
+
+.appearanceField select {
+  height: 30px;
+  padding: 0 24px 0 8px;
+  border: 1px solid var(--graph-border);
+  border-radius: 7px;
+  outline: none;
+  color: var(--graph-ink);
+  background: var(--graph-control);
+  font: inherit;
+  font-size: 12px;
+}
+
+.stage {
+  position: relative;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  background: var(--graph-paper);
+}
+
+.canvasHost {
+  position: absolute;
+  inset: 0;
+}
+
+.canvasHost canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+.canvasHost canvas:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--graph-selection);
+}
+
+.flatGraph {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.flatGraph:active {
+  cursor: grabbing;
+}
+
+.flatEdge {
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.flatNode {
+  outline: none;
+  cursor: pointer;
+}
+
+.flatNode:focus-visible circle:first-child {
+  stroke: var(--graph-selection);
+  stroke-width: 3;
+}
+
+.flatHitTarget {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+}
+
+.labelLayer,
+.leaderLayer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.leaderLayer line {
+  stroke: color-mix(in srgb, var(--graph-secondary) 55%, transparent);
+  stroke-width: 0.75;
+  vector-effect: non-scaling-stroke;
+}
+
+.nodeLabel {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--graph-border) 86%, transparent);
+  border-radius: 13px;
+  color: var(--graph-ink);
+  background: var(--graph-label);
+  box-shadow: 0 2px 8px rgba(31, 48, 67, 0.08);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.93;
+}
+
+.nodeLabel.background {
+  opacity: 0.7;
+}
+
+.nodeLabel.normal {
+  opacity: 0.93;
+}
+
+.nodeLabel.neighbor {
+  border-color: color-mix(in srgb, var(--graph-selection) 34%, var(--graph-border));
+  opacity: 1;
+}
+
+.nodeLabel.hovered,
+.nodeLabel.selected {
+  border-color: color-mix(in srgb, var(--graph-selection) 68%, white 8%);
+  color: var(--graph-selection);
+  opacity: 1;
+}
+
+.nodeLabel.selected {
+  font-weight: 600;
+}
+
+.controlDock {
+  position: absolute;
+  z-index: 3;
+  bottom: 14px;
+  left: 50%;
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 13px;
+  border: 1px solid color-mix(in srgb, var(--graph-border) 74%, transparent);
+  border-radius: 12px;
+  background: var(--graph-control);
+  box-shadow: var(--graph-shadow);
+  transform: translateX(-50%);
+  backdrop-filter: blur(16px);
+}
+
+.controlDock > * {
+  flex: 0 0 auto;
+}
+
+.controlDock button,
+.noResults button {
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--graph-ink);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.controlDock button:hover,
+.noResults button:hover {
+  background: var(--graph-control-hover);
+}
+
+.controlDock button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.controlDock button:disabled:hover {
+  background: transparent;
+}
+
+.disabledControl {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.zoomControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.zoomControls button {
+  min-width: 25px;
+  padding-inline: 5px;
+  font-size: 16px;
+  line-height: 18px;
+}
+
+.exportError {
+  color: var(--graph-danger);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.dockDivider {
+  width: 1px;
+  height: 16px;
+  background: var(--graph-border);
+}
+
+.selectionSummary {
+  position: absolute;
+  z-index: 2;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  width: min(280px, calc(100% - 28px));
+  max-height: min(360px, calc(100% - 92px));
+  box-sizing: border-box;
+  flex-direction: column;
+  gap: 5px;
+  overflow: hidden;
+  padding: 11px 12px;
+  border: 1px solid color-mix(in srgb, var(--graph-border) 78%, transparent);
+  border-radius: 10px;
+  background: var(--graph-control);
+  box-shadow: var(--graph-shadow);
+  pointer-events: auto;
+  backdrop-filter: blur(16px);
+}
+
+.selectionSummary strong {
+  overflow: hidden;
+  color: var(--graph-selection);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selectionDefinition {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--graph-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.sourceList {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  padding-top: 3px;
+  border-top: 1px solid color-mix(in srgb, var(--graph-border) 65%, transparent);
+}
+
+.sourceList small {
+  color: var(--graph-secondary);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.sourceList button,
+.sourceList span {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--graph-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sourceList button {
+  color: var(--graph-selection);
+  cursor: pointer;
+}
+
+.sourceList button:hover {
+  background: var(--graph-control-hover);
+}
+
+.noResults {
+  position: absolute;
+  z-index: 5;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  min-width: 190px;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px;
+  border: 1px solid var(--graph-border);
+  border-radius: 10px;
+  color: var(--graph-secondary);
+  background: var(--graph-control);
+  box-shadow: var(--graph-shadow);
+  font-size: 12px;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.noResults strong {
+  color: var(--graph-ink);
+  font-size: 14px;
+}
+
+.emptyState {
+  display: flex;
+  min-height: 360px;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  color: var(--graph-secondary);
+  text-align: center;
+}
+
+.emptyGlyph {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 10px;
+  place-items: center;
+  border: 1px solid var(--graph-border);
+  border-radius: 50%;
+  color: var(--graph-selection);
+  font-size: 24px;
+}
+
+.emptyState h2 {
+  margin: 0 0 6px;
+  color: var(--graph-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.emptyState p {
+  max-width: 320px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 620px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
+
+  .searchField {
+    max-width: none;
+    flex-basis: calc(100% - 96px);
+  }
+
+  .toolbarSpacer {
+    display: none;
+  }
+
+  .appearanceField {
+    margin-left: auto;
+  }
+
+  .controlDock {
+    max-width: calc(100% - 20px);
+    gap: 7px;
+    padding-inline: 9px;
+  }
+
+  .selectionSummary {
+    top: 10px;
+    right: 10px;
+    left: 10px;
+    width: auto;
+  }
+}
+
+@media (max-width: 440px) {
+  .controlDock .switchLabel > span:last-child {
+    display: none;
+  }
+
+  .appearanceField > span {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root *,
+  .root *::before,
+  .root *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

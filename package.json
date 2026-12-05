@@ -1,0 +1,159 @@
+{
+  "name": "illuminate",
+  "version": "1.5.3",
+  "description": "Intelligent Laboratory Research Platform",
+  "private": true,
+  "homepage": "https://github.com/TachibanaIcemoon/illuminate",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TachibanaIcemoon/illuminate.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TachibanaIcemoon/illuminate/issues"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "main": "dist-electron/electron/main.js",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build:main && node scripts/prepare-reactio.mjs && node electron/dev.mjs",
+    "preview:web": "vite preview --host 127.0.0.1",
+    "start": "npm run build && electron .",
+    "build:main": "tsc -p tsconfig.main.json",
+    "build:renderer": "node scripts/prepare-reactio.mjs && vite build",
+    "build": "npm run typecheck && npm run test && npm run build:renderer && npm run build:main",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:electron": "npm run build && node scripts/electron-smoke.mjs",
+    "test:reaction": "vitest run src/shared/reaction src/renderer/reaction electron/reaction-store.test.ts",
+    "test:reaction:desktop": "npm run build && node scripts/reaction-smoke.mjs",
+    "test:hplc:desktop": "npm run build:main && npm run build:renderer && node scripts/hplc-desktop.mjs",
+    "test:terminal:desktop": "npm run build:main && npm run build:renderer && node scripts/terminal-smoke.mjs",
+    "test:reactio:desktop": "npm run build:main && npm run build:renderer && node scripts/reactio-smoke.mjs",
+    "dist:win": "npm run build && node scripts/release-windows.mjs",
+    "pack:win": "npm run dist:win"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.0.11",
+    "@tesseract.js-data/chi_sim": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "node-pty": "1.1.0",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.4.299",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "ssh2": "1.17.0",
+    "tesseract.js": "6.0.1",
+    "three": "0.186.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/ssh2": "1.15.6",
+    "@types/three": "0.186.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "electron": "44.9.1",
+    "electron-builder": "26.15.3",
+    "typescript": "7.0.2",
+    "vite": "8.3.4",
+    "vitest": "5.0.5"
+  },
+  "build": {
+    "appId": "io.github.tachibanaicemoon.illuminate",
+    "productName": "illuminate",
+    "npmRebuild": false,
+    "directories": {
+      "output": ".qa/windows-preview"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/**/*.map",
+      "dist-electron/**/*",
+      "!dist-electron/**/*.test.*",
+      "!dist-electron/**/*.map",
+      "!node_modules/cpu-features/**",
+      "package.json",
+      "docs/USER_GUIDE.md",
+      "THIRD_PARTY_NOTICES.md",
+      "docs/HPLC_Analyzer/**/*.md"
+    ],
+    "extraFiles": [
+      "CHANGELOG.md",
+      "THIRD_PARTY_NOTICES.md"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**",
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**",
+      "node_modules/bmp-js/**",
+      "node_modules/is-url/**",
+      "node_modules/regenerator-runtime/**",
+      "node_modules/wasm-feature-detect/**"
+    ],
+    "win": {
+      "icon": "build/illuminate.ico",
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "illuminate-${version}-Windows-${arch}.${ext}"
+    },
+    "nsis": {
+      "guid": "963360a7-b565-5b22-97c9-652399f73f28",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerIcon": "build/illuminate.ico",
+      "uninstallerIcon": "build/illuminate.ico",
+      "installerHeaderIcon": "build/illuminate.ico"
+    },
+    "extraResources": [
+      {
+        "from": "resources/hplc-workbooks",
+        "to": "hplc-workbooks",
+        "filter": ["HPLC_2024与2025_样品统计.xlsx"]
+      },
+      {
+        "from": "resources/hplc-archive",
+        "to": "hplc-archive"
+      },
+      {
+        "from": "resources/atomic-modeling",
+        "to": "atomic-modeling",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc"
+        ]
+      },
+      {
+        "from": "resources/atomic-runtime",
+        "to": "atomic-runtime",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/tests/**",
+          "!Lib/site-packages/bin/**",
+          "!Lib/site-packages/build/**",
+          "!Lib/site-packages/docs/**",
+          "!Lib/site-packages/scripts/**"
+        ]
+      },
+      {
+        "from": "resources/wavefunction-engine",
+        "to": "wavefunction-engine",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "license": "IODATA-LICENSE",
+  "files": [
+    {
+      "file": "ch3_hf_sto3g.fchk",
+      "url": "https://raw.githubusercontent.com/theochem/iodata/main/iodata/test/data/ch3_hf_sto3g.fchk",
+      "sha256": "b5b33475a6766447a287e6cf16ac6111eb489a5985743413b056ac2e7a4c384c"
+    },
+    {
+      "file": "h_sto3g.fchk",
+      "url": "https://raw.githubusercontent.com/theochem/iodata/main/iodata/test/data/h_sto3g.fchk",
+      "sha256": "fb8aa75a431349c63f7834ea308ec21dad2677f95c856be7a6f64a1ef8908e59"
+    },
+    {
+      "file": "water_ccpvdz_pure_hf_g03.fchk",
+      "url": "https://raw.githubusercontent.com/theochem/iodata/main/iodata/test/data/water_ccpvdz_pure_hf_g03.fchk",
+      "sha256": "c86f46db444f31613dbc2602b7b37b4ee4375d722b86e69eb04a163d3a1ec90a"
+    },
+    {
+      "file": "water_sto3g_hf_g03.fchk",
+      "url": "https://raw.githubusercontent.com/theochem/iodata/main/iodata/test/data/water_sto3g_hf_g03.fchk",
+      "sha256": "aa8dec77849d4f9e1e9dc9357c80f5b4d6ba1efc3bbc17da6c59754bdaed0816"
+    }
+  ]
+}

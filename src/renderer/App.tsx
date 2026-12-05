@@ -1,0 +1,958 @@
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { APP_NAME, BRAND_ASSET } from "../shared/brand";
+
+import { useLibrary } from "./app/useLibrary";
+import { useLibraryCommands } from "./app/useLibraryCommands";
+import { usePaperTasks } from "./app/usePaperTasks";
+import { useWorkspaceHistory, type WorkspaceLocation } from "./app/useWorkspaceHistory";
+import { scopedAIClient } from "./ai/scopedClient";
+import { AssistantPane } from "./components/AssistantPane";
+import { Icon } from "./components/Icon";
+import { LibraryDialog } from "./components/LibraryDialog";
+import {
+  ProjectsWorkspace,
+  ProjectEditorDialog,
+  type ProjectEditorRequest,
+} from "./projects/ProjectsWorkspace";
+import { useProjects } from "./projects/useProjects";
+import {
+  readSelection,
+  writeSelection,
+  workspaceForNamespace,
+  type ProjectAssetSummary,
+} from "./projects/types";
+import {
+  ResearchAssistantWorkspace,
+  ConversationEditor,
+} from "./research/ResearchAssistantWorkspace";
+import { useResearchConversations } from "./research/useResearchConversations";
+import { researchSkill } from "./research/researchSkill";
+import { skillDraft, type ConversationSkill } from "./research/conversationSkills";
+import { WorkspaceResearchSource } from "./research/workspaceSource";
+import {
+  workspaceForContext,
+  type ConversationContext,
+  type ResearchConversation,
+} from "./research/types";
+import {
+  filterPapers,
+  reconcilePaperSelection,
+  WORKSPACE_IDS,
+  type WorkspaceID,
+} from "./components/libraryState";
+import { PaperList } from "./components/PaperList";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { Sidebar } from "./components/Sidebar";
+import { WindowToolbar } from "./components/WindowToolbar";
+import { StatusRegion, type AppNotice } from "./components/StatusRegion";
+import { Workspace, type WorkspaceSlots } from "./components/Workspace";
+
+const ReactionWorkspace = lazy(() =>
+  import("./reaction/ReactionWorkspace").then((module) => ({ default: module.ReactionWorkspace })),
+);
+const HplcWorkspace = lazy(() =>
+  import("./hplc/HplcWorkspace").then((module) => ({ default: module.HplcWorkspace })),
+);
+const TerminalWorkspace = lazy(() =>
+  import("./terminal/TerminalWorkspace").then((module) => ({ default: module.TerminalWorkspace })),
+);
+const ResearchActivityWorkspace = lazy(() =>
+  import("./research/ResearchActivityWorkspace").then((module) => ({ default: module.ResearchActivityWorkspace })),
+);
+const SkillsWorkspace = lazy(() =>
+  import("./research/SkillsWorkspace").then((module) => ({ default: module.SkillsWorkspace })),
+);
+
+export interface AppProps {
+  slots?: WorkspaceSlots;
+}
+
+export default function App({ slots }: AppProps) {
+  const isDataPreview =
+    new URLSearchParams(window.location.search).get("dataPreview") === "1";
+  const [workspace, setWorkspace] = useState<WorkspaceID>(() => {
+    const requested = new URLSearchParams(window.location.search).get("workspace");
+    const value = requested ?? readSelection("active-workspace", "research");
+    if (!requested && readSelection("conversation-layout") !== "1") return "research";
+    return WORKSPACE_IDS.includes(value as WorkspaceID)
+      ? (value as WorkspaceID)
+      : "research";
+  });
+  const [activeFolderID, setActiveFolderID] = useState<string>();
+  const [selectedPaperID, setSelectedPaperID] = useState<string>();
+  const [query, setQuery] = useState("");
+  const [assistantOpen, setAssistantOpen] = useState(true);
+  const [compactNavigation, setCompactNavigation] = useState(
+    () => window.matchMedia("(max-width: 1180px)").matches,
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedResearchRunID, setSelectedResearchRunID] = useState<string>();
+  const [scratchDraft, setScratchDraft] = useState("");
+  const [notice, setNotice] = useState<AppNotice>();
+  const [projectEditor, setProjectEditor] = useState<ProjectEditorRequest>();
+  const [projectOverview, setProjectOverview] = useState(true);
+  const [conversationEditor, setConversationEditor] = useState<{
+    kind: "rename" | "archive";
+    conversation: ResearchConversation;
+  }>();
+  const [openDocument, setOpenDocument] = useState<{
+    id: string;
+    namespace: string;
+    projectID: string;
+    token: number;
+  }>();
+  const openDocumentToken = useRef(0);
+  const activeResearchSource = useRef<ConversationContext | undefined>(undefined);
+  const reportWorkspaceSource = useCallback((source: ConversationContext | undefined) => {
+    activeResearchSource.current = source;
+  }, []);
+  const projects = useProjects();
+
+  // Imported papers change the selection without clearing the current search.
+  const selectImportedPaper = useCallback(
+    (paperID: string | undefined, folderID?: string) => {
+      setWorkspace("library");
+      setActiveFolderID(folderID);
+      setSelectedPaperID(paperID);
+    },
+    [],
+  );
+
+  const libraryState = useLibrary({
+    setNotice,
+    onImportedPaper: selectImportedPaper,
+  });
+  const {
+    desktopAPI,
+    isPreview,
+    library,
+    loadState,
+    loadError,
+    recoveryAction,
+    recoveryError,
+    appVersion,
+    loadDesktopLibrary,
+    recoverLibraryIndex,
+    revealRecoveryDataFolder,
+    editPaper,
+    toggleFavorite,
+    saveNotes,
+    savePage,
+    toggleBookmark,
+    readCredential,
+    revealDataFolder,
+    saveSettings,
+  } = libraryState;
+  const {
+    task,
+    chatProgress,
+    conceptGenerationProgress,
+    cancelTask,
+    analyzeSelectedPaper,
+    generateConcepts,
+    sendQuestion,
+    runPaperTool,
+  } = usePaperTasks(libraryState, setNotice);
+
+  const navigate = useCallback(
+    (nextWorkspace: WorkspaceID, folderID?: string) => {
+      setWorkspace(nextWorkspace);
+      if (nextWorkspace === "projects") setProjectOverview(true);
+      setActiveFolderID(folderID);
+      setQuery("");
+      setOpenDocument(undefined);
+    },
+    [],
+  );
+
+  const navigateDocument = useCallback(
+    (
+      nextWorkspace: WorkspaceID,
+      id?: string,
+      namespace?: string,
+      projectID?: string,
+    ) => {
+      if (
+        projectID &&
+        !projects.projects.some(
+          (project) => project.id === projectID && !project.archivedAt,
+        )
+      ) {
+        setNotice({
+          kind: "error",
+          message: "此项目已归档或不可用，请在项目页恢复后再打开资料。",
+        });
+        return;
+      }
+      if (projectID) projects.select(projectID);
+      setWorkspace(nextWorkspace);
+      setActiveFolderID(undefined);
+      setQuery("");
+      if (nextWorkspace === "projects") setProjectOverview(false);
+      if (nextWorkspace === "library" && id) setSelectedPaperID(id);
+      if (id && namespace)
+        setOpenDocument({
+          id,
+          namespace,
+          projectID: projectID ?? projects.selectedID,
+          token: ++openDocumentToken.current,
+        });
+      else setOpenDocument(undefined);
+    },
+    [projects.select, projects.selectedID, projects.projects],
+  );
+
+  const openSkill = useCallback((skill: ConversationSkill, projectID: string, context?: ConversationContext) => {
+    if (skill.id === "settings") {
+      setSettingsOpen(true);
+      return;
+    }
+    if (!skill.workspace) return;
+    if (!projects.projects.some((item) => item.id === projectID && !item.archivedAt))
+      throw new Error("请先选择可用项目。");
+    if (context && context.kind !== "project" && workspaceForContext(context) === skill.workspace) {
+      navigateDocument(skill.workspace, context.sourceID, context.kind === "reaction" ? "reaction" : context.namespace, projectID);
+    } else {
+      projects.select(projectID);
+      navigate(skill.workspace);
+    }
+  }, [navigate, navigateDocument, projects.projects, projects.select]);
+
+  const researchAPI = useMemo(() => {
+    const ai = scopedAIClient(
+      desktopAPI?.ai,
+      `research:${projects.selectedID}`,
+    );
+    return desktopAPI && ai ? { ...desktopAPI, ai } : undefined;
+  }, [desktopAPI, projects.selectedID]);
+  const research = useResearchConversations({
+    projects,
+    papers: library.papers,
+    reports: library.research,
+    preferences: library.preferences,
+    api: researchAPI,
+    externalBusy: !!task,
+    onNavigate: navigateDocument,
+    onOpenSkill: openSkill,
+  });
+
+  const openResearchContext = useCallback(
+    async (
+      context: ConversationContext,
+      projectID: string,
+      handoffID?: string,
+    ) => {
+      try {
+        await research.openContext(projectID, context, handoffID);
+        projects.select(projectID);
+        navigate("research");
+      } catch (cause) {
+        setNotice({
+          kind: "error",
+          message:
+            cause instanceof Error ? cause.message : "无法打开研究对话。",
+        });
+      }
+    },
+    [research.openContext, projects.select, navigate],
+  );
+
+  const openAsset = useCallback(
+    (asset: ProjectAssetSummary, projectID: string) => {
+      const target = workspaceForNamespace(asset.namespace);
+      if (!target || !WORKSPACE_IDS.includes(target as WorkspaceID)) {
+        setNotice({ kind: "error", message: "此资料类型尚未接入工作区。" });
+        return;
+      }
+      if (target === "research") {
+        research.select(asset.id);
+        projects.select(projectID);
+        navigate("research");
+      } else
+        navigateDocument(
+          target as WorkspaceID,
+          asset.id,
+          asset.namespace,
+          projectID,
+        );
+    },
+    [research.select, projects.select, navigate, navigateDocument],
+  );
+
+  const {
+    previewInputRef,
+    libraryDialog,
+    closeLibraryDialog,
+    importPDFs,
+    handlePreviewFiles,
+    editFolder,
+    renamePaper,
+    removePaper,
+    removeResearch,
+  } = useLibraryCommands({
+    libraryState,
+    activeFolderID,
+    taskPaperID: task?.paperID,
+    setNotice,
+    navigate,
+    onImportedPaper: selectImportedPaper,
+  });
+
+  useEffect(() => {
+    document.title = isDataPreview ? "illuminate · 数据预览" : APP_NAME;
+  }, [isDataPreview]);
+
+  useEffect(() => writeSelection("active-workspace", workspace), [workspace]);
+  useEffect(() => writeSelection("conversation-layout", "1"), []);
+
+  useEffect(() => {
+    const receiveContext = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          context?: ConversationContext;
+          projectID?: string;
+          conversationID?: string;
+        }>
+      ).detail;
+      if (
+        !detail?.context?.sourceID ||
+        !detail.context.title ||
+        ![
+          "paper",
+          "molecule",
+          "data",
+          "project",
+          "knowledge",
+          "spectrum",
+          "drawing",
+          "modeling",
+          "wavefunction",
+          "reaction",
+          "file",
+        ].includes(detail.context.kind)
+      )
+        return;
+      void openResearchContext(
+        detail.context,
+        detail.projectID ?? projects.selectedID,
+        detail.conversationID,
+      );
+    };
+    window.addEventListener("illuminate:research-context", receiveContext);
+    return () =>
+      window.removeEventListener("illuminate:research-context", receiveContext);
+  }, [openResearchContext, projects.selectedID]);
+
+  useEffect(() => {
+    const receiveDocument = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          namespace?: string;
+          id?: string;
+          projectID?: string;
+          routed?: boolean;
+        }>
+      ).detail;
+      if (detail?.routed || !detail?.namespace || !detail.id) return;
+      const destination = workspaceForNamespace(detail.namespace);
+      if (!destination || !WORKSPACE_IDS.includes(destination as WorkspaceID))
+        return;
+      navigateDocument(
+        destination as WorkspaceID,
+        detail.id,
+        detail.namespace,
+        detail.projectID,
+      );
+    };
+    window.addEventListener(
+      "illuminate:open-workspace-document",
+      receiveDocument,
+    );
+    return () =>
+      window.removeEventListener(
+        "illuminate:open-workspace-document",
+        receiveDocument,
+      );
+  }, [navigateDocument]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const appearance = library.preferences.appearance;
+    if (appearance === "system") root.removeAttribute("data-theme");
+    else root.dataset.theme = appearance;
+  }, [library.preferences.appearance]);
+
+  useEffect(() => {
+    const narrowWindow = window.matchMedia("(max-width: 1180px)");
+    const update = () => {
+      setCompactNavigation(narrowWindow.matches);
+      if (narrowWindow.matches) setAssistantOpen(false);
+    };
+    update();
+    narrowWindow.addEventListener("change", update);
+    return () => narrowWindow.removeEventListener("change", update);
+  }, []);
+
+  const visiblePapers = useMemo(
+    () =>
+      filterPapers(library.papers, {
+        workspace,
+        folderID: activeFolderID,
+        query,
+      }),
+    [activeFolderID, library.papers, query, workspace],
+  );
+
+  useEffect(() => {
+    if (workspace !== "library" && workspace !== "favorites") return;
+    setSelectedPaperID((current) =>
+      reconcilePaperSelection(visiblePapers, current),
+    );
+  }, [visiblePapers, workspace]);
+
+  const selectedPaper = library.papers.find(
+    (paper) => paper.id === selectedPaperID,
+  );
+
+  const getResearchSource = useCallback((): ConversationContext | undefined => {
+    if (workspace === "skills" || workspace === "research" || workspace === "research-runs") return undefined;
+    if (workspace === "library" || workspace === "favorites") {
+      const paper = visiblePapers.find((item) => item.id === selectedPaperID);
+      if (paper) return { kind: "paper", sourceID: paper.id, title: paper.title };
+    }
+    if (workspace === "concepts")
+      return activeResearchSource.current ?? { kind: "knowledge", sourceID: "library", title: "知识网络" };
+    if (activeResearchSource.current) return activeResearchSource.current;
+    if (workspace === "reaction") return undefined;
+    return { kind: "project", sourceID: projects.selectedID, title: projects.selected?.name ?? "当前项目" };
+  }, [workspace, visiblePapers, selectedPaperID, projects.selectedID, projects.selected?.name]);
+
+  const newConversation = useCallback(async () => {
+    try {
+      const id = await research.create(projects.selectedID, getResearchSource());
+      if (!research.selected && scratchDraft.trim()) {
+        research.updateDraft(id, scratchDraft);
+        setScratchDraft("");
+      }
+      navigate("research");
+    } catch (cause) {
+      setNotice({
+        kind: "error",
+        message: cause instanceof Error ? cause.message : "无法新建对话。",
+      });
+    }
+  }, [research.create, research.selected, research.updateDraft, projects.selectedID, navigate, getResearchSource, scratchDraft]);
+
+  const openResearchRun = useCallback((id: string) => {
+    setSelectedResearchRunID(id);
+    navigate("research-runs");
+  }, [navigate]);
+
+  const addSkillToConversation = useCallback(async (skill: ConversationSkill) => {
+    try {
+      const current = research.selected?.projectID === projects.selectedID ? research.selected : undefined;
+      const id = current?.id ?? await research.create(projects.selectedID, getResearchSource());
+      research.updateDraft(id, skillDraft(skill, current?.draft ?? scratchDraft));
+      if (!current) setScratchDraft("");
+      navigate("research");
+    } catch (cause) {
+      setNotice({ kind: "error", message: cause instanceof Error ? cause.message : "无法加入技能。" });
+    }
+  }, [research.selected, research.create, research.updateDraft, projects.selectedID, getResearchSource, navigate, scratchDraft]);
+
+  const startResearchSkill = useCallback(async (topic?: string) => {
+    try {
+      const context = workspace === "research" && research.selected?.projectID === projects.selectedID
+        ? research.selected.context : getResearchSource();
+      const id = await research.create(projects.selectedID, context);
+      const command = researchSkill.command + " " + (topic?.trim() ?? "");
+      research.updateDraft(id, command);
+      navigate("research");
+      if (topic?.trim()) await research.send(id, command);
+      return true;
+    } catch (cause) {
+      setNotice({
+        kind: "error",
+        message: cause instanceof Error ? cause.message : "无法发起研究。",
+      });
+      return false;
+    }
+  }, [workspace, research.selected, research.create, research.updateDraft, research.send, projects.selectedID, getResearchSource, navigate]);
+
+  const openPaper = (paperID: string) => {
+    setWorkspace("library");
+    setActiveFolderID(undefined);
+    setQuery("");
+    setSelectedPaperID(paperID);
+  };
+
+  const paperWorkspace = workspace === "library" || workspace === "favorites";
+  const location = useMemo<WorkspaceLocation>(() => ({
+    workspace,
+    projectID: projects.selectedID,
+    folderID: paperWorkspace ? activeFolderID : undefined,
+    paperID: paperWorkspace ? selectedPaperID : undefined,
+    query: paperWorkspace ? query : undefined,
+    conversationID: workspace === "research" ? research.selected?.id : undefined,
+    researchRunID: workspace === "research-runs" ? selectedResearchRunID : undefined,
+    projectOverview: workspace === "projects" ? projectOverview : undefined,
+    document: openDocument,
+  }), [workspace, projects.selectedID, paperWorkspace, activeFolderID, selectedPaperID, query,
+    research.selected?.id, selectedResearchRunID, projectOverview, openDocument]);
+  const workspaceHistory = useWorkspaceHistory(location, loadState === "ready" && projects.ready && research.ready, (destination) => {
+    const available = projects.projects.some((project) => project.id === destination.projectID && !project.archivedAt);
+    if (available) projects.select(destination.projectID);
+    setWorkspace(destination.workspace);
+    setActiveFolderID(destination.folderID);
+    setQuery(destination.query ?? "");
+    if (destination.workspace === "library" || destination.workspace === "favorites") setSelectedPaperID(destination.paperID);
+    if (destination.workspace === "projects") setProjectOverview(destination.projectOverview ?? true);
+    if (destination.workspace === "research-runs") setSelectedResearchRunID(destination.researchRunID);
+    if (destination.workspace === "research") {
+      const conversation = research.conversations.find((item) => item.id === destination.conversationID);
+      research.select(available ? conversation?.id : undefined);
+    }
+    setOpenDocument(available && destination.document
+      ? { ...destination.document, token: ++openDocumentToken.current } : undefined);
+  });
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || (event.target instanceof Element && event.target.closest(".terminal-viewport"))) return;
+      const key = event.key.toLowerCase();
+      if (key === "o") {
+        event.preventDefault();
+        void importPDFs();
+      } else if (key === "n") {
+        event.preventDefault();
+        if (projects.ready && research.ready) void newConversation();
+      } else if (event.key === ",") {
+        event.preventDefault();
+        setSettingsOpen(true);
+      } else if (event.key === "\\") {
+        event.preventDefault();
+        setAssistantOpen((value) => !value);
+      }
+    };
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, [importPDFs, projects.ready, research.ready, newConversation]);
+
+  if (loadState === "error") {
+    return (
+      <BootState
+        kind="error"
+        title="无法打开资料库"
+        message={loadError}
+        onRetry={() => void loadDesktopLibrary()}
+        onRevealDataFolder={() => void revealRecoveryDataFolder()}
+        onRecoverIndex={() => void recoverLibraryIndex()}
+        recoveryAction={recoveryAction}
+        actionError={recoveryError}
+      />
+    );
+  }
+
+  if (loadState === "loading") {
+    return (
+      <BootState
+        kind="loading"
+        title="正在打开 illuminate"
+        message="正在读取本地资料库…"
+      />
+    );
+  }
+
+  const activeFolder = library.folders.find(
+    (folder) => folder.id === activeFolderID,
+  );
+  const listTitle = activeFolder
+    ? activeFolder.name
+    : workspace === "favorites"
+      ? "个人收藏"
+      : workspace === "concepts"
+        ? "概念来源"
+        : workspace === "research"
+          ? "研究记录"
+          : workspace === "molecules"
+            ? "分子项目"
+            : "全部论文";
+  const favoriteLabel = selectedPaper?.isFavorite ? "取消收藏" : "加入收藏";
+  const assistantLabel = assistantOpen ? "收起助手" : "显示助手";
+  const showProjectActions = !["research", "research-runs", "reaction", "hplc", "terminal", "skills"].includes(workspace);
+  const workspaceActions = paperWorkspace ? (
+    <>
+      {selectedPaper && (
+        <button className="icon-button" type="button" data-active={selectedPaper.isFavorite}
+          aria-label={favoriteLabel} title={favoriteLabel} onClick={() => toggleFavorite(selectedPaper.id)}>
+          <Icon name="star" size={16} filled={selectedPaper.isFavorite} />
+        </button>
+      )}
+      <button className="icon-button" type="button" data-active={assistantOpen} aria-expanded={assistantOpen}
+        aria-label={assistantLabel} title={assistantLabel + "（Ctrl+\\）"} onClick={() => setAssistantOpen((value) => !value)}>
+        <Icon name="panel" size={16} />
+      </button>
+    </>
+  ) : showProjectActions ? (
+    <>
+      <select aria-label="当前工作区项目" className="workspace-project-select"
+        value={projects.selectedID} disabled={!projects.ready || !!projects.error}
+        onChange={(event) => {
+          projects.select(event.target.value);
+          setOpenDocument(undefined);
+        }}>
+        {projects.projects.filter((project) => !project.archivedAt).map((project) => (
+          <option key={project.id} value={project.id}>{project.name}</option>
+        ))}
+      </select>
+      <button className="icon-button" type="button" aria-label="在研究助手中讨论" title="在研究助手中讨论"
+        onClick={() => {
+          const context = getResearchSource();
+          if (context) void openResearchContext(context, projects.selectedID);
+          else void newConversation();
+        }}>
+        <Icon name="chat" size={16} />
+      </button>
+    </>
+  ) : undefined;
+
+  return (
+    <div className="app-root">
+      <WindowToolbar
+        compact={compactNavigation}
+        actions={workspaceActions}
+        canGoBack={workspaceHistory.canGoBack}
+        canGoForward={workspaceHistory.canGoForward}
+        onToggleNavigation={() => setCompactNavigation((value) => !value)}
+        onBack={workspaceHistory.back}
+        onForward={workspaceHistory.forward}
+        onShowMenu={desktopAPI?.app.showMenu ? (request) => {
+          void desktopAPI.app.showMenu?.(request).catch((error: unknown) => setNotice({
+            kind: "error",
+            message: error instanceof Error ? error.message : "无法打开应用菜单。",
+          }));
+        } : undefined}
+      />
+      <div
+        className="illuminate-shell"
+        data-workspace={paperWorkspace ? "papers" : "wide"}
+        data-page={workspace}
+        data-navigation={compactNavigation ? "compact" : "expanded"}
+        data-assistant={assistantOpen ? "open" : "closed"}
+      >
+        <Sidebar
+          workspace={workspace}
+          compact={compactNavigation}
+          activeFolderID={activeFolderID}
+          folders={library.folders}
+          isPreview={isPreview}
+          projects={projects.projects}
+          projectsReady={projects.ready && research.ready && !projects.error}
+          conversations={research.conversations}
+          selectedConversationID={research.selectedID}
+          busyConversationID={research.busyConversationID}
+          onNavigate={navigate}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onCreateFolder={() => editFolder()}
+          onEditFolder={editFolder}
+          onNewConversation={() => void newConversation()}
+          onSelectConversation={(id) => {
+            research.select(id);
+            const conversation = research.conversations.find(
+              (record) => record.id === id,
+            );
+            if (conversation) projects.select(conversation.projectID);
+            navigate("research");
+          }}
+          onEditConversation={(conversation) =>
+            setConversationEditor({ kind: "rename", conversation })
+          }
+        />
+        {paperWorkspace && (
+          <PaperList
+            title={listTitle}
+            papers={visiblePapers}
+            query={query}
+            selectedPaperID={selectedPaperID}
+            onQueryChange={setQuery}
+            onSelectPaper={setSelectedPaperID}
+            onToggleFavorite={toggleFavorite}
+            onImport={() => void importPDFs()}
+            folders={library.folders}
+            onMovePaper={(paperID, folderID) =>
+              editPaper(paperID, (paper) => ({ ...paper, folderID }))
+            }
+            onRenamePaper={renamePaper}
+            onRemovePaper={removePaper}
+          />
+        )}
+        <WorkspaceResearchSource.Provider value={reportWorkspaceSource}>
+        <Workspace
+          workspace={workspace}
+          papers={library.papers}
+          folders={library.folders}
+          selectedPaper={selectedPaper}
+          desktopAvailable={!isPreview}
+          ai={desktopAPI?.ai}
+          citations={desktopAPI?.citations}
+          projectID={projects.selectedID}
+          openDocument={openDocument}
+          generatingConcepts={task?.kind === "concepts"}
+          conceptGenerationProgress={conceptGenerationProgress}
+          slots={{
+            ...slots,
+            hplc: slots?.hplc ?? (() => <HplcWorkspace api={desktopAPI?.hplc} />),
+            terminal: slots?.terminal ?? (() => <TerminalWorkspace api={desktopAPI?.terminal} visible={workspace === "terminal"} />),
+            skills: slots?.skills ?? (() => (
+              <SkillsWorkspace
+                ready={research.ready && projects.ready && !projects.error}
+                onUse={(skill) => void addSkillToConversation(skill)}
+                onOpen={(skill) => {
+                  const context = research.selected?.projectID === projects.selectedID ? research.selected.context : undefined;
+                  try {
+                    openSkill(skill, projects.selectedID, context);
+                  } catch (error) {
+                    setNotice({ kind: "error", message: error instanceof Error ? error.message : "无法打开工作区。" });
+                  }
+                }}
+              />
+            )),
+            reaction: slots?.reaction ?? (() => (
+              <ReactionWorkspace desktop={desktopAPI} papers={library.papers}
+                preferences={library.preferences} onSettings={() => setSettingsOpen(true)} onOpenPaper={openPaper}
+                onResearchSkill={() => void startResearchSkill()}
+                requestedProjectID={openDocument?.namespace === "reaction" ? openDocument.id : undefined} />
+            )),
+            researchRuns: slots?.researchRuns ?? (() => (
+              <ResearchActivityWorkspace
+                conversations={research.conversations}
+                selectedRunID={selectedResearchRunID}
+                activeRunID={research.busyResearchRunID}
+                canStart={projects.ready && research.ready && !projects.error}
+                onSelect={setSelectedResearchRunID}
+                onStart={() => void startResearchSkill()}
+                onReactionProjects={() => navigate("reaction")}
+                onConversation={(id, projectID) => {
+                  research.select(id);
+                  projects.select(projectID);
+                  navigate("research");
+                }}
+                onStop={() => void research.stop()}
+              />
+            )),
+            research:
+              slots?.research ??
+              (() => (
+                <ResearchAssistantWorkspace
+                  controller={research}
+                  projects={projects}
+                  papers={library.papers}
+                  preferences={library.preferences}
+                  reports={library.research}
+                  reactionAPI={desktopAPI?.reaction}
+                  externalBusy={!!task}
+                  desktopAvailable={!!desktopAPI}
+                  newDraft={scratchDraft}
+                  onNewDraft={setScratchDraft}
+                  onResearch={startResearchSkill}
+                  onOpenResearchRun={openResearchRun}
+                  onRemoveReport={removeResearch}
+                  onNavigate={navigateDocument}
+                  onOpenSkill={openSkill}
+                  onOpenSkills={() => navigate("skills")}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                />
+              )),
+            projects:
+              slots?.projects ??
+              (() => (
+                <ProjectsWorkspace
+                  controller={projects}
+                  folders={library.folders}
+                  papers={library.papers}
+                  showAll={projectOverview}
+                  onShowProject={() => setProjectOverview(false)}
+                  onNavigate={navigate}
+                  onEditProject={setProjectEditor}
+                  onOpenAsset={openAsset}
+                  onOpenPaper={openPaper}
+                  onResearch={(context, projectID) =>
+                    void openResearchContext(context, projectID)
+                  }
+                />
+              )),
+          }}
+          onImport={() => void importPDFs()}
+          onPageChange={savePage}
+          onToggleBookmark={toggleBookmark}
+          onOpenPaper={openPaper}
+          onGenerateConcepts={
+            !research.busy && (!task || task.kind === "concepts")
+              ? generateConcepts
+              : undefined
+          }
+          onCancelConceptGeneration={
+            task?.kind === "concepts"
+              ? () => {
+                  void cancelTask();
+                }
+              : undefined
+          }
+        />
+        </WorkspaceResearchSource.Provider>
+        {paperWorkspace && (
+          <AssistantPane
+            paper={selectedPaper}
+            streaming={chatProgress?.paperID === selectedPaper?.id ? chatProgress : undefined}
+            open={assistantOpen}
+            sending={
+              task?.kind === "chat" && task.paperID === selectedPaper?.id
+            }
+            analyzing={
+              task?.kind === "analysis" && task.paperID === selectedPaper?.id
+            }
+            busy={!!task || research.busy}
+            desktopAvailable={!!desktopAPI}
+            onToggle={() => setAssistantOpen((value) => !value)}
+            onSaveNotes={saveNotes}
+            onSendQuestion={sendQuestion}
+            onAnalyze={analyzeSelectedPaper}
+            onRunTool={runPaperTool}
+          />
+        )}
+      </div>
+
+      <StatusRegion notice={notice} onDismiss={() => setNotice(undefined)} />
+      {task && (
+        <div className="active-operation" role="status">
+          <span className="operation-spinner" aria-hidden="true" />
+          <span>{task.title}</span>
+          <button type="button" onClick={() => void cancelTask()}>
+            停止
+          </button>
+        </div>
+      )}
+      {research.busy && workspace !== "research" && (workspace !== "research-runs" || !research.busyResearchRunID) && (
+        <div className="active-operation" role="status">
+          <span className="operation-spinner" aria-hidden="true" />
+          <span>{research.status || "研究助手正在回复"}</span>
+          <button
+            type="button"
+            onClick={() => {
+              if (research.busyResearchRunID) {
+                openResearchRun(research.busyResearchRunID);
+                return;
+              }
+              if (research.busyConversationID)
+                research.select(research.busyConversationID);
+              navigate("research");
+            }}
+          >
+            {research.busyResearchRunID ? "查看研究过程" : "回到对话"}
+          </button>
+          <button type="button" onClick={() => void research.stop()}>
+            停止
+          </button>
+        </div>
+      )}
+      {libraryDialog && (
+        <LibraryDialog request={libraryDialog} onClose={closeLibraryDialog} />
+      )}
+      {projectEditor && (
+        <ProjectEditorDialog
+          key={
+            projectEditor.kind +
+            (projectEditor.kind === "create" ? "" : projectEditor.project.id)
+          }
+          request={projectEditor}
+          controller={projects}
+          onClose={() => setProjectEditor(undefined)}
+        />
+      )}
+      {conversationEditor && (
+        <ConversationEditor
+          key={conversationEditor.kind + conversationEditor.conversation.id}
+          request={conversationEditor}
+          controller={research}
+          onClose={() => setConversationEditor(undefined)}
+        />
+      )}
+
+      <input
+        ref={previewInputRef}
+        className="sr-only"
+        type="file"
+        accept="application/pdf,.pdf"
+        multiple
+        tabIndex={-1}
+        onChange={(event) => {
+          handlePreviewFiles(event.currentTarget.files);
+          event.currentTarget.value = "";
+        }}
+      />
+
+      {settingsOpen && (
+        <SettingsDialog
+          preferences={library.preferences}
+          paperCount={library.papers.length}
+          appVersion={appVersion}
+          isPreview={isPreview}
+          onClose={() => setSettingsOpen(false)}
+          isDataPreview={isDataPreview}
+          onReadCredential={readCredential}
+          onRevealDataFolder={revealDataFolder}
+          onSave={saveSettings}
+        />
+      )}
+    </div>
+  );
+}
+
+function BootState({
+  kind,
+  title,
+  message,
+  onRetry,
+  onRevealDataFolder,
+  onRecoverIndex,
+  recoveryAction,
+  actionError,
+}: {
+  kind: "loading" | "error";
+  title: string;
+  message: string;
+  onRetry?: () => void;
+  onRevealDataFolder?: () => void;
+  onRecoverIndex?: () => void;
+  recoveryAction?: "recover" | "reveal";
+  actionError?: string;
+}) {
+  return (
+    <main className="boot-state" data-kind={kind} aria-busy={Boolean(recoveryAction) || kind === "loading"}>
+      <img className="illuminate-logo" src={BRAND_ASSET} alt="" width="76" height="76" />
+      <h1>{title}</h1>
+      <p>{message}</p>
+      {(onRetry || onRevealDataFolder || onRecoverIndex) && (
+        <div className="boot-actions">
+          {onRetry && (
+            <button className="button primary-button" onClick={onRetry} disabled={Boolean(recoveryAction)} type="button">
+              重试
+            </button>
+          )}
+          {onRevealDataFolder && (
+            <button className="button" onClick={onRevealDataFolder} disabled={Boolean(recoveryAction)} type="button">
+              {recoveryAction === "reveal" ? "正在打开…" : "打开资料目录"}
+            </button>
+          )}
+          {onRecoverIndex && (
+            <button className="button" onClick={onRecoverIndex} disabled={Boolean(recoveryAction)} type="button">
+              {recoveryAction === "recover" ? "处理中…" : "备份索引并新建"}
+            </button>
+          )}
+        </div>
+      )}
+      {onRecoverIndex && <p className="boot-recovery-note">新建前会先备份旧索引；附件和项目保留。</p>}
+      {actionError && <p className="boot-action-error" role="alert">{actionError}</p>}
+    </main>
+  );
+}

@@ -1,0 +1,140 @@
+import type { Paper } from "../../shared/models";
+
+export type WorkspaceID =
+  | "skills"
+  | "reaction"
+  | "hplc"
+  | "terminal"
+  | "research-runs"
+  | "library"
+  | "favorites"
+  | "concepts"
+  | "research"
+  | "molecules"
+  | "analysis"
+  | "spectroscopy"
+  | "drawing"
+  | "modeling"
+  | "wavefunction"
+  | "projects";
+
+export const WORKSPACE_TITLES: Record<WorkspaceID, string> = {
+  skills: "研究技能",
+  reaction: "反应项目",
+  hplc: "HPLC Analyzer",
+  terminal: "终端",
+  "research-runs": "研究工作台",
+  library: "论文阅读",
+  favorites: "收藏",
+  concepts: "知识网络",
+  research: "对话",
+  molecules: "结构分析",
+  analysis: "数据分析",
+  spectroscopy: "谱图分析",
+  drawing: "结构绘制",
+  modeling: "三维建模",
+  wavefunction: "波函数分析",
+  projects: "项目",
+};
+
+export const WORKSPACE_IDS: readonly WorkspaceID[] = [
+  "skills",
+  "reaction",
+  "hplc",
+  "terminal",
+  "research-runs",
+  "library",
+  "favorites",
+  "concepts",
+  "research",
+  "molecules",
+  "analysis",
+  "spectroscopy",
+  "drawing",
+  "modeling",
+  "wavefunction",
+  "projects",
+];
+
+export interface PaperFilter {
+  workspace: WorkspaceID;
+  folderID?: string;
+  query: string;
+}
+
+const normalize = (value: string): string =>
+  value.trim().toLocaleLowerCase("zh-CN");
+
+export function filterPapers(
+  papers: readonly Paper[],
+  filter: PaperFilter,
+): Paper[] {
+  if (!["library", "favorites", "concepts"].includes(filter.workspace)) {
+    return [];
+  }
+
+  const query = normalize(filter.query);
+
+  return papers.filter((paper) => {
+    if (filter.workspace === "favorites" && !paper.isFavorite) return false;
+    if (filter.folderID && paper.folderID !== filter.folderID) return false;
+    if (!query) return true;
+
+    const conceptText = paper.analysis?.concepts
+      .map((concept) => `${concept.name} ${concept.definition}`)
+      .join(" ");
+    const searchable = normalize(
+      [
+        paper.title,
+        paper.filename,
+        paper.notes,
+        paper.analysis?.summary ?? "",
+        conceptText ?? "",
+      ].join(" "),
+    );
+
+    return searchable.includes(query);
+  });
+}
+
+export function reconcilePaperSelection(
+  papers: readonly Paper[],
+  selectedPaperID: string | undefined,
+): string | undefined {
+  if (selectedPaperID && papers.some((paper) => paper.id === selectedPaperID)) {
+    return selectedPaperID;
+  }
+
+  return papers[0]?.id;
+}
+
+export function mergeImportedPapers(
+  papers: readonly Paper[],
+  imported: readonly Paper[],
+): Paper[] {
+  const importedIDs = new Set(imported.map((paper) => paper.id));
+  return [...imported, ...papers.filter((paper) => !importedIDs.has(paper.id))];
+}
+
+export function updatePaper(
+  papers: readonly Paper[],
+  paperID: string,
+  updater: (paper: Paper) => Paper,
+): Paper[] {
+  return papers.map((paper) => (paper.id === paperID ? updater(paper) : paper));
+}
+
+const SWIFT_REFERENCE_DATE_MS = 978_307_200_000;
+
+export function swiftTimestampToDate(timestamp: number): Date {
+  return new Date(SWIFT_REFERENCE_DATE_MS + timestamp * 1_000);
+}
+
+export function formatPaperDate(timestamp: number, locale = "zh-CN"): string {
+  if (!Number.isFinite(timestamp)) return "日期未知";
+  return new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  }).format(swiftTimestampToDate(timestamp));
+}

@@ -1,0 +1,18 @@
+--- a/chgcar_mod.f90
++++ b/chgcar_mod.f90
+@@ -35,8 +35,13 @@
+ 
+     OPEN(100,FILE=chargefile,STATUS='old',ACTION='read',BLANK='null',PAD='yes')
+     WRITE(*,'(/,1A11,1A20)') 'OPEN ... ',chargefile
+-    READ(100,'(/,1F20.16)') scalefactor
+-    READ(100,'(3F13.6)') (ions%lattice(i,1:3) , i=1,3)
++    ! TimStudy input-format patch: accept standard free-form VASP numbers without
++    ! truncating the lattice to six decimals. Integration algorithms are unchanged.
++    READ(100,*)
++    READ(100,*) scalefactor
++    DO i=1,3
++      READ(100,*) ions%lattice(i,1:3)
++    END DO
+ 
+     IF(opts%in_opt == opts%in_chgcar5) THEN
+       READ(100,'(1X,330A)') ions%name_ion

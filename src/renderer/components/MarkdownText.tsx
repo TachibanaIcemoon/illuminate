@@ -1,0 +1,181 @@
+import type { ReactNode } from "react";
+
+type MarkdownBlock =
+  | { type: "heading"; level: number; text: string }
+  | { type: "paragraph"; text: string }
+  | { type: "quote"; text: string }
+  | { type: "code"; text: string }
+  | { type: "list"; ordered: boolean; items: string[] }
+  | { type: "table"; headers: string[]; rows: string[][] }
+  | { type: "rule" };
+
+export interface MarkdownTextProps {
+  text: string;
+  className?: string;
+}
+
+/** Safe, deliberately small Markdown renderer for generated analysis text. */
+export function MarkdownText({ text, className }: MarkdownTextProps) {
+  const blocks = parseMarkdownBlocks(text);
+  const rootClassName = ["markdown-text", className].filter(Boolean).join(" ");
+
+  return (
+    <div className={rootClassName}>
+      {blocks.map((block, index) => {
+        const key = `${block.type}-${index}`;
+        if (block.type === "heading") {
+          const content = renderInline(block.text, key);
+          if (block.level === 1) return <h2 key={key}>{content}</h2>;
+          if (block.level === 2) return <h3 key={key}>{content}</h3>;
+          return <h4 key={key}>{content}</h4>;
+        }
+        if (block.type === "paragraph") return <p key={key}>{renderInline(block.text, key)}</p>;
+        if (block.type === "quote") return <blockquote key={key}>{renderInline(block.text, key)}</blockquote>;
+        if (block.type === "code") return <pre key={key}><code>{block.text}</code></pre>;
+        if (block.type === "rule") return <hr key={key} />;
+        if (block.type === "table") return (
+          <div className="markdown-table-scroll" key={key}>
+            <table>
+              <thead><tr>{block.headers.map((item, column) => (
+                <th key={column} scope="col">{renderInline(item, key + "-header-" + column)}</th>
+              ))}</tr></thead>
+              <tbody>{block.rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>{row.map((item, column) => (
+                  <td key={column}>{renderInline(item, key + "-" + rowIndex + "-" + column)}</td>
+                ))}</tr>
+              ))}</tbody>
+            </table>
+          </div>
+        );
+
+        const items = block.items.map((item, itemIndex) => (
+          <li key={`${key}-${itemIndex}`}>{renderInline(item, `${key}-${itemIndex}`)}</li>
+        ));
+        return block.ordered ? <ol key={key}>{items}</ol> : <ul key={key}>{items}</ul>;
+      })}
+    </div>
+  );
+}
+
+function tableCells(line: string | undefined): string[] {
+  const match = line?.trim().match(/^\|(.+)\|$/);
+  return match ? match[1].split("|").map((part) => part.trim()) : [];
+}
+
+export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
+  const blocks: MarkdownBlock[] = [];
+  const paragraph: string[] = [];
+  let list: { ordered: boolean; items: string[] } | undefined;
+  let codeLines: string[] | undefined;
+
+  const flushParagraph = () => {
+    const text = paragraph.join(" ").trim();
+    if (text) blocks.push({ type: "paragraph", text });
+    paragraph.length = 0;
+  };
+  const flushList = () => {
+    if (list?.items.length) blocks.push({ type: "list", ...list });
+    list = undefined;
+  };
+
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const sourceLine = lines[index];
+    const line = sourceLine.trimEnd();
+    if (line.trimStart().startsWith("```")) {
+      flushParagraph();
+      flushList();
+      if (codeLines) {
+        blocks.push({ type: "code", text: codeLines.join("\n") });
+        codeLines = undefined;
+      } else codeLines = [];
+      continue;
+    }
+    if (codeLines) {
+      codeLines.push(sourceLine);
+      continue;
+    }
+    if (!line.trim()) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+    const headers = tableCells(line);
+    const separator = headers.length >= 2 ? tableCells(lines[index + 1]) : [];
+    if (separator.length === headers.length && headers.length >= 2 && separator.every((cell) => /^:?-{3,}:?$/.test(cell))) {
+      flushParagraph();
+      flushList();
+      const rows: string[][] = [];
+      index++;
+      for (let row = tableCells(lines[index + 1]); row.length === headers.length; row = tableCells(lines[index + 1])) {
+        rows.push(row);
+        index++;
+      }
+      blocks.push({ type: "table", headers, rows });
+      continue;
+    }
+
+    const heading = /^(#{1,4})\s+(.+)$/.exec(line.trimStart());
+    if (heading) {
+      flushParagraph();
+      flushList();
+      blocks.push({ type: "heading", level: heading[1].length, text: heading[2].trim() });
+      continue;
+    }
+    if (/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+      flushParagraph();
+      flushList();
+      blocks.push({ type: "rule" });
+      continue;
+    }
+    const quote = /^\s*>\s?(.*)$/.exec(line);
+    if (quote) {
+      flushParagraph();
+      flushList();
+      blocks.push({ type: "quote", text: quote[1].trim() });
+      continue;
+    }
+    const unordered = /^\s*[-+*]\s+(.+)$/.exec(line);
+    const ordered = /^\s*\d+[.)]\s+(.+)$/.exec(line);
+    const listMatch = unordered ?? ordered;
+    if (listMatch) {
+      flushParagraph();
+      const isOrdered = Boolean(ordered);
+      if (!list || list.ordered !== isOrdered) {
+        flushList();
+        list = { ordered: isOrdered, items: [] };
+      }
+      list.items.push(listMatch[1].trim());
+      continue;
+    }
+    flushList();
+    paragraph.push(line.trim());
+  }
+
+  if (codeLines) blocks.push({ type: "code", text: codeLines.join("\n") });
+  flushParagraph();
+  flushList();
+  return blocks;
+}
+
+function renderInline(text: string, keyPrefix: string): ReactNode[] {
+  const pattern = /(\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|\*([^*\n]+)\*)/g;
+  const result: ReactNode[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  let index = 0;
+
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > cursor) result.push(text.slice(cursor, match.index));
+    const key = `${keyPrefix}-inline-${index}`;
+    if (match[2]) result.push(<strong key={key}>{match[2]}</strong>);
+    else if (match[3]) result.push(<code key={key}>{match[3]}</code>);
+    else if (match[4] && match[5]) {
+      result.push(<a key={key} href={match[5]} target="_blank" rel="noreferrer noopener">{match[4]}</a>);
+    } else if (match[6]) result.push(<em key={key}>{match[6]}</em>);
+    cursor = pattern.lastIndex;
+    index += 1;
+  }
+  if (cursor < text.length) result.push(text.slice(cursor));
+  return result;
+}

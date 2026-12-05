@@ -1,0 +1,141 @@
+import type { LibraryData, Paper, Preferences, Provider } from "./models.js";
+import type { AtomicModelingAPI } from "./atomic.js";
+import type { WavefunctionNativeAPI } from "./wavefunction.js";
+import type { ProjectFilesAPI } from "./projectFiles.js";
+import type { ReactionAPI } from "./reaction/ipc.js";
+import type { HplcAPI } from "./hplc/ipc.js";
+import type { OcrAPI } from "./ocr.js";
+import type { TerminalAPI } from "./terminal.js";
+import type { CitationNeighborhood, CitationPaper } from "./citations.js";
+
+export interface ImportResult {
+  imported: Paper[];
+  rejected: Array<{ filename: string; reason: string }>;
+}
+
+export interface LibraryIndexRecovery {
+  library: LibraryData;
+  backupFilename?: string;
+}
+
+export interface AIGenerateMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AIProgress {
+  type: "text" | "reasoning";
+  delta: string;
+}
+
+export interface ResearchPaperSearchResult {
+  title: string;
+  abstract?: string;
+  year?: number;
+  url?: string;
+  paperId?: string;
+}
+
+export interface GitHubReadmeResult {
+  text: string;
+  url: string;
+}
+
+export interface PDFHighlight {
+  /** Zero-based page index. Coordinates use PDF points with a bottom-left origin. */
+  pageIndex: number;
+  rects: Array<{ left: number; bottom: number; right: number; top: number }>;
+  color?: "yellow" | "green" | "pink";
+  text?: string;
+}
+
+export const IPC_CHANNELS = {
+  libraryLoad: "library:load",
+  libraryRecoverIndex: "library:recover-index",
+  librarySave: "library:save",
+  libraryImportPDFs: "library:import-pdfs",
+  libraryRemovePaper: "library:remove-paper",
+  libraryRevealDataFolder: "library:reveal-data-folder",
+  libraryChanged: "library:changed",
+  pdfRead: "pdf:read",
+  pdfAddHighlights: "pdf:add-highlights",
+  pdfRemoveHighlights: "pdf:remove-highlights",
+  pdfExport: "pdf:export",
+  pdfOpen: "pdf:open",
+  credentialsRead: "credentials:read",
+  credentialsWrite: "credentials:write",
+  settingsSave: "settings:save",
+  aiGenerate: "ai:generate",
+  aiProgress: "ai:progress",
+  aiCancel: "ai:cancel",
+  researchSearch: "research:search",
+  researchGithubReadme: "research:github-readme",
+  citationSearch: "citation:search",
+  citationExpand: "citation:expand",
+  appVersion: "app:version",
+  appShowMenu: "app:show-menu",
+  atomicPerform: "atomic:perform",
+  atomicCapabilities: "atomic:capabilities",
+  atomicCancel: "atomic:cancel",
+  wavefunctionStatus: "wavefunction:status",
+  wavefunctionConfigure: "wavefunction:configure",
+  wavefunctionCalculate: "wavefunction:calculate",
+  wavefunctionBader: "wavefunction:bader",
+  wavefunctionCancel: "wavefunction:cancel",
+} as const;
+
+export interface IlluminateAPI {
+  reaction?: ReactionAPI;
+  hplc?: HplcAPI;
+  terminal?: TerminalAPI;
+  atomic?: AtomicModelingAPI;
+  wavefunction?: WavefunctionNativeAPI;
+  projectFiles?: ProjectFilesAPI;
+  ocr?: OcrAPI;
+  citations?: {
+    search(query: string): Promise<CitationPaper[]>;
+    expand(identifier: string): Promise<CitationNeighborhood>;
+  };
+  library: {
+    load(): Promise<LibraryData>;
+    recoverIndex(): Promise<LibraryIndexRecovery | undefined>;
+    save(data: LibraryData): Promise<LibraryData>;
+    importPDFs(): Promise<ImportResult>;
+    removePaper(id: string): Promise<LibraryData>;
+    revealDataFolder(): Promise<void>;
+    onChanged(listener: (data: LibraryData) => void): () => void;
+  };
+  pdf: {
+    read(id: string): Promise<Uint8Array>;
+    addHighlights(id: string, highlights: PDFHighlight[]): Promise<number>;
+    removeHighlights(id: string): Promise<number>;
+    export(id: string): Promise<boolean>;
+    open(id: string): Promise<void>;
+  };
+  credentials: {
+    read(provider: Provider): Promise<string>;
+    write(provider: Provider, value: string): Promise<void>;
+  };
+  settings: {
+    save(preferences: Preferences): Promise<LibraryData>;
+  };
+  ai: {
+    generate(
+      system: string,
+      messages: AIGenerateMessage[],
+      maxTokens?: number,
+      onProgress?: (progress: AIProgress) => void,
+      responseFormat?: "json",
+    ): Promise<string>;
+    cancel(): Promise<void>;
+  };
+  research: {
+    search(topic: string): Promise<ResearchPaperSearchResult[]>;
+    githubReadme(url: string): Promise<GitHubReadmeResult>;
+  };
+  app: {
+    platform: NodeJS.Platform;
+    version(): Promise<string>;
+    showMenu?(request?: import("./windowMenu.js").WindowMenuRequest): Promise<void>;
+  };
+}

@@ -1,0 +1,250 @@
+{
+  "reference": "pymatgen VolumetricData.parse_file; expected values generated independently using the installed AtomicRuntime library",
+  "license": "PYMATGEN-LICENSE",
+  "files": [
+    {
+      "file": "CHGCAR.nospin.gz",
+      "url": "https://raw.githubusercontent.com/materialsproject/pymatgen/main/test-files/io/vasp/outputs/CHGCAR.nospin.gz",
+      "git_blob_sha": "64d0e414ae7676271f41fc3a71bf2f397548c887",
+      "sha256": "1d0f7cab991845fb6b5576839727948d189d339e908c5908ea8ffd935337a715",
+      "atoms": 1,
+      "cell": [
+        [
+          2.969072,
+          -0.000523,
+          -0.000907
+        ],
+        [
+          -0.987305,
+          2.80011,
+          0.000907
+        ],
+        [
+          -0.987305,
+          -1.402326,
+          2.423654
+        ]
+      ],
+      "volume": 20.148362761266313,
+      "dimensions": [
+        32,
+        32,
+        32
+      ],
+      "fields": {
+        "total": {
+          "mean_raw": 0.9999999934509902,
+          "min_raw": 0.44062142953,
+          "max_raw": 1.1011678574,
+          "probes_raw": [
+            0.44062142953,
+            0.44635160676,
+            0.66672138551,
+            1.070939299,
+            0.44634592462
+          ]
+        }
+      }
+    },
+    {
+      "file": "CHGCAR.spin.gz",
+      "url": "https://raw.githubusercontent.com/materialsproject/pymatgen/main/test-files/io/vasp/outputs/CHGCAR.spin.gz",
+      "git_blob_sha": "4ac00dd3b22086c3cfc17897885a76e381f77e79",
+      "sha256": "43c3b6db491b08868f8e49b3114396c88090dd47aa7837eac27729865756253e",
+      "atoms": 1,
+      "cell": [
+        [
+          2.969072,
+          -0.000523,
+          -0.000907
+        ],
+        [
+          -0.987305,
+          2.80011,
+          0.000907
+        ],
+        [
+          -0.987305,
+          -1.402326,
+          2.423654
+        ]
+      ],
+      "volume": 20.148362761266313,
+      "dimensions": [
+        48,
+        48,
+        48
+      ],
+      "fields": {
+        "total": {
+          "mean_raw": 1.000000001241776,
+          "min_raw": 0.44143837606,
+          "max_raw": 1.1006824209,
+          "probes_raw": [
+            0.44143837606,
+            0.44404398307,
+            0.55036312579,
+            1.0714760491,
+            0.44404050929
+          ]
+        },
+        "diff": {
+          "mean_raw": -0.02028912735073626,
+          "min_raw": -0.023001837756,
+          "max_raw": -0.0027330404989,
+          "probes_raw": [
+            -0.0027330404989,
+            -0.0034050647829,
+            -0.019275404688,
+            -0.020284830682,
+            -0.0033697189937
+          ]
+        }
+      }
+    },
+    {
+      "file": "ELFCAR.gz",
+      "url": "https://raw.githubusercontent.com/materialsproject/pymatgen/main/test-files/io/vasp/outputs/ELFCAR.gz",
+      "git_blob_sha": "23d2ba7df002ee577b3d2d70a97bbb596b4a9d63",
+      "sha256": "8abc026965cc2e969f6a198aa95d67a764d9a9f99777158d692c5580b477bf51",
+      "atoms": 4,
+      "cell": [
+        [
+          -1.233862,
+          -2.137111,
+          0.0
+        ],
+        [
+          -1.233862,
+          2.137111,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          -8.685038
+        ]
+      ],
+      "volume": 45.803154319490346,
+      "dimensions": [
+        18,
+        18,
+        70
+      ],
+      "fields": {
+        "total": {
+          "mean_raw": 0.19076207645194007,
+          "min_raw": 0.00045479,
+          "max_raw": 0.86848,
+          "probes_raw": [
+            0.0011016,
+            0.0016041,
+            0.19635,
+            0.00059178,
+            0.0015746
+          ]
+        },
+        "diff": {
+          "mean_raw": 0.1907604667791005,
+          "min_raw": 0.00045648,
+          "max_raw": 0.86848,
+          "probes_raw": [
+            0.0010965,
+            0.0015993,
+            0.19626,
+            0.00059215,
+            0.0015719
+          ]
+        }
+      }
+    },
+    {
+      "file": "LOCPOT.gz",
+      "url": "https://raw.githubusercontent.com/materialsproject/pymatgen/main/test-files/io/vasp/outputs/LOCPOT.gz",
+      "git_blob_sha": "19b0a36aa2a69a280e8cdc7ca4dc465c1b1df5db",
+      "sha256": "0ba28ef645d0c5c30958088e2a45e34b5e6ab083a75a5f1376b490b4f4c06ae9",
+      "atoms": 1,
+      "cell": [
+        [
+          2.969072,
+          -0.000523,
+          -0.000907
+        ],
+        [
+          -0.987305,
+          2.80011,
+          0.000907
+        ],
+        [
+          -0.987305,
+          -1.402326,
+          2.423654
+        ]
+      ],
+      "volume": 20.148362761266313,
+      "dimensions": [
+        32,
+        32,
+        32
+      ],
+      "fields": {
+        "total": {
+          "mean_raw": -6.782883423267743,
+          "min_raw": -46.16312251,
+          "max_raw": -3.5090495661,
+          "probes_raw": [
+            -46.16312251,
+            -45.292848544,
+            -19.103139877,
+            -4.6690633781,
+            -45.337774769
+          ]
+        }
+      }
+    },
+    {
+      "file": "LOCPOT.vasp642.gz",
+      "url": "https://raw.githubusercontent.com/materialsproject/pymatgen/main/test-files/io/vasp/outputs/LOCPOT.vasp642.gz",
+      "git_blob_sha": "dcc6a04aa36cfeacfc5da12ef990304b25ead790",
+      "sha256": "32ea8f6d37efcd4d07a544d51ffab4039db983163bba7cb83df92a2ba91e456a",
+      "atoms": 6,
+      "cell": [
+        [
+          -1.1e-05,
+          4.138704,
+          2e-06
+        ],
+        [
+          -2.981238,
+          2.069353,
+          3.675251
+        ],
+        [
+          2.942054,
+          2.069351,
+          4.865237
+        ]
+      ],
+      "volume": 104.7804128871869,
+      "dimensions": [
+        2,
+        2,
+        5
+      ],
+      "fields": {
+        "total": {
+          "mean_raw": -3.5901069436199995,
+          "min_raw": -4.3289830696,
+          "max_raw": -2.6540953484,
+          "probes_raw": [
+            -3.6649732766,
+            -4.2918646582,
+            -3.8245766558,
+            -3.8654790262,
+            -2.7333980141
+          ]
+        }
+      }
+    }
+  ]
+}

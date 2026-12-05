@@ -1,0 +1,46 @@
+Henkelman Bader 1.05 - native Windows AMD64 build
+
+Upstream: https://github.com/henkelmangroup/bader
+Commit: ede5282a8e6b2a7a45724125043771761ef7f6c0
+Official program documentation: https://theory.cm.utexas.edu/bader/
+This executable was compiled from official F90 source. It is not
+an upstream-issued Windows binary. It runs on Windows CPU without WSL, MSYS,
+Cygwin or macOS components. Windows Universal CRT is supplied by Windows.
+
+Bader is copyright 2006-2020 Wenjie Tang, Andri Arnaldsson, Wenrui Chai,
+Samuel T. Chill and Graeme Henkelman, with the additional authors and
+contributors listed in bader/README.md and bader/main.f90 inside Bader-source.zip.
+It is licensed under GPL version 3 or later; see COPYING. The complete
+corresponding modified source is Bader-source.zip. BUILD.ps1 is the native
+Windows build recipe; it uses a separately provided MinGW-w64 gfortran prefix.
+
+Exactly one upstream file is changed: chgcar_mod.f90 reads the scale and
+lattice using list-directed input, preserving full precision and accepting
+the application's standard free-format CHGCAR export. The upstream fixed
+F20.16/F13.6 format would misread that export. See chgcar-free-format.patch.
+The partition/integration algorithms and their defaults are unchanged.
+All other 26 supplied source/README/makefile files were compared byte-for-byte
+against the fixed official commit; see source-verification.json.
+
+Built 2026-10-24 with MSYS2 GCC/gfortran 14.2.0-2 (native UCRT64), binutils
+2.43.1-1 and MinGW-w64 CRT 12. Fortran/GCC/pthread runtime libraries are
+statically linked. See manifest.json for compiler packages, hashes, options,
+native PE target and the complete imported DLL list. GCC runtime libraries
+use GPL with the GCC Runtime Library Exception; retain the included exception,
+GCC-COPYING3.txt and MinGW runtime notices. No compiler is shipped in the app.
+
+Validation: official NaCl_wcore example from the same commit, valence CHGCAR
+integrated using CHGCAR_sum (all-electron reference) to determine boundaries.
+The eight basin electron populations agree with the published four-decimal
+reference within 0.0001 e; total 32 e. ZVAL 1 (Na) and 7 (Cl) were read from
+that example's POTCAR. The reference densities/POTCAR/compiler are build-only
+files and are not distributed here. See verification.json for actual results.
+Grid convergence and the actual pseudopotential ZVAL remain input-dependent.
+
+Please cite:
+W. Tang, E. Sanville, G. Henkelman, A grid-based Bader analysis algorithm
+without lattice bias, J. Phys.: Condens. Matter 21, 084204 (2009).
+DOI:10.1088/0953-8984/21/8/084204.
+E. Sanville et al., J. Comput. Chem. 28, 899-908 (2007).
+G. Henkelman et al., Comput. Mater. Sci. 36, 354-360 (2006).
+M. Yu, D. R. Trinkle, J. Chem. Phys. 134, 064111 (2011).

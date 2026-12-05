@@ -1,0 +1,176 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type { AIProgress, IlluminateAPI } from "../src/shared/ipc.js";
+import type { LibraryData } from "../src/shared/models.js";
+
+const channels = {
+  libraryLoad: "library:load",
+  libraryRecoverIndex: "library:recover-index",
+  librarySave: "library:save",
+  libraryImportPDFs: "library:import-pdfs",
+  libraryRemovePaper: "library:remove-paper",
+  libraryRevealDataFolder: "library:reveal-data-folder",
+  libraryChanged: "library:changed",
+  pdfRead: "pdf:read",
+  pdfAddHighlights: "pdf:add-highlights",
+  pdfRemoveHighlights: "pdf:remove-highlights",
+  pdfExport: "pdf:export",
+  pdfOpen: "pdf:open",
+  credentialsRead: "credentials:read",
+  credentialsWrite: "credentials:write",
+  settingsSave: "settings:save",
+  aiGenerate: "ai:generate",
+  aiProgress: "ai:progress",
+  aiCancel: "ai:cancel",
+  researchSearch: "research:search",
+  citationSearch: "citation:search",
+  citationExpand: "citation:expand",
+  researchGithubReadme: "research:github-readme",
+  appVersion: "app:version",
+  appShowMenu: "app:show-menu",
+  atomicPerform: "atomic:perform",
+  atomicCapabilities: "atomic:capabilities",
+  atomicCancel: "atomic:cancel",
+  wavefunctionStatus: "wavefunction:status",
+  wavefunctionConfigure: "wavefunction:configure",
+  wavefunctionCalculate: "wavefunction:calculate",
+  wavefunctionBader: "wavefunction:bader",
+  wavefunctionCancel: "wavefunction:cancel",
+} as const;
+
+const api: IlluminateAPI = {
+  terminal: {
+    profiles: () => ipcRenderer.invoke("terminal:profiles"),
+    saveProfile: (profile) => ipcRenderer.invoke("terminal:save-profile", profile),
+    removeProfile: (id) => ipcRenderer.invoke("terminal:remove-profile", id),
+    selectKey: () => ipcRenderer.invoke("terminal:select-key"),
+    open: (request) => ipcRenderer.invoke("terminal:open", request),
+    input: (id, text) => ipcRenderer.invoke("terminal:input", id, text),
+    resize: (id, columns, rows) => ipcRenderer.invoke("terminal:resize", id, columns, rows),
+    close: (id) => ipcRenderer.invoke("terminal:close", id),
+    focus: (active) => ipcRenderer.invoke("terminal:focus", active),
+    onEvent: (listener) => {
+      const callback = (_event: Electron.IpcRendererEvent, detail: Parameters<typeof listener>[0]) => listener(detail);
+      ipcRenderer.on("terminal:event", callback);
+      return () => ipcRenderer.removeListener("terminal:event", callback);
+    },
+    copy: (text) => ipcRenderer.invoke("terminal:copy", text),
+    paste: () => ipcRenderer.invoke("terminal:paste"),
+    listFiles: (id, path) => ipcRenderer.invoke("terminal:list-files", id, path),
+    upload: (id, path) => ipcRenderer.invoke("terminal:upload", id, path),
+    download: (id, file) => ipcRenderer.invoke("terminal:download", id, file),
+    makeDirectory: (id, parent, name) => ipcRenderer.invoke("terminal:make-directory", id, parent, name),
+    renameFile: (id, dir, from, to) => ipcRenderer.invoke("terminal:rename-file", id, dir, from, to),
+    cancelTransfer: (id) => ipcRenderer.invoke("terminal:cancel-transfer", id),
+  },
+  hplc: {
+    list: () => ipcRenderer.invoke("hplc:list"),
+    get: (id) => ipcRenderer.invoke("hplc:get", id),
+    pick: (mode) => ipcRenderer.invoke("hplc:pick", mode),
+    drop: (files) => ipcRenderer.invoke("hplc:drop", files),
+    onProgress: (listener) => {
+      const callback = (_event: Electron.IpcRendererEvent, progress: Parameters<typeof listener>[0]) => listener(progress);
+      ipcRenderer.on("hplc:progress", callback);
+      return () => ipcRenderer.removeListener("hplc:progress", callback);
+    },
+    save: (id, revision, config) => ipcRenderer.invoke("hplc:save", id, revision, config),
+    calibration: (id, revision, input) => ipcRenderer.invoke("hplc:calibration", id, revision, input),
+    useCurve: (id, revision, source, curve) => ipcRenderer.invoke("hplc:use-curve", id, revision, source, curve),
+    export: (ids, kind, chart) => ipcRenderer.invoke("hplc:export", ids, kind, chart),
+    original: (id, file) => ipcRenderer.invoke("hplc:original", id, file),
+    referenceWorkbook: () => ipcRenderer.invoke("hplc:reference-workbook"),
+    statisticsSettings: (id) => ipcRenderer.invoke("hplc:statistics-settings", id),
+    saveStatisticsPreset: (value) => ipcRenderer.invoke("hplc:save-statistics-preset", value),
+    selectStatisticsPreset: (id, preset) => ipcRenderer.invoke("hplc:select-statistics-preset", id, preset),
+  },
+  reaction: {
+    list: () => ipcRenderer.invoke("reaction:list"),
+    get: (projectId) => ipcRenderer.invoke("reaction:get", projectId),
+    create: (input) => ipcRenderer.invoke("reaction:create", input),
+    apply: (projectId, revision, command) => ipcRenderer.invoke("reaction:apply", projectId, revision, command),
+    restore: (text) => ipcRenderer.invoke("reaction:restore", text),
+    agent: (projectId, revision, request) => ipcRenderer.invoke("reaction:agent", projectId, revision, request),
+    cancelAgent: (projectId) => ipcRenderer.invoke("reaction:cancel-agent", projectId),
+    export: (name, kind, bytes) => ipcRenderer.invoke("reaction:export", name, kind, bytes),
+  },
+  projectFiles: {
+    list: (projectID, directory) => ipcRenderer.invoke("project-files:list", projectID, directory),
+    read: (projectID, path) => ipcRenderer.invoke("project-files:read", projectID, path),
+    write: (projectID, path, bytes) => ipcRenderer.invoke("project-files:write", projectID, path, bytes),
+    importFiles: (projectID) => ipcRenderer.invoke("project-files:import", projectID),
+    reveal: (projectID) => ipcRenderer.invoke("project-files:reveal", projectID),
+  },
+  ocr: {
+    recognize: (request) => ipcRenderer.invoke("ocr:recognize", request),
+    cancel: (jobID) => ipcRenderer.invoke("ocr:cancel", jobID),
+  },
+  atomic: {
+    perform: (request) => ipcRenderer.invoke(channels.atomicPerform, request),
+    capabilities: () => ipcRenderer.invoke(channels.atomicCapabilities),
+    cancel: () => ipcRenderer.invoke(channels.atomicCancel),
+  },
+  wavefunction: {
+    status: () => ipcRenderer.invoke(channels.wavefunctionStatus),
+    configure: (tool) => ipcRenderer.invoke(channels.wavefunctionConfigure, tool),
+    calculate: (request) => ipcRenderer.invoke(channels.wavefunctionCalculate, request),
+    bader: (request) => ipcRenderer.invoke(channels.wavefunctionBader, request),
+    cancel: (jobID) => ipcRenderer.invoke(channels.wavefunctionCancel, jobID),
+  },
+  library: {
+    load: () => ipcRenderer.invoke(channels.libraryLoad),
+    recoverIndex: () => ipcRenderer.invoke(channels.libraryRecoverIndex),
+    save: (data) => ipcRenderer.invoke(channels.librarySave, data),
+    importPDFs: () => ipcRenderer.invoke(channels.libraryImportPDFs),
+    removePaper: (id) => ipcRenderer.invoke(channels.libraryRemovePaper, id),
+    revealDataFolder: () => ipcRenderer.invoke(channels.libraryRevealDataFolder),
+    onChanged: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, data: LibraryData) => listener(data);
+      ipcRenderer.on(channels.libraryChanged, wrapped);
+      return () => ipcRenderer.removeListener(channels.libraryChanged, wrapped);
+    },
+  },
+  pdf: {
+    read: (id) => ipcRenderer.invoke(channels.pdfRead, id),
+    addHighlights: (id, highlights) => ipcRenderer.invoke(channels.pdfAddHighlights, id, highlights),
+    removeHighlights: (id) => ipcRenderer.invoke(channels.pdfRemoveHighlights, id),
+    export: (id) => ipcRenderer.invoke(channels.pdfExport, id),
+    open: (id) => ipcRenderer.invoke(channels.pdfOpen, id),
+  },
+  credentials: {
+    read: (provider) => ipcRenderer.invoke(channels.credentialsRead, provider),
+    write: (provider, value) => ipcRenderer.invoke(channels.credentialsWrite, provider, value),
+  },
+  settings: {
+    save: (preferences) => ipcRenderer.invoke(channels.settingsSave, preferences),
+  },
+  ai: {
+    generate: async (system, messages, maxTokens, onProgress, responseFormat) => {
+      const requestID = crypto.randomUUID();
+      const listener = (_event: Electron.IpcRendererEvent, id: string, progress: AIProgress) => {
+        if (id === requestID && progress && (progress.type === "text" || progress.type === "reasoning") && typeof progress.delta === "string")
+          onProgress?.(progress);
+      };
+      if (onProgress) ipcRenderer.on(channels.aiProgress, listener);
+      try {
+        return await ipcRenderer.invoke(channels.aiGenerate, system, messages, maxTokens, onProgress ? requestID : undefined, responseFormat);
+      } finally {
+        if (onProgress) ipcRenderer.removeListener(channels.aiProgress, listener);
+      }
+    },
+    cancel: () => ipcRenderer.invoke(channels.aiCancel),
+  },
+  research: {
+    search: (topic) => ipcRenderer.invoke(channels.researchSearch, topic),
+    githubReadme: (url) => ipcRenderer.invoke(channels.researchGithubReadme, url),
+  },
+  citations: {
+    search: (query) => ipcRenderer.invoke(channels.citationSearch, query),
+    expand: (identifier) => ipcRenderer.invoke(channels.citationExpand, identifier),
+  },
+  app: {
+    platform: process.platform,
+    version: () => ipcRenderer.invoke(channels.appVersion),
+    showMenu: (request) => ipcRenderer.invoke(channels.appShowMenu, request),
+  },
+};
+
+contextBridge.exposeInMainWorld("illuminate", api);

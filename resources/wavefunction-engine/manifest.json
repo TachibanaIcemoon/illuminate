@@ -1,0 +1,19 @@
+{
+  "engine": "Multiwfn",
+  "version": "2026.10.18",
+  "architecture": "win-x64",
+  "source": "http://sobereva.com/multiwfn/misc/Multiwfn_2026.10.18_bin_Win64.7z",
+  "archiveBytes": 22157073,
+  "archiveSHA256": "cec4d5872b3d75dbd7a689a163638e8a35b06e1e1c88fa7470c055445bd1d559",
+  "files": {
+    "How to cite Multiwfn.pdf": "ef2ff0c0c3aab9b4cfc93f3c60ff8023cdc3e65c3a4c16411827533fdc2414e6",
+    "libiomp5md.dll": "0ad71f466d115d353dce94ba32b63e288f48198e89f551d46dcce461fedbd195",
+    "LICENSE.txt": "0846f4144fd66d07a5b17e340863147a6797bbec871114d804ae620ffd7e8360",
+    "Multiwfn.exe": "678c7064bb50b0aaafdf818c936ea9596a9f7595ed00adf3fbed9e1fb31c3aa1",
+    "settings.ini": "742f0382c7e4a9d127650ec0ca24bd61de57ad24776044b82140e4572b6832bb"
+  },
+  "citations": [
+    "Tian Lu, Feiwu Chen, J. Comput. Chem. 33, 580-592 (2012). DOI:10.1002/jcc.22885.",
+    "Tian Lu, J. Chem. Phys. 161, 082503 (2024). DOI:10.1063/5.0216272."
+  ]
+}

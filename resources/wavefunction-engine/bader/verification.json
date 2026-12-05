@@ -1,0 +1,99 @@
+{
+  "date": "2026-10-23T17:10:18.564Z",
+  "platform": "win32",
+  "arch": "x64",
+  "sourceCommit": "ede5282a8e6b2a7a45724125043771761ef7f6c0",
+  "reference": {
+    "url": "https://raw.githubusercontent.com/henkelmangroup/bader/ede5282a8e6b2a7a45724125043771761ef7f6c0/examples/NaCl_wcore.tar.gz",
+    "archiveBytes": 32260196,
+    "archiveSHA256": "c280e44d22da8811e3a61f33a7bbf601aabc7dfb760617b840ad0f5769245f06",
+    "chargeSHA256": "59986883706fa0757373666964e51d6ce5e6daff7b671e03a184ee8ee5fbd485",
+    "allElectronReferenceSHA256": "375173ef6878a7a243c00843b0da0da1b2cf47762e11ee8db8397049d9d4c6f8",
+    "pseudopotentialSHA256": "6ea22b9fe2f279d5eb26dda965dc767b37b8bbd97a86a82f8e355923df86814e",
+    "densityIntegralElectrons": 32.000000151905944,
+    "allElectronReferenceIntegralElectrons": 120.1268496971309
+  },
+  "engineSHA256": "d0c61fe6486f55b9c666e9bc12bf8b513ccb9372da43d006e5fb35f03f72a7b1",
+  "populations": [
+    0.177585,
+    0.177585,
+    0.177584,
+    0.177585,
+    7.829741,
+    7.818116,
+    7.826713,
+    7.815092
+  ],
+  "published": [
+    0.1776,
+    0.1776,
+    0.1776,
+    0.1776,
+    7.8297,
+    7.8181,
+    7.8267,
+    7.8151
+  ],
+  "maxPopulationDifference": 0.000041000000000401826,
+  "populationSum": 32.000001,
+  "zval": [
+    1,
+    1,
+    1,
+    1,
+    7,
+    7,
+    7,
+    7
+  ],
+  "netCharges": [
+    0.822415,
+    0.822415,
+    0.822416,
+    0.822415,
+    -0.8297410000000003,
+    -0.8181159999999998,
+    -0.8267129999999998,
+    -0.8150919999999999
+  ],
+  "netChargeSum": -9.999999996956888e-7,
+  "manifest": {
+    "engine": "Henkelman Bader",
+    "version": "1.05",
+    "engineSHA256": "d0c61fe6486f55b9c666e9bc12bf8b513ccb9372da43d006e5fb35f03f72a7b1",
+    "inputSHA256": [
+      "59986883706fa0757373666964e51d6ce5e6daff7b671e03a184ee8ee5fbd485",
+      "375173ef6878a7a243c00843b0da0da1b2cf47762e11ee8db8397049d9d4c6f8"
+    ],
+    "outputSHA256": {
+      "ACF.dat": "6e0a2991c37b38d657c30e6194f8e02d7a1d44842c11451d904c92d921cbf7cd",
+      "BCF.dat": "2622599a8fb4b28f8d2adda6ed59fd4486608ddd2d8d01a05dfbd1fc79e80806",
+      "AVF.dat": "1e2fb1154587368d853d94252a6aeab3f4762c71e97ed41ff1821e9b1f09df7e",
+      "CHGCAR": "8263642b76c3e45311c2401ce7dd536e2e212b8125395dadc0816b241535797b",
+      "REFERENCE": "8740a0eb48292a5b21ba74eebf03808c602f500328daf4f63638d1c95a5649db",
+      "engine.log": "6e23999f9cd074f5e6b30e5786be1a3553c3e96d44b6d8ab0706e899d3f565bb"
+    },
+    "parameters": {
+      "reference": "explicit all-electron density",
+      "algorithm": "neargrid (upstream default)",
+      "vacuum": "off",
+      "zval": [
+        1,
+        1,
+        1,
+        1,
+        7,
+        7,
+        7,
+        7
+      ],
+      "sourceCommit": "ede5282a8e6b2a7a45724125043771761ef7f6c0"
+    },
+    "durationSeconds": 3.336,
+    "date": "2026-10-23T17:10:18.498Z",
+    "citations": [
+      "W. Tang, E. Sanville, G. Henkelman, J. Phys.: Condens. Matter 21, 084204 (2009). DOI:10.1088/0953-8984/21/8/084204."
+    ]
+  },
+  "note": "All-electron reference determines boundaries; valence density is integrated. Net charges use the actual reference POTCAR ZVAL. Input grids and POTCAR are not bundled."
+}

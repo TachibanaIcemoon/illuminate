@@ -1,0 +1,12 @@
+illuminate Windows electronic-structure adapter
+
+Unmodified official Multiwfn 2026.10.18 Windows x64 binary, OpenMP runtime, settings and author license.
+Downloaded 2026-10-23 from http://sobereva.com/multiwfn/misc/Multiwfn_2026.10.18_bin_Win64.7z
+Archive: 22157073 bytes; SHA256 cec4d5872b3d75dbd7a689a163638e8a35b06e1e1c88fa7470c055445bd1d559
+The official HTTPS endpoint failed TLS during migration; the link was obtained directly from the author HTTP download page. Locally recorded SHA256 is reproducibility evidence, not an independent authenticated signature.
+
+Multiwfn is distributed here as a free component under the author terms in LICENSE.txt. Retain LICENSE.txt and How to cite Multiwfn.pdf. Do not sell a modified Multiwfn without the author prior consent.
+
+Bader: bader/bader.exe is a native Windows AMD64 build of official Henkelman Bader 1.05 source (fixed commit ede5282a8e6b2a7a45724125043771761ef7f6c0), built with the statically linked GNU Fortran runtime. This is not an upstream-issued Windows binary. GPL-3.0-or-later, complete corresponding source, input-format patch, compiler/runtime notices, build recipe and NaCl verification are in bader/. The application verifies the bundled executable hash and retains external-engine selection.
+
+Reference algorithms and original Swift migration: finite-box composite trapezoidal vs periodic voxel integration; explicit scalar units; no implicit resampling or replacement of correlated density by SCF. All displayed quantum results come from user files or a successfully completed native run.

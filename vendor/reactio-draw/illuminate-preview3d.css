@@ -1,0 +1,65 @@
+.illuminate-3d-preview {
+  width: min(570px, calc(100% - 28px));
+  max-height: calc(100% - 24px);
+  margin: auto;
+  padding: 14px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 14px 48px #0004;
+  box-sizing: border-box;
+}
+.illuminate-3d-preview::backdrop {
+  background: #141c3080;
+}
+.illuminate-3d-preview [hidden] {
+  display: none;
+}
+.illuminate-3d-header,
+.illuminate-3d-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.illuminate-3d-header h2 {
+  margin: 0;
+  font-size: 16px;
+  outline: none;
+}
+.illuminate-3d-status {
+  display: grid;
+  min-height: min(210px, 42vh);
+  margin: 10px 0 0;
+  place-items: center;
+  text-align: center;
+  color: var(--muted);
+}
+.illuminate-3d-view canvas {
+  display: block;
+  width: 100%;
+  height: clamp(96px, 58vh, 350px);
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: grab;
+  touch-action: none;
+}
+.illuminate-3d-controls {
+  flex-wrap: wrap;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.illuminate-3d-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.illuminate-3d-controls input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}

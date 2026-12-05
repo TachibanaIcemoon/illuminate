@@ -1,0 +1,44 @@
+# illuminate
+
+<img src="public/brand/illuminate.png" alt="illuminate 四角星标志" width="72">
+
+**Intelligent Laboratory Research Platform**
+
+illuminate 是面向实验与科研工作流的 Windows 桌面应用。可以从对话提出问题，用技能查文献、处理文件、分析实验数据，或打开对应工作区继续操作。
+
+## 功能
+
+- **对话和研究**。输入 `/` 选择技能，使用 `/research` 发起多角色调研，在研究记录中查看运行状态、资料来源和报告。
+- **文献和知识网络**。阅读 PDF、整理引用、关联项目资料，识别扫描件文字和读取 DOCX 正文。
+- **分子与结构**。使用 Reactio Draw 编辑分子和反应式，导入或导出 CDX/CDXML，并预览三维结构。
+- **实验数据**。导入 HPLC 批次，处理校准曲线、定量和异常，直接查看分组统计表或按来源文件绘制曲线。
+- **终端**。在桌面应用中打开本地终端，或通过 SSH 和 SFTP 操作已授权的远程主机。
+
+## Windows x64
+
+使用已取得的 Windows 安装程序，或完整解压免安装目录后运行 `win-unpacked/illuminate.exe`。安装版和免安装版默认使用当前 Windows 用户的 `%APPDATA%\illuminate`。
+
+在 **设置 → AI 服务** 配置 DeepSeek 或其他已支持的服务商。API Key 保存在操作系统加密的本地凭据库中。
+
+## 从源码运行
+
+需要 Windows x64、Node.js 24.x 和 npm。
+
+```powershell
+git clone https://github.com/TachibanaIcemoon/illuminate.git
+cd illuminate
+npm ci
+npm start
+```
+
+`npm start` 先构建并执行单元测试，再启动 Electron。`npm run dev` 启动开发窗口，`npm run dist:win` 将同版本的安装包和免安装版写入 `release/v<版本号>`。网页 HPLC 可在构建后用 `npm run preview:web` 启动。
+
+## 架构与开发
+
+Electron 主进程负责本地文件、凭据、分析任务和科学计算进程。React、TypeScript 和 Vite 提供界面。受限的 preload 在进程之间传递数据。Python Worker 管理原子建模，Multiwfn 和 Bader 为可选计算引擎。相关运行时的准备方式见[开发与打包](docs/repository.md)。
+
+- [使用说明](docs/USER_GUIDE.md) · [HPLC Analyzer](docs/HPLC_Analyzer/README.md)
+- [技术架构](docs/ARCHITECTURE.md) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md)
+- [第三方许可与组件来源](THIRD_PARTY_NOTICES.md)
+
+应用源码权利由作者保留。第三方组件依各自的许可和版权声明分发。

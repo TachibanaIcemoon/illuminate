@@ -1,0 +1,129 @@
+export type Provider = "openai" | "claude" | "deepseek" | "ollama";
+
+/** Swift's default Codable date representation: seconds since 2001-01-01 UTC. */
+export type SwiftReferenceDateSeconds = number;
+
+const SWIFT_REFERENCE_DATE_UNIX_MS = Date.UTC(2001, 0, 1);
+
+export function nowAsSwiftReferenceDate(): SwiftReferenceDateSeconds {
+  return (Date.now() - SWIFT_REFERENCE_DATE_UNIX_MS) / 1_000;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  reasoning?: string;
+}
+
+export interface MindNode {
+  id: string;
+  label: string;
+  detail?: string;
+  children?: MindNode[];
+}
+
+export interface Concept {
+  name: string;
+  definition: string;
+  related_concepts?: string[];
+}
+
+export interface Analysis {
+  summary: string;
+  mindmap?: MindNode;
+  review?: string;
+  concepts: Concept[];
+  figures?: string;
+  model: string;
+  createdAt: SwiftReferenceDateSeconds;
+  sourceTruncated: boolean;
+}
+
+// Alias for early Windows renderer code; both names have the on-disk Swift shape.
+export type PaperAnalysis = Analysis;
+
+export interface Paper {
+  id: string;
+  filename: string;
+  title: string;
+  pageCount: number;
+  addedAt: SwiftReferenceDateSeconds;
+  lastPage: number;
+  isFavorite: boolean;
+  bookmarks: number[];
+  analysis?: Analysis;
+  messages: ChatMessage[];
+  notes: string;
+  reports: Record<string, string>;
+  folderID?: string;
+}
+
+export interface PaperFolder {
+  id: string;
+  name: string;
+}
+
+export interface ProviderConfiguration {
+  baseURL: string;
+  model: string;
+}
+
+export interface Preferences {
+  provider: Provider;
+  configurations: Partial<Record<Provider, ProviderConfiguration>>;
+  readerLevel: string;
+  outputLanguage: "zh" | "en";
+  appearance: "system" | "light" | "dark";
+}
+
+export interface ResearchReport {
+  id: string;
+  topic: string;
+  markdown: string;
+  date: SwiftReferenceDateSeconds;
+}
+
+export interface LibraryData {
+  version: 2;
+  papers: Paper[];
+  preferences: Preferences;
+  research: ResearchReport[];
+  folders: PaperFolder[];
+}
+
+export const providerDefaults: Readonly<Record<Provider, ProviderConfiguration>> = {
+  openai: { baseURL: "https://api.openai.com/v1", model: "gpt-4.1-mini" },
+  claude: {
+    baseURL: "https://api.anthropic.com/v1",
+    model: "claude-sonnet-4-20250514",
+  },
+  deepseek: { baseURL: "https://api.deepseek.com", model: "deepseek-flash" },
+  ollama: { baseURL: "http://localhost:11434/v1", model: "qwen3:8b" },
+};
+
+export const defaultPreferences: Preferences = {
+  provider: "deepseek",
+  configurations: {},
+  readerLevel: "researcher",
+  outputLanguage: "zh",
+  appearance: "light",
+};
+
+export function configurationFor(
+  preferences: Preferences,
+  provider: Provider = preferences.provider,
+): ProviderConfiguration {
+  return { ...(preferences.configurations[provider] ?? providerDefaults[provider]) };
+}
+
+export const emptyLibrary = (): LibraryData => ({
+  version: 2,
+  papers: [],
+  preferences: {
+    ...defaultPreferences,
+    configurations: { ...defaultPreferences.configurations },
+  },
+  research: [],
+  folders: [],
+});

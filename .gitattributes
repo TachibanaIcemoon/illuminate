@@ -1,0 +1,7 @@
+* text=auto eol=lf
+
+# Keep vendored resources and hash-checked reference data byte-for-byte.
+vendor/reactio-draw/** -text !eol
+resources/wavefunction-engine/** -text !eol
+resources/hplc-archive/** -text !eol
+src/renderer/wavefunction/reference/** -text !eol

@@ -1,0 +1,302 @@
+import { app, dialog, ipcMain, Menu, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import type { AIGenerateMessage, ImportResult, PDFHighlight } from "../src/shared/ipc.js";
+import { IPC_CHANNELS } from "../src/shared/ipc.js";
+import { windowMenuLabels, type WindowMenuRequest } from "../src/shared/windowMenu.js";
+import type { LibraryData, Preferences, Provider } from "../src/shared/models.js";
+import { configurationFor } from "../src/shared/models.js";
+import { generateAIResponse } from "./ai-service.js";
+import type { ApplicationServices } from "./application-startup.js";
+import { fetchGitHubReadme, searchResearchPapers } from "./research-service.js";
+import { fetchCitationNeighborhood, searchCitationPapers } from "./citation-service.js";
+import type { AtomicModelingRequest } from "../src/shared/atomic.js";
+import type { BaderEngineRequest, WavefunctionEngineRequest } from "../src/shared/wavefunction.js";
+import { registerProjectFileHandlers } from "./project-file-ipc.js";
+import { registerReactionHandlers } from "./reaction-ipc.js";
+import { registerHplcHandlers } from "./hplc-ipc.js";
+import { registerTerminalHandlers } from "./terminal-ipc.js";
+import { ocrChannels } from "../src/shared/ocr.js";
+import type { DocumentOcrService } from "./document-ocr.js";
+
+export interface IPCHandlerOptions {
+  getMainWindow(): BrowserWindow | null;
+  services(): ApplicationServices;
+}
+
+export interface ApplicationActions {
+  chooseAndImportPDFs(): Promise<ImportResult>;
+}
+
+export function registerIPCHandlers({
+  getMainWindow,
+  services,
+}: IPCHandlerOptions): ApplicationActions {
+  registerProjectFileHandlers({ getMainWindow, services });
+  registerReactionHandlers({ getMainWindow, services });
+  registerHplcHandlers({ getMainWindow, services });
+  registerTerminalHandlers({ getMainWindow, services });
+  let activeAIController: AbortController | null = null;
+  let documentOcr: Promise<DocumentOcrService> | undefined;
+  let recoveryPending = false;
+
+  function assertTrustedSender(event: IpcMainInvokeEvent): void {
+    const mainWindow = getMainWindow();
+    if (
+      !mainWindow ||
+      event.sender !== mainWindow.webContents ||
+      event.senderFrame !== event.sender.mainFrame
+    ) {
+      throw new Error("拒绝来自未知页面的请求。 ");
+    }
+  }
+
+  function notifyLibraryChanged(data: LibraryData): void {
+    const mainWindow = getMainWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(IPC_CHANNELS.libraryChanged, data);
+    }
+  }
+
+  async function chooseAndImportPDFs(): Promise<ImportResult> {
+    const mainWindow = getMainWindow();
+    if (!mainWindow) return { imported: [], rejected: [] };
+    const selection = await dialog.showOpenDialog(mainWindow, {
+      title: "导入 PDF",
+      properties: ["openFile", "multiSelections"],
+      filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
+    });
+    if (selection.canceled) return { imported: [], rejected: [] };
+    const result = await services().store.importPDFs(selection.filePaths);
+    if (result.imported.length > 0) notifyLibraryChanged(await services().store.load());
+    return result;
+  }
+
+  const trusted = <T extends unknown[], R>(
+    handler: (event: IpcMainInvokeEvent, ...args: T) => R | Promise<R>,
+  ) =>
+    (event: IpcMainInvokeEvent, ...args: T): R | Promise<R> => {
+      assertTrustedSender(event);
+      return handler(event, ...args);
+    };
+
+  ipcMain.handle(ocrChannels.recognize, trusted(async (_event, input: unknown) => {
+    documentOcr ??= import("./document-ocr.js").then(({ DocumentOcrService }) => new DocumentOcrService());
+    return (await documentOcr).recognize(input);
+  }));
+  ipcMain.handle(ocrChannels.cancel, trusted(async (_event, id: unknown) => (await documentOcr)?.cancel(id)));
+
+  ipcMain.handle(
+    IPC_CHANNELS.libraryLoad,
+    trusted(() => services().store.load()),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.libraryRecoverIndex,
+    trusted(async (event) => {
+      if (recoveryPending) throw new Error("资料库恢复正在进行，请稍候。");
+      const mainWindow = getMainWindow();
+      if (!mainWindow || mainWindow.isDestroyed()) throw new Error("应用窗口已关闭。");
+      recoveryPending = true;
+      try {
+        const answer = await dialog.showMessageBox(mainWindow, {
+          type: "warning",
+          title: "备份索引并新建资料库",
+          message: "是否备份无法读取的索引，并新建空的论文资料库？",
+          detail: "此操作只处理 library.json，先保留旧索引副本，再重建索引。旧论文列表、收藏、笔记、研究记录和设置不会自动恢复。\n\n论文原件（Documents）、项目文件（Projects）、项目数据库（IndexedDB）和 API 凭据不会被清除。索引若已恢复正常，将直接重新打开，不会重建。",
+          buttons: ["取消", "备份索引并新建"],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        if (answer.response !== 1) return undefined;
+        // Navigation/window changes while the native dialog was open must not
+        // turn an old renderer request into a new filesystem operation.
+        assertTrustedSender(event);
+        if (mainWindow.isDestroyed()) throw new Error("应用窗口已关闭。");
+        return await services().store.recoverIndex();
+      } finally {
+        recoveryPending = false;
+      }
+    }),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.librarySave,
+    trusted(async (_event, data: LibraryData) => {
+      // The only renderer already owns this returned snapshot. Broadcasting it
+      // can race a newer note/page edit and overwrite that newer local state.
+      return services().store.save(data);
+    }),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.libraryImportPDFs,
+    trusted(() => chooseAndImportPDFs()),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.libraryRemovePaper,
+    trusted(async (_event, id: string) => {
+      const saved = await services().store.removePaper(id);
+      notifyLibraryChanged(saved);
+      return saved;
+    }),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.libraryRevealDataFolder,
+    trusted(async () => {
+      const errorMessage = await shell.openPath(services().store.root);
+      if (errorMessage) throw new Error(`无法打开数据目录：${errorMessage}`);
+    }),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.pdfRead,
+    trusted((_event, id: string) => services().store.readPDF(id)),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.pdfAddHighlights,
+    trusted((_event, id: string, highlights: PDFHighlight[]) =>
+      services().store.addHighlights(id, highlights),
+    ),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.pdfRemoveHighlights,
+    trusted((_event, id: string) => services().store.removeHighlights(id)),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.pdfExport,
+    trusted(async (_event, id: string) => {
+      if (!getMainWindow()) return false;
+      const library = await services().store.load();
+      const paper = library.papers.find((item) => item.id === id);
+      if (!paper) throw new Error("论文不存在。 ");
+      const selection = await dialog.showSaveDialog(getMainWindow()!, {
+        title: "导出 PDF 副本",
+        defaultPath: paper.filename,
+        filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
+      });
+      if (selection.canceled || !selection.filePath) return false;
+      await services().store.exportPDF(id, selection.filePath);
+      return true;
+    }),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.pdfOpen,
+    trusted(async (_event, id: string) => {
+      const path = await services().store.locatePDF(id);
+      const errorMessage = await shell.openPath(path);
+      if (errorMessage) throw new Error(`无法在默认 PDF 阅读器中打开：${errorMessage}`);
+    }),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.credentialsRead,
+    trusted((_event, provider: Provider) => services().vault.read(provider)),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.credentialsWrite,
+    trusted((_event, provider: Provider, value: string) =>
+      services().vault.write(provider, value),
+    ),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.settingsSave,
+    trusted(async (_event, preferences: Preferences) => {
+      const saved = await services().store.savePreferences(preferences);
+      notifyLibraryChanged(saved);
+      return saved;
+    }),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.aiGenerate,
+    trusted(
+      async (
+        event,
+        system: string,
+        messages: AIGenerateMessage[],
+        maxTokens?: number,
+        requestID?: string,
+        responseFormat?: "json",
+      ) => {
+        if (requestID !== undefined && (typeof requestID !== "string" || !/^[a-zA-Z0-9-]{1,80}$/.test(requestID)))
+          throw new Error("AI 请求标识无效。");
+        if (responseFormat !== undefined && responseFormat !== "json")
+          throw new Error("AI 响应格式无效。");
+        if (activeAIController) throw new Error("另一个模型任务正在进行，请完成或停止后再试。" );
+        const controller = new AbortController();
+        activeAIController = controller;
+        const cancelOwner = () => controller.abort();
+        event.sender.once("destroyed", cancelOwner);
+        event.sender.once("render-process-gone", cancelOwner);
+        try {
+          const library = await services().store.load();
+          const provider = library.preferences.provider;
+          return await generateAIResponse({
+            provider,
+            configuration: configurationFor(library.preferences, provider),
+            apiKey: await services().vault.read(provider),
+            system,
+            messages,
+            maxTokens,
+            responseFormat,
+            signal: controller.signal,
+            onProgress: requestID ? (progress) => {
+              if (activeAIController === controller && !controller.signal.aborted && !event.sender.isDestroyed())
+                event.sender.send(IPC_CHANNELS.aiProgress, requestID, progress);
+            } : undefined,
+          });
+        } finally {
+          event.sender.removeListener("destroyed", cancelOwner);
+          event.sender.removeListener("render-process-gone", cancelOwner);
+          if (activeAIController === controller) activeAIController = null;
+        }
+      },
+    ),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.aiCancel,
+    trusted(() => {
+      activeAIController?.abort();
+      activeAIController = null;
+    }),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.researchSearch,
+    trusted((_event, topic: string) => searchResearchPapers(topic)),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.researchGithubReadme,
+    trusted((_event, url: string) => fetchGitHubReadme(url)),
+  );
+  ipcMain.handle(IPC_CHANNELS.citationSearch, trusted((_event, query: unknown) => searchCitationPapers(query)));
+  ipcMain.handle(IPC_CHANNELS.citationExpand, trusted((_event, identifier: unknown) => fetchCitationNeighborhood(identifier)));
+  ipcMain.handle(
+    IPC_CHANNELS.appVersion,
+    trusted(() => app.getVersion()),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.appShowMenu,
+    trusted((_event, request?: WindowMenuRequest) => {
+      const window = getMainWindow();
+      const menu = Menu.getApplicationMenu();
+      if (!window || window.isDestroyed() || !menu) return;
+      if (request === undefined) {
+        menu.popup({ window });
+        return;
+      }
+      if (!request || typeof request.section !== "string" || !Object.hasOwn(windowMenuLabels, request.section) ||
+          !Number.isFinite(request.x) || !Number.isFinite(request.y)) {
+        throw new Error("应用菜单或打开位置无效。");
+      }
+      const { width, height } = window.getContentBounds();
+      const zoom = window.webContents.getZoomFactor();
+      const x = Math.min(Math.max(Math.round(request.x * zoom), 0), Math.max(0, width - 1));
+      const y = Math.min(Math.max(Math.round(request.y * zoom), 0), Math.max(0, height - 1));
+      menu.getMenuItemById(request.section)?.submenu?.popup({ window, x, y });
+    }),
+  );
+  ipcMain.handle(IPC_CHANNELS.atomicPerform, trusted((_event, request: AtomicModelingRequest) => services().atomic.perform(request)));
+  ipcMain.handle(IPC_CHANNELS.atomicCapabilities, trusted(() => services().atomic.capabilities()));
+  ipcMain.handle(IPC_CHANNELS.atomicCancel, trusted(() => services().atomic.cancel()));
+  ipcMain.handle(IPC_CHANNELS.wavefunctionStatus, trusted(() => services().wavefunction.status()));
+  ipcMain.handle(IPC_CHANNELS.wavefunctionConfigure, trusted((_event, tool: "multiwfn" | "bader") => services().wavefunction.configure(tool, getMainWindow() ?? undefined)));
+  ipcMain.handle(IPC_CHANNELS.wavefunctionCalculate, trusted((_event, request: WavefunctionEngineRequest) => services().wavefunction.calculate(request)));
+  ipcMain.handle(IPC_CHANNELS.wavefunctionBader, trusted((_event, request: BaderEngineRequest) => services().wavefunction.bader(request)));
+  ipcMain.handle(IPC_CHANNELS.wavefunctionCancel, trusted((_event, jobID: string) => services().wavefunction.cancel(jobID)));
+
+  return { chooseAndImportPDFs };
+}
