@@ -9,7 +9,12 @@ interface TemplateGroup {
 
 export interface HplcStatisticsTemplate {
   source: HplcReference;
+  /** Rows above the group headings (A1 reaction-condition note). */
   notes: string;
+  /** Free text left of the group headings (A2, e.g. "2025年底学生样品…"), preserved verbatim. */
+  batchNote?: string;
+  /** Original first-column heading (编号 / 样品编号 / Sample ID). */
+  idHeading?: string;
   groups: TemplateGroup[];
 }
 
@@ -62,7 +67,10 @@ export function findHplcStatisticsTemplate(references: readonly HplcReference[])
           ? { label, role: "reference", columns: [] } : undefined;
         if (group) candidates.push(group);
       }
-      if (group && metric && !group.columns.some((item) => item.metric === metric)) group.columns.push({ metric });
+      if (group && metric && !group.columns.some((item) => item.metric === metric)) {
+        const original = rows[index][column]?.trim();
+        group.columns.push(original ? { metric, label: original } : { metric });
+      }
     }
     const groups = candidates.filter((item) => item.columns.length > 0).map((item): TemplateGroup => ({
       ...item,
@@ -71,7 +79,8 @@ export function findHplcStatisticsTemplate(references: readonly HplcReference[])
     }));
     if (!groups.length) continue;
     const notes = rows.slice(0, index - 1).map((row) => row.join(" ").trim()).filter(Boolean).join(" ").slice(0, 3_800);
-    found.push({ source, notes, groups });
+    const batchNote = rows[index - 1][0]?.trim().slice(0, 1_000) || undefined;
+    found.push({ source, notes, batchNote, idHeading: rows[index][0]?.trim(), groups });
   }
   return found.length === 1 ? found[0] : undefined;
 }
@@ -90,9 +99,13 @@ export function suggestedHplcTemplateConfig(batch: Pick<HplcBatch, "references" 
   if (template.groups.length !== knownCompounds.length || !knownCompounds.every((item) => template.groups.some((group) =>
     statisticsCompoundKey(group.label) === item.key && group.role === item.role))) return;
   const archive = /^(.+?\.(?:rar|zip))\//iu.exec(template.source.source)?.[1];
-  const sameMethod = batch.reports.every((report) => (!archive || report.path.startsWith(archive + "/")) &&
-    report.format === "external-standard" && (report.noPeaks || [...report.peaks, ...(report.notDetected ?? [])]
-      .some((peak) => peak.compound && knownCompounds.some((item) => statisticsCompoundKey(peak.compound!) === item.key))));
+  const known = (name: string | undefined) => !!name && knownCompounds.some((item) => statisticsCompoundKey(name) === item.key);
+  // External Standard reports name their peaks; Area Percent reports of the same system are matched by RT downstream.
+  const sameMethod = batch.reports.every((report) => report.format === "external-standard" || report.format === "area-percent") &&
+    batch.reports.some((report) => (!archive || report.path.startsWith(archive + "/")) && report.format === "external-standard" &&
+      (report.noPeaks || [...report.peaks, ...(report.notDetected ?? [])].some((peak) => known(peak.compound)))) &&
+    batch.reports.filter((report) => report.format === "external-standard").every((report) =>
+      report.noPeaks || [...report.peaks, ...(report.notDetected ?? [])].some((peak) => known(peak.compound)));
   if (!sameMethod) return;
   const text = template.notes.normalize("NFKC");
   const start = new RegExp("二苯甲酮\\s*\\(\\s*" + n + "\\s*mg\\s*[,、]\\s*" + n + "\\s*mmol", "iu").exec(text);
@@ -124,7 +137,8 @@ export function suggestedHplcTemplateConfig(batch: Pick<HplcBatch, "references" 
     ...current, analytes: [...ordered, ...current.analytes.filter((item) => !selected.has(item.id))],
     reaction: {
       initialMassMg, initialMmol, volumeMl, sampleVolumeUl, solventVolumeUl,
-      conditionNotes: template.notes + (volume[1] === "超干乙腈" ? "\n以模板的乙腈体积作为名义反应体积。" : ""),
+      conditionNotes: (template.notes + (template.batchNote ? "\n" + template.batchNote : "") +
+        (volume[1] === "超干乙腈" ? "\n以模板的乙腈体积作为名义反应体积。" : "")).slice(0, 4_000),
     },
   };
 }

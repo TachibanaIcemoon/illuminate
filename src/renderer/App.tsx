@@ -1,5 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { APP_NAME, BRAND_ASSET } from "../shared/brand";
+import { nowAsSwiftReferenceDate } from "../shared/models";
 
 import { useLibrary } from "./app/useLibrary";
 import { useLibraryCommands } from "./app/useLibraryCommands";
@@ -36,6 +37,7 @@ import {
 } from "./research/types";
 import {
   filterPapers,
+  mergeImportedPapers,
   reconcilePaperSelection,
   WORKSPACE_IDS,
   type WorkspaceID,
@@ -211,13 +213,23 @@ export default function App({ slots }: AppProps) {
     if (!projects.projects.some((item) => item.id === projectID && !item.archivedAt))
       throw new Error("请先选择可用项目。");
     if (context && context.kind !== "project" && workspaceForContext(context) === skill.workspace) {
-      navigateDocument(skill.workspace, context.sourceID, context.kind === "reaction" ? "reaction" : context.namespace, projectID);
+      const namespace =
+        context.kind === "reaction"
+          ? "reaction"
+          : context.kind === "hplc"
+            ? "hplc"
+            : context.namespace;
+      navigateDocument(skill.workspace, context.sourceID, namespace, projectID);
     } else {
       projects.select(projectID);
       navigate(skill.workspace);
     }
   }, [navigate, navigateDocument, projects.projects, projects.select]);
 
+  const hplcAI = useMemo(
+    () => scopedAIClient(desktopAPI?.ai, "hplc"),
+    [desktopAPI?.ai],
+  );
   const researchAPI = useMemo(() => {
     const ai = scopedAIClient(
       desktopAPI?.ai,
@@ -298,6 +310,57 @@ export default function App({ slots }: AppProps) {
     onImportedPaper: selectImportedPaper,
   });
 
+  const handleDropPDFs = useCallback(
+    (files: File[]) => {
+      const pdfs = files.filter(
+        (file) => file.type === "application/pdf" || /\.pdf$/i.test(file.name),
+      );
+      if (!pdfs.length) return;
+      if (!desktopAPI) {
+        const addedAt = nowAsSwiftReferenceDate();
+        const imported = pdfs.map((file, index) => ({
+          id: crypto.randomUUID(),
+          filename: file.name,
+          title: file.name.replace(/\.pdf$/i, ""),
+          pageCount: 1,
+          addedAt: addedAt + index / 1_000,
+          lastPage: 0,
+          isFavorite: false,
+          bookmarks: [],
+          messages: [],
+          notes: "",
+          reports: {},
+          ...(activeFolderID ? { folderID: activeFolderID } : {}),
+        }));
+        libraryState.commitLibrary(
+          {
+            ...libraryState.libraryRef.current,
+            papers: mergeImportedPapers(
+              libraryState.libraryRef.current.papers,
+              imported,
+            ),
+          },
+          {
+            kind: "success",
+            message: `预览中已加入 ${imported.length} 个文件名；PDF 内容仅在桌面版读取。`,
+          },
+        );
+        selectImportedPaper(imported[0]?.id, activeFolderID);
+        return;
+      }
+      void importPDFs();
+    },
+    [activeFolderID, desktopAPI, importPDFs, libraryState, selectImportedPaper],
+  );
+
+  useEffect(() => {
+    if (notice?.kind !== "success") return;
+    const timer = window.setTimeout(() => {
+      setNotice((current) => (current === notice ? undefined : current));
+    }, 4_000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
   useEffect(() => {
     document.title = isDataPreview ? "illuminate · 数据预览" : APP_NAME;
   }, [isDataPreview]);
@@ -328,6 +391,7 @@ export default function App({ slots }: AppProps) {
           "modeling",
           "wavefunction",
           "reaction",
+          "hplc",
           "file",
         ].includes(detail.context.kind)
       )
@@ -423,7 +487,7 @@ export default function App({ slots }: AppProps) {
     if (workspace === "concepts")
       return activeResearchSource.current ?? { kind: "knowledge", sourceID: "library", title: "知识网络" };
     if (activeResearchSource.current) return activeResearchSource.current;
-    if (workspace === "reaction") return undefined;
+    if (workspace === "reaction" || workspace === "hplc") return undefined;
     return { kind: "project", sourceID: projects.selectedID, title: projects.selected?.name ?? "当前项目" };
   }, [workspace, visiblePapers, selectedPaperID, projects.selectedID, projects.selected?.name]);
 
@@ -518,7 +582,23 @@ export default function App({ slots }: AppProps) {
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || (event.target instanceof Element && event.target.closest(".terminal-viewport"))) return;
+      if (
+        event.defaultPrevented ||
+        (event.target instanceof Element && event.target.closest(".terminal-viewport")) ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey) {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          workspaceHistory.back();
+        } else if (event.key === "ArrowRight") {
+          event.preventDefault();
+          workspaceHistory.forward();
+        }
+        return;
+      }
+      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
       const key = event.key.toLowerCase();
       if (key === "o") {
         event.preventDefault();
@@ -536,7 +616,7 @@ export default function App({ slots }: AppProps) {
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [importPDFs, projects.ready, research.ready, newConversation]);
+  }, [importPDFs, projects.ready, research.ready, newConversation, workspaceHistory]);
 
   if (loadState === "error") {
     return (
@@ -678,6 +758,7 @@ export default function App({ slots }: AppProps) {
             onSelectPaper={setSelectedPaperID}
             onToggleFavorite={toggleFavorite}
             onImport={() => void importPDFs()}
+            onDropPDFs={handleDropPDFs}
             folders={library.folders}
             onMovePaper={(paperID, folderID) =>
               editPaper(paperID, (paper) => ({ ...paper, folderID }))
@@ -694,14 +775,30 @@ export default function App({ slots }: AppProps) {
           selectedPaper={selectedPaper}
           desktopAvailable={!isPreview}
           ai={desktopAPI?.ai}
+          hplc={desktopAPI?.hplc}
           citations={desktopAPI?.citations}
+          preferences={library.preferences}
           projectID={projects.selectedID}
+          requestedBatchID={openDocument?.namespace === "hplc" ? openDocument.id : undefined}
           openDocument={openDocument}
           generatingConcepts={task?.kind === "concepts"}
           conceptGenerationProgress={conceptGenerationProgress}
+          onReturnToChat={() => navigate("research")}
+          onOpenSettings={() => setSettingsOpen(true)}
           slots={{
             ...slots,
-            hplc: slots?.hplc ?? (() => <HplcWorkspace api={desktopAPI?.hplc} />),
+            hplc:
+              slots?.hplc ??
+              (() => (
+                <HplcWorkspace
+                  api={desktopAPI?.hplc}
+                  ai={hplcAI}
+                  preferences={library.preferences}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                  requestedBatchID={openDocument?.namespace === "hplc" ? openDocument.id : undefined}
+                  projectID={projects.selectedID}
+                />
+              )),
             terminal: slots?.terminal ?? (() => <TerminalWorkspace api={desktopAPI?.terminal} visible={workspace === "terminal"} />),
             skills: slots?.skills ?? (() => (
               <SkillsWorkspace
@@ -750,6 +847,7 @@ export default function App({ slots }: AppProps) {
                   preferences={library.preferences}
                   reports={library.research}
                   reactionAPI={desktopAPI?.reaction}
+                  hplcAPI={desktopAPI?.hplc}
                   externalBusy={!!task}
                   desktopAvailable={!!desktopAPI}
                   newDraft={scratchDraft}
@@ -783,6 +881,7 @@ export default function App({ slots }: AppProps) {
               )),
           }}
           onImport={() => void importPDFs()}
+          onDropPDFs={handleDropPDFs}
           onPageChange={savePage}
           onToggleBookmark={toggleBookmark}
           onOpenPaper={openPaper}

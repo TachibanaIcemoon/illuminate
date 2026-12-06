@@ -40,7 +40,9 @@ function qc(code: string, report: HplcReport, reason: string, action: string, se
 function defaultGroup(report: HplcReport, config: HplcConfig, sample: string): string {
   if (config.reviews[report.id]?.group?.trim()) return config.reviews[report.id].group!.trim();
   const key = compoundKey(sample);
-  const rule = config.groupRules.find(({ prefix }) => prefix.trim() && key.startsWith(compoundKey(prefix)));
+  // The longest matching prefix wins, so "329A-A" never swallows a more specific "329A-AB" rule.
+  const rule = [...config.groupRules].sort((a, b) => b.prefix.trim().length - a.prefix.trim().length)
+    .find(({ prefix }) => prefix.trim() && key.startsWith(compoundKey(prefix)));
   return rule?.group.trim() || "未分组";
 }
 
@@ -48,8 +50,20 @@ function selectCalibration(analyte: HplcAnalyte, report: HplcReport, curves: rea
   const key = compoundKey(analyte.name);
   const matching = curves.filter((curve) => compoundKey(curve.compound) === key && curve.review !== "pending");
   if (analyte.curveID) return matching.find((curve) => curve.id === analyte.curveID);
-  return matching.find((curve) => curve.reportID === report.id)
-    ?? (matching.filter((curve) => !curve.reportID).length === 1 ? matching.find((curve) => !curve.reportID) : undefined);
+  return matching.find((curve) => curveBoundTo(curve, report))
+    ?? (matching.filter(sharedCurve).length === 1 ? matching.find(sharedCurve) : undefined);
+}
+
+const curveBoundTo = (curve: HplcCurve, report: HplcReport) => curve.reportID === report.id || !!curve.reportIDs?.includes(report.id);
+const sharedCurve = (curve: HplcCurve) => !curve.reportID && !curve.reportIDs?.length;
+
+/** Fraction of the target RT used as the automatic window for late-eluting peaks (5.776 min → ±0.124 min). */
+export const RETENTION_WINDOW_FRACTION = 0.0215;
+
+/** Effective RT window: an explicit analyte window, otherwise max(batch tolerance, RT × 2.15%). */
+export function retentionWindow(targetMin: number, toleranceMin: number, analyteToleranceMin?: number): number {
+  if (analyteToleranceMin !== undefined && Number.isFinite(analyteToleranceMin) && analyteToleranceMin > 0) return analyteToleranceMin;
+  return Math.max(toleranceMin, Math.abs(targetMin) * RETENTION_WINDOW_FRACTION);
 }
 
 interface PeakChoice { peak?: HplcPeak; state: HplcMeasurement["state"]; warning?: HplcWarning }
@@ -58,8 +72,10 @@ function choosePeak(report: HplcReport, analyte: HplcAnalyte, config: HplcConfig
   const manual = config.reviews[report.id]?.peakIDs?.[analyte.id];
   const label = analyte.name;
   const key = compoundKey(label);
-  const target = analyte.retentionMin ?? curve?.retentionMin;
-  const inside = (item: HplcPeak) => target === undefined || Math.abs(item.retentionMin - target) <= config.toleranceMin + 1e-10;
+  // A calibration recorded with this very report (or its acquisition series) carries the most specific RT.
+  const target = (curve && curveBoundTo(curve, report) ? curve.retentionMin : undefined) ?? analyte.retentionMin ?? curve?.retentionMin;
+  const window = target === undefined ? 0 : retentionWindow(target, config.toleranceMin, analyte.toleranceMin);
+  const inside = (item: HplcPeak) => target === undefined || Math.abs(item.retentionMin - target) <= window + 1e-10;
   if (manual) {
     const peak = report.peaks.find((p) => p.id === manual);
     if (!peak) return { state: "review", warning: qc("invalid-peak", report, label + " 的人工指定峰已不存在。", "重新选择报告中的峰。") };
@@ -180,10 +196,17 @@ export function analyzeHplc(
       if (!curve) warnings.push(qc("missing-curve", report, analyte.name + " 缺少适用的受确认标准曲线。", "指定同物质的曲线版本并核验来源。"));
       const rawCalc = curve && positive(curve.slope) && curve.intercept !== undefined
         ? (peak.area - curve.intercept) / curve.slope : undefined;
-      const calculatedMgMl = rawCalc !== undefined && Number.isFinite(rawCalc) ? rawCalc : undefined;
+      let calculatedMgMl = rawCalc !== undefined && Number.isFinite(rawCalc) ? rawCalc : undefined;
       const reportedMgMl = peak.amountMgMl;
       if ((calculatedMgMl ?? 0) < 0 || (reportedMgMl ?? 0) < 0) {
-        warnings.push(qc("negative-concentration", report, analyte.name + " 的报告或重算浓度为负。", "核对截距、空白和积分，原值保留。"));
+        // A trace peak smaller than a positive intercept back-calculates slightly below zero. When the magnitude is
+        // below the lowest calibration level it is indistinguishable from zero, so it is reported as 0 (flagged).
+        const lowest = curve?.rangeMgMl?.[0];
+        const trace = calculatedMgMl !== undefined && calculatedMgMl < 0 && peak.area >= 0 && positive(lowest) && -calculatedMgMl < lowest;
+        warnings.push(qc("negative-concentration", report, analyte.name + (trace
+          ? " 的峰面积低于校准截距，重算浓度为微小负值，已按 0 计。" : " 的报告或重算浓度为负。"),
+          trace ? "低于最低校准浓度，按未定量处理；如需数值请浓缩或复测。" : "核对截距、空白和积分，原值保留。"));
+        if (trace) calculatedMgMl = 0;
       }
       const usableReported = report.format === "external-standard" || report.format === "peak-table" ? reportedMgMl : undefined;
       const selectedValue = usableReported ?? calculatedMgMl;
@@ -227,6 +250,64 @@ export function analyzeHplc(
     };
   });
   return { results, warnings };
+}
+
+const curveNumber = (value: number | undefined) => value === undefined || !Number.isFinite(value) ? "" : Number(value.toPrecision(10)).toString();
+
+/**
+ * Collapses identical report-embedded calibrations (same compound, slope, intercept and RT, as printed on every
+ * ChemStation External Standard Report of one sequence) into a single shared curve listing all its reports.
+ */
+export function dedupeHplcCurves(curves: readonly HplcCurve[]): { curves: HplcCurve[]; merged: number } {
+  const groups = new Map<string, HplcCurve[]>();
+  const result: (HplcCurve | string)[] = [];
+  for (const curve of curves) {
+    if (curve.review !== "embedded" || !positive(curve.slope) || curve.intercept === undefined) { result.push(curve); continue; }
+    const key = [compoundKey(curve.compound), curveNumber(curve.slope), curveNumber(curve.intercept), curveNumber(curve.retentionMin)].join("\u0000");
+    const group = groups.get(key);
+    if (group) group.push(curve);
+    else { groups.set(key, [curve]); result.push(key); }
+  }
+  let merged = 0;
+  const output = result.map((item): HplcCurve => {
+    if (typeof item !== "string") return item;
+    const group = groups.get(item)!;
+    if (group.length === 1) return group[0];
+    merged += group.length - 1;
+    const [first] = group;
+    const reportIDs = [...new Set(group.flatMap((curve) => [...curve.reportIDs ?? [], ...curve.reportID ? [curve.reportID] : []]))];
+    const pick = <K extends "correlation" | "r2" | "residualSD" | "rangeMgMl">(name: K) => group.find((curve) => curve[name] !== undefined)?.[name];
+    return {
+      ...first, reportID: undefined, reportIDs,
+      source: first.source + "（与另外 " + (group.length - 1) + " 份报告内嵌曲线完全一致，已合并）",
+      correlation: pick("correlation"), r2: pick("r2"), residualSD: pick("residualSD"), rangeMgMl: pick("rangeMgMl"),
+      points: group.find((curve) => curve.points.length)?.points ?? [],
+    };
+  });
+  return { curves: output, merged };
+}
+
+/** Sample-number stem: trailing replicate numbers are removed (325B-A-1 / 325B-A02 / 330A-B10 → 325B-A / 330A-B). */
+export function hplcSampleStem(sample: string): string | undefined {
+  const text = sample.normalize("NFKC").trim();
+  const stem = text.replace(/(?:[-_\s.#]+\d+|(?<=\p{L})\d{1,3})$/u, "").replace(/[-_\s.#]+$/u, "");
+  return stem && stem !== text && /\p{L}|\d/u.test(stem) ? stem : undefined;
+}
+
+/** Infers group rules from shared sample stems; a stem is a group only when ≥2 samples share it. */
+export function inferHplcGroupRules(samples: readonly string[], limit = 200): HplcConfig["groupRules"] {
+  const counts = new Map<string, { stem: string; count: number }>();
+  for (const sample of new Set(samples.map((item) => item.trim()).filter(Boolean))) {
+    const stem = hplcSampleStem(sample);
+    if (!stem) continue;
+    const key = compoundKey(stem);
+    const entry = counts.get(key) ?? { stem, count: 0 };
+    entry.count++;
+    counts.set(key, entry);
+  }
+  return [...counts.values()].filter(({ count }) => count >= 2)
+    .sort((a, b) => b.stem.length - a.stem.length || a.stem.localeCompare(b.stem, "zh-CN", { numeric: true }))
+    .slice(0, limit).map(({ stem }) => ({ prefix: stem.slice(0, 240), group: stem.slice(0, 240) }));
 }
 
 export type HplcMetric = "yield" | "conversion" | "selectivity" | "area" | "concentration" | "mass" | "remaining";

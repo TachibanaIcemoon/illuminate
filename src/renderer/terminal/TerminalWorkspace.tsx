@@ -15,6 +15,9 @@ interface SessionTab {
   state: "opening" | "ready" | "closed" | "error";
   message?: string;
   files?: "shown" | "hidden";
+  /** Kept so exited tabs can be reopened; never includes credentials. */
+  shell?: LocalShell;
+  target?: SshTarget;
   progress?: TerminalTransfer;
   port: TerminalPort;
 }
@@ -53,13 +56,21 @@ export function TerminalWorkspace({ api, visible }: { api?: TerminalAPI; visible
     return () => { attached = false; detach(); };
   }, [api, editTab, reportError]);
 
-  function start(request: TerminalOpen, title: string, location?: string) {
+  function start(request: TerminalOpen, title: string, location?: string, replaceID?: string) {
     if (!api) return;
-    if (ports.current.size >= 12) { setNotice("最多同时打开 12 个终端标签。"); return; }
+    if (ports.current.size >= 12 && !(replaceID && ports.current.has(replaceID))) { setNotice("最多同时打开 12 个终端标签。"); return; }
     const port: TerminalPort = { pending: "" };
     ports.current.set(request.id, port);
-    setTabs((previous) => [...previous, { id: request.id, type: request.type, title, location,
-      state: "opening", files: request.type === "sftp" ? "shown" : undefined, port }]);
+    const tab: SessionTab = { id: request.id, type: request.type, title, location,
+      state: "opening", files: request.type === "sftp" ? "shown" : undefined, port,
+      shell: request.type === "local" ? request.shell : undefined,
+      target: request.type === "local" ? undefined : { ...request.target } };
+    setTabs((previous) => replaceID && previous.some((item) => item.id === replaceID)
+      ? previous.map((item) => item.id === replaceID ? tab : item) : [...previous, tab]);
+    if (replaceID) {
+      ports.current.delete(replaceID);
+      void api.close(replaceID).catch(() => undefined);
+    }
     setActiveID(request.id);
     setNotice("");
     void api.open(request).then(() => {
@@ -73,6 +84,17 @@ export function TerminalWorkspace({ api, visible }: { api?: TerminalAPI; visible
     setConnection(undefined);
     start({ id: crypto.randomUUID(), type, target, secret }, target.label,
       target.username + "@" + target.host + ":" + target.port);
+  }
+
+  function reopen(tab: SessionTab) {
+    if (tab.type === "local" && tab.shell) {
+      start({ id: crypto.randomUUID(), type: "local", shell: tab.shell }, tab.title, tab.location, tab.id);
+    } else if (tab.target) {
+      const { target } = tab;
+      const profile = profiles.find((item) => item.host === target.host && item.port === target.port
+        && item.username === target.username) ?? { id: "", ...target };
+      setConnection({ profile });
+    }
   }
 
   function close(tab: SessionTab) {
@@ -129,6 +151,8 @@ export function TerminalWorkspace({ api, visible }: { api?: TerminalAPI; visible
           <span className="terminal-session-state" data-state={tab.state} role="status">{tab.message ?? (tab.type === "local" && ready
             ? "本地会话运行中" : states[tab.state])}</span>
           <div className="terminal-session-actions">
+            {(tab.state === "closed" || tab.state === "error") && (tab.shell || tab.target) &&
+              <button type="button" className="button" onClick={() => reopen(tab)}>重新打开</button>}
             {tab.type !== "sftp" && <>
               <button type="button" className="button" title="Ctrl+Shift+C" onClick={() => tab.port.copy?.()}>复制</button>
               <button type="button" className="button" title="Ctrl+Shift+V" disabled={!ready} onClick={() => tab.port.paste?.()}>粘贴</button>

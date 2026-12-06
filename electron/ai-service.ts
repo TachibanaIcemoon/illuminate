@@ -40,12 +40,25 @@ export function buildAIEndpoint(baseURL: string, provider: Provider): URL {
   return url;
 }
 
+export function readEnvApiKey(provider: Provider): string {
+  switch (provider) {
+    case "deepseek":
+      return (process.env.DEEPSEEK_API_KEY || process.env.ILLUMINATE_DEEPSEEK_API_KEY || "").trim();
+    case "openai":
+      return (process.env.OPENAI_API_KEY || "").trim();
+    case "claude":
+      return (process.env.ANTHROPIC_API_KEY || "").trim();
+    case "ollama":
+      return "";
+  }
+}
+
 export async function generateAIResponse(options: AIGenerationOptions): Promise<string> {
   const { provider, configuration } = options;
   const endpoint = buildAIEndpoint(configuration.baseURL, provider);
   const model = configuration.model.trim();
   if (!model || model.length > 1_024) throw new Error("AI 模型名称无效。 ");
-  const apiKey = options.apiKey.trim();
+  const apiKey = (options.apiKey ?? "").trim() || readEnvApiKey(provider);
   if (provider !== "ollama" && !apiKey) throw new Error("请先保存 API Key。 ");
   const system = validateContent(options.system, "系统提示", 200_000);
   if (!Array.isArray(options.messages) || options.messages.length < 1 || options.messages.length > 200) {
@@ -60,10 +73,14 @@ export async function generateAIResponse(options: AIGenerationOptions): Promise<
       content: validateContent(message.content, "消息", 1_000_000),
     };
   });
-  const maxTokens = options.maxTokens ?? 1_800;
-  if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 32_768) {
+  const requestedMaxTokens = options.maxTokens ?? 1_800;
+  if (!Number.isInteger(requestedMaxTokens) || requestedMaxTokens < 1 || requestedMaxTokens > 32_768) {
     throw new Error("maxTokens 必须在 1 到 32768 之间。 ");
   }
+  const isReasoner = /reasoner/i.test(model);
+  const maxTokens = isReasoner && requestedMaxTokens < 4_096
+    ? Math.max(requestedMaxTokens, 4_096)
+    : requestedMaxTokens;
 
   const headers: Record<string, string> = { "content-type": "application/json" };
   let body: Record<string, unknown>;
@@ -78,7 +95,9 @@ export async function generateAIResponse(options: AIGenerationOptions): Promise<
       max_tokens: maxTokens,
       messages: [{ role: "system", content: system }, ...messages],
     };
-    if (provider === "deepseek" && options.responseFormat === "json") body.response_format = { type: "json_object" };
+    if ((provider === "deepseek" || provider === "openai") && options.responseFormat === "json" && !isReasoner) {
+      body.response_format = { type: "json_object" };
+    }
   }
 
   if (options.onProgress) body.stream = true;
@@ -93,21 +112,47 @@ export async function generateAIResponse(options: AIGenerationOptions): Promise<
   }, options.timeoutMs ?? 90_000);
   let receivedHeaders = false;
   try {
-    const request = () => (options.fetchImpl ?? fetch)(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+    const request = async () => {
+      receivedHeaders = false;
+      const nextResponse = await (options.fetchImpl ?? fetch)(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      receivedHeaders = true;
+      return nextResponse;
+    };
     let response = await request();
-    receivedHeaders = true;
-    // Replay only an explicit pre-generation streaming rejection, never a partial response.
-    if (options.onProgress && [400, 415, 422].includes(response.status)) {
+    // Replay explicit pre-generation response_format or streaming rejections once, never a partial response.
+    let replayedResponseFormat = false;
+    let replayedStream = false;
+    for (let attempt = 0; attempt < 2 && !response.ok && [400, 415, 422].includes(response.status); attempt++) {
+      const canReplayResponseFormat =
+        !replayedResponseFormat &&
+        Boolean(body.response_format) &&
+        (response.status === 400 || response.status === 422);
+      const canReplayStream = !replayedStream && Boolean(body.stream);
+      if (!canReplayResponseFormat && !canReplayStream) break;
       const rejection = await response.text();
-      if (rejection.length < 16_384 && /stream/i.test(rejection) && /unsupported|not.support|unknown|unrecognized|不支持/i.test(rejection)) {
+      if (rejection.length >= 16_384) break;
+      if (canReplayResponseFormat && /response_format/i.test(rejection)) {
+        replayedResponseFormat = true;
+        delete body.response_format;
+        response = await request();
+        continue;
+      }
+      if (
+        canReplayStream &&
+        /stream/i.test(rejection) &&
+        /unsupported|not.support|unknown|unrecognized|不支持/i.test(rejection)
+      ) {
+        replayedStream = true;
         body.stream = false;
         response = await request();
+        continue;
       }
+      break;
     }
     if (!response.ok) throw providerHTTPError(response.status);
     const contentLength = Number(response.headers.get("content-length"));

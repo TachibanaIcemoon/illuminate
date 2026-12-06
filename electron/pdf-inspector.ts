@@ -12,6 +12,7 @@ export async function inspectPDF(bytes: Uint8Array): Promise<PDFInspection> {
     stopAtErrors: true,
     useSystemFonts: true,
     useWorkerFetch: false,
+    // pdfjs-dist 6 has no eval/new Function font path (isEvalSupported was removed).
   });
   let document: PDFDocumentProxy | undefined;
   try {
@@ -23,7 +24,8 @@ export async function inspectPDF(bytes: Uint8Array): Promise<PDFInspection> {
       throw new Error("EMPTY_PDF");
     }
     const metadata = await document.getMetadata();
-    const rawTitle = (metadata.info as Record<string, unknown>).Title;
+    const info = metadata.info as Record<string, unknown> | null | undefined;
+    const rawTitle = info?.Title;
     const title = typeof rawTitle === "string" ? rawTitle.trim() : undefined;
     return {
       pageCount: document.numPages,

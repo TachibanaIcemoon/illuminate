@@ -29,6 +29,17 @@ const tabs = [
 type Tab = (typeof tabs)[number][0];
 const selectionKey = "illuminate:reaction-project";
 
+const AUDIT_ACTIONS: Record<string, string> = {
+  create: "创建项目", edit: "编辑项目信息", space: "更新化学空间", screen: "筛选实验设计", batch: "创建实验批次",
+  approveBatch: "批准批次", startBatch: "开始批次", cancelBatch: "取消批次", saveRecord: "保存实验记录",
+  finishBatch: "完成批次", calibration: "保存校准", quantify: "定量分析", literature: "添加文献证据",
+  reviewAgent: "审阅智能体建议", optimize: "运行优化", reviewOptimization: "审阅优化建议",
+  agentStart: "启动文献智能体", agentApply: "应用智能体结果", review: "审阅", restore: "从备份恢复",
+};
+function auditActionLabel(action: string): string {
+  return AUDIT_ACTIONS[action] ?? action;
+}
+
 interface WorkspaceProps {
   desktop?: IlluminateAPI;
   papers: readonly Paper[];
@@ -272,7 +283,7 @@ function Overview({ project, busy, apply, perform, save, go }: PanelProps & { go
         <p className="rx-hint">项目版本 {project.revision} · 历史化学空间 {project.spaceHistory.length} 版 · 历史项目信息 {project.metadataHistory.length} 版</p>
         <DataTable headers={["时间", "版本", "操作", "对象"]}>
           {project.audit.slice(-40).reverse().map((entry) => <tr key={entry.revision}>
-            <td>{dateLabel(entry.at)}</td><td>{entry.revision}</td><td>{entry.action}</td><td><code>{entry.subject}</code></td>
+            <td>{dateLabel(entry.at)}</td><td>{entry.revision}</td><td>{auditActionLabel(entry.action)}</td><td><code>{entry.subject}</code></td>
           </tr>)}
         </DataTable>
       </Card>

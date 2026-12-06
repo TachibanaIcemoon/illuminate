@@ -134,9 +134,24 @@ export function createResearchToolRunner({
       case "list_reaction_projects":
       case "read_reaction_project":
       case "screen_reaction_conditions":
-      case "rank_reaction_conditions": {
+      case "rank_reaction_conditions":
+      case "list_hplc_batches":
+      case "read_hplc_batch":
+      case "import_hplc_archive":
+      case "plot_hplc_curve": {
         const { executeSkillAnalysisTool } = await import("./skillAnalysisTools");
-        return executeSkillAnalysisTool(call, getConversation() ?? conversation, api.reaction, signal);
+        return executeSkillAnalysisTool(
+          call,
+          getConversation() ?? conversation,
+          api.reaction,
+          signal,
+          {
+            hplcAPI: api.hplc,
+            projectFiles: api.projectFiles,
+            ai: api.ai,
+            question: clean,
+          },
+        );
       }
       case "analyze_data":
       case "analyze_spectrum": {
@@ -183,6 +198,8 @@ export function createResearchToolRunner({
           currentOptions.papers,
           call.arguments.workspace === "reaction" && call.arguments.id !== undefined && api.reaction
             ? (await api.reaction.list()).projects : [],
+          call.arguments.workspace === "hplc" && call.arguments.id !== undefined && api.hplc
+            ? await api.hplc.list() : [],
         );
         const { workspace, id, namespace, context } = target;
         signal.throwIfAborted();

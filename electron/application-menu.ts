@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, Menu, nativeImage, shell, type MenuItemConstructorOptions } from "electron";
-import { join } from "node:path";
-import { APP_NAME, APP_TAGLINE, BRAND_ASSET } from "../src/shared/brand.js";
+import { APP_NAME, APP_TAGLINE } from "../src/shared/brand.js";
+import { resolveBrandIcon } from "./main-window.js";
 import { windowMenuLabels } from "../src/shared/windowMenu.js";
 import type { ImportResult } from "../src/shared/ipc.js";
 import type { ApplicationServices } from "./application-startup.js";
@@ -96,7 +96,7 @@ export function createApplicationMenu({
       click: () => {
         const info = { type: "info", title: "关于 illuminate", message: APP_NAME,
           detail: APP_TAGLINE + "\nV" + app.getVersion(),
-          icon: nativeImage.createFromPath(join(app.getAppPath(), "dist", BRAND_ASSET)).resize({ width: 64 }),
+          icon: nativeImage.createFromPath(resolveBrandIcon(app.getAppPath())).resize({ width: 64 }),
         } as const;
         const window = BrowserWindow.getFocusedWindow();
         void (window ? dialog.showMessageBox(window, info) : dialog.showMessageBox(info)).catch(showMenuError);

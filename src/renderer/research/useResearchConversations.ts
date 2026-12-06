@@ -5,6 +5,7 @@ import type {
   ResearchPaperSearchResult,
   IlluminateAPI,
 } from "../../shared/ipc";
+import type { HplcUpload } from "../../shared/hplc/ipc";
 import {
   configurationFor,
   type Paper,
@@ -21,6 +22,11 @@ import { savedDrawing } from "./researchDrawing";
 import { citationReceipt, citationToolNames, localKnowledgeRequest } from "./knowledgeTools";
 import { createReactioFromFile, localReactioRequest } from "./reactioDrawingTool";
 import { documentSkillCall } from "./documentTools";
+import {
+  extractHplcBatchReceipt,
+  importAndAnalyzeHplcUploads,
+  resolveHplcClient,
+} from "./hplcTools";
 import { interpretSpectrum, spectrumAgentRequest } from "./spectrumAgent";
 import { isLocalSkillInvocation, parseConversationSkill, skillSourceMatches, type ConversationSkill } from "./conversationSkills";
 import { closeResearchSkillRun, createResearchSkillRun, parseResearchSkill, researchAgents } from "./researchSkill";
@@ -416,13 +422,26 @@ export function useResearchConversations(options: ResearchOptions) {
   }, []);
 
   const send = useCallback(
-    async (conversationID: string, question: string, drawingFile?: File) => {
+    async (
+      conversationID: string,
+      question: string,
+      drawingFile?: File,
+      hplcUploads?: HplcUpload[],
+    ) => {
       const currentOptions = optionsRef.current;
       const conversation = get(conversationID);
-      const clean = question.trim();
+      const hasHplcUploads = Boolean(hplcUploads && hplcUploads.length > 0);
+      const rawClean = question.trim();
+      const clean =
+        rawClean ||
+        (hasHplcUploads
+          ? hplcUploads!.length === 1
+            ? `/hplc 解析 ${hplcUploads![0].path}`
+            : `/hplc 批量解析 ${hplcUploads!.length} 个 HPLC 文件`
+          : "");
       if (!conversation || !clean || conversation.archivedAt) return;
       const invocation = parseConversationSkill(clean);
-      if (invocation && isLocalSkillInvocation(invocation) && !drawingFile) {
+      if (invocation && isLocalSkillInvocation(invocation) && !drawingFile && !hasHplcUploads) {
         await persist({ ...conversation, draft: "" });
         currentOptions.onOpenSkill(invocation.skill, conversation.projectID, conversation.context);
         return;
@@ -432,24 +451,32 @@ export function useResearchConversations(options: ResearchOptions) {
       const research = parseResearchSkill(clean);
       if (research && !research.topic) throw new Error("请在 /research 后输入研究问题。");
       const topic = invocation?.topic || clean;
-      const directDrawing: ResearchToolCall | undefined = drawingFile
-        ? { action: "tool", tool: "reactio_import", arguments: { file: drawingFile.name } }
-        : !skill || skill.id === "draw" ? localReactioRequest(topic, skill?.id === "draw") : undefined;
-      const documentSkill = skill?.id === "docx" || skill?.id === "ocr" ? skill.id : undefined;
-      const spectrumSkill = skill?.id === "spectrum";
-      const directKnowledge = skill?.id === "knowledge" ? localKnowledgeRequest(topic) : undefined;
-      const directSkill = !!directDrawing || !!documentSkill || spectrumSkill || !!directKnowledge;
+      const directDrawing: ResearchToolCall | undefined = !hasHplcUploads
+        ? drawingFile
+          ? { action: "tool", tool: "reactio_import", arguments: { file: drawingFile.name } }
+          : !skill || skill.id === "draw" ? localReactioRequest(topic, skill?.id === "draw") : undefined
+        : undefined;
+      const documentSkill = !hasHplcUploads && (skill?.id === "docx" || skill?.id === "ocr") ? skill.id : undefined;
+      const spectrumSkill = !hasHplcUploads && skill?.id === "spectrum";
+      const directKnowledge = !hasHplcUploads && skill?.id === "knowledge" ? localKnowledgeRequest(topic) : undefined;
+      const directSkill = hasHplcUploads || !!directDrawing || !!documentSkill || spectrumSkill || !!directKnowledge;
       const pastReactionStudy = conversation.messages.some((message) =>
         message.researchRun && shouldPlanReaction(message.researchRun.topic, message.researchRun.source?.kind === "reaction"));
       const planReaction = !directSkill && (!skill || skill.id === "reaction" || !!research) &&
         shouldPlanReaction(topic, skill?.id === "reaction" || conversation.context?.kind === "reaction" || pastReactionStudy);
       if (activeRef.current || currentOptions.externalBusy)
         throw new Error("已有AI任务正在执行，请等待或停止后再发送。");
-      if (!currentOptions.api)
+      if (!currentOptions.api && !(hasHplcUploads && resolveHplcClient()))
         throw new Error("请在 Windows 桌面版的设置中配置AI服务后发送。");
       if (clean.length > 30_000)
         throw new Error("消息超过30000字符，请拆分后发送。");
-      const api = currentOptions.api;
+      const fallbackAI: IlluminateAPI["ai"] = {
+        generate: async () => {
+          throw new Error("请在设置中配置 AI 服务。");
+        },
+        cancel: async () => undefined,
+      };
+      const api = currentOptions.api ?? ({ ai: fallbackAI } as IlluminateAPI);
       const operation: ActiveOperation = {
         conversationID,
         messageID: crypto.randomUUID(),
@@ -459,7 +486,7 @@ export function useResearchConversations(options: ResearchOptions) {
       };
       activeRef.current = operation;
       setActive(operation);
-      setStatus("正在读取来源");
+      setStatus(hasHplcUploads ? "批量解析 HPLC 数据包" : "正在读取来源");
       setError("");
       const signal = operation.controller.signal;
       const model = directDrawing || documentSkill || directKnowledge ? undefined : configurationFor(currentOptions.preferences).model;
@@ -472,7 +499,7 @@ export function useResearchConversations(options: ResearchOptions) {
         model,
         tools: [],
         researchRun: research && createResearchSkillRun(research.topic, operation.startedAt, conversation.context),
-        skillID: directDrawing ? "draw" : skill?.id,
+        skillID: hasHplcUploads ? (skill?.id ?? "hplc") : directDrawing ? "draw" : skill?.id,
       };
       try {
         const next = {
@@ -488,7 +515,7 @@ export function useResearchConversations(options: ResearchOptions) {
               id: crypto.randomUUID(),
               role: "user" as const,
               content: clean,
-              skillID: skill?.id,
+              skillID: hasHplcUploads ? (skill?.id ?? "hplc") : skill?.id,
               state: "complete" as const,
               createdAt: Date.now(),
             },
@@ -499,6 +526,78 @@ export function useResearchConversations(options: ResearchOptions) {
         signal.throwIfAborted();
         const project = currentOptions.projects.projects.find((item) => item.id === conversation.projectID);
         if (directSkill && (!project || project.archivedAt)) throw new Error("此会话的项目不可用，请先选择可用项目。");
+        if (hasHplcUploads && hplcUploads) {
+          const activityID = crypto.randomUUID();
+          const receipt: ResearchToolActivity = {
+            id: activityID,
+            tool: "import_hplc_archive",
+            title: "批量解析 HPLC 数据包",
+            arguments: JSON.stringify({
+              files: hplcUploads.slice(0, 12).map((item) => item.path),
+              totalFiles: hplcUploads.length,
+            }),
+            result: "",
+            state: "running",
+          };
+          await updateMessage(conversationID, response.id, (message) => ({
+            ...message,
+            tools: [...(message.tools ?? []), receipt],
+          }));
+          signal.throwIfAborted();
+          const outcome = await waitForOperation(
+            importAndAnalyzeHplcUploads({
+              uploads: hplcUploads,
+              prompt: invocation ? invocation.topic : rawClean,
+              hplcAPI: currentOptions.api?.hplc,
+              ai: currentOptions.api?.ai,
+              modelLabel: model,
+              signal,
+            }),
+            signal,
+          );
+          signal.throwIfAborted();
+          const boundContext: ConversationContext = {
+            kind: "hplc",
+            sourceID: outcome.batch.id,
+            title: outcome.batch.name,
+            namespace: "hplc",
+          };
+          const latest = get(conversationID) ?? next;
+          const origins =
+            latest.context && contextKey(latest.context) !== contextKey(boundContext)
+              ? [...(latest.originContexts ?? []), latest.context]
+              : latest.originContexts;
+          await persist({
+            ...latest,
+            context: boundContext,
+            originContexts: origins?.filter(
+              (value, index, all) =>
+                all.findIndex((candidate) => contextKey(candidate) === contextKey(value)) === index,
+            ),
+            updatedAt: Date.now(),
+            messages: latest.messages.map((message) =>
+              message.id === response.id
+                ? {
+                    ...message,
+                    state: "complete" as const,
+                    duration: (Date.now() - operation.startedAt) / 1000,
+                    content: outcome.markdown,
+                    hplcBatchResult: outcome.batchResult,
+                    tools: message.tools?.map((tool) =>
+                      tool.id === activityID
+                        ? {
+                            ...tool,
+                            state: "complete" as const,
+                            result: outcome.receiptSummary.slice(0, 36_000),
+                          }
+                        : tool,
+                    ),
+                  }
+                : message,
+            ),
+          });
+          return;
+        }
         const reactionSnapshot = (research || planReaction) && next.context?.kind === "reaction" && api.reaction
           ? await waitForOperation(api.reaction.get(next.context.sourceID), signal)
           : undefined;
@@ -553,6 +652,9 @@ export function useResearchConversations(options: ResearchOptions) {
           skill?.id === "knowledge"
             ? "引用关系只根据引用工具回执。用户只要求本地数据时设置 localOnly=true，未找到路径时说明当前索引范围。"
             : "",
+          skill?.id === "hplc" || next.context?.kind === "hplc"
+            ? "处理 HPLC 色谱与产率数据时：用户要求绘制曲线、趋势、组间对比或散点相关性时调用 plot_hplc_curve 生成内嵌交互曲线卡片；查询批次或样品表时调用 list_hplc_batches 或 read_hplc_batch。严禁编造保留时间、峰面积或产率。"
+            : "",
           planReaction ? reactionPlanningPrompt : "",
           localProposal ? "应用会在答复前附上这份候选或初探草案。请补充仍需确认的假设、适用范围和验证方法。\n" + localProposal : "",
         ].join("\n");
@@ -599,15 +701,38 @@ export function useResearchConversations(options: ResearchOptions) {
           }
           const drawing = state === "complete" ? savedDrawing(call, result) : undefined;
           const knowledge = state === "complete" && citationToolNames.some((name) => name === call.tool) ? citationReceipt(result) : undefined;
+          const hplcReceipt = state === "complete" ? extractHplcBatchReceipt(call.tool, result) : undefined;
+          if (hplcReceipt) {
+            const latest = get(conversationID);
+            const hplcContext: ConversationContext = {
+              kind: "hplc",
+              sourceID: hplcReceipt.batchID,
+              title: hplcReceipt.batchName,
+              namespace: "hplc",
+            };
+            if (latest && contextKey(latest.context) !== contextKey(hplcContext)) {
+              const origins = latest.context ? [...(latest.originContexts ?? []), latest.context] : latest.originContexts;
+              await persist({
+                ...latest,
+                context: hplcContext,
+                originContexts: origins?.filter(
+                  (value, index, all) =>
+                    all.findIndex((candidate) => contextKey(candidate) === contextKey(value)) === index,
+                ),
+                updatedAt: Date.now(),
+              });
+            }
+          }
           await updateMessage(conversationID, response.id, (message) => ({
             ...message,
             tools: message.tools?.map((tool) => tool.id === activity.id
               ? { ...tool, result: result.slice(0, 36_000), state } : tool),
             drawing: drawing ?? message.drawing,
             citationNetwork: knowledge?.network ?? message.citationNetwork,
+            hplcBatchResult: hplcReceipt ?? message.hplcBatchResult,
             citations,
           }));
-          return { result, state, drawing, knowledge };
+          return { result, state, drawing, knowledge, hplcReceipt };
         };
 
         const spectrum = spectrumSkill ? spectrumAgentRequest(topic) : undefined;
@@ -669,22 +794,50 @@ export function useResearchConversations(options: ResearchOptions) {
           let streamed = "";
           const reasoningBefore = get(conversationID)?.messages.find((message) => message.id === response.id)?.reasoning ?? "";
           let reasoning = reasoningBefore;
-          const output = await waitForOperation(
-            api.ai.generate(systemPrompt, history, 6000, (progress) => {
-              if (signal.aborted || activeRef.current !== operation || !mounted.current) return;
-              if (progress.type === "text") streamed += progress.delta;
-              else reasoning += (reasoning === reasoningBefore && reasoningBefore ? "\n\n" : "") + progress.delta;
-              const record = get(conversationID);
-              if (!record) return;
-              // Live output remains in memory; final/failed/interrupted commits use the normal save queue.
-              replace(records.current.map((item) => item.id === conversationID ? {
-                ...record, messages: record.messages.map((message) => message.id === response.id ? {
-                  ...message, content: researchReplyPreview(streamed), reasoning: reasoning || undefined,
-                } : message),
-              } : item));
-            }),
-            signal,
-          );
+          let output: string;
+          try {
+            output = await waitForOperation(
+              api.ai.generate(systemPrompt, history, 6000, (progress) => {
+                if (signal.aborted || activeRef.current !== operation || !mounted.current) return;
+                if (progress.type === "text") streamed += progress.delta;
+                else reasoning += (reasoning === reasoningBefore && reasoningBefore ? "\n\n" : "") + progress.delta;
+                const record = get(conversationID);
+                if (!record) return;
+                // Live output remains in memory; final/failed/interrupted commits use the normal save queue.
+                replace(records.current.map((item) => item.id === conversationID ? {
+                  ...record, messages: record.messages.map((message) => message.id === response.id ? {
+                    ...message, content: researchReplyPreview(streamed), reasoning: reasoning || undefined,
+                  } : message),
+                } : item));
+              }),
+              signal,
+            );
+          } catch (aiError) {
+            if (
+              !signal.aborted &&
+              step === 0 &&
+              (skill?.id === "hplc" || next.context?.kind === "hplc") &&
+              resolveHplcClient(api.hplc) &&
+              /api\s*key|密钥|未配置|401|unauthori/iu.test(aiError instanceof Error ? aiError.message : String(aiError))
+            ) {
+              const fallbackPlot = await executeActivity({
+                action: "tool",
+                tool: "plot_hplc_curve",
+                arguments: { prompt: topic },
+              });
+              if (fallbackPlot.state === "complete" && fallbackPlot.hplcReceipt) {
+                const headline = fallbackPlot.hplcReceipt.commentary?.headline ?? `已基于批次「${fallbackPlot.hplcReceipt.batchName}」生成数据曲线。`;
+                await updateMessage(conversationID, response.id, (message) => ({
+                  ...message,
+                  content: `${headline}\n\n*注：当前未配置在线 AI 模型密钥，已通过本地确定性引擎完成曲线绘制与统计核验。*`,
+                  state: "complete",
+                  duration: (Date.now() - operation.startedAt) / 1000,
+                }));
+                return;
+              }
+            }
+            throw aiError;
+          }
           signal.throwIfAborted();
           const call = parseToolCall(output);
           if (!call) {

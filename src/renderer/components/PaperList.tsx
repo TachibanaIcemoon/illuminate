@@ -1,4 +1,5 @@
 import type { Paper, PaperFolder } from "../../shared/models";
+import { useState } from "react";
 import { Icon } from "./Icon";
 import { formatPaperDate } from "./libraryState";
 
@@ -12,6 +13,8 @@ interface PaperListProps {
   onSelectPaper: (paperID: string) => void;
   onToggleFavorite: (paperID: string) => void;
   onImport: () => void;
+  /** When provided, `.pdf` files dropped on the list are handed to the desktop importer. */
+  onDropPDFs?: (files: File[]) => void;
   folders?: readonly PaperFolder[];
   onMovePaper?: (paperID: string, folderID?: string) => void;
   onRenamePaper?: (paperID: string) => void;
@@ -28,14 +31,38 @@ export function PaperList({
   onSelectPaper,
   onToggleFavorite,
   onImport,
+  onDropPDFs,
   folders = [],
   onMovePaper,
   onRenamePaper,
   onRemovePaper,
 }: PaperListProps) {
   const selectedPaper = papers.find((paper) => paper.id === selectedPaperID);
+  const [dragging, setDragging] = useState(false);
+  const hasFiles = (event: React.DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  const dropHandlers = onDropPDFs ? {
+    onDragOver: (event: React.DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      setDragging(true);
+    },
+    onDragLeave: (event: React.DragEvent) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+    },
+    onDrop: (event: React.DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      setDragging(false);
+      const files = Array.from(event.dataTransfer.files).filter((file) =>
+        file.type === "application/pdf" || /\.pdf$/i.test(file.name));
+      if (files.length) onDropPDFs(files);
+    },
+  } : {};
   return (
-    <section className="paper-list-pane" aria-labelledby="paper-list-title">
+    <section className="paper-list-pane" aria-labelledby="paper-list-title" data-dragging={dragging || undefined}
+      style={dragging ? { outline: "2px dashed var(--accent, #4f8cff)", outlineOffset: -4 } : undefined}
+      {...dropHandlers}>
       <header className="pane-header paper-list-header">
         <div>
           <h1 id="paper-list-title">{title}</h1>
@@ -96,7 +123,7 @@ export function PaperList({
             <p>
               {query
                 ? "换一个关键词，或清除搜索条件。"
-                : "导入 PDF 后，论文会显示在这里。"}
+                : onDropPDFs ? "导入 PDF 后，论文会显示在这里。也可以直接把 PDF 拖到此处。" : "导入 PDF 后，论文会显示在这里。"}
             </p>
             {!query && (
               <button className="button secondary-button" onClick={onImport} type="button">

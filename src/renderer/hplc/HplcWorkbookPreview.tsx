@@ -6,7 +6,7 @@ import {
 } from "../../shared/hplc/workbook-source";
 import { readPreviewWorkbook, type PreviewSheet, type PreviewWorkbook } from "./workbookPreview";
 import { workbookTrendData } from "./workbookTrends";
-import { HplcTrendChart } from "./HplcTrends";
+import { HplcTrendChart, type HplcCurveAIProps } from "./HplcTrends";
 
 async function loadReference(readDesktop: HplcAPI["referenceWorkbook"] | undefined, signal: AbortSignal) {
   if (readDesktop) return readDesktop();
@@ -18,12 +18,14 @@ async function loadReference(readDesktop: HplcAPI["referenceWorkbook"] | undefin
   return new Uint8Array(await response.arrayBuffer());
 }
 
-export function HplcWorkbookPreview({ readReference }: { readReference?: HplcAPI["referenceWorkbook"] }) {
+export function HplcWorkbookPreview({ readReference, ai, modelLabel, onOpenSettings, initialCurveSpec }: {
+  readReference?: HplcAPI["referenceWorkbook"];
+} & HplcCurveAIProps) {
   const [reference, setReference] = useState<PreviewWorkbook>();
   const [selected, setSelected] = useState<PreviewWorkbook>();
   const [sheetIndex, setSheetIndex] = useState(0);
   const [mode, setMode] = useState<"table" | "curves">(() =>
-    new URLSearchParams(window.location.search).get("mode") === "curves" ? "curves" : "table");
+    initialCurveSpec || new URLSearchParams(window.location.search).get("mode") === "curves" ? "curves" : "table");
   const [loading, setLoading] = useState(true);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
@@ -91,7 +93,8 @@ export function HplcWorkbookPreview({ readReference }: { readReference?: HplcAPI
       </div>
       {trends ? <HplcTrendChart key={workbook.filename + ":" + sheetIndex} samples={trends.samples} indicators={trends.indicators}
         title={trends.item + "趋势"} description={trends.samples.length + " 个" + trends.item + " · 按工作表顺序"}
-        item={trends.item} axis={trends.axis} seriesLabel="分组" panelLabel="工作簿统计曲线" embedded />
+        item={trends.item} axis={trends.axis} seriesLabel="分组" panelLabel="工作簿统计曲线" embedded
+        ai={ai} modelLabel={modelLabel} onOpenSettings={onOpenSettings} initialCurveSpec={initialCurveSpec} />
         : <WorkbookSheet sheet={sheet} />}
     </> : <p className="hplc-empty" role="status">{loading || opening ? "正在读取工作簿…"
       : "请选择要查看的 Excel 文件。"}</p>}

@@ -13,9 +13,11 @@ export interface WorkspaceLocation {
   document?: { id: string; namespace: string; projectID: string };
 }
 
+const MAX_LOCATIONS = 100;
+
 function locationKey(location: WorkspaceLocation): string {
   const { document } = location;
-  return JSON.stringify([location.workspace, location.projectID, location.folderID, location.conversationID,
+  return JSON.stringify([location.workspace, location.projectID, location.folderID, location.paperID, location.conversationID,
     location.researchRunID, location.projectOverview, document?.id, document?.namespace, document?.projectID]);
 }
 
@@ -39,7 +41,7 @@ export function useWorkspaceHistory(
         locations[previous.index] = location;
         return { locations, index: previous.index };
       }
-      const locations = [...previous.locations.slice(0, previous.index + 1), location];
+      const locations = [...previous.locations.slice(0, previous.index + 1), location].slice(-MAX_LOCATIONS);
       return { locations, index: locations.length - 1 };
     });
   }, [ready, location, history.index]);

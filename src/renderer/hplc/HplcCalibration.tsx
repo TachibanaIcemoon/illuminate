@@ -19,6 +19,28 @@ function curveLabel(curve: HplcCurve) {
   return curve.compound + " · " + reviewLabels[curve.review] + " · " + shortFile(curve.source);
 }
 
+function hasLinearEquation(curve: HplcCurve): boolean {
+  return curve.slope !== undefined && Number.isFinite(curve.slope) &&
+    curve.intercept !== undefined && Number.isFinite(curve.intercept);
+}
+
+function effectivePlotRange(curve: HplcCurve): [number, number] | undefined {
+  if (curve.rangeMgMl) return curve.rangeMgMl;
+  if (curve.points.length) {
+    const xs = curve.points.map((point) => point.concentrationMgMl);
+    const low = Math.min(...xs), high = Math.max(...xs);
+    return low < high ? [low, high] : [0, Math.max(high, 0.5)];
+  }
+  if (hasLinearEquation(curve)) return [0, 0.5];
+  return undefined;
+}
+
+function formatEquation(curve: HplcCurve): string {
+  if (!hasLinearEquation(curve)) return "—";
+  const sign = curve.intercept! < 0 ? " - " : " + ";
+  return `Area = ${num(curve.slope)}·C${sign}${num(Math.abs(curve.intercept!))}`;
+}
+
 export function HplcCalibration({ batch, batches, api, disabled, operate, saveFile, onOriginal }: {
   batch: HplcBatch; batches: HplcBatchSummary[]; api: HplcAPI; disabled: boolean; operate: BatchOperation;
   saveFile(work: () => Promise<string | undefined>): Promise<void>; onOriginal(file: string): void;
@@ -37,8 +59,14 @@ export function HplcCalibration({ batch, batches, api, disabled, operate, saveFi
     (!curve || compoundKey(item.compound) === compoundKey(curve.compound)));
   const compare = historyOptions.find((item) => item.id === historyCurveID) ?? historyOptions[0];
   const traces = [curve, compare].filter((item): item is HplcCurve => !!item);
-  const canPlot = traces.some((item) => residuals ? item.points.some((point) => point.residual !== undefined)
-    : item.rangeMgMl || item.points.length);
+  const plotTraces = traces.map((item) => {
+    const plotRange = effectivePlotRange(item);
+    return plotRange && !item.rangeMgMl ? { ...item, rangeMgMl: plotRange } : item;
+  });
+  const usesDefaultRange = !residuals && traces.some((item) => !item.rangeMgMl && !item.points.length && hasLinearEquation(item));
+  const canPlot = traces.some((item) => residuals
+    ? item.points.some((point) => point.residual !== undefined)
+    : Boolean(item.rangeMgMl || item.points.length || hasLinearEquation(item)));
   useEffect(() => {
     let active = true;
     setHistory(undefined);
@@ -104,17 +132,20 @@ export function HplcCalibration({ batch, batches, api, disabled, operate, saveFi
         }}>复制历史曲线到本批</button>}
       </div>
       {historyError && <p className="hplc-inline-warning" role="alert">{historyError}</p>}
-      {canPlot ? <HplcChartFrame title="标准曲线图" legend={traces.map((item, i) => item.compound + (i === 0 ? " · 本批" : " · 历史"))}
-        onExport={(kind, data) => void saveFile(async () => api.export(compare && history ? [batch.id, history.id] : [batch.id], kind, await data()))}>
-        <HplcCurvePlot curves={traces} residuals={residuals} />
-      </HplcChartFrame> : <p className="hplc-caption">{residuals ? "需有拟合标准点才能绘制残差图。" : "录入实际校准范围或标准点后即可绘图。"}</p>}
+      {canPlot ? <>
+        <HplcChartFrame title="标准曲线图" legend={traces.map((item, i) => item.compound + (i === 0 ? " · 本批" : " · 历史"))}
+          onExport={(kind, data) => void saveFile(async () => api.export(compare && history ? [batch.id, history.id] : [batch.id], kind, await data()))}>
+          <HplcCurvePlot curves={plotTraces} residuals={residuals} />
+        </HplcChartFrame>
+        {usesDefaultRange && <p className="hplc-caption">当前内嵌方程未登记浓度上下限，默认按 0 – 0.5 mg/mL 区间绘制线性曲线 Area = m·C + b。</p>}
+      </> : <p className="hplc-caption">{residuals ? "需有拟合标准点才能绘制残差图。" : "录入线性方程（斜率 m 与截距 b）、校准范围或标准点后即可绘图。"}</p>}
     </section>
   </>;
 }
 
 function CurveValues({ curves }: { curves: HplcCurve[] }) {
-  return <HplcTable label="曲线参数" header={["物质", "版本", "斜率 m", "截距 b", "Correlation", "R²", "残差 SD", "RT (min)", "范围 (mg/mL)"]}
-    rows={curves.map((curve) => [curve.compound, reviewLabels[curve.review], num(curve.slope), num(curve.intercept),
+  return <HplcTable label="曲线参数" header={["物质", "版本", "线性方程", "斜率 m", "截距 b", "Correlation", "R²", "残差 SD", "RT (min)", "范围 (mg/mL)"]}
+    rows={curves.map((curve) => [curve.compound, reviewLabels[curve.review], formatEquation(curve), num(curve.slope), num(curve.intercept),
       num(curve.correlation), num(curve.r2), num(curve.residualSD), num(curve.retentionMin),
       curve.rangeMgMl ? curve.rangeMgMl.map(num).join(" – ") : "未登记"])} />;
 }

@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type DragEvent } from "react";
 import type { IlluminateAPI } from "../../shared/ipc";
-import type { Paper, PaperFolder } from "../../shared/models";
+import type { Paper, PaperFolder, Preferences } from "../../shared/models";
 import { scopedAIClient } from "../ai/scopedClient";
 import { Icon } from "./Icon";
+import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
 import { WORKSPACE_TITLES, type WorkspaceID } from "./libraryState";
 
 const PdfReader = lazy(() =>
@@ -43,6 +44,11 @@ const WavefunctionWorkspace = lazy(() =>
     default: module.WavefunctionWorkspace,
   })),
 );
+const HplcWorkspace = lazy(() =>
+  import("../hplc/HplcWorkspace").then((module) => ({
+    default: module.HplcWorkspace,
+  })),
+);
 
 export interface WorkspaceSlots {
   pdfReader?: (paper: Paper) => React.ReactNode;
@@ -69,8 +75,11 @@ export interface WorkspaceProps {
   selectedPaper?: Paper;
   desktopAvailable: boolean;
   ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
+  hplc?: IlluminateAPI["hplc"];
   citations?: IlluminateAPI["citations"];
+  preferences?: Preferences;
   projectID?: string;
+  requestedBatchID?: string;
   openDocument?: {
     id: string;
     namespace: string;
@@ -80,7 +89,11 @@ export interface WorkspaceProps {
   slots?: WorkspaceSlots;
   generatingConcepts?: boolean;
   conceptGenerationProgress?: string;
+  /** Lets the error boundary send the user back to the conversation workspace. */
+  onReturnToChat?: () => void;
+  onOpenSettings?: () => void;
   onImport: () => void;
+  onDropPDFs?: (files: File[]) => void;
   onPageChange: (paperID: string, pageIndex: number, pageCount: number) => void;
   onToggleBookmark: (paperID: string, pageIndex: number) => void;
   onOpenPaper: (paperID: string) => void;
@@ -95,13 +108,19 @@ export function Workspace({
   selectedPaper,
   desktopAvailable,
   ai,
+  hplc,
   citations,
+  preferences,
   projectID,
+  requestedBatchID,
   openDocument,
   slots,
   generatingConcepts,
   conceptGenerationProgress,
+  onReturnToChat,
+  onOpenSettings,
   onImport,
+  onDropPDFs,
   onPageChange,
   onToggleBookmark,
   onOpenPaper,
@@ -110,13 +129,50 @@ export function Workspace({
 }: WorkspaceProps) {
   const paperWorkspace = workspace === "library" || workspace === "favorites";
   const [terminalOpened, setTerminalOpened] = useState(false);
+  const [draggingPDFs, setDraggingPDFs] = useState(false);
   useEffect(() => {
     if (workspace === "terminal") setTerminalOpened(true);
   }, [workspace]);
-  const workspaceAI = scopedAIClient(
-    ai,
-    `${workspace}:${projectID ?? "default-workspace"}`,
+  useEffect(() => {
+    setDraggingPDFs(false);
+  }, [workspace, selectedPaper?.id]);
+  const boundaryKey = [
+    workspace,
+    projectID ?? "",
+    paperWorkspace ? selectedPaper?.id ?? "" : "",
+    openDocument?.namespace ?? "",
+    openDocument?.id ?? "",
+  ].join(":");
+  const workspaceAI = useMemo(
+    () => scopedAIClient(ai, `${workspace}:${projectID ?? "default-workspace"}`),
+    [ai, workspace, projectID],
   );
+  const hplcAI = useMemo(() => scopedAIClient(ai, "hplc"), [ai]);
+  const hasFiles = (event: DragEvent<HTMLElement>) =>
+    Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  const emptyPaperDropHandlers = onDropPDFs
+    ? {
+        onDragOver: (event: DragEvent<HTMLElement>) => {
+          if (!hasFiles(event)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          setDraggingPDFs(true);
+        },
+        onDragLeave: (event: DragEvent<HTMLElement>) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+            setDraggingPDFs(false);
+        },
+        onDrop: (event: DragEvent<HTMLElement>) => {
+          if (!hasFiles(event)) return;
+          event.preventDefault();
+          setDraggingPDFs(false);
+          const files = Array.from(event.dataTransfer.files).filter(
+            (file) => file.type === "application/pdf" || /\.pdf$/i.test(file.name),
+          );
+          if (files.length) onDropPDFs(files);
+        },
+      }
+    : {};
 
   return (
     <main className="workspace-pane" aria-label={paperWorkspace && selectedPaper
@@ -131,15 +187,39 @@ export function Workspace({
         >
           {(terminalOpened || workspace === "terminal") && (
             <div className="workspace-terminal-host" hidden={workspace !== "terminal"}>
-              {slots?.terminal?.()}
+              <WorkspaceErrorBoundary
+                resetKey={`terminal:${projectID ?? ""}`}
+                title={WORKSPACE_TITLES.terminal}
+                onReturnToChat={onReturnToChat}
+              >
+                {slots?.terminal?.()}
+              </WorkspaceErrorBoundary>
             </div>
           )}
-          {workspace === "terminal" ? null : workspace === "skills" ? (
+          {workspace === "terminal" ? null : (
+          <WorkspaceErrorBoundary
+            resetKey={boundaryKey}
+            title={WORKSPACE_TITLES[workspace]}
+            onReturnToChat={workspace === "research" ? undefined : onReturnToChat}
+          >
+          {workspace === "skills" ? (
             slots?.skills?.()
           ) : workspace === "reaction" ? (
             slots?.reaction?.()
           ) : workspace === "hplc" ? (
-            slots?.hplc?.()
+            (slots?.hplc?.() ?? (
+              <HplcWorkspace
+                api={hplc}
+                ai={hplcAI}
+                preferences={preferences}
+                onOpenSettings={onOpenSettings}
+                requestedBatchID={
+                  requestedBatchID ??
+                  (openDocument?.namespace === "hplc" ? openDocument.id : undefined)
+                }
+                projectID={projectID}
+              />
+            ))
           ) : workspace === "research-runs" ? (
             slots?.researchRuns?.()
           ) : paperWorkspace ? (
@@ -165,7 +245,16 @@ export function Workspace({
                 </div>
               )
             ) : (
-              <div className="workspace-empty-state">
+              <div
+                className="workspace-empty-state"
+                data-dragging={draggingPDFs || undefined}
+                style={
+                  draggingPDFs
+                    ? { outline: "2px dashed var(--accent, #4f8cff)", outlineOffset: -6 }
+                    : undefined
+                }
+                {...emptyPaperDropHandlers}
+              >
                 <Icon name="document" size={32} />
                 <h2>{papers.length ? "选择一篇论文" : "导入第一篇论文"}</h2>
                 <p>阅读进度、书签、笔记和分析会保存在本地资料库。</p>
@@ -258,6 +347,8 @@ export function Workspace({
               ai={workspaceAI}
               projectID={projectID}
             />
+          )}
+          </WorkspaceErrorBoundary>
           )}
           <DispatchWorkspaceDocumentRequest request={openDocument} />
         </Suspense>

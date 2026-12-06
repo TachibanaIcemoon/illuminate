@@ -11,6 +11,29 @@
 - 智能体调用既有模型 Provider 及加密凭据。结构化响应接受项目范围、候选键以及文献页码和原句验证。人工审核与实验批次状态由程序维护。
 - 安装版和免安装版共用当前用户的 illuminate 资料目录。更新后可继续读取已有项目、PDF 高亮和导入文件。
 
+## HPLC 分析（v1.5+）
+
+HPLC 的领域逻辑放在 `src/shared/hplc/`，不依赖 Electron 或 React，主进程、桌面界面和本地网页预览共用同一份计算。
+
+- `chemstation.ts`、`analysis.ts`、`statistics.ts`、`statistics-template.ts` 负责报告解析结果的峰匹配、外标 / 内标定量、产率与转化率，以及内置多层表头统计表。保留时间窗口随保留时间按比例放宽，批次缺少实验组时由样品编号前缀自动推断分组。
+- `photoreaction-presets.ts` 保存经原始资料核验的二苯甲酮光还原预设：三个化合物、反应参数和 2024（5 点）、2025（6 点）两套外标曲线。它同时提供保留时间签名检测和对内嵌曲线的补全（斜率和截距相差不超过 1e-3 时补上范围与校准点）。`electron/hplc-store.ts` 在导入完成后调用它，并把套用记录写进批次审计。
+- `pdf-statistics.ts` 是单 PDF 统计引擎：从 `HplcBatch` 只读计算每份报告的峰面积占比、理论塔板数 $N$、分离度 $R_s$、保留时间偏差、物料衡算、组内 / 全批 Z 分数和中文诊断，并重构高斯色谱图，输出 CSV 与 Markdown。它不修改批次。界面在 `HplcPdfAnalysis.tsx` 和 `HplcReview.tsx` 中使用它。
+- `curve-assistant.ts` 是自然语言曲线的共享契约：`datasetFromHplcBatch` / `datasetFromTrendInput` 把批次或 Excel 工作簿统一成数据集，`buildHplcDatasetDigest` 生成不超过 8 KB 的数值摘要，`validateAndNormalizeCurvePlan` 校验并规范化模型返回的图表方案，`resolveHplcCurve` 由真实数据计算坐标、组均值与标准差、散点拟合和 $R^2$。`parseLocalHplcCurveQuery` 与 `buildLocalHplcCommentary` 是离线回退。模型只负责选择图表方案和撰写说明，不产生任何数据点。
+- `src/renderer/hplc/hplcAIClient.ts` 在桌面端通过 `window.illuminate.ai` 发起 JSON 模式请求，在网页预览中走 Vite 本地桥 `/__illuminate-local/hplc/ai-*`（仅限本机来源，不回传密钥），任一环节失败都回退到本地解析并给出原因。`/hplc` 对话技能的 `hplcTools.ts` 复用同一套函数。
+- 归档导入由 `electron/hplc-archive.ts` 调用随包 7-Zip 完成，经文件数、单文件和总大小限制；桌面端与对话输入框共用 `src/renderer/hplc/dropFiles.ts` 的拖放读取。
+
+## 平台加固（v1.5+）
+
+- **内容安全策略**。`index.html` 的 CSP 限制脚本、对象和 base 来源（`object-src 'none'`、`base-uri 'self'`），同时保留 pdf.js、Tesseract、Reactio Draw 与 Vite 开发模式所需的 worker、wasm 和本机连接。PDF 解析使用的 pdfjs-dist 6 已不含 eval 字体路径。
+- **进程生命周期**。`WavefunctionEngineService`、`AtomicModelingService` 和 `DocumentOcrService` 提供 `dispose()` / `cancelAll()`，在应用 `before-quit` 时终止子进程和 OCR worker。渲染进程销毁或崩溃时，对应的 OCR、建模和波函数任务一并中止。
+- **文件与窗口**。`atomic-file.ts` 在 Windows 上对被杀毒软件等短暂占用的 `rename` 重试；`pdf:export` 在覆盖前确认目标是普通文件。窗口背景和原生标题栏随浅色 / 深色主题同步。缺少可选的 Multiwfn 或 Bader 时，波函数引擎返回中文说明，而不是原始路径错误。
+- **渲染进程容错**。`WorkspaceErrorBoundary` 按工作区位置包裹每个工作区，单个模块出错时提供 **重试当前工作区** 和 **返回对话**，不影响进行中的 SSH 会话和对话。网页预览中没有桌面桥时，Wavefunction 等工作区安全降级。`useWorkspaceHistory` 记录论文编号并把前进 / 后退历史限制在 100 条。
+- **AI 服务**。DeepSeek 默认 `deepseek-chat`（`https://api.deepseek.com/v1`）；`deepseek-reasoner` 不发送 `response_format`，必要时自动提高输出上限；服务端返回与 `response_format` 相关的 400 / 422 时去掉该参数重试一次。保险库没有密钥时，主进程可读取 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 环境变量。
+
+## 测试
+
+`npm test` 运行 Vitest。`electron/` 下的测试覆盖主进程服务，其中 `terminal-profiles`（SSH 连接配置与 TOFU 指纹）、`terminal-files`（SFTP 路径、Windows 保留设备名）和 `document-ocr`（输入校验、页数上限、取消）使用替身依赖，不启动真实 SSH 或 OCR 引擎。`src/renderer/` 下的测试用 `@xmldom/xmldom` 适配器代替 Chromium DOM，例如 `research/docx.test.ts` 在内存中构造 DOCX。
+
 ## 数据沿革与发布
 
 ### 对话研究技能

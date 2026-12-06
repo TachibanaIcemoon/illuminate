@@ -432,7 +432,10 @@ export function PdfReader({
             return;
           }
           extractedText.push(pageTextFromItems(textContent.items));
-          setIndexedPages(index);
+          page.cleanup();
+          if (index % 10 === 0 || index === loadedDocument.numPages) {
+            setIndexedPages(index);
+          }
         }
 
         if (!disposed) {

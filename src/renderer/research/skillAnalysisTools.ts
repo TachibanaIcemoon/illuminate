@@ -5,6 +5,7 @@ import { previouslyDesigned, previewProjectRound, type ReactionProject } from ".
 import { designRequest } from "../../shared/reaction/schema";
 import { screenSpace } from "../../shared/reaction/space";
 import { boundedJSON, argumentString, summarizeReactionProject } from "./context";
+import { executeHplcTool, isHplcToolName, type HplcToolExecutionContext } from "./hplcTools";
 import type { ResearchConversation, ResearchToolCall } from "./types";
 
 const limitedRank = previewOptimizationInput.extend({ count: z.number().int().min(1).max(12) });
@@ -18,8 +19,12 @@ export async function executeSkillAnalysisTool(
   conversation: ResearchConversation,
   reactionAPI: ReactionAPI | undefined,
   signal: AbortSignal,
+  hplcContext?: HplcToolExecutionContext,
 ): Promise<string> {
   signal.throwIfAborted();
+  if (isHplcToolName(call.tool)) {
+    return executeHplcTool(call, conversation, hplcContext ?? {}, signal);
+  }
   if (call.tool === "analyze_molecule") {
     const id = boundAssetID(call, conversation, "molecule");
     const [{ defaultMoleculeProjectStore, loadMoleculeProject }, { scopedMoleculeProjectStore },

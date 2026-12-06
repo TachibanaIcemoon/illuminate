@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { HplcBatch, HplcConfig, HplcReport, HplcReview as Review } from "../../shared/hplc/types";
 import { formatLabels, HplcTable, HplcWarningTable, num, qcLabels, shortFile } from "./HplcParts";
+import { HplcPdfStatsStrip } from "./HplcPdfAnalysis";
 
 export function HplcReview({ batch, disabled, onSave, onOriginal }: {
   batch: HplcBatch; disabled: boolean; onSave(config: HplcConfig): Promise<HplcBatch | undefined>; onOriginal(file: string): void;
@@ -47,6 +48,7 @@ export function HplcReview({ batch, disabled, onSave, onOriginal }: {
           {batch.config.reviews[selected.id]?.identityConfirmed ? "已人工确认。" : "确认前暂不纳入统计。"}
         </p>}
         {!selected.peaks.length && selected.noPeaks && <p className="hplc-caption">报告原文标记 No peaks found。</p>}
+        <HplcPdfStatsStrip batch={batch} reportID={selected.id} />
         {(selected.peaks.length > 0 || !!selected.notDetected?.length) && <HplcTable label="原始峰表"
           header={["峰号", "RT (min)", "峰类型", "宽 (min)", "峰面积", "峰高", "面积 %", "Amt / Area", "报告 Amount", "物质", "页"]}
           rows={[

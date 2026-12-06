@@ -86,6 +86,15 @@ function rasterizeImage(image: Image): Buffer {
 export class DocumentOcrService {
   private active?: { id: string; controller: AbortController };
 
+  /** Aborts the active OCR job (if any). Never throws. */
+  cancelAll(): void {
+    try { this.active?.controller.abort(new DOMException("已停止扫描件识别。", "AbortError")); } catch { /* already stopped */ }
+  }
+
+  dispose(): void {
+    this.cancelAll();
+  }
+
   cancel(id: unknown): void {
     if (this.active && jobID.parse(id) === this.active.id) {
       this.active.controller.abort(new DOMException("已停止扫描件识别。", "AbortError"));

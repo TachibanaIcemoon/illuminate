@@ -72,6 +72,8 @@ export interface HplcCurve {
   retentionMin?: number;
   rangeMgMl?: [number, number];
   points: CalibrationPoint[];
+  /** Reports that share this (deduplicated or preset) curve; `reportID` stays the single-report binding. */
+  reportIDs?: string[];
   method: "reported" | "fitted";
   review: "embedded" | "pending" | "reviewed";
 }
@@ -88,6 +90,8 @@ export interface HplcAnalyte {
   name: string;
   role: "substrate" | "product" | "reference";
   retentionMin?: number;
+  /** Optional per-analyte RT window (min); otherwise max(config.toleranceMin, RT × 2.15%). */
+  toleranceMin?: number;
   molecularWeight?: number;
   productPerSubstrate?: number;
   curveID?: string;

@@ -1,4 +1,5 @@
 import { APP_NAME } from "../../shared/brand";
+import type { HplcCurveCommentary, HplcCurveSpec } from "../../shared/hplc/curve-assistant";
 import type { ResearchPaperSearchResult } from "../../shared/ipc";
 import { researchAgents, researchStepLabels, type ResearchSkillRun } from "./researchSkill";
 import type { ConversationSkillID } from "./conversationSkills";
@@ -15,6 +16,7 @@ export type ConversationContextKind =
   | "modeling"
   | "wavefunction"
   | "reaction"
+  | "hplc"
   | "file";
 
 export interface ConversationContext {
@@ -41,6 +43,16 @@ export interface ResearchToolActivity {
   state: ResearchMessageState;
 }
 
+export interface ResearchHplcBatchResult {
+  batchID: string;
+  batchName: string;
+  sampleCount: number;
+  quantifiedCount: number;
+  anomalyCount: number;
+  spec?: HplcCurveSpec;
+  commentary?: HplcCurveCommentary;
+}
+
 export interface ResearchMessage {
   id: string;
   role: "user" | "assistant";
@@ -55,6 +67,7 @@ export interface ResearchMessage {
   citations?: ResearchPaperSearchResult[];
   drawing?: { id: string; title: string; namespace?: "reactio-draw" };
   citationNetwork?: { id: string; title: string };
+  hplcBatchResult?: ResearchHplcBatchResult;
   researchRun?: ResearchSkillRun;
   skillID?: ConversationSkillID;
 }
@@ -96,6 +109,7 @@ export const contextKindTitle = (kind: ConversationContextKind): string =>
     modeling: "三维建模",
     wavefunction: "波函数分析",
     reaction: "反应研究",
+    hplc: "HPLC 批次",
     file: "项目文件",
   })[kind];
 
@@ -103,7 +117,7 @@ export function workspaceForContext(context: ConversationContext): WorkspaceID {
   return ({
     paper: "library", molecule: "molecules", data: "analysis", project: "projects",
     knowledge: "concepts", spectrum: "spectroscopy", drawing: "drawing", modeling: "modeling",
-    wavefunction: "wavefunction", reaction: "reaction", file: "projects",
+    wavefunction: "wavefunction", reaction: "reaction", hplc: "hplc", file: "projects",
   } as const)[context.kind];
 }
 
@@ -154,6 +168,16 @@ export function conversationMarkdown(
           "",
         );
       }
+    }
+    if (message.hplcBatchResult) {
+      const hplc = message.hplcBatchResult;
+      lines.push(
+        `### HPLC 批次结果 · ${hplc.batchName}`,
+        "",
+        `- 样品数：${hplc.sampleCount}，已定量：${hplc.quantifiedCount}，异常提示：${hplc.anomalyCount}`,
+        ...(hplc.commentary ? [`- 曲线结论：${hplc.commentary.headline}`, ...hplc.commentary.findings.map((finding) => `  - ${finding}`)] : []),
+        "",
+      );
     }
     if (message.reasoning) lines.push("### 模型返回的思考摘要", "", message.reasoning, "");
     if (message.issue) lines.push(`> ${message.issue}`, "");

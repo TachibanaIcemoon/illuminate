@@ -7,7 +7,8 @@ import { HplcStatisticsStore } from "./hplc-statistics-settings.js";
 import { expandHplcArchive, hplcRelativePath, type HplcInput } from "./hplc-archive.js";
 import { readHplcFile } from "./hplc-reader.js";
 import type { DocumentOcrService } from "./document-ocr.js";
-import { analyzeHplc, fitExternalCalibration } from "../src/shared/hplc/analysis.js";
+import { analyzeHplc, dedupeHplcCurves, fitExternalCalibration, inferHplcGroupRules } from "../src/shared/hplc/analysis.js";
+import { applyPhotoreactionPreset } from "../src/shared/hplc/photoreaction-presets.js";
 import { findHplcStatisticsTemplate, suggestedHplcTemplateConfig } from "../src/shared/hplc/statistics-template.js";
 import { HPLC_BYTES_LIMIT, HPLC_FILE_LIMIT, HPLC_FILES, HPLC_SINGLE_LIMIT, type HplcProgress } from "../src/shared/hplc/ipc.js";
 import { compoundKey, defaultHplcConfig, type HplcAnalyte, type HplcAudit, type HplcBatch, type HplcBatchSummary,
@@ -21,7 +22,8 @@ const nonnegative = z.number().nonnegative().max(1e18).optional();
 const configSchema = z.strictObject({
   analytes: z.array(z.strictObject({
     id: key, name: short, role: z.enum(["substrate", "product", "reference"]),
-    retentionMin: nonnegative, molecularWeight: positive, productPerSubstrate: positive, curveID: key.optional(),
+    retentionMin: nonnegative, toleranceMin: z.number().gt(0).max(10).optional(), molecularWeight: positive,
+    productPerSubstrate: positive, curveID: key.optional(),
   })).max(100),
   toleranceMin: z.number().gt(0).max(10),
   minCorrelation: z.number().min(0).max(1),
@@ -54,14 +56,25 @@ const summary = (batch: HplcBatch): HplcBatchSummary => ({ id: batch.id, name: b
 
 function automaticAnalytes(batch: HplcBatch): HplcAnalyte[] {
   const compounds = new Map<string, HplcAnalyte>();
-  const add = (name: string) => {
+  const add = (name: string, retentionMin?: number) => {
     const normalized = compoundKey(name);
-    if (!compounds.has(normalized) && compounds.size < 100) {
-      compounds.set(normalized, { id: randomUUID(), name: name.slice(0, 240), role: "reference" });
+    if (!normalized) return;
+    const existing = compounds.get(normalized);
+    if (existing) {
+      existing.retentionMin ??= retentionMin;
+    } else if (compounds.size < 100) {
+      compounds.set(normalized, { id: randomUUID(), name: name.trim().slice(0, 240), role: "reference",
+        ...(retentionMin !== undefined && Number.isFinite(retentionMin) && retentionMin >= 0 ? { retentionMin } : {}) });
     }
   };
-  for (const curve of batch.curves) if (curve.review !== "pending") add(curve.compound);
-  for (const report of batch.reports) for (const peak of report.peaks) if (peak.compound) add(peak.compound);
+  // Shared (deduplicated) curves first: their RT represents the most reports.
+  const curves = [...batch.curves].filter((curve) => curve.review !== "pending")
+    .sort((a, b) => (b.reportIDs?.length ?? (b.reportID ? 1 : 0)) - (a.reportIDs?.length ?? (a.reportID ? 1 : 0)));
+  for (const curve of curves) add(curve.compound, curve.retentionMin);
+  for (const report of batch.reports) {
+    for (const peak of report.peaks) if (peak.compound) add(peak.compound);
+    for (const entry of report.notDetected ?? []) add(entry.compound);
+  }
   return [...compounds.values()];
 }
 
@@ -251,8 +264,13 @@ export class HplcStore {
           await rm(temp, { recursive: true, force: true }).catch(() => undefined);
         }
       }
+      const deduplicated = dedupeHplcCurves(batch.curves);
+      batch.curves = deduplicated.curves;
       batch.config = defaultHplcConfig(automaticAnalytes(batch));
       batch.audit.push({ at: createdAt, operation: "import", detail: "记录 " + batch.files.length + " 个条目和 " + batch.reports.length + " 份报告。" });
+      if (deduplicated.merged) batch.audit.push({ at: createdAt, operation: "calibration",
+        detail: "合并 " + deduplicated.merged + " 条与其他报告完全一致的内嵌校准曲线（化合物、斜率、截距与 RT 均相同），保留 " +
+          batch.curves.filter((curve) => curve.review === "embedded").length + " 条共享曲线。" });
       const template = findHplcStatisticsTemplate(batch.references);
       const defaults = suggestedHplcTemplateConfig(batch, template);
       if (template && defaults) {
@@ -260,6 +278,15 @@ export class HplcStore {
         batch.config = defaults;
         batch.audit.push({ at: createdAt, operation: "settings", detail: "采用本批统计模板中的参数 · " + template.source.source,
           changes: { reaction: { before: before.reaction, after: defaults.reaction }, analytes: { before: before.analytes, after: defaults.analytes } } });
+      }
+      batch.audit.push(...applyPhotoreactionPreset(batch, createdAt));
+      if (!batch.config.groupRules.length) {
+        const groupRules = inferHplcGroupRules(batch.reports.map((report) => report.sampleName ?? ""));
+        if (groupRules.length) {
+          batch.config = { ...batch.config, groupRules };
+          batch.audit.push({ at: createdAt, operation: "settings", detail: "按共享样品编号前缀自动分组：" +
+            groupRules.map((rule) => rule.group).join("、") + "（可在批量分组规则中修改）。", changes: { groupRules: { before: [], after: groupRules } } });
+        }
       }
       onProgress?.({ done: work.length, discovered: work.length, file: "" });
       return this.write(batch);
@@ -336,7 +363,7 @@ export class HplcStore {
     const selected = sourceBatch.curves.find((curve) => curve.id === curveID && curve.review !== "pending");
     if (!selected || selected.slope === undefined || selected.intercept === undefined) throw new Error("历史曲线不可用或尚待确认。");
     return this.revise(id, revision, (batch) => {
-      const curve: HplcCurve = { ...selected, id: randomUUID(), reportID: undefined, fileID: undefined,
+      const curve: HplcCurve = { ...selected, id: randomUUID(), reportID: undefined, reportIDs: undefined, fileID: undefined,
         source: sourceBatch.name + " [" + sourceBatchID + "/" + selected.id + "] · " + selected.source, review: "reviewed" };
       batch.curves.push(curve);
       if (!batch.config.analytes.some((item) => compoundKey(item.name) === compoundKey(curve.compound))) {

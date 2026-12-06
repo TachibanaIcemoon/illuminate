@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { APP_NAME, APP_TAGLINE, BRAND_ASSET } from "../../shared/brand";
-
-import type {
-  Preferences,
-  Provider,
-  ProviderConfiguration,
+import {
+  providerDefaults,
+  type Preferences,
+  type Provider,
+  type ProviderConfiguration,
 } from "../../shared/models";
 import { Icon } from "./Icon";
 
 type SettingsTab = "general" | "models" | "data";
+
+interface ConnectionTestStatus {
+  kind: "success" | "error";
+  message: string;
+}
 
 interface SettingsDialogProps {
   preferences: Preferences;
@@ -29,17 +34,11 @@ const providers: Array<{ id: Provider; label: string }> = [
   { id: "ollama", label: "Ollama" },
 ];
 
-const providerDefaults: Record<Provider, ProviderConfiguration> = {
-  openai: { baseURL: "https://api.openai.com/v1", model: "gpt-4.1-mini" },
-  claude: {
-    baseURL: "https://api.anthropic.com/v1",
-    model: "claude-sonnet-4-20250514",
-  },
-  deepseek: {
-    baseURL: "https://api.deepseek.com/v1",
-    model: "deepseek-chat",
-  },
-  ollama: { baseURL: "http://localhost:11434/v1", model: "qwen3:8b" },
+const providerModelPresets: Readonly<Record<Provider, readonly string[]>> = {
+  deepseek: ["deepseek-chat", "deepseek-reasoner"],
+  openai: ["gpt-4o", "gpt-4o-mini", "gpt-4.1-mini"],
+  claude: ["claude-sonnet-4-5", "claude-sonnet-4-20250514"],
+  ollama: ["qwen2.5:14b", "llama3.1:8b", "qwen3:8b"],
 };
 
 export function SettingsDialog({
@@ -55,10 +54,13 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
   const [tab, setTab] = useState<SettingsTab>("general");
   const [draft, setDraft] = useState<Preferences>(() => clonePreferences(preferences));
   const [apiKey, setAPIKey] = useState("");
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testStatus, setTestStatus] = useState<ConnectionTestStatus>();
   const [error, setError] = useState<string>();
 
   const provider = draft.provider;
@@ -66,12 +68,17 @@ export function SettingsDialog({
     draft.configurations[provider] ?? providerDefaults[provider];
 
   useEffect(() => {
+    mountedRef.current = true;
     closeButtonRef.current?.focus();
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     setAPIKey("");
+    setTestStatus(undefined);
     onReadCredential(provider)
       .then((value) => {
         if (!cancelled) setAPIKey(value);
@@ -85,6 +92,8 @@ export function SettingsDialog({
   }, [onReadCredential, provider]);
 
   const updateConfiguration = (next: Partial<ProviderConfiguration>) => {
+    setTestStatus(undefined);
+    setError(undefined);
     setDraft((current) => ({
       ...current,
       configurations: {
@@ -92,6 +101,12 @@ export function SettingsDialog({
         [provider]: { ...(current.configurations[provider] ?? providerDefaults[provider]), ...next },
       },
     }));
+  };
+
+  const handleAPIKeyChange = (value: string) => {
+    setTestStatus(undefined);
+    setError(undefined);
+    setAPIKey(value);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDialogElement>) => {
@@ -120,31 +135,148 @@ export function SettingsDialog({
     }
   };
 
-  const save = async () => {
-    setError(undefined);
-    if (!configuration.model.trim()) {
+  const validateAndPrepareDraft = (): Preferences | undefined => {
+    const trimmedModel = configuration.model.trim();
+    const trimmedBaseURL = configuration.baseURL.trim();
+    if (!trimmedModel) {
       setTab("models");
       setError("请填写模型名称。");
-      return;
+      return undefined;
     }
 
+    let parsedUrl: URL;
     try {
-      const url = new URL(configuration.baseURL);
-      if (!url.protocol.startsWith("http")) throw new Error();
+      parsedUrl = new URL(trimmedBaseURL);
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        throw new Error();
+      }
     } catch {
       setTab("models");
       setError("请输入有效的 HTTP 或 HTTPS API 地址。");
-      return;
+      return undefined;
     }
+
+    if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
+      setTab("models");
+      setError("API 根地址不能包含凭据、查询参数或片段。");
+      return undefined;
+    }
+
+    const hostname = parsedUrl.hostname.toLowerCase();
+    const isLoopback =
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "::1" ||
+      hostname === "[::1]";
+    if (parsedUrl.protocol !== "https:" && !(parsedUrl.protocol === "http:" && isLoopback)) {
+      setTab("models");
+      setError("远程 AI 服务必须使用 HTTPS API 地址。");
+      return undefined;
+    }
+
+    const persistedConfig: ProviderConfiguration = {
+      baseURL: trimmedBaseURL,
+      model: trimmedModel,
+    };
+    return {
+      ...draft,
+      configurations: {
+        ...draft.configurations,
+        [provider]: persistedConfig,
+      },
+    };
+  };
+
+  const save = async () => {
+    setError(undefined);
+    const nextDraft = validateAndPrepareDraft();
+    if (!nextDraft) return;
+    setDraft(nextDraft);
 
     setSaving(true);
     try {
-      await onSave(draft, apiKey.trim());
-      onClose();
+      await onSave(nextDraft, apiKey.trim());
+      if (mountedRef.current) onClose();
     } catch (saveError) {
-      setError(toErrorMessage(saveError));
+      if (mountedRef.current) setError(toErrorMessage(saveError));
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
+    }
+  };
+
+  const testConnection = async () => {
+    setError(undefined);
+    setTestStatus(undefined);
+    const nextDraft = validateAndPrepareDraft();
+    if (!nextDraft) return;
+    setDraft(nextDraft);
+
+    const activeConfig = nextDraft.configurations[provider] ?? providerDefaults[provider];
+    const trimmedKey = apiKey.trim();
+    setTesting(true);
+    try {
+      const desktopAI = typeof window !== "undefined" ? window.illuminate?.ai : undefined;
+      if (desktopAI) {
+        await onSave(nextDraft, trimmedKey);
+        const startedAt = performance.now();
+        await desktopAI.generate(
+          "You are a connectivity check assistant.",
+          [{ role: "user", content: "Reply with OK" }],
+          32,
+        );
+        const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+        if (mountedRef.current) {
+          setTestStatus({
+            kind: "success",
+            message: `连接成功 · ${activeConfig.model} (${latencyMs} ms)`,
+          });
+        }
+      } else {
+        const startedAt = performance.now();
+        const response = await fetch("/__illuminate-local/hplc/ai-generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({
+            system: "You are a connectivity check assistant.",
+            messages: [{ role: "user", content: "Reply with OK" }],
+            maxTokens: 32,
+            sessionConfig: {
+              provider,
+              baseURL: activeConfig.baseURL,
+              model: activeConfig.model,
+              apiKey: trimmedKey,
+            },
+          }),
+        });
+        if (!response.headers.get("content-type")?.includes("application/json")) {
+          throw new Error("当前为浏览器预览模式，请在桌面端或本地服务连接后测试模型。");
+        }
+        const payload = (await response.json()) as {
+          text?: string;
+          model?: string;
+          error?: string;
+        };
+        if (!response.ok) {
+          throw new Error(payload.error || `连接测试失败（HTTP ${response.status}）。`);
+        }
+        const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+        if (mountedRef.current) {
+          setTestStatus({
+            kind: "success",
+            message: `连接成功 · ${payload.model || activeConfig.model} (${latencyMs} ms)`,
+          });
+        }
+      }
+    } catch (testError) {
+      if (mountedRef.current) {
+        setTestStatus({
+          kind: "error",
+          message: formatConnectionTestError(testError, provider),
+        });
+      }
+    } finally {
+      if (mountedRef.current) setTesting(false);
     }
   };
 
@@ -209,9 +341,17 @@ export function SettingsDialog({
                 draft={draft}
                 configuration={configuration}
                 apiKey={apiKey}
+                testing={testing}
+                saving={saving}
+                testStatus={testStatus}
                 setDraft={setDraft}
-                setAPIKey={setAPIKey}
+                setAPIKey={handleAPIKeyChange}
                 updateConfiguration={updateConfiguration}
+                onTestConnection={() => void testConnection()}
+                onResetStatus={() => {
+                  setTestStatus(undefined);
+                  setError(undefined);
+                }}
               />
             ) : (
               <DataSettings
@@ -238,7 +378,7 @@ export function SettingsDialog({
               >
                 取消
               </button>
-              <button className="button primary-button" disabled={saving} type="submit">
+              <button className="button primary-button" disabled={saving || testing} type="submit">
                 {saving ? "正在保存…" : "保存设置"}
               </button>
             </footer>
@@ -323,20 +463,32 @@ function ModelSettings({
   draft,
   configuration,
   apiKey,
+  testing,
+  saving,
+  testStatus,
   setDraft,
   setAPIKey,
   updateConfiguration,
+  onTestConnection,
+  onResetStatus,
 }: {
   draft: Preferences;
   configuration: ProviderConfiguration;
   apiKey: string;
+  testing: boolean;
+  saving: boolean;
+  testStatus?: ConnectionTestStatus;
   setDraft: React.Dispatch<React.SetStateAction<Preferences>>;
   setAPIKey: (value: string) => void;
   updateConfiguration: (next: Partial<ProviderConfiguration>) => void;
+  onTestConnection: () => void;
+  onResetStatus: () => void;
 }) {
+  const datalistId = `settings-model-presets-${draft.provider}`;
+  const presets = providerModelPresets[draft.provider];
   return (
     <div className="settings-section">
-      <SettingsHeading title="AI 模型" description="配置论文分析使用的模型服务。" />
+      <SettingsHeading title="AI 模型" description="配置论文分析与实验曲线生成使用的模型服务。" />
       <div className="form-group">
         <label>
           <span>服务商</span>
@@ -344,6 +496,7 @@ function ModelSettings({
             value={draft.provider}
             onChange={(event) => {
               const provider = event.currentTarget.value as Provider;
+              onResetStatus();
               setDraft((current) => ({
                 ...current,
                 provider,
@@ -361,14 +514,17 @@ function ModelSettings({
             type="url"
             value={configuration.baseURL}
             onChange={(event) => updateConfiguration({ baseURL: event.currentTarget.value })}
+            placeholder={providerDefaults[draft.provider].baseURL}
             spellCheck={false}
           />
         </label>
         <label>
           <span>模型名称</span>
           <input
+            list={datalistId}
             value={configuration.model}
             onChange={(event) => updateConfiguration({ model: event.currentTarget.value })}
+            placeholder={providerDefaults[draft.provider].model}
             spellCheck={false}
           />
         </label>
@@ -378,11 +534,63 @@ function ModelSettings({
             type="password"
             value={apiKey}
             onChange={(event) => setAPIKey(event.currentTarget.value)}
+            placeholder={draft.provider === "deepseek" ? "sk-...（留空可回退读取环境变量 DEEPSEEK_API_KEY）" : ""}
             autoComplete="off"
           />
         </label>
-        <p>凭据由 Windows 系统加密。执行 AI 分析时，所选上下文会发送到配置的模型地址。</p>
+        <p>
+          凭据由 Windows 系统加密。推荐模型：{presets.slice(0, 2).join("、")}。
+        </p>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "10px",
+            marginTop: "2px",
+          }}
+        >
+          <button
+            className="button secondary-button"
+            disabled={saving || testing}
+            onClick={onTestConnection}
+            type="button"
+          >
+            <Icon name="spark" size={15} />
+            {testing ? "正在测试…" : "测试连接"}
+          </button>
+          {testStatus && (
+            <div
+              role={testStatus.kind === "error" ? "alert" : "status"}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "5px 10px",
+                borderRadius: "var(--radius-small)",
+                fontSize: "12px",
+                border:
+                  testStatus.kind === "success"
+                    ? "1px solid color-mix(in srgb, var(--signal-green) 42%, var(--line))"
+                    : "1px solid color-mix(in srgb, var(--warning) 42%, var(--line))",
+                color: testStatus.kind === "success" ? "var(--signal-green)" : "var(--warning)",
+                background:
+                  testStatus.kind === "success"
+                    ? "var(--signal-green-soft)"
+                    : "var(--warning-soft)",
+              }}
+            >
+              <Icon name={testStatus.kind === "success" ? "check" : "warning"} size={14} />
+              <span>{testStatus.message}</span>
+            </div>
+          )}
+        </div>
       </div>
+      <datalist id={datalistId}>
+        {presets.map((modelName) => (
+          <option key={modelName} value={modelName} />
+        ))}
+      </datalist>
     </div>
   );
 }
@@ -468,4 +676,26 @@ function clonePreferences(preferences: Preferences): Preferences {
 
 function toErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "设置未能保存，请重试。";
+}
+
+function formatConnectionTestError(error: unknown, provider: Provider): string {
+  const raw = error instanceof Error ? error.message.trim() : "连接测试失败，请检查配置后重试。";
+  if (/保存 API Key/.test(raw)) {
+    if (provider === "deepseek") {
+      return "请先输入 DeepSeek API Key（或在系统环境变量中配置 DEEPSEEK_API_KEY）。";
+    }
+    if (provider === "openai") {
+      return "请先输入 OpenAI API Key（或配置环境变量 OPENAI_API_KEY）。";
+    }
+    if (provider === "claude") {
+      return "请先输入 Anthropic API Key（或配置环境变量 ANTHROPIC_API_KEY）。";
+    }
+  }
+  if (/HTTP 404/.test(raw)) {
+    return `${raw} 请检查 API 根地址（例如 ${providerDefaults[provider].baseURL}）和模型名称是否正确。`;
+  }
+  if (/HTTP 400/.test(raw)) {
+    return `${raw} 请确认模型名称（推荐 ${providerModelPresets[provider].slice(0, 2).join(" / ")}）受当前接口支持。`;
+  }
+  return raw;
 }

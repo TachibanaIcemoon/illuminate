@@ -12,6 +12,7 @@ export function TerminalViewport({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<Terminal>(undefined);
+  const wasActive = useRef(false);
   useEffect(() => {
     const element = host.current;
     if (!element) return;
@@ -92,11 +93,17 @@ export function TerminalViewport({
   useEffect(() => {
     if (!view.current) return;
     view.current.options.disableStdin = !ready;
+    if (active) wasActive.current = true;
+    else if (wasActive.current) {
+      // Hiding the host may not fire focusout; never leave menu shortcuts suppressed.
+      wasActive.current = false;
+      void api.focus(false).catch(() => undefined);
+    }
     if (active && ready) view.current.focus();
     else if (host.current?.contains(document.activeElement) && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-  }, [active, ready]);
+  }, [active, ready, api]);
 
   return <div className="terminal-viewport" aria-label="终端输出" ref={host} />;
 }
