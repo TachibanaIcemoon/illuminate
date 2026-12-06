@@ -33,6 +33,7 @@
     "test:terminal:desktop": "npm run build:main && npm run build:renderer && node scripts/terminal-smoke.mjs",
     "test:reactio:desktop": "npm run build:main && npm run build:renderer && node scripts/reactio-smoke.mjs",
     "dist:win": "npm run build && node scripts/release-windows.mjs",
+    "dist:win:public": "npm run build && node scripts/release-windows.mjs --public",
     "pack:win": "npm run dist:win"
   },
   "dependencies": {
@@ -138,6 +139,7 @@
         "to": "atomic-runtime",
         "filter": [
           "**/*",
+          "!install-manifest.json",
           "!**/__pycache__/**",
           "!**/*.pyc",
           "!**/tests/**",
@@ -151,7 +153,8 @@
         "from": "resources/wavefunction-engine",
         "to": "wavefunction-engine",
         "filter": [
-          "**/*"
+          "**/*",
+          "!windows-x64-engines.7z"
         ]
       }
     ]

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { createReadStream, existsSync } from "node:fs";
+import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,9 +9,30 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { version, build } = require("../package.json");
 const root = await realpath(fileURLToPath(new URL("../", import.meta.url)));
+const publicRelease = process.argv.includes("--public");
+const resourcePath = (path) => join(root, "resources", path);
 const changelog = await readFile(join(root, "CHANGELOG.md"), "utf8");
 if (/^## (\S+)/m.exec(changelog)?.[1] !== version) {
   throw new Error("The first version in CHANGELOG.md must match package.json (" + version + ").");
+}
+const lock = require("../package-lock.json");
+if (lock.version !== version || lock.packages[""].version !== version) {
+  throw new Error("package-lock.json must match the version in package.json.");
+}
+if (publicRelease && process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB_REF_NAME !== "v" + version) {
+  throw new Error("The Git tag must match the package version.");
+}
+if (publicRelease) {
+  const runtime = require("../resources/release-runtime-win-x64.json");
+  const restored = JSON.parse(await readFile(resourcePath("atomic-runtime/illuminate-runtime.json"), "utf8"));
+  const locks = await sha256(resourcePath("atomic-modeling/requirements-windows-x64.txt"));
+  if (restored.python !== runtime.python.version || restored.architecture !== "win-x64" ||
+      restored.pythonArchiveSha256 !== runtime.python.sha256 || restored.engineArchiveSha256 !== runtime.engineArchive.sha256 ||
+      restored.requirementsSha256 !== locks) {
+    throw new Error("The release runtime is stale. Run scripts/restore-release-runtime.ps1 in a clean checkout.");
+  }
+  for (const file of ["atomic-runtime/python.exe", "wavefunction-engine/Multiwfn.exe",
+    "wavefunction-engine/libiomp5md.dll", "wavefunction-engine/bader/bader.exe"]) await access(resourcePath(file));
 }
 
 const releasePath = join(root, "release");
@@ -27,18 +49,22 @@ if (existsSync(destination)) {
 const staging = await realpath(await mkdtemp(join(releases, ".build-")));
 if (dirname(staging) !== releases) throw new Error("Invalid Windows build directory.");
 try {
-  const installer = build.win.artifactName
+  const releaseVersion = version.split("-")[0];
+  const artifactName = publicRelease ? "illuminate-Setup-" + releaseVersion + ".exe" : build.win.artifactName;
+  const installer = artifactName
     .replace("${version}", version).replace("${arch}", "x64").replace("${ext}", "exe");
-  const args = [
-    require.resolve("electron-builder/cli.js"), "--win", "dir", "nsis", "--x64", "--publish", "never",
-    "--config.electronDist=node_modules/electron/dist", "--config.directories.output=" + staging,
-  ];
-  const exitCode = await new Promise((resolve, reject) => {
-    const builder = spawn(process.execPath, args, { cwd: root, stdio: "inherit", windowsHide: true });
-    builder.once("error", reject);
-    builder.once("close", resolve);
-  });
-  if (exitCode !== 0) throw new Error("Windows packaging failed (" + exitCode + ").");
+  // Electron 44 installs its executable lazily, including on a fresh npm ci.
+  const electronDist = dirname(require("electron"));
+  const configPath = join(staging, "builder-config.json");
+  const config = {
+    ...build, electronDist, directories: { ...build.directories, output: staging },
+    win: { ...build.win, artifactName },
+    extraResources: build.extraResources.filter((entry) => !publicRelease || entry.to !== "hplc-workbooks"),
+  };
+  await writeFile(configPath, JSON.stringify(config));
+  await run(process.execPath, [require.resolve("electron-builder/cli.js"), "--win", "dir", "nsis",
+    "--x64", "--publish", "never", "--config", configPath], root, "Windows packaging");
+  await unlink(configPath);
 
   const portable = join(staging, "win-unpacked");
   await Promise.all([
@@ -47,9 +73,34 @@ try {
     access(join(portable, "resources", "app.asar")),
   ]);
   await copyFile(join(portable, "CHANGELOG.md"), join(staging, "CHANGELOG.md"));
+  if (publicRelease) {
+    if (existsSync(join(portable, "resources", "hplc-workbooks")) ||
+        existsSync(join(portable, "resources", "atomic-runtime", "install-manifest.json"))) {
+      throw new Error("Local-only resources are present in the public release.");
+    }
+    const zip = "illuminate-Portable-" + releaseVersion + ".zip";
+    await run(resourcePath("hplc-archive/7z.exe"), ["a", "-tzip", "-mx=5", "-bd", join(staging, zip), "."],
+      portable, "Portable ZIP creation");
+    const hashes = await Promise.all([installer, zip].map(async (name) => await sha256(join(staging, name)) + "  " + name));
+    await writeFile(join(staging, "SHA256SUMS.txt"), hashes.join("\n") + "\n");
+  }
   await rename(staging, destination);
   console.log("Windows installer and portable release: " + destination);
 } catch (error) {
   await rm(staging, { recursive: true, force: true }).catch((cleanupError) => console.error(cleanupError));
   throw error;
+}
+
+function run(executable, args, cwd, label) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, args, { cwd, stdio: "inherit", windowsHide: true });
+    child.once("error", reject);
+    child.once("close", (code) => code === 0 ? resolve() : reject(new Error(label + " failed (" + code + ").")));
+  });
+}
+
+async function sha256(path) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
 }

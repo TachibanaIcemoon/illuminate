@@ -32,6 +32,7 @@ tests/fixtures/bader/NaCl_wcore.tar.gz
 !/resources/wavefunction-engine/bader/Bader-source.zip
 *.7z
 !/resources/hplc-archive/7z2606-src.7z
+!/resources/wavefunction-engine/windows-x64-engines.7z
 *.rar
 *.xls
 *.xlsx

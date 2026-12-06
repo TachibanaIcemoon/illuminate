@@ -1,8 +1,8 @@
-# 开发与打包
+# 开发、科学运行时与发布
 
-## 工具链
+## 开发环境
 
-使用 Windows x64、Node.js 24 和项目的 npm 锁文件。
+使用 Windows x64、Node.js 24 和 npm。在仓库根目录执行以下命令。
 
 ```powershell
 npm ci
@@ -10,27 +10,37 @@ npm run build
 npm run dev
 ```
 
-`npm run build` 包括 TypeScript 检查、Vitest 测试、Vite 前端构建和 Electron 主进程编译。`npm start` 在构建后打开桌面应用。`npm run preview:web` 在本地启用 HPLC 网页预览。
+\`npm run build\` 执行 TypeScript 检查、Vitest 测试、Vite 前端构建和 Electron 主进程编译。\`npm start\` 在构建后启动桌面应用，\`npm run preview:web\` 启动本地 HPLC 网页。
 
-## 可选的科学运行时
+## 科学运行时
 
-桌面界面、HPLC、文献和对话可直接构建。原子建模与电子结构计算需要相应的本地 Python 或原生引擎。有效的 Windows x64 科学运行时归档可以用以下命令恢复。
+公开 Windows 版随附 Python Worker、CPython 3.13.9 和科学计算依赖。构建脚本通过 Python.org 恢复 Windows x64 嵌入式 Python，按 [哈希锁文件](../resources/atomic-modeling/requirements-windows-x64.txt) 从 PyPI 安装 42 个 wheel，并从校验过的归档恢复 Multiwfn 与 Bader。第三方许可和引擎来源见 [第三方许可与组件来源](../THIRD_PARTY_NOTICES.md)。
 
-```powershell
-pwsh -File scripts/restore-runtime.ps1 -PortableZip C:\Downloads\scientific-runtime.zip -CheckOnly
-pwsh -File scripts/restore-runtime.ps1 -PortableZip C:\Downloads\scientific-runtime.zip
-```
-
-脚本按 `resources/runtime-package.json` 核对归档的大小和 SHA-256，再将运行时写入项目的 `resources`。Multiwfn 和 Bader 也可在对应工作区选择已有引擎。组件来源与许可见 [第三方许可与组件来源](../THIRD_PARTY_NOTICES.md)。Bader 可选数值回归的参考输入见 [测试说明](../tests/fixtures/bader/README.md)。
-
-## 验证与生成安装包
+为开发准备科学环境时，可以在干净检出中用带 pip 的 Python 运行以下命令。Python 只用来安装源码构建阶段所需的依赖，发行包内的 Worker 使用随附解释器。
 
 ```powershell
-npm run test:electron
-npm run test:hplc:desktop
-npm run dist:win
+pwsh -File scripts/restore-release-runtime.ps1
+npm run dist:win:public
 ```
 
-安装程序、`win-unpacked` 和更新日志在全部生成后放入 `release/v<版本号>`。开发用单独打包可运行 `pwsh -File scripts/build-windows.ps1 -Target Installer` 或使用 `-Target Portable`。完整科学版可以加 `-PortableZip` 在打包前恢复运行时。
+使用已准备好的旧科学归档时，可执行 \`pwsh -File scripts/restore-runtime.ps1 -PortableZip C:\Downloads\scientific-runtime.zip -CheckOnly\` 校验，再去掉 \`-CheckOnly\` 恢复本地运行时。对外发布采用上述公开构建脚本。原有本地工作簿通过 [本地工作簿配置](../resources/hplc-workbooks/README.md) 使用。
 
-对外分发使用干净检出。需要在本机预览个人工作簿时，可使用 [本地工作簿目录](../resources/hplc-workbooks/README.md) 或在界面选择文件。
+## 版本和 GitHub 发布
+
+日常修改通过提交或 PR 合并到 \`main\`。CI 会恢复依赖、运行类型检查和测试，并构建桌面应用。
+
+1. 更新 \`package.json\` 和 \`package-lock.json\` 中的版本号，在 [CHANGELOG.md](../CHANGELOG.md) 首节记录对应更新。
+2. 将发布提交推送到 \`main\`。可以先在 GitHub Actions 手动运行 **Windows Release**，执行构建和安装验证。
+3. 给正式发布的提交创建同名 Git 标签并推送。Alpha 用于早期预览，Beta 用于公开测试，正式版使用 \`vMAJOR.MINOR.PATCH\`。补丁修正错误，次版本增加功能，主版本承载重大升级。
+4. 标签推送启动 Windows x64 构建。启动、安装卸载、Worker、HPLC 与持久化验证通过后，GitHub 会发布安装程序、完整免安装 ZIP 和 \`SHA256SUMS.txt\`。Alpha 与 Beta 发布为 Pre-release。
+
+发布 \`v0.2.0-alpha\` 的标签命令示例。
+
+```powershell
+git tag -a v0.2.0-alpha -m "illuminate v0.2.0-alpha"
+git push origin v0.2.0-alpha
+```
+
+## 下载和更新方式
+
+当前通过 GitHub Releases 手动下载。安装版运行新版本的安装程序，免安装版将新 ZIP 解压到完整目录。两种方式都使用 `%APPDATA%\illuminate` 保存本地资料。后续可在当前 Electron 桌面版中接入 electron-updater，使用 GitHub Releases 及对应的更新元数据，分别处理稳定版与测试版的发行渠道。更新实现应沿用应用标识和用户资料目录。
