@@ -26,6 +26,12 @@ function Get-Sha256([string]$path) {
     finally { $algorithm.Dispose(); $stream.Dispose() }
 }
 
+function Get-ExtendedPath([string]$path) {
+    if ($path.StartsWith('\\?\')) { return $path }
+    if ($path.StartsWith('\\')) { return '\\?\UNC\' + $path.Substring(2) }
+    return '\\?\' + $path
+}
+
 function Get-Manifest([string]$directory) {
     $file = Get-Item -LiteralPath (Join-Path $directory $marker) -Force
     Assert-RegularPath $file
@@ -47,22 +53,24 @@ function Get-Manifest([string]$directory) {
 
 function Assert-OwnedTree([string]$directory, $manifest, [bool]$exact) {
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ($comparer)
-    $prefix = $directory.TrimEnd('\') + '\'
+    $nativeDirectory = Get-ExtendedPath ($directory.TrimEnd('\'))
+    $prefix = $nativeDirectory + '\'
     $queue = New-Object 'System.Collections.Generic.Stack[string]'
-    $queue.Push($directory)
+    $queue.Push($nativeDirectory)
     while ($queue.Count) {
         $parent = $queue.Pop()
         foreach ($item in [IO.DirectoryInfo]::new($parent).EnumerateFileSystemInfos()) {
-            if ($parent -eq $directory -and !$manifest.Items.Contains($item.Name)) {
+            if ($parent -eq $nativeDirectory -and !$manifest.Items.Contains($item.Name)) {
                 if ($exact) { throw 'Unexpected contents in the portable update archive.' }
                 continue
             }
             Assert-RegularPath $item
-            if (!$item.FullName.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw 'Path escaped the application directory.' }
+            $path = Get-ExtendedPath $item.FullName
+            if (!$path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw 'Path escaped the application directory.' }
             if ($item -is [IO.DirectoryInfo]) {
-                $queue.Push($item.FullName)
+                $queue.Push($path)
             } else {
-                $name = $item.FullName.Substring($prefix.Length).Replace('\','/')
+                $name = $path.Substring($prefix.Length).Replace('\','/')
                 if (!$manifest.Files.Contains($name)) { throw "Extra files in the application resources must be moved before updating: $name" }
                 $null = $seen.Add($name)
             }
@@ -90,8 +98,9 @@ function Apply-PortableUpdate {
     $added = New-Object 'System.Collections.Generic.List[string]'
     $keepPrevious = $false
     try {
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory($download,$incoming)
+        $archiver = Join-Path $installation 'resources\hplc-archive\7z.exe'
+        & $archiver x -y -bd ("-o" + $incoming) $download | Out-Null
+        if ($LASTEXITCODE) { throw 'The portable update archive could not be extracted.' }
         $next = Get-Manifest $incoming
         if ($next.Version -cne $planData.version) { throw 'The portable archive version does not match the selected GitHub release.' }
         Assert-OwnedTree $incoming $next $true
@@ -125,7 +134,7 @@ function Apply-PortableUpdate {
         throw $failure
     } finally {
         if (!$keepPrevious -and (Split-Path -Parent $transaction) -eq $installation) {
-            Remove-Item -LiteralPath $transaction -Recurse -Force -ErrorAction SilentlyContinue
+            try { [IO.Directory]::Delete((Get-ExtendedPath $transaction),$true) } catch { Write-Warning $_.Exception.Message }
         }
     }
 }

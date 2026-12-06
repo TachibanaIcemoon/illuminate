@@ -33,7 +33,7 @@ const profile = join(appData, "illuminate-preview");
 await mkdir(profile);
 const marker = join(profile, ".owned-release-preview");
 await writeFile(marker, testRoot, { flag: "wx" });
-const bundle = join(testRoot, "portable");
+const bundle = join(testRoot, upgradeFromAlpha ? "portable bundle under a long Windows directory with spaces" : "portable");
 const setup = join(release, "illuminate-Setup-" + baseVersion + ".exe");
 const portable = join(release, "illuminate-Portable-" + baseVersion + ".zip");
 const archiver = join(root, "resources", "hplc-archive", "7z.exe");
