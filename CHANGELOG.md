@@ -1,5 +1,13 @@
 # illuminate 更新日志
 
+## 0.1.0-alpha · 2026-12-06
+
+- 发布首个公开 Windows x64 测试版。安装程序和免安装 ZIP 使用同一份桌面构建，发行页提供 SHA-256 校验文件。
+- 随包提供 Python Worker、嵌入式 Python 3.13.9、科学计算依赖、Multiwfn 和 Bader。HPLC 文件可在本机导入、统计、绘图和导出。
+- 增加 GitHub Actions 持续集成和标签发布流程。正式发布通过桌面启动、科学 Worker、HPLC 导入导出、重启持久化及 NSIS 安装卸载验证。
+
+下方的 1.x 条目记录公开发布前的内部开发版本。
+
 ## 1.5.3 · 2026-12-06
 
 - 将项目整理为独立仓库，统一使用 illuminate 和 Intelligent Laboratory Research Platform。Windows 使用新的应用标识，并沿用原安装升级标识和资料目录。
