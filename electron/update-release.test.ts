@@ -37,6 +37,26 @@ describe("GitHub Windows updates", () => {
     expect(selectWindowsUpdate(feed, "0.1.0")).toBeUndefined();
   });
 
+  it("keeps the same pairing when the anonymous GitHub API is rate limited", async () => {
+    const tag = "v0.2.0-alpha";
+    const installer = "illuminate-Setup-0.2.0.exe";
+    const portable = "illuminate-Portable-0.2.0.zip";
+    const request = vi.fn<typeof fetch>().mockImplementation(async (input, options) => {
+      const url = String(input);
+      if (url.startsWith("https://api.github.com/")) return new Response(null, { status: 403 });
+      if (url.endsWith("releases.atom")) return new Response(
+        '<feed><link rel="alternate" href="https://github.com/TachibanaIcemoon/illuminate/releases/tag/' + tag + '" /></feed>',
+      );
+      if (url === repo + tag + "/SHA256SUMS.txt") return new Response(digest + "  " + installer + "\n" + digest + "  " + portable + "\n");
+      if (options?.method === "HEAD") return new Response(null, { headers: { "content-length": "42" } });
+      throw new Error("Unexpected update endpoint");
+    });
+    const update = await checkGitHubWindowsUpdate("0.1.0-alpha", request);
+    expect(update?.version).toBe("0.2.0-alpha");
+    expect(update?.portable.sha256).toBe(digest);
+    expect(update?.installer.bytes).toBe(42);
+  });
+
   it("only downloads through the GitHub asset hosts and verifies exact bytes before handoff", async () => {
     const folder = await mkdtemp(join(tmpdir(), "illuminate-update-test-"));
     const asset: UpdateAsset = { name: "test.zip", url: repo + "v0.2.0-alpha/test.zip", bytes: payload.length, sha256: digest };

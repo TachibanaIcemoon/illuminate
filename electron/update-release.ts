@@ -6,6 +6,7 @@ const repository = "TachibanaIcemoon/illuminate";
 const releasesAPI = "https://api.github.com/repos/" + repository + "/releases?per_page=100";
 const releaseBase = "https://github.com/" + repository + "/releases";
 const downloadHosts = new Set(["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]);
+const headers = { "User-Agent": "illuminate-updates" };
 const assetSchema = z.object({
   name: z.string(), state: z.string(), size: z.number().int().positive().max(2 ** 31),
   digest: z.string().regex(/^sha256:[a-f0-9]{64}$/), browser_download_url: z.string(),
@@ -80,31 +81,78 @@ export function selectWindowsUpdate(data: unknown, currentVersion: string): Wind
 
 export async function checkGitHubWindowsUpdate(currentVersion: string, request = fetch): Promise<WindowsUpdateRelease | undefined> {
   const response = await request(releasesAPI, {
-    headers: { Accept: "application/vnd.github+json", "User-Agent": "illuminate-updates" },
+    headers: { ...headers, Accept: "application/vnd.github+json" },
     redirect: "error", signal: AbortSignal.timeout(25_000),
   });
+  if (response.status === 403 || response.status === 429) {
+    await response.body?.cancel();
+    return checkReleaseFeed(currentVersion, request);
+  }
   if (!response.ok) throw new Error("GitHub 更新检查失败（HTTP " + response.status + "）。");
   return selectWindowsUpdate(await response.json(), currentVersion);
+}
+
+async function followGitHubAsset(url: string, method: "GET" | "HEAD", signal: AbortSignal, request: typeof fetch): Promise<Response> {
+  let address = new URL(url);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (address.protocol !== "https:" || address.username || address.password || address.port ||
+        !downloadHosts.has(address.hostname)) throw new Error("GitHub 更新下载地址无效。");
+    const response = await request(address, { method, redirect: "manual", signal, headers });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    const destination = response.headers.get("location");
+    await response.body?.cancel();
+    if (!destination) throw new Error("GitHub 更新下载重定向无效。");
+    address = new URL(destination, address);
+  }
+  throw new Error("GitHub 更新下载重定向次数过多。");
+}
+
+async function checkReleaseFeed(currentVersion: string, request: typeof fetch): Promise<WindowsUpdateRelease | undefined> {
+  const current = parseVersion(currentVersion);
+  if (!current) throw new Error("无法识别软件版本。");
+  const signal = AbortSignal.timeout(45_000);
+  const feed = await request(releaseBase + ".atom", { headers, redirect: "error", signal });
+  if (!feed.ok) throw new Error("GitHub 发行订阅暂不可用（HTTP " + feed.status + "）。");
+  const prefix = releaseBase + "/tag/v";
+  // Only recognize canonical tag links. Release notes in the feed are never interpreted as code or URLs to fetch.
+  const versions = [...new Set(Array.from((await feed.text()).matchAll(/<link\b[^>]*\bhref="([^"]+)"/g),
+    ([, href]) => href.startsWith(prefix) ? href.slice(prefix.length) : ""))]
+    .flatMap((version) => {
+      const parsed = parseVersion(version);
+      return parsed && (current.stage || !parsed.stage) && compare(parsed.order, current.order) > 0 ? [{ version, ...parsed }] : [];
+    }).sort((left, right) => compare(right.order, left.order));
+
+  for (const candidate of versions) {
+    const tag = "v" + candidate.version;
+    const base = releaseBase + "/download/" + tag + "/";
+    const checksum = await followGitHubAsset(base + "SHA256SUMS.txt", "GET", signal, request);
+    if (!checksum.ok || Number(checksum.headers.get("content-length")) > 16_384) {
+      await checksum.body?.cancel();
+      continue;
+    }
+    const manifest = await checksum.text();
+    if (manifest.length > 16_384) continue;
+    const hashes = new Map(Array.from(manifest.matchAll(/^([a-f0-9]{64})[ \t]+([a-zA-Z0-9.-]+)\r?$/gm),
+      ([, hash, name]) => [name, hash]));
+    const names = ["illuminate-Setup-" + candidate.core + ".exe", "illuminate-Portable-" + candidate.core + ".zip"];
+    if (!names.every((name) => hashes.has(name))) continue;
+    const assets = await Promise.all(names.map(async (name) => {
+      const url = base + name;
+      const response = await followGitHubAsset(url, "HEAD", signal, request);
+      return { name, state: response.ok ? "uploaded" : "unavailable", size: Number(response.headers.get("content-length")),
+        digest: "sha256:" + hashes.get(name), browser_download_url: url };
+    }));
+    const update = selectWindowsUpdate([{ tag_name: tag, draft: false, prerelease: !!candidate.stage, assets }], currentVersion);
+    if (update) return update;
+  }
 }
 
 export async function downloadWindowsUpdate(
   asset: UpdateAsset, filename: string, progress: (fraction: number) => void,
   signal: AbortSignal, request = fetch,
 ): Promise<void> {
-  let address = new URL(asset.url);
-  let response: Response | undefined;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    if (address.protocol !== "https:" || address.username || address.password || address.port ||
-        !downloadHosts.has(address.hostname)) throw new Error("GitHub 更新下载地址无效。");
-    response = await request(address, { redirect: "manual", signal, headers: { "User-Agent": "illuminate-updates" } });
-    if (![301, 302, 303, 307, 308].includes(response.status)) break;
-    const destination = response.headers.get("location");
-    await response.body?.cancel();
-    if (!destination) throw new Error("GitHub 更新下载重定向无效。");
-    address = new URL(destination, address);
-    response = undefined;
-  }
-  if (!response?.ok || !response.body) throw new Error("GitHub 更新包下载失败。");
+  const response = await followGitHubAsset(asset.url, "GET", signal, request);
+  if (!response.ok || !response.body) throw new Error("GitHub 更新包下载失败。");
   const file = await open(filename, "wx");
   const hash = createHash("sha256");
   let received = 0;
