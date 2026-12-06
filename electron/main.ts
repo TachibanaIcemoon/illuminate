@@ -7,6 +7,7 @@ import {
   type ApplicationServices,
 } from "./application-startup.js";
 import { createApplicationMenu, showApplicationError } from "./application-menu.js";
+import { configureWindowsUpdates } from "./application-updates.js";
 import { registerIPCHandlers } from "./ipc-handlers.js";
 import { createMainWindow } from "./main-window.js";
 
@@ -59,6 +60,7 @@ app.whenReady().then(async () => {
   createApplicationMenu({
     services,
     chooseAndImportPDFs: actions.chooseAndImportPDFs,
+    checkForUpdates: configureWindowsUpdates({ isDataPreview, getWindow: () => mainWindow }),
     showMenuError,
   });
 

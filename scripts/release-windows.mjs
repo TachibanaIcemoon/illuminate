@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,7 +59,10 @@ try {
   const config = {
     ...build, electronDist, directories: { ...build.directories, output: staging },
     win: { ...build.win, artifactName },
-    extraResources: build.extraResources.filter((entry) => !publicRelease || entry.to !== "hplc-workbooks"),
+    extraResources: publicRelease ? [
+      ...build.extraResources.filter((entry) => entry.to !== "hplc-workbooks"),
+      { from: "resources/windows-update", to: "windows-update" },
+    ] : build.extraResources,
   };
   await writeFile(configPath, JSON.stringify(config));
   await run(process.execPath, [require.resolve("electron-builder/cli.js"), "--win", "dir", "nsis",
@@ -78,6 +81,11 @@ try {
         existsSync(join(portable, "resources", "atomic-runtime", "install-manifest.json"))) {
       throw new Error("Local-only resources are present in the public release.");
     }
+    const files = await readdir(portable, { recursive: true, withFileTypes: true });
+    const owned = files.filter((entry) => entry.isFile()).map((entry) =>
+      join(entry.parentPath, entry.name).slice(portable.length + 1).replaceAll("\\", "/")).sort();
+    if (files.some((entry) => entry.isSymbolicLink())) throw new Error("The public portable directory contains a symbolic link.");
+    await writeFile(join(portable, ".illuminate-portable.json"), JSON.stringify({ schema: 1, version, files: owned }));
     const zip = "illuminate-Portable-" + releaseVersion + ".zip";
     await run(resourcePath("hplc-archive/7z.exe"), ["a", "-tzip", "-mx=5", "-bd", join(staging, zip), "."],
       portable, "Portable ZIP creation");

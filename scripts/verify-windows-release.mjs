@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -15,6 +17,7 @@ const baseVersion = version.split("-")[0];
 const launch = promisify(execFile);
 const release = await realpath(process.argv[2] ?? join(root, "release", "v" + version));
 const checkInstaller = process.argv.includes("--install-on-runner");
+const upgradeFromAlpha = process.argv.includes("--upgrade-from-alpha");
 if (checkInstaller && process.env.GITHUB_ACTIONS !== "true") {
   throw new Error("The NSIS install and uninstall test requires an isolated GitHub runner.");
 }
@@ -35,21 +38,52 @@ const setup = join(release, "illuminate-Setup-" + baseVersion + ".exe");
 const portable = join(release, "illuminate-Portable-" + baseVersion + ".zip");
 const archiver = join(root, "resources", "hplc-archive", "7z.exe");
 try {
-  await launch(archiver, ["x", portable, "-o" + bundle, "-y", "-bd"], { windowsHide: true, timeout: 120_000 });
+  const previous = upgradeFromAlpha ? await fetchFirstAlpha() : undefined;
+  await launch(archiver, ["x", previous?.portable ?? portable, "-o" + bundle, "-y", "-bd"],
+    { windowsHide: true, timeout: 120_000 });
+  if (previous) await recordLegacyInventory(bundle);
   const portableExecutable = join(bundle, "illuminate.exe");
-  const batch = await startApp(portableExecutable, importSample);
-  console.log("PASS portable ZIP, visible workspaces and brand, Python Worker, engine discovery and saved HPLC data");
+  const batch = await startApp(portableExecutable, async (evaluate) => {
+    if (previous) await saveUpgradeSettings(evaluate, "light", "portable-upgrade-test");
+    return importSample(evaluate);
+  }, previous?.version);
+  if (previous) {
+    await writeFile(join(bundle, "keep-my-file.txt"), "keep the file beside the program\n");
+    await applyUpgrade("portable", bundle, portable);
+    assert.equal(await readFile(join(bundle, "keep-my-file.txt"), "utf8"), "keep the file beside the program\n");
+    await startApp(portableExecutable, async (evaluate) => {
+      await checkSaved(evaluate, batch);
+      await checkUpgradeSettings(evaluate, "light", "portable-upgrade-test");
+    });
+    console.log("PASS original v0.1.0-alpha portable upgraded to " + version + " with settings, credentials, HPLC data and an adjacent file preserved");
+  } else {
+    console.log("PASS portable ZIP, visible workspaces and brand, Python Worker, engine discovery and saved HPLC data");
+  }
 
   if (checkInstaller) {
     const installedDirectory = join(testRoot, "installed");
-    await launch(setup, ["/S", "/D=" + installedDirectory], {
+    await launch(previous?.setup ?? setup, ["/S", "/D=" + installedDirectory], {
       windowsHide: true, windowsVerbatimArguments: true, timeout: 180_000,
     });
+    const installed = join(installedDirectory, "illuminate.exe");
+    if (previous) {
+      await startApp(installed, async (evaluate) => {
+        await checkSaved(evaluate, batch);
+        await saveUpgradeSettings(evaluate, "dark", "installer-upgrade-test");
+      }, previous.version);
+      await applyUpgrade("installer", installedDirectory, setup);
+      await startApp(installed, async (evaluate) => {
+        await checkSaved(evaluate, batch);
+        await checkUpgradeSettings(evaluate, "dark", "installer-upgrade-test");
+      });
+      console.log("PASS original v0.1.0-alpha NSIS installation upgraded in its original directory to " +
+        version + " with settings, credentials and HPLC data preserved");
+    } else {
+      await startApp(installed, (evaluate) => checkSaved(evaluate, batch));
+    }
     const uninstallerName = (await readdir(installedDirectory)).find((name) => /^uninstall.*\.exe$/i.test(name));
     assert(uninstallerName, "NSIS must include an uninstaller");
     const uninstaller = join(installedDirectory, uninstallerName);
-    const installed = join(installedDirectory, "illuminate.exe");
-    await startApp(installed, (evaluate) => checkSaved(evaluate, batch));
     await launch(uninstaller, ["/S"], { windowsHide: true, timeout: 120_000 });
     await until(async () => !(await access(installed).then(() => true, () => false)), "NSIS uninstall");
     assert.equal(await readFile(marker, "utf8"), testRoot);
@@ -66,7 +100,7 @@ try {
   await rm(testRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
-async function startApp(executable, test) {
+async function startApp(executable, test, expectedVersion = version) {
   await access(executable);
   const brandPath = join(dirname(executable), "resources");
   assert(!(await access(join(brandPath, "hplc-workbooks")).then(() => true, () => false)), "Local workbook present");
@@ -106,7 +140,7 @@ async function startApp(executable, test) {
     };
     await until(() => evaluate(() => [...document.querySelectorAll("img.illuminate-logo")].some((img) =>
       img.complete && img.naturalWidth > 0) && !!window.illuminate?.hplc), "the illuminate UI and loaded logo");
-    assert.equal(await evaluate(() => window.illuminate.app.version()), version);
+    assert.equal(await evaluate(() => window.illuminate.app.version()), expectedVersion);
     return await test(evaluate);
   } finally {
     page?.close();
@@ -119,6 +153,64 @@ async function startApp(executable, test) {
     }
     assert(closed, "The desktop test process did not exit");
   }
+}
+
+async function fetchFirstAlpha() {
+  const { downloadWindowsUpdate } = await import("../dist-electron/electron/update-release.js");
+  const tag = "v0.1.0-alpha";
+  const base = "https://github.com/TachibanaIcemoon/illuminate/releases/download/" + tag + "/";
+  const names = [
+    ["illuminate-Setup-0.1.0.exe", 312979478, "9019aef530389270f9c587e9c767cb23ec18ead53700cdb8c5b7e03c78da613a"],
+    ["illuminate-Portable-0.1.0.zip", 401154099, "dac0a5d5fbf004328eb2895750b6581a4fe594e045ef20e6710fba6de583c263"],
+  ];
+  const [setup, portable] = await Promise.all(names.map(async ([name, bytes, sha256]) => {
+    const path = join(testRoot, name);
+    await downloadWindowsUpdate({ name, url: base + name, bytes, sha256 }, path, () => undefined, AbortSignal.timeout(6 * 60_000));
+    return path;
+  }));
+  return { version: tag.slice(1), setup, portable };
+}
+
+async function recordLegacyInventory(directory) {
+  const files = (await readdir(directory, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name).slice(directory.length + 1).replaceAll("\\", "/"));
+  await writeFile(join(directory, ".illuminate-portable.json"), JSON.stringify({ schema: 1, version: "0.1.0-alpha", files }), { flag: "wx" });
+}
+
+async function applyUpgrade(kind, directory, packagePath) {
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of createReadStream(packagePath)) { hash.update(chunk); bytes += chunk.length; }
+  const plan = join(dirname(packagePath), "verify-upgrade-" + kind + ".json");
+  await writeFile(plan, JSON.stringify({
+    kind, directory, version, package: packagePath.split(/[\\/]/).at(-1),
+    sha256: hash.digest("hex"), bytes, preview: true, pid: 0,
+  }), { flag: "wx" });
+  try {
+    const result = await launch("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+      "-File", join(root, "resources", "windows-update", "apply.ps1"), "-Plan", plan, "-NoRestart"],
+    { windowsHide: true, timeout: 240_000 });
+    assert.match(result.stdout, /Applied illuminate/);
+  } finally {
+    await rm(plan, { force: true });
+  }
+}
+
+async function saveUpgradeSettings(evaluate, appearance, secret) {
+  await evaluate(async (theme, credential) => {
+    const { library, settings, credentials } = window.illuminate;
+    const { preferences } = await library.load();
+    await settings.save({ ...preferences, appearance: theme });
+    await credentials.write("deepseek", credential);
+  }, appearance, secret);
+}
+
+async function checkUpgradeSettings(evaluate, appearance, secret) {
+  const checked = await evaluate(async (credential) => {
+    const { library, credentials } = window.illuminate;
+    return { appearance: (await library.load()).preferences.appearance, credentialIntact: (await credentials.read("deepseek")) === credential };
+  }, secret);
+  assert.deepEqual(checked, { appearance, credentialIntact: true });
 }
 
 async function importSample(evaluate) {

@@ -1,6 +1,6 @@
 {
   "name": "illuminate",
-  "version": "0.1.0-alpha",
+  "version": "0.2.0-alpha",
   "description": "Intelligent Laboratory Research Platform",
   "private": true,
   "homepage": "https://github.com/TachibanaIcemoon/illuminate",
@@ -109,6 +109,7 @@
       "guid": "963360a7-b565-5b22-97c9-652399f73f28",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "installerIcon": "build/illuminate.ico",

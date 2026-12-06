@@ -13,6 +13,7 @@ export interface ApplicationDialogOptions {
 export interface ApplicationMenuOptions {
   services(): ApplicationServices;
   chooseAndImportPDFs(): Promise<ImportResult>;
+  checkForUpdates?: () => Promise<void>;
   showMenuError(error: unknown): Promise<void>;
 }
 
@@ -34,6 +35,7 @@ export async function showApplicationError(
 export function createApplicationMenu({
   services,
   chooseAndImportPDFs,
+  checkForUpdates,
   showMenuError,
 }: ApplicationMenuOptions): void {
   const template: MenuItemConstructorOptions[] = [
@@ -91,7 +93,9 @@ export function createApplicationMenu({
     },
   ];
   template.push({
-    id: "help", label: windowMenuLabels.help, submenu: [{
+    id: "help", label: windowMenuLabels.help, submenu: [
+      ...(checkForUpdates ? [{ label: "检查更新…", click: () => void checkForUpdates().catch(showMenuError) },
+        { type: "separator" as const }] : []), {
       label: "关于 illuminate",
       click: () => {
         const info = { type: "info", title: "关于 illuminate", message: APP_NAME,

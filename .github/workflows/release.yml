@@ -60,7 +60,10 @@ jobs:
         shell: pwsh
         env:
           RELEASE_DIRECTORY: ${{ steps.release.outputs.directory }}
-        run: node scripts/verify-windows-release.mjs $env:RELEASE_DIRECTORY --install-on-runner
+        run: |
+          $verification = @('--install-on-runner')
+          if ($env:RELEASE_DIRECTORY -eq 'release/v0.2.0-alpha') { $verification += '--upgrade-from-alpha' }
+          node scripts/verify-windows-release.mjs $env:RELEASE_DIRECTORY @verification
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: windows-release

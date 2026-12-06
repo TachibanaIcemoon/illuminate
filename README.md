@@ -18,11 +18,13 @@ illuminate 是面向实验与科研工作流的 Windows 桌面应用。可以从
 
 Windows x64 用户可在 [发行版页面](https://github.com/TachibanaIcemoon/illuminate/releases) 下载软件。
 
-- **Windows Installer**。从 [v0.1.0-alpha](https://github.com/TachibanaIcemoon/illuminate/releases/tag/v0.1.0-alpha) 下载 `illuminate-Setup-0.1.0.exe` 并运行。卸载入口在 Windows 的已安装应用中。
-- **Windows Portable**。从同一个发行页下载 `illuminate-Portable-0.1.0.zip`，完整解压后打开 `illuminate.exe`。
+- **Windows Installer**。从 [v0.2.0-alpha](https://github.com/TachibanaIcemoon/illuminate/releases/tag/v0.2.0-alpha) 下载 `illuminate-Setup-0.2.0.exe` 并运行。卸载入口在 Windows 的已安装应用中。
+- **Windows Portable**。从同一个发行页下载 `illuminate-Portable-0.2.0.zip`，完整解压后打开 `illuminate.exe`。
 - **Latest Release**。正式版通过 [最新版入口](https://github.com/TachibanaIcemoon/illuminate/releases/latest) 下载。Alpha 和 Beta 见发行版列表。
 
 两种包随附 Electron、Python Worker 和科学计算运行时。使用者可直接运行，资料默认保存在当前 Windows 用户的 `%APPDATA%\illuminate`。发行页的 `SHA256SUMS.txt` 用于核对下载文件。
+
+从 v0.1.0-alpha 升级时，请手动安装一次新版。免安装用户完整解压新版到单独目录再启动。v0.2.0-alpha 起，可在 **帮助 → 检查更新** 下载新版并在确认后重启。
 
 在 **设置 → AI 服务** 配置 DeepSeek 或其他已支持的服务商。API Key 保存在操作系统加密的本地凭据库中。
 
