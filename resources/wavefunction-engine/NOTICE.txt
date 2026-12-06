@@ -10,3 +10,7 @@ Multiwfn is distributed here as a free component under the author terms in LICEN
 Bader: bader/bader.exe is a native Windows AMD64 build of official Henkelman Bader 1.05 source (fixed commit ede5282a8e6b2a7a45724125043771761ef7f6c0), built with the statically linked GNU Fortran runtime. This is not an upstream-issued Windows binary. GPL-3.0-or-later, complete corresponding source, input-format patch, compiler/runtime notices, build recipe and NaCl verification are in bader/. The application verifies the bundled executable hash and retains external-engine selection.
 
 Reference algorithms and original Swift migration: finite-box composite trapezoidal vs periodic voxel integration; explicit scalar units; no implicit resampling or replacement of correlated density by SCF. All displayed quantum results come from user files or a successfully completed native run.
+
+The release build restores the three pinned native files from windows-x64-engines.7z. The old version-specific Multiwfn download returned HTTP 404. The archive contains the unchanged Multiwfn.exe and its original OpenMP companion DLL, and the Bader binary with corresponding source and notices in bader/. Each file is verified against its original manifest.
+
+libiomp5md.dll file version 20230118. Copyright (C) 1997-2022 Intel Corporation. See Intel's redistribution guidance at https://www.intel.com/content/www/us/en/docs/dpcpp-cpp-compiler/developer-guide-reference/2023-0/redistribute-libraries-when-deploying-apps.html

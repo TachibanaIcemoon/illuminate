@@ -24,9 +24,17 @@ illuminate 是面向实验与科研工作流的 Windows 桌面应用。可以从
 
 详见 [HPLC Analyzer](docs/HPLC_Analyzer/README.md)。
 
-## Windows x64
+## Download
 
-使用已取得的 Windows 安装程序，或完整解压免安装目录后运行 `win-unpacked/illuminate.exe`。安装版和免安装版默认使用当前 Windows 用户的 `%APPDATA%\illuminate`。
+Windows x64 用户可在 [发行版页面](https://github.com/TachibanaIcemoon/illuminate/releases) 下载软件。
+
+- **Windows Installer**。从 [v0.2.0-alpha](https://github.com/TachibanaIcemoon/illuminate/releases/tag/v0.2.0-alpha) 下载 `illuminate-Setup-0.2.0.exe` 并运行。卸载入口在 Windows 的已安装应用中。
+- **Windows Portable**。从同一个发行页下载 `illuminate-Portable-0.2.0.zip`，完整解压后打开 `illuminate.exe`。
+- **Latest Release**。正式版通过 [最新版入口](https://github.com/TachibanaIcemoon/illuminate/releases/latest) 下载。Alpha 和 Beta 见发行版列表。
+
+两种包随附 Electron、Python Worker 和科学计算运行时。使用者可直接运行，资料默认保存在当前 Windows 用户的 `%APPDATA%\illuminate`。发行页的 `SHA256SUMS.txt` 用于核对下载文件。
+
+从 v0.1.0-alpha 升级时，请手动安装一次新版。免安装用户完整解压新版到单独目录再启动。v0.2.0-alpha 起，可在 **帮助 → 检查更新** 下载新版并在确认后重启。
 
 在 **设置 → AI 模型** 配置 DeepSeek（默认模型 `deepseek-chat`）或其他已支持的服务商，并用 **测试连接** 验证。API Key 保存在操作系统加密的本地凭据库中。
 
@@ -41,7 +49,7 @@ npm ci
 npm start
 ```
 
-`npm start` 先构建并执行单元测试，再启动 Electron。`npm run dev` 启动开发窗口，`npm run dist:win` 将同版本的安装包和免安装版写入 `release/v<版本号>`。网页 HPLC 可在构建后用 `npm run preview:web` 启动。
+`npm start` 先构建并执行单元测试，再启动 Electron。`npm run dev` 启动开发窗口，`npm run preview:web` 在构建后启动本地 HPLC 网页。Windows 对外打包和标签发布步骤见 [开发、科学运行时与发布](docs/repository.md)。
 
 ## 架构与开发
 

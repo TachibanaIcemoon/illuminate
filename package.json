@@ -1,6 +1,6 @@
 {
   "name": "illuminate",
-  "version": "1.5.3",
+  "version": "0.2.0-alpha",
   "description": "Intelligent Laboratory Research Platform",
   "private": true,
   "homepage": "https://github.com/TachibanaIcemoon/illuminate",
@@ -33,6 +33,7 @@
     "test:terminal:desktop": "npm run build:main && npm run build:renderer && node scripts/terminal-smoke.mjs",
     "test:reactio:desktop": "npm run build:main && npm run build:renderer && node scripts/reactio-smoke.mjs",
     "dist:win": "npm run build && node scripts/release-windows.mjs",
+    "dist:win:public": "npm run build && node scripts/release-windows.mjs --public",
     "pack:win": "npm run dist:win"
   },
   "dependencies": {
@@ -108,6 +109,7 @@
       "guid": "963360a7-b565-5b22-97c9-652399f73f28",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "installerIcon": "build/illuminate.ico",
@@ -138,6 +140,7 @@
         "to": "atomic-runtime",
         "filter": [
           "**/*",
+          "!install-manifest.json",
           "!**/__pycache__/**",
           "!**/*.pyc",
           "!**/tests/**",
@@ -151,7 +154,8 @@
         "from": "resources/wavefunction-engine",
         "to": "wavefunction-engine",
         "filter": [
-          "**/*"
+          "**/*",
+          "!windows-x64-engines.7z"
         ]
       }
     ]
