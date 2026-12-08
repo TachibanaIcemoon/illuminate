@@ -33,6 +33,8 @@ export class AtomicModelingService {
   private active:
     | { child: ChildProcessWithoutNullStreams; cancel(): void }
     | undefined;
+  private readonly children = new Set<ChildProcessWithoutNullStreams>();
+  private disposed = false;
   private readonly python: string;
   private readonly workerDirectory: string;
 
@@ -94,11 +96,27 @@ export class AtomicModelingService {
     this.active?.cancel();
   }
 
+  /** Stops every running Python child (tracked or capability probe). Never throws. */
+  dispose(): void {
+    this.disposed = true;
+    try { this.active?.cancel(); } catch { /* already stopped */ }
+    for (const child of [...this.children]) {
+      try { if (child.exitCode === null) child.kill(); } catch { /* already stopped */ }
+    }
+    this.children.clear();
+  }
+
+  cancelAll(): void {
+    this.dispose();
+    this.disposed = false;
+  }
+
   private run(
     args: string[],
     input: string | undefined,
     tracked: boolean,
   ): Promise<Record<string, unknown>> {
+    if (this.disposed) return Promise.reject(new Error("建模服务已关闭。"));
     return new Promise((resolve, reject) => {
       const child = spawn(this.python, args, {
         cwd: this.workerDirectory,
@@ -113,6 +131,7 @@ export class AtomicModelingService {
         },
         stdio: ["pipe", "pipe", "pipe"],
       });
+      this.children.add(child);
       let stdout = "";
       let stderr = "";
       let bytes = 0;
@@ -121,6 +140,7 @@ export class AtomicModelingService {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        this.children.delete(child);
         if (this.active?.child === child) this.active = undefined;
         if (error && child.pid && child.exitCode === null) child.kill();
         if (error) reject(error);

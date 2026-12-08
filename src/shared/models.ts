@@ -98,7 +98,7 @@ export const providerDefaults: Readonly<Record<Provider, ProviderConfiguration>>
     baseURL: "https://api.anthropic.com/v1",
     model: "claude-sonnet-4-20250514",
   },
-  deepseek: { baseURL: "https://api.deepseek.com", model: "deepseek-flash" },
+  deepseek: { baseURL: "https://api.deepseek.com/v1", model: "deepseek-chat" },
   ollama: { baseURL: "http://localhost:11434/v1", model: "qwen3:8b" },
 };
 

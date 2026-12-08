@@ -85,7 +85,7 @@ async function request(url: URL, fetchImpl: typeof fetch): Promise<Record<string
     const response = await fetchImpl(url, {
       signal: AbortSignal.timeout(10_000),
       redirect: "error",
-      headers: { accept: "application/json", "user-agent": "illuminate citation network" },
+      headers: { accept: "application/json", "user-agent": "illuminate-citation-network (+https://github.com/TachibanaIcemoon/illuminate)" },
     });
     if (response.status === 404) return;
     if (response.status === 429) throw new Error("上游限流");

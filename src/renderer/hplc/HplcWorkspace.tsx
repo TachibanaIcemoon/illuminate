@@ -1,11 +1,16 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
-import { HPLC_BYTES_LIMIT, HPLC_FILE_LIMIT, HPLC_SINGLE_LIMIT, type HplcAPI, type HplcProgress, type HplcUpload } from "../../shared/hplc/ipc";
+import type { HplcAPI, HplcProgress } from "../../shared/hplc/ipc";
 import type { HplcBatch, HplcBatchSummary } from "../../shared/hplc/types";
+import type { IlluminateAPI } from "../../shared/ipc";
+import { configurationFor, type Preferences } from "../../shared/models";
 import { Icon } from "../components/Icon";
-import { HplcImport } from "./HplcImport";
-import { HplcReview } from "./HplcReview";
+import { useWorkspaceResearchSource } from "../research/workspaceSource";
+import { readDroppedHplcFiles } from "./dropFiles";
 import { HplcCalibration } from "./HplcCalibration";
+import { HplcImport } from "./HplcImport";
+import { HplcPdfAnalysis } from "./HplcPdfAnalysis";
 import { HplcQuantitation } from "./HplcQuantitation";
+import { HplcReview } from "./HplcReview";
 import { HplcStatistics } from "./HplcStatistics";
 import { HplcTrends } from "./HplcTrends";
 import { HplcWebWorkspace } from "./HplcWebWorkspace";
@@ -16,43 +21,9 @@ const workbookLoading = <p className="hplc-empty" role="status">正在读取工�
 
 const tabs = {
   import: "数据导入", parser: "报告解析", calibration: "标准曲线", quantitation: "定量分析",
-  table: "统计表格", curves: "数据曲线", statistics: "批量统计",
+  table: "统计表格", pdfStats: "单PDF统计", curves: "数据曲线", statistics: "批量统计",
 } as const;
 type Tab = keyof typeof tabs;
-
-async function readDrop(data: DataTransfer): Promise<HplcUpload[]> {
-  const entries = [...data.items].filter((item) => item.kind === "file").map((item) => item.webkitGetAsEntry());
-  const looseFiles = [...data.files];
-  const files: { file: File; path: string }[] = [];
-  let total = 0;
-  const add = (file: File, path: string) => {
-    total += file.size;
-    if (file.size > HPLC_SINGLE_LIMIT || total > HPLC_BYTES_LIMIT || files.length >= HPLC_FILE_LIMIT) {
-      throw new Error("拖入文件超过单项 64 MiB 或单批 1,000 项、256 MiB。");
-    }
-    files.push({ file, path });
-  };
-  async function walk(entry: FileSystemEntry) {
-    if (entry.isFile) {
-      const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject));
-      add(file, entry.fullPath.replace(/^\//, ""));
-    } else if (entry.isDirectory) {
-      const reader = (entry as FileSystemDirectoryEntry).createReader();
-      for (;;) {
-        const block = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
-        if (!block.length) break;
-        for (const nested of block) await walk(nested);
-      }
-    }
-  }
-  if (entries.length && entries.every((entry) => !!entry)) {
-    for (const entry of entries) await walk(entry!);
-  } else for (const file of looseFiles) add(file, file.webkitRelativePath || file.name);
-  if (!files.length) throw new Error("拖入内容没有可读取的文件。");
-  const result: HplcUpload[] = [];
-  for (const { file, path } of files) result.push({ path, bytes: new Uint8Array(await file.arrayBuffer()) });
-  return result;
-}
 
 function message(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "");
@@ -60,10 +31,27 @@ function message(error: unknown) {
 
 export type BatchOperation = (work: () => Promise<HplcBatch | undefined>) => Promise<HplcBatch | undefined>;
 
-export function HplcWorkspace({ api }: { api?: HplcAPI }) {
+export interface HplcWorkspaceProps {
+  api?: HplcAPI;
+  ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
+  preferences?: Preferences;
+  onOpenSettings?: () => void;
+  requestedBatchID?: string;
+  projectID?: string;
+}
+
+export function HplcWorkspace({
+  api,
+  ai,
+  preferences,
+  onOpenSettings,
+  requestedBatchID,
+  projectID,
+}: HplcWorkspaceProps) {
   const [batch, setBatch] = useState<HplcBatch>();
   const [batches, setBatches] = useState<HplcBatchSummary[]>([]);
   const [tab, setTab] = useState<Tab>("import");
+  const [inspectedFileID, setInspectedFileID] = useState<string>();
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(!!api);
@@ -72,6 +60,11 @@ export function HplcWorkspace({ api }: { api?: HplcAPI }) {
   const [workbookSelected, setWorkbookSelected] = useState(false);
   const showWorkbook = tab === "table" && (workbookSelected || !batch);
   const content = useRef<HTMLDivElement>(null);
+  const initialRequestedRef = useRef(requestedBatchID);
+  const handledRequestedRef = useRef<string | undefined>(undefined);
+  const modelLabel = preferences ? configurationFor(preferences, preferences.provider).model : undefined;
+
+  useWorkspaceResearchSource("hplc", api ? batch?.id : undefined, api ? batch?.name : undefined, "hplc");
 
   useLayoutEffect(() => {
     content.current?.scrollTo(0, 0);
@@ -83,8 +76,17 @@ export function HplcWorkspace({ api }: { api?: HplcAPI }) {
     const unsubscribe = api.onProgress((change) => setProgress(change.file ? change : undefined));
     void api.list().then(async (items) => {
       if (active) setBatches(items);
-      const newest = items[0] && await api.get(items[0].id);
-      if (active && newest) setBatch(newest);
+      const preferred = initialRequestedRef.current;
+      const targetID = preferred ?? items[0]?.id;
+      const loaded = targetID ? await api.get(targetID) : undefined;
+      if (active && loaded) {
+        setBatch(loaded);
+        if (preferred) {
+          handledRequestedRef.current = preferred;
+          setWorkbookSelected(false);
+          if (loaded.reports.length) setTab("table");
+        }
+      }
     }).catch((error: unknown) => { if (active) setNotice({ text: message(error), error: true }); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; unsubscribe(); };
@@ -100,6 +102,7 @@ export function HplcWorkspace({ api }: { api?: HplcAPI }) {
       setBatch(next);
       if (imported) {
         setWorkbookSelected(false);
+        setInspectedFileID(undefined);
         setTab((current) => next.reports.length ? (current === "curves" ? "curves" : "table") : "import");
         setBatches(await api.list());
         setNotice({ text: next.reports.length ? "批次已保存。" : "批次已保存，可在来源清单核对读取结果。" });
@@ -112,6 +115,27 @@ export function HplcWorkspace({ api }: { api?: HplcAPI }) {
       setProgress(undefined);
     }
   }
+
+  useEffect(() => {
+    if (!requestedBatchID) {
+      handledRequestedRef.current = undefined;
+      return;
+    }
+    if (!api || loading || busy) return;
+    if (handledRequestedRef.current === requestedBatchID) return;
+    handledRequestedRef.current = requestedBatchID;
+    setWorkbookSelected(false);
+    if (requestedBatchID === batch?.id) return;
+    setInspectedFileID(undefined);
+    void operate(async () => {
+      const next = await api.get(requestedBatchID);
+      if (next) {
+        setBatches(await api.list());
+        if (next.reports.length) setTab((current) => (current === "import" ? "table" : current));
+      }
+      return next;
+    });
+  }, [api, loading, busy, requestedBatchID, batch?.id]);
 
   async function saveFile(work: () => Promise<string | undefined>) {
     setNotice(undefined);
@@ -126,7 +150,7 @@ export function HplcWorkspace({ api }: { api?: HplcAPI }) {
     event.preventDefault();
     setDragOver(false);
     if (!api || busy || loading) return;
-    const files = readDrop(event.dataTransfer);
+    const files = readDroppedHplcFiles(event.dataTransfer);
     void operate(async () => api.drop(await files), true);
   }
 
@@ -147,13 +171,38 @@ export function HplcWorkspace({ api }: { api?: HplcAPI }) {
           {tabs[id]}
         </button>)}
       </nav>
-      {!showWorkbook && <label className="hplc-batch-picker"><Icon name="folder" size={15} />
-        <select aria-label="HPLC 当前批次" disabled={busy || loading || !batches.length} value={batch?.id ?? ""}
-          onChange={(event) => { const id = event.target.value; if (id) void operate(() => api.get(id)); }}>
-          {!batches.length && <option value="">尚无批次</option>}
-          {batches.map((item) => <option key={item.id} value={item.id}>{item.name} · {new Date(item.createdAt).toLocaleString("zh-CN")}</option>)}
-        </select>
-      </label>}
+      <div className="hplc-actions hplc-nav-tools">
+        {!showWorkbook && <label className="hplc-batch-picker"><Icon name="folder" size={15} />
+          <select aria-label="HPLC 当前批次" disabled={busy || loading || !batches.length} value={batch?.id ?? ""}
+            onChange={(event) => {
+              const id = event.target.value;
+              if (id) {
+                setInspectedFileID(undefined);
+                void operate(() => api.get(id));
+              }
+            }}>
+            {!batches.length && <option value="">尚无批次</option>}
+            {batches.map((item) => <option key={item.id} value={item.id}>{item.name} · {new Date(item.createdAt).toLocaleString("zh-CN")}</option>)}
+          </select>
+        </label>}
+        {batch && <button type="button" className="button hplc-small hplc-ask-chat" disabled={busy || loading}
+          onClick={() => {
+            window.dispatchEvent(new CustomEvent("illuminate:research-context", {
+              detail: {
+                projectID,
+                context: {
+                  kind: "hplc",
+                  sourceID: batch.id,
+                  namespace: "hplc",
+                  title: batch.name,
+                  summary: `${batch.reports.length} 份报告 · ${batch.config.analytes.length} 个目标物`,
+                },
+              },
+            }));
+          }}>
+          <Icon name="chat" size={14} /><span>在对话中提问</span>
+        </button>}
+      </div>
     </div>
     {notice && <div className="hplc-banner" data-error={!!notice.error} role={notice.error ? "alert" : "status"}>
       <span>{notice.text}</span><button type="button" className="button" onClick={() => setNotice(undefined)}>关闭</button>
@@ -166,6 +215,7 @@ export function HplcWorkspace({ api }: { api?: HplcAPI }) {
       {loading ? <p className="hplc-empty" role="status">正在读取批次…</p> : <>
         {tab === "import" && <HplcImport batch={batch} dragOver={dragOver} disabled={busy} onPick={(mode) => void operate(() => api.pick(mode), true)}
           onOriginal={(id, file) => void saveFile(() => api.original(id, file))} onReview={() => setTab("parser")}
+          onPdfStats={() => setTab("pdfStats")} onCurves={() => setTab("curves")}
           onStatistics={() => { setWorkbookSelected(false); setTab("table"); }} />}
         {batch && tab === "parser" && <HplcReview key={batch.id} batch={batch} disabled={busy}
           onSave={(config) => operate(() => api.save(batch.id, batch.revision, config))}
@@ -178,11 +228,18 @@ export function HplcWorkspace({ api }: { api?: HplcAPI }) {
           <button type="button" aria-pressed={!showWorkbook} onClick={() => setWorkbookSelected(false)}>当前批次</button>
           <button type="button" aria-pressed={showWorkbook} onClick={() => setWorkbookSelected(true)}>Excel 工作簿</button>
         </div>}
-        {showWorkbook && <Suspense fallback={workbookLoading}><HplcWorkbookPreview readReference={api.referenceWorkbook} /></Suspense>}
-        {batch && tab === "curves" && <HplcTrends key={batch.id} batch={batch} api={api} />}
+        {showWorkbook && <Suspense fallback={workbookLoading}>
+          <HplcWorkbookPreview readReference={api.referenceWorkbook} ai={ai} modelLabel={modelLabel} onOpenSettings={onOpenSettings} />
+        </Suspense>}
+        {batch && tab === "pdfStats" && <HplcPdfAnalysis key={batch.id} batch={batch} initialFileID={inspectedFileID}
+          onOriginal={(file) => void saveFile(() => api.original(batch.id, file))}
+          onOpenQuantitation={() => setTab("quantitation")} />}
+        {batch && tab === "curves" && <HplcTrends key={batch.id} batch={batch} api={api}
+          ai={ai} modelLabel={modelLabel} onOpenSettings={onOpenSettings} />}
         {batch && !showWorkbook && (tab === "table" || tab === "statistics") && <HplcStatistics key={batch.id} batch={batch}
           batches={batches} api={api} view={tab === "table" ? "table" : "charts"} saveFile={saveFile}
           busy={busy} onQuantitation={() => setTab("quantitation")}
+          onInspectReport={(fileID) => { setInspectedFileID(fileID); setTab("pdfStats"); }}
           onTemplate={(config) => void operate(() => api.save(batch.id, batch.revision, config))} />}
       </>}
     </div>

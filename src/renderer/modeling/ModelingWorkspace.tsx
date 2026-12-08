@@ -657,13 +657,23 @@ export function ModelingWorkspace({
               />
             </fieldset>
           ) : panel === "build" ? (
-            <ModelingBuilders
-              current={doc}
-              documents={store.documents}
-              busy={busy || !store.ready}
-              run={run}
-              onError={fail}
-            />
+            <>
+              {!capabilities?.available && (
+                <div className="structure-hint" role="status" data-testid="modeling-runtime-banner"
+                  style={{ padding: "8px 10px", margin: "0 0 8px", borderRadius: 8, border: "1px solid currentColor", opacity: 0.9 }}>
+                  <strong>可选 Python 化学运行时{capabilities ? "不可用" : "未就绪"}。</strong>
+                  {" "}{capabilities?.message ? `${capabilities.message}。` : ""}
+                  分子构象、力场优化、表面与吸附构建等自动计算需要它；手动 3D 编辑和 XYZ/CIF/POSCAR 文件导入仍可正常使用。
+                </div>
+              )}
+              <ModelingBuilders
+                current={doc}
+                documents={store.documents}
+                busy={busy || !store.ready}
+                run={run}
+                onError={fail}
+              />
+            </>
           ) : null}
           {doc && (
             <>

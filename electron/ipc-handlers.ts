@@ -1,4 +1,5 @@
 import { app, dialog, ipcMain, Menu, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { lstat } from "node:fs/promises";
 import type { AIGenerateMessage, ImportResult, PDFHighlight } from "../src/shared/ipc.js";
 import { IPC_CHANNELS } from "../src/shared/ipc.js";
 import { windowMenuLabels, type WindowMenuRequest } from "../src/shared/windowMenu.js";
@@ -16,6 +17,7 @@ import { registerHplcHandlers } from "./hplc-ipc.js";
 import { registerTerminalHandlers } from "./terminal-ipc.js";
 import { ocrChannels } from "../src/shared/ocr.js";
 import type { DocumentOcrService } from "./document-ocr.js";
+import { syncNativeTheme } from "./main-window.js";
 
 export interface IPCHandlerOptions {
   getMainWindow(): BrowserWindow | null;
@@ -24,6 +26,8 @@ export interface IPCHandlerOptions {
 
 export interface ApplicationActions {
   chooseAndImportPDFs(): Promise<ImportResult>;
+  /** Aborts OCR work still owned by this module (quit-time cleanup). Never throws. */
+  dispose(): void;
 }
 
 export function registerIPCHandlers({
@@ -78,9 +82,27 @@ export function registerIPCHandlers({
       return handler(event, ...args);
     };
 
-  ipcMain.handle(ocrChannels.recognize, trusted(async (_event, input: unknown) => {
+  // A closed or crashed renderer can no longer cancel its own long-running work.
+  async function withOwnerCleanup<R>(
+    event: IpcMainInvokeEvent,
+    cancel: () => void | Promise<void>,
+    work: () => Promise<R>,
+  ): Promise<R> {
+    const onGone = () => { void Promise.resolve().then(cancel).catch(() => undefined); };
+    event.sender.once("destroyed", onGone);
+    event.sender.once("render-process-gone", onGone);
+    try {
+      return await work();
+    } finally {
+      event.sender.removeListener("destroyed", onGone);
+      event.sender.removeListener("render-process-gone", onGone);
+    }
+  }
+
+  ipcMain.handle(ocrChannels.recognize, trusted(async (event, input: unknown) => {
     documentOcr ??= import("./document-ocr.js").then(({ DocumentOcrService }) => new DocumentOcrService());
-    return (await documentOcr).recognize(input);
+    const service = await documentOcr;
+    return withOwnerCleanup(event, () => service.cancelAll(), () => service.recognize(input));
   }));
   ipcMain.handle(ocrChannels.cancel, trusted(async (_event, id: unknown) => (await documentOcr)?.cancel(id)));
 
@@ -171,6 +193,11 @@ export function registerIPCHandlers({
         filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
       });
       if (selection.canceled || !selection.filePath) return false;
+      const existing = await lstat(selection.filePath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error("请选择常规文件。");
       await services().store.exportPDF(id, selection.filePath);
       return true;
     }),
@@ -197,6 +224,7 @@ export function registerIPCHandlers({
     IPC_CHANNELS.settingsSave,
     trusted(async (_event, preferences: Preferences) => {
       const saved = await services().store.savePreferences(preferences);
+      syncNativeTheme(saved.preferences.appearance);
       notifyLibraryChanged(saved);
       return saved;
     }),
@@ -289,14 +317,24 @@ export function registerIPCHandlers({
       menu.getMenuItemById(request.section)?.submenu?.popup({ window, x, y });
     }),
   );
-  ipcMain.handle(IPC_CHANNELS.atomicPerform, trusted((_event, request: AtomicModelingRequest) => services().atomic.perform(request)));
+  ipcMain.handle(IPC_CHANNELS.atomicPerform, trusted((event, request: AtomicModelingRequest) =>
+    withOwnerCleanup(event, () => services().atomic.cancel(), () => services().atomic.perform(request))));
   ipcMain.handle(IPC_CHANNELS.atomicCapabilities, trusted(() => services().atomic.capabilities()));
   ipcMain.handle(IPC_CHANNELS.atomicCancel, trusted(() => services().atomic.cancel()));
   ipcMain.handle(IPC_CHANNELS.wavefunctionStatus, trusted(() => services().wavefunction.status()));
   ipcMain.handle(IPC_CHANNELS.wavefunctionConfigure, trusted((_event, tool: "multiwfn" | "bader") => services().wavefunction.configure(tool, getMainWindow() ?? undefined)));
-  ipcMain.handle(IPC_CHANNELS.wavefunctionCalculate, trusted((_event, request: WavefunctionEngineRequest) => services().wavefunction.calculate(request)));
-  ipcMain.handle(IPC_CHANNELS.wavefunctionBader, trusted((_event, request: BaderEngineRequest) => services().wavefunction.bader(request)));
+  ipcMain.handle(IPC_CHANNELS.wavefunctionCalculate, trusted((event, request: WavefunctionEngineRequest) =>
+    withOwnerCleanup(event, () => services().wavefunction.cancel(request?.jobID), () => services().wavefunction.calculate(request))));
+  ipcMain.handle(IPC_CHANNELS.wavefunctionBader, trusted((event, request: BaderEngineRequest) =>
+    withOwnerCleanup(event, () => services().wavefunction.cancel(request?.jobID), () => services().wavefunction.bader(request))));
   ipcMain.handle(IPC_CHANNELS.wavefunctionCancel, trusted((_event, jobID: string) => services().wavefunction.cancel(jobID)));
 
-  return { chooseAndImportPDFs };
+  return {
+    chooseAndImportPDFs,
+    dispose() {
+      activeAIController?.abort();
+      activeAIController = null;
+      void documentOcr?.then((service) => service.dispose()).catch(() => undefined);
+    },
+  };
 }

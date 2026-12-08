@@ -4,6 +4,7 @@ import type {
 } from "../src/shared/ipc.js";
 
 const RESPONSE_LIMIT_BYTES = 4 * 1024 * 1024;
+const USER_AGENT = "illuminate-Windows (+https://github.com/TachibanaIcemoon/illuminate)";
 
 export async function searchResearchPapers(
   topicValue: string,
@@ -16,9 +17,13 @@ export async function searchResearchPapers(
   endpoint.searchParams.set("fields", "paperId,title,abstract,year,url");
   const response = await fetchWithTimeout(
     endpoint,
-    { headers: { accept: "application/json" } },
+    { headers: { accept: "application/json", "user-agent": USER_AGENT } },
     fetchImpl,
   );
+  if (response.status === 429 || response.status >= 500) {
+    const fallback = await searchCrossref(topic, fetchImpl).catch(() => undefined);
+    if (fallback?.length) return fallback;
+  }
   ensureSuccessful(response, "论文检索");
   const raw = await readLimitedText(response);
   let parsed: unknown;
@@ -67,7 +72,7 @@ export async function fetchGitHubReadme(
     {
       headers: {
         accept: "application/vnd.github.raw+json",
-        "user-agent": "illuminate-Windows",
+        "user-agent": USER_AGENT,
       },
     },
     fetchImpl,
@@ -75,6 +80,43 @@ export async function fetchGitHubReadme(
   ensureSuccessful(response, "GitHub README 获取");
   const text = await readLimitedText(response);
   return { text, url: `https://github.com/${owner}/${repository}` };
+}
+
+async function searchCrossref(
+  topic: string,
+  fetchImpl: typeof fetch,
+): Promise<ResearchPaperSearchResult[]> {
+  const endpoint = new URL("https://api.crossref.org/works");
+  endpoint.searchParams.set("query.bibliographic", topic);
+  endpoint.searchParams.set("rows", "8");
+  endpoint.searchParams.set("select", "DOI,title,abstract,issued,URL");
+  const response = await fetchWithTimeout(
+    endpoint,
+    { headers: { accept: "application/json", "user-agent": USER_AGENT } },
+    fetchImpl,
+  );
+  if (!response.ok) return [];
+  const root = record(JSON.parse(await readLimitedText(response)) as unknown);
+  const items = record(root?.message)?.items;
+  if (!Array.isArray(items)) return [];
+  const results: ResearchPaperSearchResult[] = [];
+  for (const item of items.slice(0, 8)) {
+    const source = record(item);
+    const title = Array.isArray(source?.title) && typeof source.title[0] === "string" ? source.title[0].trim() : "";
+    if (!source || !title) continue;
+    const result: ResearchPaperSearchResult = { title };
+    if (typeof source.abstract === "string") {
+      const abstract = source.abstract.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (abstract) result.abstract = abstract;
+    }
+    const parts = record(source.issued)?.["date-parts"];
+    const year = Array.isArray(parts) && Array.isArray(parts[0]) ? parts[0][0] : undefined;
+    if (typeof year === "number" && Number.isInteger(year)) result.year = year;
+    if (typeof source.URL === "string") result.url = source.URL;
+    if (typeof source.DOI === "string") result.paperId = source.DOI;
+    results.push(result);
+  }
+  return results;
 }
 
 async function fetchWithTimeout(

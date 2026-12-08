@@ -4,7 +4,7 @@ import type { PreviewCell, PreviewSheet } from "./workbookPreview";
 const headingKey = (value: string) => value.normalize("NFKC").replace(/[\s_-]+/gu, "").toLowerCase();
 const fileHeading = /^(?:来源文件|原始文件|报告文件|文件路径|文件名|文件名称|文件|sourcefile|filename|file)$/u;
 const sampleHeading = /^(?:编号|样品编号|样品名|样品名称|样品|sampleid|samplename|sample)$/u;
-const extraHeading = /^(?:报告原编号|样品状态|状态|实验组|组别|批次|定量及质量提示|质量提示|备注|status|group|batch|note|notes)$/u;
+const extraHeading = /^(?:报告原编号|文件名编号|样品状态|状态备注|状态|实验组|组别|批次|定量及质量提示|质量提示|备注|status|group|batch|note|notes)$/u;
 const summaryLabel = /^(?:统计|合计|总计|小计|平均|平均值|标准差|total|subtotal|average|mean|sd)$/iu;
 
 function findHeader(sheet: PreviewSheet) {

@@ -9,7 +9,7 @@ import {
 import { createApplicationMenu, showApplicationError } from "./application-menu.js";
 import { configureWindowsUpdates } from "./application-updates.js";
 import { registerIPCHandlers } from "./ipc-handlers.js";
-import { createMainWindow } from "./main-window.js";
+import { createMainWindow, syncNativeTheme } from "./main-window.js";
 
 const compiledDirectory = dirname(fileURLToPath(import.meta.url));
 const profile = configureApplicationProfile();
@@ -19,7 +19,18 @@ if (app.isPackaged && !app.requestSingleInstanceLock()) app.exit(0);
 
 let mainWindow: BrowserWindow | null = null;
 let applicationServices: ApplicationServices | undefined;
+let disposeIPC: (() => void) | undefined;
 
+// Child processes (Python/Multiwfn/Bader) and OCR workers must not outlive the app.
+app.on("before-quit", () => {
+  for (const dispose of [
+    () => disposeIPC?.(),
+    () => applicationServices?.atomic.dispose(),
+    () => applicationServices?.wavefunction.dispose(),
+  ]) {
+    try { dispose(); } catch { /* quitting anyway */ }
+  }
+});
 app.on("second-instance", () => {
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -52,10 +63,16 @@ async function createWindow(): Promise<BrowserWindow> {
 
 app.whenReady().then(async () => {
   applicationServices = await initializeApplicationServices(profile);
+  try {
+    syncNativeTheme((await applicationServices.store.load()).preferences.appearance);
+  } catch {
+    // A damaged library is reported by the renderer; keep the system theme.
+  }
   const actions = registerIPCHandlers({
     getMainWindow: () => mainWindow,
     services,
   });
+  disposeIPC = actions.dispose;
   await createWindow();
   createApplicationMenu({
     services,

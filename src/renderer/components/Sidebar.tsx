@@ -35,6 +35,8 @@ interface NavItem {
 const primary: readonly NavItem[] = [
   { id: "skills", label: "技能", icon: "spark" },
   { id: "research-runs", label: "研究记录", icon: "flask" },
+  { id: "library", label: "文献库", icon: "library" },
+  { id: "reaction", label: "反应研究", icon: "molecule" },
   { id: "hplc", label: "HPLC Analyzer", icon: "chart" },
   { id: "terminal", label: "终端", icon: "terminal" },
   { id: "projects", label: "项目", icon: "folder" },

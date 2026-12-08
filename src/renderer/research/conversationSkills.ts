@@ -5,7 +5,7 @@ import type { ConversationContext, ResearchToolCall } from "./types";
 
 export type ConversationSkillID =
   | "research" | "project" | "literature" | "docx" | "ocr" | "knowledge" | "data" | "spectrum"
-  | "molecule" | "draw" | "model" | "wavefunction" | "reaction" | "settings";
+  | "molecule" | "draw" | "model" | "wavefunction" | "reaction" | "hplc" | "terminal" | "settings";
 
 export interface ConversationSkill {
   id: ConversationSkillID;
@@ -104,6 +104,20 @@ export const conversationSkills: readonly ConversationSkill[] = [
     tools: ["list_reaction_projects", "read_reaction_project", "screen_reaction_conditions", "rank_reaction_conditions", "open_workspace"],
   },
   {
+    id: "hplc", command: "/hplc", title: "HPLC 色谱与曲线", icon: "chart",
+    description: "导入 RAR/ZIP 色谱包，汇总定量产率表格，并用自然语言生成趋势与对比曲线。",
+    example: "生成二苯甲醇的产率随着各个pdf编号的曲线", workspace: "hplc", namespaces: ["hplc"],
+    tools: ["list_hplc_batches", "read_hplc_batch", "import_hplc_archive", "plot_hplc_curve", "open_workspace"],
+    aliases: ["uplc", "chromatography", "液相", "色谱"],
+  },
+  {
+    id: "terminal", command: "/terminal", title: "终端与远程主机", icon: "terminal",
+    description: "打开本地终端或 SSH/SFTP 远程计算与实验主机工作区。",
+    example: "打开终端工作区", workspace: "terminal",
+    tools: ["open_workspace"],
+    aliases: ["ssh", "sftp", "shell", "终端"],
+  },
+  {
     id: "settings", command: "/settings", title: "设置", icon: "settings",
     description: "打开模型、主题与应用设置。",
     tools: [],
@@ -154,7 +168,8 @@ export function skillSourceMatches(skill: ConversationSkill, source: Conversatio
   if (skill.id === "literature" || skill.id === "ocr") return source.kind === "paper" || (source.kind === "file" && source.namespace === "files");
   if (skill.id === "knowledge") return source.kind === "knowledge" || source.kind === "paper";
   if (skill.id === "reaction") return source.kind === "reaction";
+  if (skill.id === "hplc") return source.kind === "hplc";
   if (source.namespace && skill.namespaces?.includes(source.namespace)) return true;
-  return ({ data: "data", spectrum: "spectrum", molecule: "molecule", draw: "drawing", model: "modeling", wavefunction: "wavefunction" } as
+  return ({ data: "data", spectrum: "spectrum", molecule: "molecule", draw: "drawing", model: "modeling", wavefunction: "wavefunction", hplc: "hplc" } as
     Partial<Record<ConversationSkillID, ConversationContext["kind"]>>)[skill.id] === source.kind;
 }

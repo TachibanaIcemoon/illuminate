@@ -7,6 +7,8 @@ import { listCitationRecords } from "../graph/citationStore";
 import { describeCitationRecord } from "./knowledgeTools";
 import { REACTIO_NAMESPACE, summarizeReactioDrawing, type ReactioDrawing } from "../chemistry/reactioDrawings";
 import { latestMeasurements, type ReactionProject, type ReactionProjectSummary } from "../../shared/reaction/project";
+import { hplcSampleStatistics } from "../../shared/hplc/statistics";
+import type { HplcBatch, HplcBatchSummary } from "../../shared/hplc/types";
 import type { WorkspaceID } from "../components/libraryState";
 import {
   listDocuments,
@@ -50,6 +52,7 @@ export function namespaceForContext(
         drawing: "drawing",
         modeling: "modeling",
         wavefunction: "wavefunction",
+        hplc: "hplc",
         file: "files",
       } as Partial<Record<ConversationContext["kind"], string>>
     )[context.kind]
@@ -204,6 +207,82 @@ export function summarizeReactionProject(project: ReactionProject): string {
   });
 }
 
+export function summarizeHplcBatch(
+  batch: HplcBatch,
+  options?: { group?: string; sampleQuery?: string; limit?: number },
+): string {
+  const table = hplcSampleStatistics([batch]);
+  const groupQuery = options?.group?.trim().toLowerCase();
+  const sampleQuery = options?.sampleQuery?.trim().toLowerCase();
+  const limit = Math.min(100, Math.max(1, options?.limit ?? 35));
+  const filteredRows = table.rows.filter((row) => {
+    if (groupQuery && !row.sample.group.toLowerCase().includes(groupQuery) && !row.sample.sample.toLowerCase().startsWith(groupQuery)) {
+      return false;
+    }
+    if (sampleQuery && !row.sample.sample.toLowerCase().includes(sampleQuery) && !row.sample.path.toLowerCase().includes(sampleQuery)) {
+      return false;
+    }
+    return true;
+  });
+  const quantifiedCount = batch.analysis.results.filter(
+    (sample) =>
+      !sample.excluded &&
+      sample.measurements.some(
+        (item) =>
+          item.state === "matched" &&
+          (item.concentrationMgMl !== undefined || item.yieldPct !== undefined || item.area !== undefined),
+      ),
+  ).length;
+  return boundedJSON({
+    id: batch.id,
+    name: batch.name,
+    createdAt: batch.createdAt,
+    revision: batch.revision,
+    fileCount: batch.files.length,
+    reportCount: batch.reports.length,
+    sampleCount: batch.analysis.results.length,
+    quantifiedCount,
+    warningCount: batch.analysis.warnings.length,
+    reaction: batch.config.reaction,
+    analytes: batch.config.analytes.map((analyte) => ({
+      id: analyte.id,
+      name: analyte.name,
+      role: analyte.role,
+      retentionMin: analyte.retentionMin,
+      molecularWeight: analyte.molecularWeight,
+      productPerSubstrate: analyte.productPerSubstrate,
+    })),
+    curves: batch.curves.slice(0, 12).map((curve) => ({
+      id: curve.id,
+      compound: curve.compound,
+      retentionMin: curve.retentionMin,
+      slope: curve.slope,
+      intercept: curve.intercept,
+      r2: curve.r2 ?? curve.correlation,
+      rangeMgMl: curve.rangeMgMl,
+      review: curve.review,
+    })),
+    groups: [...new Set(batch.analysis.results.map((item) => item.group).filter(Boolean))],
+    sampleTable: {
+      totalRows: table.rows.length,
+      matchingRows: filteredRows.length,
+      returnedRows: Math.min(filteredRows.length, limit),
+      headers: table.headers,
+      rows: filteredRows.slice(0, limit).map((row) => ({
+        sample: row.sample.sample,
+        group: row.sample.group,
+        excluded: row.sample.excluded,
+        values: Object.fromEntries(
+          table.headers
+            .map((header, index) => [header, row.values[index]] as const)
+            .filter(([, value]) => value !== undefined && value !== ""),
+        ),
+      })),
+    },
+    warnings: batch.analysis.warnings.slice(0, 20),
+  });
+}
+
 export async function inspectBoundContext(
   conversation: ResearchConversation,
   projects: readonly WorkspaceProject[],
@@ -211,6 +290,7 @@ export async function inspectBoundContext(
   api: IlluminateAPI | undefined,
   signal: AbortSignal,
   reactionSnapshot?: ReactionProject,
+  hplcSnapshot?: HplcBatch,
 ): Promise<string> {
   signal.throwIfAborted();
   const project = projects.find((item) => item.id === conversation.projectID);
@@ -268,6 +348,16 @@ export async function inspectBoundContext(
       "绑定的反应项目（当前已保存记录的摘要）：\n" +
       "manual 为人工执行，simulation 为软件模拟。区分观测、模拟和候选推荐，缺测指标保持未知。\n" +
       summarizeReactionProject(reaction);
+  }
+  if (context.kind === "hplc") {
+    if (!api?.hplc && !hplcSnapshot) throw new Error("读取 HPLC 批次需要 Windows 桌面接口。");
+    const batch = hplcSnapshot?.id === context.sourceID
+      ? hplcSnapshot : await api!.hplc!.get(context.sourceID);
+    signal.throwIfAborted();
+    return prefix +
+      "绑定的 HPLC 色谱批次（实际解析与定量统计摘要）：\n" +
+      "仅根据真实峰表、标准曲线与样品统计结果作答；存在编号待核对或超出校准范围提示时需如实指出。\n" +
+      summarizeHplcBatch(batch);
   }
   if (context.kind === "knowledge") {
     if (context.namespace === CITATION_NAMESPACE) {
@@ -380,6 +470,10 @@ const researchToolDefinitions: Record<string, string> = {
   read_reaction_project: '{"id":"反应项目id，可省略以使用已绑定的反应项目"} 读取实验、UPLC定量、项目限制和优化历史。',
   screen_reaction_conditions: '{"id":"可选反应项目id","design":"cartesian|oneFactor|factorial|orthogonal|doe","sampleSize":12,"repeats":1} 按项目真实化学空间和约束筛选候选，仅计算待审核结果。',
   rank_reaction_conditions: '{"id":"可选反应项目id","screeningId":"可选已有筛选id","count":4,"objectives":[{"metric":"yieldPct|selectivityPct|conversionPct|durationMin|cost","direction":"maximize|minimize","weight":1}],"analyte":"需要时指定"} 按当前化学空间与实际记录推荐候选。省略筛选id可临时计算，无文献或数据不足时按空间覆盖初探。',
+  list_hplc_batches: "{} 列出已导入的 HPLC 色谱批次、创建时间及样品数量。",
+  read_hplc_batch: '{"id":"可选HPLC批次id，省略时使用已绑定或最新批次","group":"可选实验组筛选","sampleQuery":"可选样品编号关键字","limit":35} 读取 HPLC 批次的化合物校准参数、内置分栏统计表与质量提示。',
+  import_hplc_archive: '{"path":"项目内RAR/ZIP/7Z/PDF/XLSX相对路径"} 从当前项目文件导入并批量解析 HPLC 数据包。',
+  plot_hplc_curve: '{"id":"可选HPLC批次id","prompt":"自然语言曲线指令，如：生成二苯甲醇的产率随着各个pdf编号的曲线","chartKind":"line|bar|scatter","xAxis":"sample|file|group","includeExcluded":false} 基于真实 HPLC 批次数据生成内嵌趋势/对比/相关性曲线卡片与解读。',
   search_literature: '{"query":"检索词"} 检索真实公开文献摘要及元数据。',
   open_workspace: '{"workspace":"目标工作区","id":"可选真实资料id","namespace":"可选实际类型"} 打开工作区或具体资料。选择文件、交互编辑和人工审核在对应工作区进行。',
   create_project: '{"name":"项目名称"} 工作区内修改模式且用户明确要求创建时执行。',
@@ -398,7 +492,7 @@ export function researchToolSpecification(allowed?: readonly string[]): string {
 }
 
 export const RESEARCH_TOOL_SPECIFICATION = researchToolSpecification() +
-  "\n可导航工作区：molecules、drawing、modeling、analysis、spectroscopy、wavefunction、projects、concepts、library、favorites、reaction、research-runs。";
+  "\n可导航工作区：molecules、drawing、modeling、analysis、spectroscopy、wavefunction、projects、concepts、library、favorites、reaction、hplc、terminal、research-runs。";
 
 export { parseToolCall } from "../ai/researchToolCalls";
 
@@ -420,6 +514,7 @@ export function resolveOpenWorkspaceTarget(
   assets: readonly ProjectAssetSummary[],
   papers: readonly Pick<Paper, "id" | "title">[],
   reactionProjects: readonly Pick<ReactionProjectSummary, "id" | "name">[] = [],
+  hplcBatches: readonly Pick<HplcBatchSummary, "id" | "name">[] = [],
 ): {
   workspace: WorkspaceID;
   id?: string;
@@ -443,6 +538,8 @@ export function resolveOpenWorkspaceTarget(
       "library",
       "favorites",
       "reaction",
+      "hplc",
+      "terminal",
       "research-runs",
     ].includes(workspace)
   )
@@ -462,7 +559,16 @@ export function resolveOpenWorkspaceTarget(
     return { workspace, id, namespace: "reaction",
       context: { kind: "reaction", sourceID: id, title: reaction.name, namespace: "reaction" } };
   }
-  if (workspace === "favorites" || workspace === "research-runs") {
+  if (workspace === "hplc") {
+    if (namespace !== undefined && namespace !== "hplc")
+      throw new Error("资料类型与 HPLC 工作区不匹配。");
+    if (!id) return { workspace };
+    const batch = hplcBatches.find((item) => item.id === id);
+    if (!batch) throw new Error("找不到该 HPLC 批次。");
+    return { workspace, id, namespace: "hplc",
+      context: { kind: "hplc", sourceID: id, title: batch.name, namespace: "hplc" } };
+  }
+  if (workspace === "favorites" || workspace === "research-runs" || workspace === "terminal") {
     if (id || namespace) throw new Error("此工作区接收导航请求。");
     return { workspace };
   }
@@ -573,6 +679,10 @@ export const researchToolTitle = (tool: string): string =>
     read_reaction_project: "读取反应项目",
     screen_reaction_conditions: "筛选反应条件",
     rank_reaction_conditions: "计算候选排序",
+    list_hplc_batches: "读取 HPLC 批次列表",
+    read_hplc_batch: "读取 HPLC 批次统计",
+    import_hplc_archive: "批量解析 HPLC 数据包",
+    plot_hplc_curve: "生成 HPLC 数据曲线",
     search_literature: "检索文献",
     open_workspace: "打开工作区",
     create_project: "建立项目",

@@ -8,8 +8,31 @@ function val(element: Element | undefined, name = "val"): string | undefined {
   return element?.getAttributeNS(element.namespaceURI, name) ?? undefined;
 }
 
+/** Text inside `<mc:Fallback>` duplicates `<mc:Choice>`; tracked deletions are not document text. */
+const IGNORED_CONTAINERS = new Set(["Fallback", "del", "moveFrom"]);
+
+function ignored(item: Element, root: Element): boolean {
+  for (let parent = item.parentElement; parent && parent !== root; parent = parent.parentElement) {
+    if (IGNORED_CONTAINERS.has(parent.localName)) return true;
+  }
+  return false;
+}
+
+/** Collects direct `name` children, descending through content controls (`w:sdtContent`). */
+function collect(parent: Element, name: string): Element[] {
+  return Array.from(parent.children).flatMap((child) => {
+    if (child.localName === name) return [child];
+    if (child.localName === "sdt") {
+      const content = children(child, "sdtContent")[0];
+      return content ? collect(content, name) : [];
+    }
+    return [];
+  });
+}
+
 function paragraphText(paragraph: Element): string {
   return Array.from(paragraph.getElementsByTagName("*")).map((item) => {
+    if (ignored(item, paragraph)) return "";
     if (item.localName === "t") return item.textContent ?? "";
     if (item.localName === "tab") return "\t";
     if (item.localName === "br" || item.localName === "cr") return "\n";
@@ -35,8 +58,8 @@ function headingStyles(styles: Document | undefined): Map<string, number> {
 }
 
 function tableText(table: Element): string {
-  const rows = children(table, "tr").map((row) => children(row, "tc").map((cell) =>
-    children(cell, "p").map(paragraphText).filter(Boolean).join(" ").replace(/\s+/g, " ").replace(/\|/g, "｜"),
+  const rows = collect(table, "tr").map((row) => collect(row, "tc").map((cell) =>
+    collect(cell, "p").map(paragraphText).filter(Boolean).join(" ").replace(/\s+/g, " ").replace(/\|/g, "｜"),
   )).filter((row) => row.length);
   if (!rows.length) return "";
   const width = rows.reduce((max, row) => Math.max(max, row.length), 0);

@@ -28,9 +28,11 @@ export function SkillsWorkspace({ ready, onUse, onOpen }: {
               <p>{skill.description}</p>
             </div>
             <div className="skill-catalogue-actions">
-              <button type="button" className="button secondary-button" disabled={!ready} onClick={() => onOpen(skill)}>
-                {skill.id === "settings" ? "打开设置" : skill.id === "research" ? "查看研究记录" : "打开工作区"}
-              </button>
+              {Boolean(skill.workspace || skill.id === "settings") && (
+                <button type="button" className="button secondary-button" disabled={!ready} onClick={() => onOpen(skill)}>
+                  {skill.id === "settings" ? "打开设置" : skill.id === "research" ? "查看研究记录" : "打开工作区"}
+                </button>
+              )}
               <button type="button" className="button secondary-button skill-use-button" disabled={!ready}
                 onClick={() => onUse(skill)}>加入对话</button>
             </div>

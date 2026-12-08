@@ -80,20 +80,21 @@ function peakTable(batches: readonly HplcBatch[]): Table {
 function calibrationTable(batches: readonly HplcBatch[]): Table {
   const header = ["Batch", "Batch ID", "Version", "Compound", "Source", "File ID", "Report ID", "Method", "Review", "RT (min)",
     "Slope m", "Intercept b", "Correlation r", "R²", "Residual SD", "Range Min (mg/mL)", "Range Max (mg/mL)",
-    "Level (mg/mL)", "Measured Area", "Residual"];
+    "Level (mg/mL)", "Measured Area", "Residual", "Reports Using Curve"];
   const rows: Rows = [];
   for (const batch of batches) for (const curve of batch.curves) {
     const line = [batch.name, batch.id, curve.id, curve.compound, curve.source, curve.fileID, curve.reportID, curve.method, curve.review,
       curve.retentionMin, curve.slope, curve.intercept, curve.correlation, curve.r2, curve.residualSD, ...curve.rangeMgMl ?? [undefined, undefined]];
-    if (!curve.points.length) rows.push(line);
-    else for (const point of curve.points) rows.push([...line, point.concentrationMgMl, point.area, point.residual]);
+    const using = curve.reportIDs?.length ?? (curve.reportID ? 1 : undefined);
+    if (!curve.points.length) rows.push([...line, undefined, undefined, undefined, using]);
+    else for (const point of curve.points) rows.push([...line, point.concentrationMgMl, point.area, point.residual, using]);
   }
   return { header, rows };
 }
 
 function parametersTable(batches: readonly HplcBatch[]): Table {
   const header = ["Batch", "Batch ID", "Revision", "Kind", "Parameter or Analyte", "Value or Role", "RT (min)", "MW (g/mol)",
-    "Product/Substrate (mol/mol)", "Curve"];
+    "Product/Substrate (mol/mol)", "Curve", "RT Window (min)"];
   const rows: Rows = [];
   for (const batch of batches) {
     const prefix = [batch.name, batch.id, batch.revision];
@@ -103,7 +104,7 @@ function parametersTable(batches: readonly HplcBatch[]): Table {
       rows.push([...prefix, "Reaction", key, reaction[key]]);
     }
     for (const item of analytes) rows.push([...prefix, "Analyte", item.name, item.role, item.retentionMin, item.molecularWeight,
-      item.productPerSubstrate, item.curveID]);
+      item.productPerSubstrate, item.curveID, item.toleranceMin]);
     for (const { prefix: startsWith, group } of groupRules) rows.push([...prefix, "Group rule", startsWith, group]);
     for (const [id, review] of Object.entries(reviews)) {
       rows.push([...prefix, "Manual review", id, json(review)]);
@@ -140,11 +141,18 @@ function qcTable(batches: readonly HplcBatch[]): Table {
   return { header, rows };
 }
 
+/**
+ * 样品统计表 reproduces the photoreaction statistics workbook layout:
+ * row 1 — A1 reaction-condition note merged across the table;
+ * row 2 — A2 batch note (or 编号 merged A2:A3), compound group titles merged over their columns, 样品与报告核对;
+ * row 3 — 编号 and the per-compound subheadings (HPLC (mg/mL) · 折算为反应液里总质量 · 产率（%）/ 剩余量（%）+ 转化率 (%)).
+ */
 function statisticsWorksheet(batches: readonly HplcBatch[]): XLSX.WorkSheet {
-  const { compounds, headers, formats, rows, template } = hplcSampleStatistics(batches);
-  const upper = ["样品", ...compounds.flatMap((group) => group.headers.map((_, index) => index === 0 ? group.title : undefined)), "样品与报告核对"];
+  const { leading, compounds, headers, formats, rows, notes, batchNote } = hplcSampleStatistics(batches);
+  const upper: Cell[] = [batchNote || leading[0], ...compounds.flatMap((group) => group.headers.map((_, index) => index === 0 ? group.title : undefined))];
+  upper[upper.length] = "样品与报告核对";
   const sheet = XLSX.utils.aoa_to_sheet([
-    [template?.notes || "HPLC 样品统计表"],
+    [notes || "HPLC 样品统计表"],
     upper, headers, ...rows.map((row) => row.values),
   ]);
   let firstTrailing = 1;
@@ -157,10 +165,13 @@ function statisticsWorksheet(batches: readonly HplcBatch[]): XLSX.WorkSheet {
   }
   sheet["!merges"] = [
     { s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } },
+    ...(batchNote ? [] : [{ s: { r: 1, c: 0 }, e: { r: 2, c: 0 } }]),
     ...groupMerges,
-    { s: { r: 1, c: firstTrailing }, e: { r: 1, c: headers.length - 1 } },
+    ...(firstTrailing < headers.length - 1 ? [{ s: { r: 1, c: firstTrailing }, e: { r: 1, c: headers.length - 1 } }] : []),
   ];
-  sheet["!rows"] = [{ hpt: 27 }, { hpt: 22 }, { hpt: 24 }];
+  const noteCell = sheet["A1"];
+  if (noteCell) noteCell.s = { alignment: { wrapText: true, vertical: "top" } };
+  sheet["!rows"] = [{ hpt: notes && notes.length > 80 ? 48 : 27 }, { hpt: batchNote ? 36 : 22 }, { hpt: 30 }];
   sheet["!cols"] = headers.map((label, index) => ({ wch: index === 0 ? 20
     : label === "来源文件" ? 58 : label === "定量及质量提示" ? 50 : label === "批次" ? 36
       : Math.max(14, label.length * 1.6 + 3) }));

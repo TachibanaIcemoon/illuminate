@@ -6,6 +6,7 @@ import { DocumentOcrService } from "./document-ocr.js";
 import { fitExternalCalibration } from "../src/shared/hplc/analysis.js";
 import { findHplcStatisticsTemplate } from "../src/shared/hplc/statistics-template.js";
 import { hplcNumber, parseChemStation, type ReportSource, type SourceTextPage } from "../src/shared/hplc/chemstation.js";
+import { normalizeOcrCompound, photoreactionAnalyteKey } from "../src/shared/hplc/photoreaction-presets.js";
 import { compoundKey, type CalibrationPoint, type HplcCurve, type HplcPeak, type HplcReference,
   type HplcReport, type HplcFormat } from "../src/shared/hplc/types.js";
 
@@ -173,42 +174,138 @@ function ocrTable(pages: SourceTextPage[], source: ReportSource): HplcCurve[] {
   const rows: Parameters<typeof calibrationCurves>[0] = [];
   const number = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?";
   const pattern = new RegExp("^([\\p{L}][\\p{L}\\p{N}-]*(?:\\s+[\\p{L}][\\p{L}\\p{N}-]*){0,3})\\s+(" + number + ")\\s+(" + number + ")$", "u");
-  let table = false;
+  const stop = /^(?:vwd\w*|dad\w*|mwd\w*|signal|no|yes|ref|istd|lvl|enter|delete|insert|print|help|ok|area|amt\w*|rsp\w*|compound)$/i;
+  let table = false, compound = "", retentionMin: number | undefined;
   for (const line of pages.flatMap(({ lines }) => lines)) {
-    const text = line.replace(/[|｜]/g, " ").trim();
-    if (/compound|物质|化合物/i.test(text) && /amount|concentration|浓度/i.test(text) && /area|面积/i.test(text)) { table = true; continue; }
+    // Strip table borders and cell brackets that Tesseract reads from the ChemStation grid.
+    const text = line.replace(/[|｜\[\]{}【】]/g, " ").replace(/\s+/g, " ").trim();
+    if (/compound|物质|化合物/i.test(text) && /amount|amt|concentration|浓度/i.test(text) && /area|面积/i.test(text)) { table = true; continue; }
     if (!table) continue;
     const match = pattern.exec(text);
-    if (match) {
+    // OCR fragments such as "s o20" or "J2 ops" are not compound names.
+    if (match && /\p{L}{4,}|\p{Script=Han}{2,}/u.test(match[1]) &&
+      !match[1].split(/\s+/).every((word) => stop.test(word) || (word.length < 4 && !/\p{Script=Han}{2,}/u.test(word)))) {
       const concentrationMgMl = hplcNumber(match[2]), area = hplcNumber(match[3]);
       if (concentrationMgMl !== undefined && area !== undefined && concentrationMgMl >= 0 && area >= 0) {
-        rows.push({ compound: match[1], concentrationMgMl, area });
+        rows.push({ compound: normalizeOcrCompound(match[1]), concentrationMgMl, area });
+      }
+      continue;
+    }
+    // ChemStation "Calibration Table": # RT Signal Compound Lvl Amt[mg/mL] Area Rsp.Factor …; continuation rows omit the name.
+    const tokens = text.split(" ");
+    const words = tokens.map((token, index) => ({ token, index }))
+      .filter(({ token }) => /^[A-Za-z][A-Za-z0-9-]{3,}$/.test(token) && !stop.test(token));
+    // Prefer a recognised (possibly OCR-garbled) analyte name; otherwise only a numbered first row may name a compound.
+    const known = words.find(({ token }) => photoreactionAnalyteKey(token) !== undefined);
+    const generic = /^\d{1,3}$/.test(tokens[0] ?? "") ? words.filter(({ token }) => token.length >= 6)
+      .sort((a, b) => b.token.length - a.token.length)[0] : undefined;
+    const nameAt = (known ?? generic)?.index ?? -1;
+    if (nameAt >= 0) {
+      compound = normalizeOcrCompound(tokens[nameAt]);
+      retentionMin = tokens.slice(0, nameAt).map(ocrNumber).find((value) => value !== undefined && value > 0.3 && value < 120 && !Number.isInteger(value));
+    }
+    if (!compound) continue;
+    const values = tokens.slice(nameAt + 1).map(ocrNumber);
+    // Accept only rows whose response factor (Amt/Area) confirms both numbers.
+    for (let index = 0; index + 2 < values.length; index++) {
+      const [concentrationMgMl, area, factor] = values.slice(index, index + 3);
+      if (concentrationMgMl === undefined || area === undefined || factor === undefined || !(concentrationMgMl > 0) || !(area > 0) || !(factor > 0)) continue;
+      if (Math.abs(concentrationMgMl / area - factor) / factor <= 0.03) {
+        rows.push({ compound, concentrationMgMl, area, retentionMin });
+        break;
       }
     }
   }
   return calibrationCurves(rows, source, "OCR 待复核", true);
 }
 
+/** Number token with common OCR repairs (9.4175%-5 → 9.4175e-5, trailing cell punctuation). */
+function ocrNumber(token: string | undefined): number | undefined {
+  if (!token) return;
+  const value = token.replace(/^[^\d.+-]+|[^\d.]+$/g, "").replace(/(\d)[%¥$sS]-(\d)/, "$1e-$2").replace(/(\d)e(\d)$/, "$1e-$2");
+  return hplcNumber(value);
+}
+
+/** Re-joins decimals that OCR split with spaces ("3948 .77144", "10792. 7512"). */
+export function repairOcrDecimals(line: string): string {
+  return line.replace(/(\d)\s+\.\s*(\d)/g, "$1.$2").replace(/(\d)\.\s+(\d)/g, "$1.$2");
+}
+
 function ocrEquations(pages: SourceTextPage[], source: ReportSource): HplcCurve[] {
   const curves: HplcCurve[] = [];
-  for (const { page, lines } of pages) {
-    const heading = lines.findIndex((line) => /\bcalibration\s+curve\b/i.test(line));
+  for (const { page, lines: raw } of pages) {
+    const lines = raw.map(repairOcrDecimals);
+    const heading = lines.findIndex((line) => /\bcal[il1]bration\s+curve\b/i.test(line));
     if (heading < 0) continue;
     const text = lines.slice(heading, heading + 6);
-    const name = text.map((line) => /^\s*([\p{L}][\p{L}\p{N} -]{1,60}),\s*V[MWI]\w+\s+[A-Z]\b/iu.exec(line)).find(Boolean)?.[1];
+    const name = text.map((line) => /^\s*([\p{L}][\p{L}\p{N} -]{1,60}),\s*V[MWI]\w+\s*[A-Z]\b/iu.exec(line)).find(Boolean)?.[1];
     const equation = text.map((line) =>
-      /(?:Area|Araa|Ares)\s*=\s*(\d+(?:[., ]\d+)?)\s*[*×°"x]?\s*Am[t:]?\s*([+−-])\s*(\d+(?:[.,]\d+)?)/iu.exec(line)).find(Boolean);
+      /(?:Area|Araa|Ares|Arca|Ama)\s*=\s*(\d+(?:[., ]\d+)?)\s*[*×°"“”'x]?\s*Am[t:]?\s*([+−-])\s*(\d+(?:[.,]\d+)?)/iu.exec(line)).find(Boolean);
     if (!name || !equation) continue;
     const slope = hplcNumber(equation[1].replace(/[ ,]/, "."));
     const intercept = hplcNumber(equation[3].replace(",", "."));
     if (!slope || intercept === undefined) continue;
-    const correlation = lines.map((line) => /\bCo[rm][a-z]{3,10}:\s*(\d[.,]\d+)/i.exec(line)).find(Boolean)?.[1];
+    const correlation = lines.map((line) => /\bCo[rm][a-z]{3,10}[:;]?\s*(\d[.,]\d+)/i.exec(line)).find(Boolean)?.[1];
     curves.push({ id: source.fileID + "-ocr-equation-" + page, fileID: source.fileID,
-      source: source.path + " · 第 " + page + " 页 OCR", compound: name.trim(), slope,
+      source: source.path + " · 第 " + page + " 页 OCR", compound: normalizeOcrCompound(name), slope,
       intercept: equation[2] === "+" ? intercept : -intercept,
       correlation: hplcNumber(correlation?.replace(",", ".")), points: [], method: "reported", review: "pending" });
   }
   return curves;
+}
+
+const OCR_MAX_SIDE = 3600;
+const OCR_MAX_PIXELS = 7_400_000;
+
+function boundedScale(width: number, height: number, wanted: number) {
+  return Math.min(wanted, OCR_MAX_SIDE / Math.max(width, height), Math.sqrt(OCR_MAX_PIXELS / (width * height)));
+}
+
+/** Small screenshots (ChemStation calibration windows, ~500 px) are upscaled 2× before Tesseract. */
+async function upscaledImage(bytes: Uint8Array): Promise<Uint8Array> {
+  try {
+    const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+    const image = await loadImage(Buffer.from(bytes));
+    if (!(image.width > 0 && image.height > 0) || Math.max(image.width, image.height) >= 1600) return bytes;
+    const scale = boundedScale(image.width, image.height, 2);
+    if (scale <= 1.05) return bytes;
+    const canvas = createCanvas(Math.ceil(image.width * scale), Math.ceil(image.height * scale));
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return new Uint8Array(canvas.toBuffer("image/png"));
+  } catch {
+    return bytes;
+  }
+}
+
+/** Renders scanned PDF pages at ≥2× the default OCR resolution (at least 3× the PDF point size, ~2600 px). */
+async function renderedPdfPages(bytes: Uint8Array, pages: number[]): Promise<Map<number, Uint8Array>> {
+  const result = new Map<number, Uint8Array>();
+  let loading: PDFDocumentLoadingTask | undefined;
+  try {
+    const { createCanvas } = await import("@napi-rs/canvas");
+    loading = getDocument({ data: Uint8Array.from(bytes), stopAtErrors: true, useWorkerFetch: false, useSystemFonts: true });
+    const pdf = await loading.promise;
+    for (const number of pages) {
+      const page = await pdf.getPage(number);
+      const base = page.getViewport({ scale: 1 });
+      if (!(base.width > 0 && base.height > 0)) continue;
+      const viewport = page.getViewport({ scale: boundedScale(base.width, base.height, Math.max(3, 2600 / Math.max(base.width, base.height))) });
+      const canvas = createCanvas(Math.max(1, Math.ceil(viewport.width)), Math.max(1, Math.ceil(viewport.height)));
+      await page.render({ canvas: canvas as unknown as HTMLCanvasElement, viewport, background: "white" }).promise;
+      result.set(number, new Uint8Array(canvas.toBuffer("image/png")));
+      page.cleanup();
+    }
+  } catch {
+    // Fall back to the OCR service's own rasterization.
+  } finally {
+    await loading?.destroy().catch(() => undefined);
+  }
+  return result;
 }
 
 export async function readHplcFile(
@@ -221,18 +318,22 @@ export async function readHplcFile(
   const emptyPages = pages.filter(({ lines }) => lines.join("").replace(/[^\p{L}\p{N}]/gu, "").length < 36).map(({ page }) => page);
   let ocr = false;
   const issues: string[] = [];
+  const rendered = pdf && emptyPages.length ? await renderedPdfPages(bytes, emptyPages) : new Map<number, Uint8Array>();
+  const image = pdf ? undefined : await upscaledImage(bytes);
   for (let index = 0; index < emptyPages.length;) {
     const from = emptyPages[index++];
     let to = from;
-    while (to - from < 5 && emptyPages[index] === to + 1) { to++; index++; }
+    const page = rendered.get(from);
+    // Pages rendered here at high resolution are recognised one at a time as images.
+    if (!page) while (to - from < 5 && emptyPages[index] === to + 1 && !rendered.has(to + 1)) { to++; index++; }
     try {
-      const result = await ocrEngine.recognize({
-        jobID: randomUUID(), kind: pdf ? "pdf" : "image", language: "chi_sim+eng", bytes, from, to,
-      });
+      const result = await ocrEngine.recognize(page
+        ? { jobID: randomUUID(), kind: "image", language: "chi_sim+eng", bytes: page, from: 1, to: 1 }
+        : { jobID: randomUUID(), kind: pdf ? "pdf" : "image", language: "chi_sim+eng", bytes: image ?? bytes, from, to });
       if (result.truncated) issues.push("OCR 文字达到单次上限，部分文字需按页复核。");
       ocr = true;
-      const recognized = new Map(result.pages.map((page) => [page.page, page.text.split(/\r?\n/)]));
-      pages = pages.map((page) => recognized.has(page.page) ? { ...page, lines: recognized.get(page.page)! } : page);
+      const recognized = new Map(result.pages.map((item) => [page ? from : item.page, item.text.split(/\r?\n/)]));
+      pages = pages.map((item) => recognized.has(item.page) ? { ...item, lines: recognized.get(item.page)! } : item);
     } catch (error) {
       if (!pdf) throw error;
       issues.push(`第 ${from}–${to} 页 OCR 失败：${error instanceof Error ? error.message : String(error)}`);

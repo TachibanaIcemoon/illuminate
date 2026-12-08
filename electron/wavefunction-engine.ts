@@ -1,6 +1,7 @@
 import { dialog, type BrowserWindow } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import {
   readFile,
   writeFile,
@@ -80,6 +81,8 @@ export class WavefunctionEngineService {
   ): Promise<{ path: string; sha256: string }> {
     const external = (await this.config())[tool];
     if (external) {
+      if (!existsSync(external.path))
+        throw new Error("已配置的引擎文件不存在，请重新选择。");
       const bytes = await this.exeBytes(external.path);
       if (hash(bytes) !== external.sha256)
         throw new Error("配置的引擎文件已变化，请重新选择并核实版本。");
@@ -87,8 +90,12 @@ export class WavefunctionEngineService {
     }
     if (tool === "bader") {
       const directory = join(this.resourcesDirectory, "bader"),
-        path = join(directory, "bader.exe"),
-        manifest = JSON.parse(
+        path = join(directory, "bader.exe");
+      if (!existsSync(path) || !existsSync(join(directory, "manifest.json")))
+        throw new Error(
+          "未安装 Bader 电荷分析引擎（可选组件）。请在“引擎设置”中选择官方源码编译的 bader.exe，或使用完整发布包。",
+        );
+      const manifest = JSON.parse(
           await readFile(join(directory, "manifest.json"), "utf8"),
         ) as {
           version: string;
@@ -105,6 +112,8 @@ export class WavefunctionEngineService {
       )
         throw new Error("随附Windows Bader版本或来源不符。");
       for (const name of ["bader.exe", "Bader-source.zip", "COPYING"]) {
+        if (!existsSync(join(directory, name)))
+          throw new Error("Bader 引擎文件不完整，缺少：" + name + "。请使用完整发布包。");
         if (
           hash(await readFile(join(directory, name))) !== manifest.files[name]
         )
@@ -121,12 +130,18 @@ export class WavefunctionEngineService {
         throw new Error("随附Bader不是原生Windows AMD64程序。");
       return { path, sha256: manifest.files["bader.exe"] };
     }
-    const path = join(this.resourcesDirectory, "Multiwfn.exe"),
-      manifest = JSON.parse(
+    const path = join(this.resourcesDirectory, "Multiwfn.exe");
+    if (!existsSync(path) || !existsSync(join(this.resourcesDirectory, "manifest.json")))
+      throw new Error(
+        "未安装 Multiwfn 波函数引擎（可选组件）。请在“引擎设置”中选择 Multiwfn.exe，或使用完整发布包。",
+      );
+    const manifest = JSON.parse(
         await readFile(join(this.resourcesDirectory, "manifest.json"), "utf8"),
       ) as { version: string; files: Record<string, string> };
     if (manifest.version !== VERSION) throw new Error("随附Multiwfn版本不符。");
     for (const name of ["Multiwfn.exe", "libiomp5md.dll", "settings.ini"]) {
+      if (!existsSync(join(this.resourcesDirectory, name)))
+        throw new Error("Multiwfn 引擎文件不完整，缺少：" + name + "。请使用完整发布包。");
       if (
         hash(await readFile(join(this.resourcesDirectory, name))) !==
         manifest.files[name]
@@ -207,6 +222,16 @@ export class WavefunctionEngineService {
       job.cancelled = true;
       job.child?.kill();
     }
+  }
+  /** Kills every running engine process. Never throws; safe to call on quit. */
+  dispose(): void {
+    for (const job of this.jobs.values()) {
+      job.cancelled = true;
+      try { job.child?.kill(); } catch { /* already exited */ }
+    }
+  }
+  cancelAll(): void {
+    this.dispose();
   }
   private begin(jobID: string) {
     if (!/^[a-zA-Z0-9-]{1,100}$/.test(jobID) || this.jobs.has(jobID))

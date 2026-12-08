@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 type MarkdownBlock =
   | { type: "heading"; level: number; text: string }
@@ -31,7 +31,7 @@ export function MarkdownText({ text, className }: MarkdownTextProps) {
         }
         if (block.type === "paragraph") return <p key={key}>{renderInline(block.text, key)}</p>;
         if (block.type === "quote") return <blockquote key={key}>{renderInline(block.text, key)}</blockquote>;
-        if (block.type === "code") return <pre key={key}><code>{block.text}</code></pre>;
+        if (block.type === "code") return <CodeBlock key={key} text={block.text} />;
         if (block.type === "rule") return <hr key={key} />;
         if (block.type === "table") return (
           <div className="markdown-table-scroll" key={key}>
@@ -53,6 +53,34 @@ export function MarkdownText({ text, className }: MarkdownTextProps) {
         ));
         return block.ordered ? <ol key={key}>{items}</ol> : <ul key={key}>{items}</ul>;
       })}
+    </div>
+  );
+}
+
+function CodeBlock({ text }: { text: string }) {
+  const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copy = async () => {
+    let result: "done" | "failed" = "done";
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      result = "failed";
+    }
+    setCopied(result);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied("idle"), 1600);
+  };
+  return (
+    <div className="markdown-code-block" style={{ position: "relative" }}>
+      <button type="button" className="markdown-code-copy" onClick={() => void copy()}
+        aria-label="复制代码" title="复制代码"
+        style={{ position: "absolute", top: 6, right: 6, zIndex: 1, padding: "2px 8px", fontSize: 12, cursor: "pointer",
+          borderRadius: 6, border: "1px solid currentColor", background: "rgba(127,127,127,0.18)", color: "inherit" }}>
+        {copied === "done" ? "已复制" : copied === "failed" ? "复制失败" : "复制"}
+      </button>
+      <pre><code>{text}</code></pre>
     </div>
   );
 }

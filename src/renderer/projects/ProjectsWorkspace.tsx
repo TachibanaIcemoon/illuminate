@@ -26,8 +26,11 @@ export type ProjectEditorRequest =
 const modules: Array<{
   id: WorkspaceID;
   title: string;
-  icon: "molecule" | "drawing" | "cube" | "chart" | "spectrum" | "wave";
+  icon: "molecule" | "drawing" | "cube" | "chart" | "spectrum" | "wave" | "library" | "flask";
 }> = [
+  { id: "library", title: "文献库", icon: "library" },
+  { id: "concepts", title: "知识网络", icon: "molecule" },
+  { id: "reaction", title: "反应研究", icon: "flask" },
   { id: "molecules", title: "结构分析", icon: "molecule" },
   { id: "drawing", title: "结构绘制", icon: "drawing" },
   { id: "modeling", title: "三维建模", icon: "cube" },

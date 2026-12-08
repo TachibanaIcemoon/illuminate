@@ -44,12 +44,13 @@ function plotCategories(
   }) }));
 }
 
-export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate, onQuantitation, busy }: {
+export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate, onQuantitation, onInspectReport, busy }: {
   batch: HplcBatch; batches: HplcBatchSummary[]; api: HplcStatisticsAPI & Partial<Pick<HplcAPI, "export">>;
   view: "table" | "charts";
   saveFile?(work: () => Promise<string | undefined>): Promise<void>;
   onTemplate?(config: HplcConfig): void;
   onQuantitation?(): void;
+  onInspectReport?(fileID: string): void;
   busy?: boolean;
 }) {
   const showTable = view === "table";
@@ -224,7 +225,13 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
           <p>{template.notes}</p>
         </details>}
         {sampleRows.length ? <>
-          <HplcSampleStatistics key={samplePage} table={statistics} rows={sampleRows} />
+          <HplcSampleStatistics
+            key={samplePage}
+            table={statistics}
+            rows={sampleRows}
+            conditionNotes={batch.config.reaction.conditionNotes}
+            onInspectReport={onInspectReport}
+          />
           <p className="hplc-caption">{statistics.compounds.length
             ? "HPLC 为进样浓度。缺少适用峰、校准或反应参数的值显示为 —。"
             : "当前批次的表格显示峰数、积分面积和最大峰。"}</p>

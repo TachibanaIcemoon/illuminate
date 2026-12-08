@@ -2,6 +2,15 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <!--
+      Main-window CSP. Vite dev needs ws: (HMR) and 'unsafe-inline' styles; its React
+      refresh preamble is injected before this tag, so scripts stay 'self'-only.
+      PDF.js/module workers use worker-src; the sandboxed Reactio Draw iframe ships its own CSP.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' ws: wss: http://127.0.0.1:* http://localhost:* blob: data:; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self'"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/png" href="/brand/illuminate.png" />

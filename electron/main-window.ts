@@ -1,5 +1,38 @@
-import { app, BrowserWindow, shell } from "electron";
+import { app, BrowserWindow, nativeTheme, shell } from "electron";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { BRAND_ASSET } from "../src/shared/brand.js";
+
+const THEME_COLORS = {
+  dark: { background: "#0f1520", symbol: "#aeb5bf" },
+  light: { background: "#e6edf8", symbol: "#5e6875" },
+} as const;
+
+/** `dist/` exists only after a build; fall back to `public/` so `npm run dev` has an icon. */
+export function resolveBrandIcon(appPath: string): string {
+  const built = resolve(appPath, "dist", BRAND_ASSET);
+  return existsSync(built) ? built : resolve(appPath, "public", BRAND_ASSET);
+}
+
+/** Mirrors the saved appearance preference onto Chromium/Windows native chrome. */
+export function syncNativeTheme(appearance: unknown): void {
+  if (appearance === "light" || appearance === "dark" || appearance === "system") {
+    nativeTheme.themeSource = appearance;
+  }
+}
+
+function applyWindowTheme(window: BrowserWindow): void {
+  if (window.isDestroyed()) return;
+  const colors = nativeTheme.shouldUseDarkColors ? THEME_COLORS.dark : THEME_COLORS.light;
+  window.setBackgroundColor(colors.background);
+  if (process.platform === "win32") {
+    try {
+      window.setTitleBarOverlay({ color: "#00000000", symbolColor: colors.symbol, height: 36 });
+    } catch {
+      // Overlay is unavailable when the window has no custom title bar.
+    }
+  }
+}
 
 export interface MainWindowOptions {
   isDataPreview: boolean;
@@ -49,18 +82,19 @@ export async function createMainWindow({
   setMainWindow,
   showMenuError,
 }: MainWindowOptions): Promise<BrowserWindow> {
+  const initialColors = nativeTheme.shouldUseDarkColors ? THEME_COLORS.dark : THEME_COLORS.light;
   const window = new BrowserWindow({
     title: isDataPreview ? "illuminate · 数据预览" : "illuminate",
-    icon: resolve(appPath, "dist", "brand", "illuminate.png"),
+    icon: resolveBrandIcon(appPath),
     width: 1440,
     height: 900,
     minWidth: 1024,
     minHeight: 680,
     show: false,
-    backgroundColor: "#e6edf8",
+    backgroundColor: initialColors.background,
     ...(process.platform === "win32" ? {
       titleBarStyle: "hidden",
-      titleBarOverlay: { color: "#00000000", symbolColor: "#6c7990", height: 36 },
+      titleBarOverlay: { color: "#00000000", symbolColor: initialColors.symbol, height: 36 },
       autoHideMenuBar: true,
     } : {}),
     webPreferences: {
@@ -84,7 +118,10 @@ export async function createMainWindow({
     }
   });
   window.once("ready-to-show", () => window.show());
+  const onThemeUpdated = () => applyWindowTheme(window);
+  nativeTheme.on("updated", onThemeUpdated);
   window.on("closed", () => {
+    nativeTheme.removeListener("updated", onThemeUpdated);
     if (getMainWindow() === window) setMainWindow(null);
   });
 

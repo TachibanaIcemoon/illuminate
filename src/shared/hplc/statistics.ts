@@ -1,5 +1,6 @@
 import { findHplcStatisticsTemplate, statisticsCompoundKey } from "./statistics-template.js";
-import { compoundKey, type HplcBatch, type HplcMeasurement, type HplcPeak, type HplcResult } from "./types.js";
+import { BENZOPHENONE_PHOTOREACTION_PRESET, photoreactionAnalyteKey } from "./photoreaction-presets.js";
+import { compoundKey, sampleNameFromPath, type HplcBatch, type HplcMeasurement, type HplcPeak, type HplcResult } from "./types.js";
 import {
   hplcStatisticsMetrics, type HplcStatisticGroup, type HplcStatisticMetric,
   type HplcStatisticsPresetInput, type HplcStatisticsSettings,
@@ -24,7 +25,7 @@ export interface HplcStatisticsRow {
 
 const groupKey = (name: string, role: HplcMeasurement["role"]) => statisticsCompoundKey(name) + "\u0000" + role;
 const resultMetric = { product: "yield", substrate: "remaining", reference: "area" } as const;
-const qualityLabels: Record<string, string> = {
+export const qualityLabels: Record<string, string> = {
   "outside-calibration": "超出校准范围",
   "unknown-calibration-range": "校准范围未登记",
   "mass-balance": "物料衡算待复核",
@@ -34,6 +35,21 @@ const qualityLabels: Record<string, string> = {
   "invalid-peak": "人工指定峰无效",
   "shared-peak": "待测物共用峰",
   "low-correlation": "校准相关系数偏低",
+  "high-residual": "校准残差偏大",
+  "missing-curve": "缺少标准曲线",
+  "ambiguous-peak": "RT 窗口内多峰待指定",
+  "rt-outside": "峰超出 RT 窗口",
+  "rt-missing": "缺少标准保留时间",
+  "missing-dilution": "缺少稀释倍数",
+  "missing-volume": "缺少反应体积",
+  "missing-initial": "缺少初始底物量",
+  "missing-mw": "缺少分子量",
+  "missing-stoichiometry": "缺少化学计量",
+  "name-mismatch": "文件名与报告样品名不一致",
+  "name-mismatch-reviewed": "样品身份已人工确认",
+  "initial-conflict": "初始量换算冲突",
+  "dilution-conflict": "稀释倍数冲突",
+  "incomplete-sample": "报告不完整",
 };
 
 export function resolveHplcStatisticsPreset(batch: HplcBatch, settings: HplcStatisticsSettings) {
@@ -85,6 +101,9 @@ export function hplcSampleStatistics(batches: readonly HplcBatch[], preset?: Hpl
     }
   }
   const available = [...groups.values()];
+  const photoreaction = !preset && !template && batches.length > 0 && batches.every((batch) =>
+    BENZOPHENONE_PHOTOREACTION_PRESET.analytes.every((item) => batch.config.analytes.some((analyte) =>
+      photoreactionAnalyteKey(analyte.name) === item.key)));
   const configured: Omit<CompoundGroup, "headers">[] = preset
     ? preset.groups.map((group, index) => ({ ...group, key: "preset:" + index }))
     : template ? template.groups.map((heading, index) => {
@@ -92,24 +111,45 @@ export function hplcSampleStatistics(batches: readonly HplcBatch[], preset?: Hpl
       const existing = matches.length === 1 ? matches[0] : matches.find((group) => group.role === heading.role);
       return { key: existing?.key ?? "template:" + index, compound: existing?.compound ?? heading.label,
         role: existing?.role, title: heading.label, columns: heading.columns };
+    }) : photoreaction ? BENZOPHENONE_PHOTOREACTION_PRESET.analytes.flatMap((item) => {
+      // Built-in layout of the photoreaction statistics workbook (same headings as 光反应结果统计数据.xlsx).
+      const matches = available.filter((group) => photoreactionAnalyteKey(group.compound) === item.key);
+      const existing = matches.length === 1 ? matches[0] : matches.find((group) => group.role === item.role);
+      if (!existing) return [];
+      return [{ key: existing.key, compound: existing.compound, role: existing.role, title: item.label, columns: [
+        { metric: "concentration" as const, label: "HPLC (mg/mL)" }, { metric: "mass" as const, label: "折算为反应液里总质量" },
+        existing.role === "substrate" ? { metric: "remaining" as const, label: "剩余量（%）" }
+          : existing.role === "product" ? { metric: "yield" as const, label: "产率（%）" } : { metric: "area" as const }] }];
     }) : [];
   const assigned = new Set(configured.map((group) => group.key));
-  const compounds: CompoundGroup[] = [...configured, ...(preset ? [] : available.filter((group) => !assigned.has(group.key)))]
-    .map((group) => ({ ...group, headers: group.columns.map((column) => column.label || hplcStatisticsMetrics[column.metric].label) }));
+  const ordered = [...configured, ...(preset ? [] : available.filter((group) => !assigned.has(group.key)))]
+    .map((group) => ({ ...group, columns: [...group.columns] }));
   const conversion = available.some((group) => group.role === "substrate") &&
-    !compounds.some((group) => group.columns.some((column) => column.metric === "conversion"));
-  const leading = ["编号"];
+    !ordered.some((group) => group.columns.some((column) => column.metric === "conversion"));
+  // Conversion belongs next to the substrate's remaining amount (剩余量（%） + 转化率 (%)).
+  const substrateGroup = conversion ? ordered.find((group) => group.role === "substrate" &&
+    group.columns.some((column) => column.metric === "remaining")) : undefined;
+  if (substrateGroup) {
+    const at = substrateGroup.columns.findIndex((column) => column.metric === "remaining");
+    substrateGroup.columns.splice(at + 1, 0, { metric: "conversion", label: "转化率 (%)" });
+  }
+  const trailingConversion = conversion && !substrateGroup;
+  const compounds: CompoundGroup[] = ordered
+    .map((group) => ({ ...group, headers: group.columns.map((column) => column.label || hplcStatisticsMetrics[column.metric].label) }));
+  const leading = [template?.idHeading || "编号"];
   const trailing = [
-    ...(conversion ? ["转化率 (%)"] : []),
+    ...(trailingConversion ? ["转化率 (%)"] : []),
     "峰数", "总峰面积", "最大峰 RT (min)", "最大峰面积", "样品状态", "定量及质量提示",
-    ...(batches.length > 1 ? ["批次"] : []), "实验组", "报告原编号", "来源文件",
+    ...(batches.length > 1 ? ["批次"] : []), "实验组", "报告原编号", "文件名编号", "来源文件",
   ];
   const headers = [...leading, ...compounds.flatMap((group) => group.headers), ...trailing];
   const formats: (NumberDisplay | undefined)[] = [undefined,
     ...compounds.flatMap((group) => group.columns.map(({ metric }) => hplcStatisticsMetrics[metric])),
-    ...(conversion ? [hplcStatisticsMetrics.conversion] : []),
+    ...(trailingConversion ? [hplcStatisticsMetrics.conversion] : []),
     { digits: 0 }, { digits: 4 }, { digits: 3 }, { digits: 4 },
   ];
+  const sheetNotes = template?.notes || (batches.length === 1 ? batches[0].config.reaction.conditionNotes?.split(/\r?\n/u)[0] : undefined);
+  const batchNote = template?.batchNote;
   const rows: HplcStatisticsRow[] = [];
   for (const batch of batches) {
     const reports = new Map(batch.reports.map((report) => [report.id, report]));
@@ -149,20 +189,26 @@ export function hplcSampleStatistics(batches: readonly HplcBatch[], preset?: Hpl
       }
       const status = review?.excluded ? "已排除" : report?.mismatched && !review?.identityConfirmed ? "编号待核对"
         : report?.noPeaks ? "报告无峰" : sample.excluded ? "待复核" : "纳入统计";
+      const fileSample = sampleNameFromPath(sample.path);
+      if (report?.mismatched) {
+        notes.delete(qualityLabels["name-mismatch"]);
+        notes.add("文件名编号 " + fileSample + " ≠ 报告内 Sample Name " + (report.sampleName ?? "—") +
+          (review?.identityConfirmed ? "（已确认为 " + sample.sample + "）" : "（待核对）"));
+      }
       rows.push({
         key: batch.id + ":" + sample.id, batchID: batch.id, sample,
         values: [
           sample.sample,
           ...compounds.flatMap((group, index) => group.columns.map((column) =>
             statisticMeasurementValue(column.metric, groupMeasurements[index], sample))),
-          ...(conversion ? [sample.conversionPct] : []),
+          ...(trailingConversion ? [sample.conversionPct] : []),
           report?.peaks.length, sample.totalPeakArea, largest?.retentionMin, largest?.area, status,
           [...notes].join("；") || undefined, ...(batches.length > 1 ? [batch.name] : []),
-          sample.group, report?.sampleName, sample.path,
+          sample.group, report?.sampleName, fileSample, sample.path,
         ],
       });
     }
   }
   rows.sort((a, b) => compareHplcResults(a.sample, b.sample));
-  return { leading, compounds, trailing, headers, formats, rows, template };
+  return { leading, compounds, trailing, headers, formats, rows, template, notes: sheetNotes, batchNote };
 }

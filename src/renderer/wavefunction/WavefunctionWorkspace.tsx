@@ -48,8 +48,10 @@ export function WavefunctionWorkspace({
   ai,
 }: Props) {
   const native = (
-    window.illuminate as IlluminateAPI & { wavefunction?: WavefunctionNativeAPI }
-  ).wavefunction;
+    window.illuminate as
+      | (IlluminateAPI & { wavefunction?: WavefunctionNativeAPI })
+      | undefined
+  )?.wavefunction;
   const store = useWavefunctionDocuments(projectID, native),
     { documents, selectedID, setSelectedID, error, setError } = store;
   const document = documents.find((d) => d.id === selectedID),
@@ -575,7 +577,7 @@ export function WavefunctionWorkspace({
                   <WavefunctionAI
                     document={document}
                     projectID={projectID}
-                    ai={ai ?? window.illuminate.ai}
+                    ai={ai ?? window.illuminate?.ai}
                     save={(record) =>
                       store.update(record.id, (latest) => ({
                         ...latest,
