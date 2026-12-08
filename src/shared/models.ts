@@ -75,6 +75,8 @@ export interface Preferences {
   readerLevel: string;
   outputLanguage: "zh" | "en";
   appearance: "system" | "light" | "dark";
+  blindReviewMode?: boolean;
+  blindReviewTerms?: string[];
 }
 
 export interface ResearchReport {

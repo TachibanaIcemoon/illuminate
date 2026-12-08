@@ -248,12 +248,26 @@ export function parsePreferences(value: unknown, path = "preferences"): Preferen
   if (appearance !== "system" && appearance !== "light" && appearance !== "dark") {
     throw new LibraryValidationError(`${path}.appearance`, "外观设置无效");
   }
+  const blindReviewMode =
+    source.blindReviewMode === undefined
+      ? undefined
+      : booleanAt(source.blindReviewMode, `${path}.blindReviewMode`);
+  const blindReviewTerms =
+    source.blindReviewTerms === undefined
+      ? undefined
+      : arrayAt(source.blindReviewTerms, `${path}.blindReviewTerms`, 200)
+          .map((item, index) =>
+            stringAt(item, `${path}.blindReviewTerms[${index}]`, 120).trim(),
+          )
+          .filter(Boolean);
   return {
     provider: parseProvider(source.provider, `${path}.provider`),
     configurations,
     readerLevel: stringAt(source.readerLevel, `${path}.readerLevel`, 128),
     outputLanguage,
     appearance,
+    ...(blindReviewMode === undefined ? {} : { blindReviewMode }),
+    ...(blindReviewTerms === undefined ? {} : { blindReviewTerms }),
   };
 }
 

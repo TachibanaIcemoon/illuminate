@@ -340,17 +340,17 @@ const REACTION_META: WorkspaceModuleMeta = {
   title: "反应项目",
   label: "反应项目",
   badge: "Research",
-  description: "读取反应条件空间与实测结果，筛选并排序下一轮候选实验条件。",
+  description: "构建光化学/催化反应多目标贝叶斯优化空间，一键从 HPLC 批次回填实测定量产率并闭环推荐下一轮条件。",
   workspace: "reaction",
   icon: "flask",
   isSkill: true,
   skillID: "reaction",
   command: "/reaction",
   quickPrompts: [
+    "新建二苯甲酮光还原偶联多目标贝叶斯优化项目并查看首轮推荐",
+    "将最新导入的 HPLC 批次定量结果一键回填到当前反应批次",
     "读取当前反应项目的实测结果与最新批次摘要",
-    "按当前化学空间筛选下一轮候选实验条件",
-    "根据产率与选择性目标对候选条件排序",
-    "对比人工实测批次与模拟结果的差异",
+    "按主产物产率、选择性与照射时间多目标排序下一轮候选条件",
   ],
 };
 

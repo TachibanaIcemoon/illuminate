@@ -2,6 +2,12 @@
 
 ## 0.2.0-alpha · 2026-12-06
 
+### 待发布新增（光化学多目标贝叶斯优化、HPLC–反应 HITL 定量回环与竞赛盲审脱敏）
+
+- **二苯甲酮光还原多目标贝叶斯优化与自动化定容工单（`/reaction`）**：内置「二苯甲酮光还原偶联 · 多目标优化」项目模板与 6 因子受约束化学空间，集成 `Matérn 5/2 GP-EI + Pareto` 多目标推荐引擎及 3 组寻优策略一键预设（高产率高选择性主路线、快速课时快筛路线、抑制过度还原路线）；**批次执行** 支持生成并导出 `20 mL` 反应瓶、`2000 µL` 恒定总体积的自动化工作站定容配液与防挥发旋盖工单（CSV / Excel）。
+- **`/hplc` → `/reaction` 一键 HITL 定量回填与跨模块 AI 工具**：反应工作区 **HPLC / UPLC** 页签新增「从 HPLC Analyzer 批次一键回填定量结果（HITL 人机回环）」卡片，支持样品与实验条件自动匹配及人工覆写、外标曲线自动对齐、转化率与产率预览，以及表观物料衡算超限（`>105%` 溶剂挥发浓缩提示）和 PDF 内外编号不一致的质量控制（QC）预警；开放自然语言跨模块 AI 工具 `create_photoreaction_bo_project` 与 `backfill_hplc_to_reaction`，并在 `/hplc`、`/reaction`、`/research` 与项目中心提供双向直达跳转。
+- **一键竞赛盲审脱敏模式（`竞赛盲审脱敏模式`）**：窗口顶部工具栏新增一键脱敏盾牌开关（`盲审脱敏` / `盲审脱敏已开启`），**设置 → 通用** 支持配置自定义脱敏词条；开启后实时在界面层脱敏高校与院系名称、自定义词条以及本地操作系统用户目录与工作区路径（映射为 `<USER_HOME>` / `<WORKSPACE>`），同时保持底层终端会话与文件读写路径完整可用。
+
 ### 待发布新增（两级模块化架构、全局 AI 侧栏与 HPLC 分析）
 
 - **五类一级 / 二级模块化架构与代码分层**：侧栏与代码目录（`src/renderer/modules/<level1>/<level2>/`）统一重构为 **项目**、**探索**（`Research /research`、`Literature /literature`、`Draw /draw`、`Model /model`）、**数据**（`Data /data`、`Spectrum /spectrum`、`Structure /structure`、`Wavefunction /wavefunction`、`HPLC /hplc`）、**文献**（各文献文件夹与非斜杠技能二级模块 **知识网络**）和 **终端**（`/terminal`）五个一级入口，工作区顶栏支持随时选定和切换所属项目。

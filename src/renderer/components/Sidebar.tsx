@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  anonymizePath,
+  anonymizeText,
+  getBlindReviewState,
+  subscribeBlindReviewState,
+} from "../../shared/anonymize";
 import type { PaperFolder } from "../../shared/models";
 import { APP_NAME, BRAND_ASSET } from "../../shared/brand";
 import {
@@ -66,6 +72,14 @@ export function Sidebar({
   onEditConversation,
 }: SidebarProps) {
   const [historySearch, setHistorySearch] = useState("");
+  const blindReview = useSyncExternalStore(
+    subscribeBlindReviewState,
+    getBlindReviewState,
+  );
+  const displayText = (raw: string) =>
+    blindReview.enabled ? anonymizeText(raw) : raw;
+  const displayPath = (raw: string) =>
+    blindReview.enabled ? anonymizePath(raw) : raw;
   const activeCategory = categoryForWorkspace(workspace, activeFolderID);
 
   const [openCategories, setOpenCategories] = useState<
@@ -135,7 +149,7 @@ export function Sidebar({
     workspace === "research"
       ? APP_NAME
       : activeFolder
-        ? activeFolder.name
+        ? displayText(activeFolder.name)
         : WORKSPACE_TITLES[workspace];
 
   const handleToggleCategory = (categoryID: ModuleCategoryID) => {
@@ -282,6 +296,7 @@ export function Sidebar({
                             isSelectedProject;
                           const isUserProject =
                             project.id !== DEFAULT_PROJECT_ID;
+                          const displayProjectName = displayText(project.name);
                           return (
                             <div className="folder-nav-row" key={project.id}>
                               <button
@@ -291,8 +306,8 @@ export function Sidebar({
                                 aria-current={itemActive ? "page" : undefined}
                                 title={
                                   project.localFolderPath
-                                    ? `${project.name}\n本地目录：${project.localFolderPath}`
-                                    : project.name
+                                    ? `${displayProjectName}\n本地目录：${displayPath(project.localFolderPath)}`
+                                    : displayProjectName
                                 }
                                 onClick={() => {
                                   if (onSelectProject) {
@@ -303,7 +318,7 @@ export function Sidebar({
                                 }}
                               >
                                 <Icon name="folder" size={15} />
-                                <span className="nav-label">{project.name}</span>
+                                <span className="nav-label">{displayProjectName}</span>
                                 {!itemActive && isSelectedProject && (
                                   <span
                                     className="current-project-dot nav-label"
@@ -315,8 +330,8 @@ export function Sidebar({
                                 <button
                                   className="icon-button folder-edit nav-label"
                                   type="button"
-                                  aria-label={"编辑项目 " + project.name}
-                                  title={"编辑项目 " + project.name}
+                                  aria-label={"编辑项目 " + displayProjectName}
+                                  title={"编辑项目 " + displayProjectName}
                                   onClick={() => onEditProject(project)}
                                 >
                                   ···
@@ -408,6 +423,7 @@ export function Sidebar({
                           const folderActive =
                             workspace === "library" &&
                             activeFolderID === folder.id;
+                          const displayFolder = displayText(folder.name);
                           return (
                             <div className="folder-nav-row" key={folder.id}>
                               <button
@@ -415,17 +431,17 @@ export function Sidebar({
                                 type="button"
                                 data-active={folderActive}
                                 aria-current={folderActive ? "page" : undefined}
-                                title={folder.name}
+                                title={displayFolder}
                                 onClick={() => onNavigate("library", folder.id)}
                               >
                                 <Icon name="folder" size={15} />
-                                <span className="nav-label">{folder.name}</span>
+                                <span className="nav-label">{displayFolder}</span>
                               </button>
                               <button
                                 className="icon-button folder-edit nav-label"
                                 type="button"
-                                aria-label={"编辑文件夹 " + folder.name}
-                                title={"编辑文件夹 " + folder.name}
+                                aria-label={"编辑文件夹 " + displayFolder}
+                                title={"编辑文件夹 " + displayFolder}
                                 onClick={() => onEditFolder(folder.id)}
                               >
                                 ···
@@ -482,9 +498,11 @@ export function Sidebar({
             const project = projects.find(
               (item) => item.id === conversation.projectID,
             );
-            const detail = [project?.name, conversation.context?.title]
+            const rawDetail = [project?.name, conversation.context?.title]
               .filter(Boolean)
               .join(" · ");
+            const detail = rawDetail ? displayText(rawDetail) : "";
+            const displayConvTitle = displayText(conversation.title);
             const active =
               workspace === "research" &&
               selectedConversationID === conversation.id;
@@ -495,16 +513,16 @@ export function Sidebar({
                   type="button"
                   title={
                     detail
-                      ? conversation.title + "\n" + detail
-                      : conversation.title
+                      ? displayConvTitle + "\n" + detail
+                      : displayConvTitle
                   }
-                  aria-label={conversation.title}
+                  aria-label={displayConvTitle}
                   aria-current={active ? "page" : undefined}
                   data-active={active}
                   onClick={() => onSelectConversation(conversation.id)}
                 >
                   <Icon name="chat" size={15} />
-                  <span className="nav-label">{conversation.title}</span>
+                  <span className="nav-label">{displayConvTitle}</span>
                   {conversation.id === busyConversationID && (
                     <span className="operation-spinner" aria-label="正在回复" />
                   )}
@@ -512,7 +530,7 @@ export function Sidebar({
                 <button
                   className="icon-button folder-edit nav-label"
                   type="button"
-                  aria-label={"重命名对话 " + conversation.title}
+                  aria-label={"重命名对话 " + displayConvTitle}
                   onClick={() => onEditConversation(conversation)}
                 >
                   ···

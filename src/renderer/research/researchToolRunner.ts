@@ -170,6 +170,8 @@ export function createResearchToolRunner({
       case "analyze_volume":
       case "list_reaction_projects":
       case "read_reaction_project":
+      case "create_photoreaction_bo_project":
+      case "backfill_hplc_to_reaction":
       case "screen_reaction_conditions":
       case "rank_reaction_conditions":
       case "list_hplc_batches":

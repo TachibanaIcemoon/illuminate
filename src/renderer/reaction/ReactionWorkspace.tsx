@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { IlluminateAPI } from "../../shared/ipc";
 import type { Paper, Preferences } from "../../shared/models";
 import { demoTemplate } from "../../shared/reaction/demo";
-import { createProjectInput, type ReactionProject, type ReactionProjectSummary } from "../../shared/reaction/project";
+import { isPhotoreactionProject, photoreactionTemplate } from "../../shared/reaction/photoreaction-bo";
+import { createProjectInput, type CreateProject, type ReactionProject, type ReactionProjectSummary } from "../../shared/reaction/project";
 import { Icon } from "../components/Icon";
 import { useWorkspaceResearchSource } from "../research/workspaceSource";
 import { SpacePanel } from "./SpacePanel";
@@ -22,7 +23,7 @@ const tabs = [
   ["space", "化学空间"],
   ["design", "实验设计"],
   ["batch", "批次执行"],
-  ["uplc", "UPLC"],
+  ["uplc", "HPLC / UPLC"],
   ["results", "结果分析"],
   ["optimizer", "优化"],
 ] as const;
@@ -48,6 +49,7 @@ interface WorkspaceProps {
   onSettings(): void;
   onOpenPaper(id: string): void;
   onResearchSkill(): void;
+  onOpenHplc?: () => void;
 }
 
 export function ReactionWorkspace(props: WorkspaceProps) {
@@ -57,6 +59,7 @@ export function ReactionWorkspace(props: WorkspaceProps) {
   useWorkspaceResearchSource("reaction", project?.id, project?.name, "reaction");
   const [unreadable, setUnreadable] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [templateDraft, setTemplateDraft] = useState<CreateProject>();
   const [tab, setTab] = useState<Tab>("overview");
   const [loading, setLoading] = useState(!!api);
   const [busy, setBusy] = useState(false);
@@ -125,18 +128,27 @@ export function ReactionWorkspace(props: WorkspaceProps) {
   const choose = (id: string) => perform(async () => {
     remember(await api.get(id));
     setCreating(false);
+    setTemplateDraft(undefined);
     setTab("overview");
   });
   const restore = (file: File) => perform(async () => {
     if (file.size > 32 * 1024 * 1024) throw new Error("反应项目备份超过 32 MB。");
     remember(await api.restore(await file.text()));
     setCreating(false);
+    setTemplateDraft(undefined);
     setTab("overview");
     setNotice({ text: "已从备份创建独立项目。", error: false });
   });
   const createDemo = () => perform(async () => {
     remember(await api.create(demoTemplate));
     setCreating(false);
+    setTemplateDraft(undefined);
+    setTab("overview");
+  });
+  const createPhotoreaction = () => perform(async () => {
+    remember(await api.create(photoreactionTemplate));
+    setCreating(false);
+    setTemplateDraft(undefined);
     setTab("overview");
   });
 
@@ -163,6 +175,10 @@ export function ReactionWorkspace(props: WorkspaceProps) {
           </select> : <span>反应项目</span>}
         </div>
         <div className="rx-actions">
+          {props.onOpenHplc && (
+            <button className="button secondary-button" type="button" disabled={busy || loading}
+              onClick={props.onOpenHplc}>进入 HPLC 色谱分析 (/hplc)</button>
+          )}
           <button className="button secondary-button" type="button" disabled={busy || loading}
             onClick={props.onResearchSkill}>在对话中调研</button>
           <label className="button secondary-button rx-file-button">恢复备份
@@ -170,7 +186,10 @@ export function ReactionWorkspace(props: WorkspaceProps) {
               onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file) restore(file); }} />
           </label>
           <button className="button primary-button" type="button" disabled={busy || loading}
-            onClick={() => setCreating((value) => !value)}>{creating ? "关闭表单" : "新建反应项目"}</button>
+            onClick={() => {
+              setCreating((value) => !value);
+              setTemplateDraft(undefined);
+            }}>{creating ? "关闭表单" : "新建反应项目"}</button>
         </div>
       </header>
       {!loading && !creating && panel && (
@@ -187,23 +206,70 @@ export function ReactionWorkspace(props: WorkspaceProps) {
       {unreadable > 0 && <p className="rx-warning">{unreadable} 个项目文件无法读取，可从备份恢复。</p>}
       {loading ? <div className="workspace-empty-state" role="status">正在读取反应项目…</div> : creating || !panel ? (
         <div className="rx-content">
-          <Card title="新建反应项目" hint="从反应简介开始。试剂、实验记录和分析结果将保存在当前项目中。"
-            actions={<button className="button secondary-button" type="button" onClick={createDemo} disabled={busy}>打开 5-HMF → FFCA 演示</button>}>
-            <ProjectForm busy={busy} onSubmit={formAction(perform, async (data) => {
-              remember(await api.create(projectFromForm(data)));
-              setCreating(false);
-              setTab("overview");
-            })} />
+          <Card
+            title="光化学多目标贝叶斯优化标准模板"
+            hint="预置 6 维光化学条件空间（溶剂体系 / i-Pr2NEt / HOAc / 光敏剂 / 光强 / 时间）、核验外标校准曲线、8 组初始 DoE 探索基线与首轮 Matérn 5/2 GP-EI 推荐，支持导出 2000 µL 恒定体积配液工单并从 /hplc 一键回填实测批次。"
+            actions={
+              <>
+                <button className="button primary-button" type="button" onClick={createPhotoreaction} disabled={busy}>
+                  新建二苯甲酮光还原多目标 BO 项目
+                </button>
+                <button className="button secondary-button" type="button" onClick={createDemo} disabled={busy}>
+                  打开 5-HMF → FFCA 演示
+                </button>
+              </>
+            }
+          >
+            <div className="rx-settings-inline">
+              <span className="rx-pill">6 维光化学空间（4,800 候选）</span>
+              <span className="rx-pill">2000 µL 恒定体积旋盖配液工单</span>
+              <span className="rx-pill">HPLC → Reaction 一键定量回填</span>
+              <span className="rx-pill">Matérn 5/2 多目标 GP-EI</span>
+            </div>
+          </Card>
+          <Card title="新建反应项目" hint="从反应简介开始，或一键载入光还原 BO 模板后按需自定义项目名称与目标。试剂、实验记录和分析结果将保存在当前项目中。"
+            actions={
+              <>
+                <button className="button secondary-button" type="button" disabled={busy}
+                  onClick={() => setTemplateDraft(photoreactionTemplate)}>载入光还原 BO 模板</button>
+                {templateDraft && (
+                  <button className="button secondary-button" type="button" disabled={busy}
+                    onClick={() => setTemplateDraft(undefined)}>清空模板预填</button>
+                )}
+                <button className="button secondary-button" type="button" onClick={createDemo} disabled={busy}>打开 5-HMF → FFCA 演示</button>
+              </>
+            }>
+            <ProjectForm
+              key={templateDraft ? "photoreaction-draft" : "blank-draft"}
+              seed={templateDraft}
+              busy={busy}
+              onSubmit={formAction(perform, async (data) => {
+                const parsed = projectFromForm(data);
+                const payload: CreateProject = templateDraft
+                  ? { ...templateDraft, name: parsed.name, reaction: parsed.reaction }
+                  : parsed;
+                remember(await api.create(payload));
+                setCreating(false);
+                setTemplateDraft(undefined);
+                setTab("overview");
+              })}
+            />
           </Card>
         </div>
       ) : (
           <div className="rx-content" key={panel.project.id + ":" + tab}>
-            {panel.project.isDemo && <p className="rx-demo">5-HMF → FFCA 演示项目 · 内置批次和峰面积为合成数据。</p>}
+            {panel.project.isDemo && (
+              <p className="rx-demo">
+                {isPhotoreactionProject(panel.project)
+                  ? "二苯甲酮光还原偶联多目标贝叶斯优化模板 · 已预置 6 维光化学空间、核验外标曲线、8 组初始 DoE 探索基线与首轮 Matérn 5/2 GP-EI 推荐，可在「UPLC / HPLC 定量」页一键回填实测 HPLC 批次闭环迭代。"
+                  : "5-HMF → FFCA 演示项目 · 内置批次和峰面积为合成数据。"}
+              </p>
+            )}
             {tab === "overview" && <Overview {...panel} go={setTab} />}
             {tab === "space" && <SpacePanel {...panel} />}
             {tab === "design" && <DesignPanel {...panel} onBatch={() => setTab("batch")} />}
             {tab === "batch" && <BatchesPanel {...panel} onUplc={() => setTab("uplc")} />}
-            {tab === "uplc" && <UplcPanel {...panel} />}
+            {tab === "uplc" && <UplcPanel {...panel} hplc={props.desktop.hplc} onOpenHplc={props.onOpenHplc} />}
             {tab === "results" && <ResultsPanel {...panel} />}
             {tab === "optimizer" && <OptimizationPanel {...panel} onDesign={() => setTab("design")} />}
             {tab === "literature" && <AgentPanel {...panel} {...props} desktop={props.desktop}
@@ -226,14 +292,15 @@ function projectFromForm(data: FormData) {
   });
 }
 
-function ProjectForm({ project, busy, onSubmit }: {
-  project?: ReactionProject; busy: boolean; onSubmit: React.FormEventHandler<HTMLFormElement>;
+function ProjectForm({ project, seed, busy, onSubmit }: {
+  project?: ReactionProject; seed?: CreateProject; busy: boolean; onSubmit: React.FormEventHandler<HTMLFormElement>;
 }) {
-  const info = project?.reaction;
+  const info = project?.reaction ?? seed?.reaction;
+  const defaultName = project?.name ?? seed?.name;
   return (
     <form className="rx-form" onSubmit={onSubmit}>
       <fieldset disabled={busy} className="rx-fields">
-        <Field label="项目名称"><input name="projectName" required maxLength={180} defaultValue={project?.name} /></Field>
+        <Field label="项目名称"><input name="projectName" required maxLength={180} defaultValue={defaultName} /></Field>
         <Field label="反应名称"><input name="reaction" required maxLength={180} defaultValue={info?.name} /></Field>
         <Field label="反应物"><input name="reactants" defaultValue={info?.reactants} /></Field>
         <Field label="目标产物"><input name="product" defaultValue={info?.product} /></Field>
@@ -245,7 +312,7 @@ function ProjectForm({ project, busy, onSubmit }: {
         <Field label="优化目标"><input name="goal" defaultValue={info?.goal} /></Field>
         <Field label="其他实验变量" wide><textarea name="otherVariables" rows={2} defaultValue={info?.otherVariables} /></Field>
         <div className="rx-wide rx-actions"><button className="button primary-button" type="submit">
-          {project ? "保存项目信息" : "创建项目"}
+          {project ? "保存项目信息" : seed ? "按光还原 BO 模板创建项目" : "创建项目"}
         </button></div>
       </fieldset>
     </form>

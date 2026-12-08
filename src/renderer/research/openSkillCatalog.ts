@@ -39,12 +39,16 @@ export const OPEN_SKILL_TOOL_DEFINITIONS: Readonly<Record<string, string>> = {
     '{"command":"要执行的命令行","sessionId":"可选会话id，省略时默认在当前焦点终端实时执行","shell":"powershell|cmd","cwd":"可选工作目录","timeoutMs":20000} 在终端实时执行命令并返回 {sessionID, shell, command, exitCode, timedOut, output}。',
   terminal_read_output:
     '{"sessionId":"可选会话id，省略时读取当前焦点终端","maxChars":12000} 读取终端最近屏幕输出。',
+  create_photoreaction_bo_project:
+    '{"name":"可选项目名称"} 在工作区内修改模式下新建二苯甲酮光还原多目标贝叶斯优化（BO）反应项目，返回化学空间、初始批次与首轮 Matérn 5/2 GP-EI 推荐摘要。',
+  backfill_hplc_to_reaction:
+    '{"reactionProjectId":"可选反应项目id","reactionBatchId":"可选反应批次id","hplcBatchId":"可选HPLC批次id"} 在工作区内修改模式下将已解析的 HPLC 批次外标定量产率、转化率与选择性一键回填到目标反应项目批次，并返回质控提示。',
 };
 
 export const OPEN_NATURAL_LANGUAGE_TOOL_SPEC = [
   "【全工作区开放自然语言技能目录（无需 / 命令前缀，可直接按用户自然语言意图自由组合调用）】",
   "- 项目与本地文件夹（/project）：list_projects、get_project_local_folder、bind_project_local_folder、list_project_files、read_project_file、list_project_assets、inspect_asset、create_project、save_note",
-  "- 探索 · Research（/research）与反应优化（/reaction）：list_reaction_projects、read_reaction_project、screen_reaction_conditions、rank_reaction_conditions",
+  "- 探索 · Research（/research）与反应优化（/reaction）：list_reaction_projects、read_reaction_project、create_photoreaction_bo_project、backfill_hplc_to_reaction、screen_reaction_conditions、rank_reaction_conditions",
   "- 探索 · Literature（/literature）与文档扫描：search_literature、read_paper、read_docx、ocr_scan、list_literature_folders、create_literature_folder、assign_folder_to_project",
   "- 探索 · Draw（/draw 二维化学绘图）：reactio_draw（传入分子 SMILES 或反应 SMILES 新建图稿）、reactio_import（导入 CDX/CDXML）",
   "- 探索 · Model（/model 三维原子建模）：modeling_tool（晶体/分子构建、对称性、位点与几何测量）",

@@ -65,6 +65,7 @@ export interface WorkspaceProps {
   /** Lets the error boundary send the user back to the conversation workspace. */
   onReturnToChat?: () => void;
   onOpenSettings?: () => void;
+  onOpenReaction?: () => void;
   onImport: () => void;
   onDropPDFs?: (files: File[]) => void;
   onPageChange: (paperID: string, pageIndex: number, pageCount: number) => void;
@@ -95,6 +96,7 @@ export function Workspace({
   conceptGenerationProgress,
   onReturnToChat,
   onOpenSettings,
+  onOpenReaction,
   onImport,
   onDropPDFs,
   onPageChange,
@@ -199,6 +201,7 @@ export function Workspace({
                     ai={hplcAI}
                     preferences={preferences}
                     onOpenSettings={onOpenSettings}
+                    onOpenReaction={onOpenReaction}
                     requestedBatchID={
                       requestedBatchID ??
                       (openDocument?.namespace === "hplc"

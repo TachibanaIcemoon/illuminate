@@ -1,4 +1,18 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import {
+  anonymizeFolderLabel,
+  anonymizePath,
+  anonymizeText,
+  getBlindReviewState,
+  subscribeBlindReviewState,
+} from "../../../shared/anonymize";
 import { Icon, type IconName } from "../../components/Icon";
 import { DEFAULT_PROJECT_ID } from "../../projects/types";
 
@@ -334,6 +348,11 @@ export function WorkspaceProjectBar({
 }: WorkspaceProjectBarProps) {
   ensureWorkspaceModuleStyles();
   const selectId = useId();
+  const blindReview = useSyncExternalStore(
+    subscribeBlindReviewState,
+    getBlindReviewState,
+    getBlindReviewState,
+  );
 
   const activeProjects = useMemo(() => {
     const list = (projects?.projects ?? []).filter((item) => !item.archivedAt);
@@ -445,7 +464,7 @@ export function WorkspaceProjectBar({
         >
           {activeProjects.map((project) => (
             <option key={project.id} value={project.id}>
-              {project.name}
+              {blindReview.enabled ? anonymizeText(project.name) : project.name}
             </option>
           ))}
         </select>
@@ -455,12 +474,19 @@ export function WorkspaceProjectBar({
         <button
           type="button"
           className="workspace-project-bar-folder"
-          title={`打开关联本地目录：${resolvedLocalFolder}`}
+          title={`打开关联本地目录：${
+            blindReview.enabled
+              ? anonymizePath(resolvedLocalFolder)
+              : resolvedLocalFolder
+          }`}
           onClick={handleRevealFolder}
         >
           <Icon name="folder" size={13} />
           <span className="workspace-project-bar-folder-text">
-            本地目录: {folderBasename(resolvedLocalFolder)}
+            本地目录:{" "}
+            {blindReview.enabled
+              ? anonymizeFolderLabel(resolvedLocalFolder)
+              : folderBasename(resolvedLocalFolder)}
           </span>
         </button>
       )}

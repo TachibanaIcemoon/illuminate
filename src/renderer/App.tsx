@@ -1,4 +1,5 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { setBlindReviewState } from "../shared/anonymize";
 import { APP_NAME, BRAND_ASSET } from "../shared/brand";
 import { nowAsSwiftReferenceDate, type PaperFolder } from "../shared/models";
 
@@ -562,6 +563,67 @@ export default function App({ slots }: AppProps) {
       );
   }, []);
 
+  const syncedInitialBlindReview = useRef(false);
+  if (!syncedInitialBlindReview.current) {
+    syncedInitialBlindReview.current = true;
+    setBlindReviewState({
+      enabled: Boolean(library.preferences.blindReviewMode),
+      customTerms: library.preferences.blindReviewTerms,
+    });
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.blindReview =
+        library.preferences.blindReviewMode ? "true" : "false";
+    }
+  }
+
+  useEffect(() => {
+    const enabled = Boolean(library.preferences.blindReviewMode);
+    setBlindReviewState({
+      enabled,
+      customTerms: library.preferences.blindReviewTerms,
+    });
+    document.documentElement.dataset.blindReview = enabled ? "true" : "false";
+  }, [
+    library.preferences.blindReviewMode,
+    library.preferences.blindReviewTerms,
+  ]);
+
+  const toggleBlindReviewMode = useCallback(() => {
+    if (loadState !== "ready") return;
+    const currentPreferences = libraryState.libraryRef.current.preferences;
+    const nextEnabled = !currentPreferences.blindReviewMode;
+    const nextPreferences = {
+      ...currentPreferences,
+      blindReviewMode: nextEnabled,
+    };
+    setBlindReviewState({
+      enabled: nextEnabled,
+      customTerms: nextPreferences.blindReviewTerms,
+    });
+    document.documentElement.dataset.blindReview = nextEnabled
+      ? "true"
+      : "false";
+    libraryState.commitLibrary(
+      {
+        ...libraryState.libraryRef.current,
+        preferences: nextPreferences,
+      },
+      {
+        kind: "success",
+        message: nextEnabled
+          ? "竞赛盲审脱敏模式已开启：本地用户名路径与敏感高校/姓名词条已自动隐藏。"
+          : "竞赛盲审脱敏模式已关闭。",
+      },
+    );
+    if (desktopAPI?.settings?.save) {
+      libraryState.saveQueueRef.current = libraryState.saveQueueRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          await desktopAPI.settings.save(nextPreferences);
+        });
+    }
+  }, [desktopAPI, libraryState, loadState]);
+
   useEffect(() => {
     const root = document.documentElement;
     const appearance = library.preferences.appearance;
@@ -970,6 +1032,8 @@ export default function App({ slots }: AppProps) {
       <WindowToolbar
         compact={compactNavigation}
         actions={workspaceActions}
+        blindReviewMode={Boolean(library.preferences.blindReviewMode)}
+        onToggleBlindReview={toggleBlindReviewMode}
         canGoBack={workspaceHistory.canGoBack}
         canGoForward={workspaceHistory.canGoForward}
         onToggleNavigation={() => setCompactNavigation((value) => !value)}
@@ -1095,6 +1159,7 @@ export default function App({ slots }: AppProps) {
             conceptGenerationProgress={conceptGenerationProgress}
             onReturnToChat={() => navigate("research")}
             onOpenSettings={() => setSettingsOpen(true)}
+            onOpenReaction={() => navigate("reaction")}
             slots={{
               ...slots,
               skills:
@@ -1131,6 +1196,7 @@ export default function App({ slots }: AppProps) {
                     preferences={library.preferences}
                     onSettings={() => setSettingsOpen(true)}
                     onOpenPaper={openPaper}
+                    onOpenHplc={() => navigate("hplc")}
                     onResearchSkill={() => void startResearchSkill()}
                     requestedProjectID={
                       openDocument?.namespace === "reaction"

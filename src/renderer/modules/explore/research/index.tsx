@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import { Icon } from "../../../components/Icon";
 import type { ResearchConversation } from "../../../research/types";
 import { EXPLORE_MODULES } from "../../registry";
 import {
@@ -41,13 +42,30 @@ export function ResearchModuleWorkspace({
   onStop,
   ...chrome
 }: ResearchModuleWorkspaceProps) {
+  const composedChrome: WorkspaceModuleChromeProps = {
+    ...chrome,
+    projectBarActions: (
+      <>
+        <button
+          type="button"
+          className="workspace-project-bar-btn"
+          onClick={onReactionProjects}
+        >
+          <Icon name="flask" size={13} />
+          反应优化 (/reaction)
+        </button>
+        {chrome.projectBarActions}
+      </>
+    ),
+  };
+
   return (
     <WorkspaceModuleShell
       title={moduleDefinition.title}
       command={moduleDefinition.command}
       icon={moduleDefinition.icon}
       categoryLabel="探索"
-      chrome={chrome}
+      chrome={composedChrome}
     >
       <Suspense
         fallback={

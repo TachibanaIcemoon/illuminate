@@ -1,4 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  anonymizeFolderLabel,
+  anonymizePath,
+  anonymizeText,
+  getBlindReviewState,
+  subscribeBlindReviewState,
+} from "../../shared/anonymize";
 import type {
   LocalShell,
   SshProfile,
@@ -408,6 +421,25 @@ export function TerminalWorkspace({
       : lookup?.type === "ssh" || lookup?.type === "sftp"
         ? "ssh"
         : undefined;
+  const blindReview = useSyncExternalStore(
+    subscribeBlindReviewState,
+    getBlindReviewState,
+    getBlindReviewState,
+  );
+  const displayProjectCwd = cleanProjectCwd
+    ? blindReview.enabled
+      ? anonymizePath(cleanProjectCwd)
+      : cleanProjectCwd
+    : undefined;
+  const displayProjectCwdLabel = cleanProjectCwd
+    ? blindReview.enabled
+      ? anonymizeFolderLabel(cleanProjectCwd)
+      : folderBasename(cleanProjectCwd)
+    : undefined;
+  const displayLocation = (loc?: string) =>
+    loc ? (blindReview.enabled ? anonymizePath(loc) : loc) : undefined;
+  const displayTitle = (rawTitle: string) =>
+    blindReview.enabled ? anonymizeText(rawTitle) : rawTitle;
 
   return (
     <section className="terminal-workspace" aria-label="终端工作区">
@@ -424,8 +456,8 @@ export function TerminalWorkspace({
               className="terminal-mode-button"
               data-active={activeShellMode === shell}
               title={
-                cleanProjectCwd
-                  ? `新建 ${labels[shell]} 会话（工作目录：${cleanProjectCwd}）`
+                displayProjectCwd
+                  ? `新建 ${labels[shell]} 会话（工作目录：${displayProjectCwd}）`
                   : `新建 ${labels[shell]} 会话`
               }
               onClick={() => openLocalShell(shell)}
@@ -449,17 +481,20 @@ export function TerminalWorkspace({
         {cleanProjectCwd && (
           <span
             className="terminal-cwd-chip"
-            title={`项目工作目录：${cleanProjectCwd}`}
+            title={`项目工作目录：${displayProjectCwd}`}
           >
             <Icon name="folder" size={13} />
-            <span>工作目录: {folderBasename(cleanProjectCwd)}</span>
+            <span>工作目录: {displayProjectCwdLabel}</span>
           </span>
         )}
 
         <span className="terminal-strip-divider" aria-hidden="true" />
 
         <div className="terminal-tabs" role="tablist" aria-label="终端会话">
-          {tabs.map((tab) => (
+          {tabs.map((tab) => {
+            const tabTitle = displayTitle(tab.title);
+            const tabLoc = displayLocation(tab.location);
+            return (
             <div
               className="terminal-tab"
               data-active={lookup?.id === tab.id}
@@ -472,7 +507,7 @@ export function TerminalWorkspace({
                 aria-controls={"terminal-body-" + tab.id}
                 aria-selected={lookup?.id === tab.id}
                 title={
-                  tab.location ? tab.title + "\n" + tab.location : tab.title
+                  tabLoc ? tabTitle + "\n" + tabLoc : tabTitle
                 }
                 onClick={() => setActiveID(tab.id)}
               >
@@ -485,7 +520,7 @@ export function TerminalWorkspace({
                   name={tab.type === "sftp" ? "folder" : "terminal"}
                   size={15}
                 />
-                <span className="terminal-tab-name">{tab.title}</span>
+                <span className="terminal-tab-name">{tabTitle}</span>
                 {tab.type === "sftp" && <small>SFTP</small>}
                 {tab.type === "ssh" && <small>SSH</small>}
               </button>
@@ -493,13 +528,14 @@ export function TerminalWorkspace({
                 type="button"
                 className="terminal-tab-close icon-button"
                 title="关闭标签"
-                aria-label={"关闭 " + tab.title}
+                aria-label={"关闭 " + tabTitle}
                 onClick={() => close(tab)}
               >
                 <Icon name="close" size={13} />
               </button>
             </div>
-          ))}
+          );
+          })}
         </div>
       </div>
 
@@ -558,11 +594,15 @@ export function TerminalWorkspace({
                   type="button"
                   key={profile.id}
                   className="button"
-                  title={profile.username + "@" + profile.host}
+                  title={
+                    blindReview.enabled
+                      ? `<USER>@${anonymizeText(profile.host)}`
+                      : profile.username + "@" + profile.host
+                  }
                   onClick={() => setConnection({ profile })}
                 >
                   <Icon name="terminal" size={15} />
-                  {profile.label}
+                  {blindReview.enabled ? anonymizeText(profile.label) : profile.label}
                 </button>
               ))}
             </div>
@@ -584,8 +624,13 @@ export function TerminalWorkspace({
             hidden={!selected}
           >
             <div className="terminal-session-bar">
-              <span className="terminal-session-location" title={tab.location}>
-                {tab.location ? `${tab.title} · ${tab.location}` : tab.title}
+              <span
+                className="terminal-session-location"
+                title={displayLocation(tab.location)}
+              >
+                {tab.location
+                  ? `${displayTitle(tab.title)} · ${displayLocation(tab.location)}`
+                  : displayTitle(tab.title)}
               </span>
               <span
                 className="terminal-session-state"

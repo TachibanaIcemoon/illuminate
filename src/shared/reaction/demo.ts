@@ -1,6 +1,7 @@
 import { applyReactionCommand, newProject } from "./project.js";
 import type { CreateProject, ReactionProject } from "./project.js";
 import { createProjectInput } from "./project.js";
+export { photoreactionProject, photoreactionTemplate } from "./photoreaction-bo.js";
 
 export const demoTemplate: CreateProject = {
   name: "5-HMF → FFCA · 演示",

@@ -1,4 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  anonymizeFolderLabel,
+  anonymizePath,
+  anonymizeText,
+  getBlindReviewState,
+  subscribeBlindReviewState,
+} from "../../shared/anonymize";
 import type { ProjectLocalEntry } from "../../shared/ipc";
 import type { Paper, PaperFolder } from "../../shared/models";
 import { Icon, type IconName } from "../components/Icon";
@@ -59,6 +73,7 @@ const QUICK_JUMP_MODULES: ReadonlyArray<{
   icon: IconName;
 }> = [
   { workspace: "terminal", label: "终端", icon: "terminal" },
+  { workspace: "reaction", label: "反应优化", icon: "flask" },
   { workspace: "hplc", label: "HPLC", icon: "chart" },
   { workspace: "analysis", label: "Data", icon: "chart" },
   { workspace: "spectroscopy", label: "Spectrum", icon: "spectrum" },
@@ -720,6 +735,19 @@ export function ProjectsWorkspace({
 
   const desktopFilesAPI =
     typeof window !== "undefined" ? window.illuminate?.projectFiles : undefined;
+  const blindReview = useSyncExternalStore(
+    subscribeBlindReviewState,
+    getBlindReviewState,
+    getBlindReviewState,
+  );
+  const displayPath = (rawPath: string) =>
+    blindReview.enabled ? anonymizePath(rawPath) : rawPath;
+  const displayFolderName = (rawPath: string) =>
+    blindReview.enabled
+      ? anonymizeFolderLabel(rawPath)
+      : localFolderBasename(rawPath);
+  const displayText = (rawText: string) =>
+    blindReview.enabled ? anonymizeText(rawText) : rawText;
 
   return (
     <section className="projects-workspace" aria-label="项目">
@@ -739,9 +767,9 @@ export function ProjectsWorkspace({
               .filter((item) => !item.archivedAt)
               .map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.name}
+                  {displayText(item.name)}
                   {item.localFolderPath
-                    ? ` (${localFolderBasename(item.localFolderPath)})`
+                    ? ` (${displayFolderName(item.localFolderPath)})`
                     : ""}
                 </option>
               ))}
@@ -754,7 +782,7 @@ export function ProjectsWorkspace({
               className="button primary-button"
               onClick={enterProjectView}
             >
-              进入「{project.name}」工作区
+              进入「{displayText(project.name)}」工作区
             </button>
           )
         ) : (
@@ -860,7 +888,7 @@ export function ProjectsWorkspace({
                     <Icon name="folder" size={22} />
                     <span>
                       <strong>
-                        {item.name}
+                        {displayText(item.name)}
                         {item.id === DEFAULT_PROJECT_ID && (
                           <em className="project-badge-pill">默认工作区</em>
                         )}
@@ -868,7 +896,7 @@ export function ProjectsWorkspace({
                       <small>
                         {item.paperFolderIDs.length} 个关联文献文件夹
                         {item.localFolderPath
-                          ? ` · 本地目录: ${item.localFolderPath}`
+                          ? ` · 本地目录: ${displayPath(item.localFolderPath)}`
                           : " · 未关联本地文件夹"}
                         {item.id === controller.selectedID ? " · 当前选中" : ""}
                       </small>
@@ -915,11 +943,11 @@ export function ProjectsWorkspace({
                     : "独立项目工作区"}
                 </span>
               </div>
-              <h2>{project.name}</h2>
+              <h2>{displayText(project.name)}</h2>
               <p>
                 {assets.length} 项保存资料 · {linkedPapers.length} 篇关联文献
                 {project.localFolderPath
-                  ? ` · 已挂载 ${localFolderBasename(project.localFolderPath)}`
+                  ? ` · 已挂载 ${displayFolderName(project.localFolderPath)}`
                   : ""}
               </p>
               <div className="project-hero-actions">
@@ -1081,7 +1109,7 @@ export function ProjectsWorkspace({
                   <strong>PowerShell · CMD · SSH</strong>
                   <small>
                     {project.localFolderPath
-                      ? `工作目录: ${localFolderBasename(project.localFolderPath)}`
+                      ? `工作目录: ${displayFolderName(project.localFolderPath)}`
                       : "进入命令行终端 · 支持右侧 AI 实时操控"}
                   </small>
                 </div>
@@ -1108,8 +1136,17 @@ export function ProjectsWorkspace({
                       {project.localFolderPath ? "已连接本地目录" : "未关联本地文件夹"}
                     </span>
                   </div>
-                  <code className="project-local-path">
-                    {project.localFolderPath ?? "未关联本地文件夹"}
+                  <code
+                    className="project-local-path"
+                    title={
+                      project.localFolderPath
+                        ? displayPath(project.localFolderPath)
+                        : undefined
+                    }
+                  >
+                    {project.localFolderPath
+                      ? displayPath(project.localFolderPath)
+                      : "未关联本地文件夹"}
                   </code>
                 </div>
                 <div className="project-local-folder-actions">
@@ -1171,7 +1208,7 @@ export function ProjectsWorkspace({
                         }}
                       >
                         <Icon name="folder" size={13} />
-                        {localFolderBasename(project.localFolderPath) || "根目录"}
+                        {displayFolderName(project.localFolderPath) || "根目录"}
                       </button>
                       {subdirSegments.map((seg) => (
                         <span key={seg.relativePath}>
@@ -1186,7 +1223,7 @@ export function ProjectsWorkspace({
                               setLocalPreview(undefined);
                             }}
                           >
-                            {seg.label}
+                            {displayText(seg.label)}
                           </button>
                         </span>
                       ))}
@@ -1256,7 +1293,8 @@ export function ProjectsWorkspace({
 
                   {!desktopFilesAPI?.listLocal ? (
                     <p className="project-local-empty">
-                      浏览器预览已记录路径 <code>{project.localFolderPath}</code>
+                      浏览器预览已记录路径{" "}
+                      <code>{displayPath(project.localFolderPath)}</code>
                       ；在 Windows 桌面版中可实时浏览磁盘子目录与预览原始文件。
                     </p>
                   ) : localLoading ? (
@@ -1300,7 +1338,7 @@ export function ProjectsWorkspace({
                                 size={16}
                               />
                               <span className="project-local-row-name">
-                                <strong>{entry.name}</strong>
+                                <strong>{displayText(entry.name)}</strong>
                                 <small>
                                   {entry.kind === "directory"
                                     ? "子文件夹 · 点击进入"
@@ -1365,9 +1403,9 @@ export function ProjectsWorkspace({
                     >
                       <header>
                         <div>
-                          <h3>{localPreview.entry.name}</h3>
+                          <h3>{displayText(localPreview.entry.name)}</h3>
                           <small className="project-local-preview-path">
-                            {localPreview.fullPath} ·{" "}
+                            {displayPath(localPreview.fullPath)} ·{" "}
                             {formatBytes(localPreview.bytes.byteLength)}
                             {localPreview.text !== undefined &&
                             localPreview.bytes.byteLength > 120_000
