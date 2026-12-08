@@ -1,6 +1,7 @@
 import type { ResearchPaperSearchResult, IlluminateAPI } from "../../shared/ipc";
-import type { Paper } from "../../shared/models";
+import type { Paper, PaperFolder } from "../../shared/models";
 import type { WorkspaceID } from "../components/libraryState";
+import type { WorkspaceProject } from "../projects/types";
 import type { ProjectController } from "../projects/useProjects";
 import { waitForOperation } from "../ai/operation";
 import { REACTIO_NAMESPACE, summarizeReactioDrawing, type ReactioDrawing } from "../chemistry/reactioDrawings";
@@ -15,14 +16,22 @@ import {
 import { executeExtendedResearchTool } from "./workspaceAutomation";
 import { checkSkillToolAccess, type ConversationSkill } from "./conversationSkills";
 import { executeCitationTool } from "./knowledgeTools";
+import { executeProjectFolderTool, isProjectFolderToolName } from "./openSkillCatalog";
+import { executeTerminalTool, isTerminalToolName } from "./terminalTools";
 import { contextKey, type ResearchConversation, type ResearchToolCall } from "./types";
 
 interface ResearchToolRunnerOptions {
   conversation: ResearchConversation;
   question: string;
   currentOptions: {
-    projects: Pick<ProjectController, "projects" | "create">;
+    projects: Pick<ProjectController, "projects" | "create"> &
+      Partial<Pick<ProjectController, "setPaperFolders">> & {
+        bindLocalFolder?: (projectID: string) => Promise<string | null>;
+        setLocalFolderPath?: (projectID: string, path?: string) => void;
+      };
     papers: readonly Paper[];
+    folders?: readonly PaperFolder[];
+    onCreateFolder?: (name: string) => Promise<PaperFolder> | PaperFolder;
     onNavigate: (
       workspace: WorkspaceID,
       id?: string,
@@ -58,21 +67,49 @@ export function createResearchToolRunner({
   return async (call: ResearchToolCall): Promise<string> => {
     signal.throwIfAborted();
     if (skill) checkSkillToolAccess(skill, call);
+    if (isTerminalToolName(call.tool)) {
+      const currentProject = getCurrentProjects().find(
+        (item) => item.id === conversation.projectID && !item.archivedAt,
+      ) as (WorkspaceProject & { localFolderPath?: string }) | undefined;
+      if (!currentProject) throw new Error("当前项目已归档或不可用。");
+      return executeTerminalTool(call, {
+        projectID: conversation.projectID,
+        projectLocalFolder: currentProject.localFolderPath,
+        mode: conversation.mode,
+        terminal: api.terminal,
+        projectFiles: api.projectFiles,
+        signal,
+      });
+    }
+    if (isProjectFolderToolName(call.tool)) {
+      return executeProjectFolderTool(call, {
+        projectID: conversation.projectID,
+        mode: conversation.mode,
+        projects: currentOptions.projects,
+        getCurrentProjects,
+        papers: currentOptions.papers,
+        folders: currentOptions.folders,
+        onCreateFolder: currentOptions.onCreateFolder,
+        api,
+        projectFiles: api.projectFiles,
+        signal,
+      });
+    }
     switch (call.tool) {
       case "list_projects":
         return boundedJSON(
           getCurrentProjects()
             .filter((project) => !project.archivedAt)
-            .map(({ id, name, paperFolderIDs }) => ({
-              id,
-              name,
-              paperFolderIDs,
+            .map((project) => ({
+              id: project.id,
+              name: project.name,
+              paperFolderIDs: project.paperFolderIDs,
+              localFolderPath:
+                (project as WorkspaceProject & { localFolderPath?: string }).localFolderPath ?? null,
             })),
         );
       case "list_project_assets":
-        return boundedJSON(
-          (await listProjectAssets(conversation.projectID)).filter((asset) => !skill?.namespaces || skill.namespaces.includes(asset.namespace)),
-        );
+        return boundedJSON(await listProjectAssets(conversation.projectID));
       case "inspect_asset": {
         const namespace = argumentString(call, "namespace");
         const id = argumentString(call, "id");

@@ -2,12 +2,41 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listDocuments, saveDocument } from "../workbench/persistence";
 import {
   DEFAULT_PROJECT_ID,
+  PROJECT_LOCAL_FOLDER_CHANGED_EVENT,
   readSelection,
   writeSelection,
   type WorkspaceProject,
 } from "./types";
 
 const PROJECT_NAMESPACE = "projects";
+
+function emitLocalFolderChanged(projectID: string, path?: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(PROJECT_LOCAL_FOLDER_CHANGED_EVENT, {
+      detail: { projectID, path },
+    }),
+  );
+}
+
+function sortProjects(items: WorkspaceProject[]): WorkspaceProject[] {
+  return [...items].sort((a, b) =>
+    a.id === DEFAULT_PROJECT_ID
+      ? -1
+      : b.id === DEFAULT_PROJECT_ID
+        ? 1
+        : b.updatedAt - a.updatedAt,
+  );
+}
+
+function withOptionalLocalFolder(
+  project: WorkspaceProject,
+  folderPath?: string,
+): WorkspaceProject {
+  const clean = folderPath?.trim() || undefined;
+  const { localFolderPath: _prior, ...rest } = project;
+  return clean ? { ...rest, localFolderPath: clean } : rest;
+}
 
 export function useProjects() {
   const [projects, setProjects] = useState<WorkspaceProject[]>([]);
@@ -44,7 +73,9 @@ export function useProjects() {
             !Number.isFinite(project.createdAt) ||
             !Number.isFinite(project.updatedAt) ||
             !Array.isArray(project.paperFolderIDs) ||
-            project.paperFolderIDs.some((id) => typeof id !== "string"),
+            project.paperFolderIDs.some((id) => typeof id !== "string") ||
+            (project.localFolderPath !== undefined &&
+              typeof project.localFolderPath !== "string"),
         )
       ) {
         throw new Error("项目索引格式不完整，已保留原数据。请恢复资料后重试。");
@@ -66,15 +97,26 @@ export function useProjects() {
         next = [defaultProject, ...next];
       }
       if (token !== revision.current) return;
-      replace(
-        next.sort((a, b) =>
-          a.id === DEFAULT_PROJECT_ID
-            ? -1
-            : b.id === DEFAULT_PROJECT_ID
-              ? 1
-              : b.updatedAt - a.updatedAt,
-        ),
-      );
+
+      const filesAPI =
+        typeof window !== "undefined"
+          ? window.illuminate?.projectFiles
+          : undefined;
+      if (filesAPI?.getLocalFolder) {
+        next = await Promise.all(
+          next.map(async (project) => {
+            try {
+              const bound = await filesAPI.getLocalFolder(project.id);
+              return withOptionalLocalFolder(project, bound ?? undefined);
+            } catch {
+              return project;
+            }
+          }),
+        );
+        if (token !== revision.current) return;
+      }
+
+      replace(sortProjects(next));
       writable.current = true;
       setError("");
       setReady(true);
@@ -125,16 +167,10 @@ export function useProjects() {
         throw new Error("项目索引不可写，请先解决读取错误。");
       await saveDocument(PROJECT_NAMESPACE, DEFAULT_PROJECT_ID, project);
       replace(
-        [
+        sortProjects([
           ...projectsRef.current.filter((item) => item.id !== project.id),
           project,
-        ].sort((a, b) =>
-          a.id === DEFAULT_PROJECT_ID
-            ? -1
-            : b.id === DEFAULT_PROJECT_ID
-              ? 1
-              : b.updatedAt - a.updatedAt,
-        ),
+        ]),
       );
       return project;
     },
@@ -142,18 +178,29 @@ export function useProjects() {
   );
 
   const create = useCallback(
-    async (name: string) => {
+    async (
+      name: string,
+      options?: { paperFolderIDs?: string[]; localFolderPath?: string },
+    ) => {
       const clean = name.trim();
       if (!clean || clean.length > 100)
         throw new Error("项目名称须为1–100个字符。");
       const now = Date.now();
-      const project = await persist({
+      const base: WorkspaceProject = {
         id: crypto.randomUUID(),
         name: clean,
         createdAt: now,
         updatedAt: now,
-        paperFolderIDs: [],
-      });
+        paperFolderIDs: options?.paperFolderIDs
+          ? [...new Set(options.paperFolderIDs)]
+          : [],
+      };
+      const project = await persist(
+        withOptionalLocalFolder(base, options?.localFolderPath),
+      );
+      if (project.localFolderPath) {
+        emitLocalFolderChanged(project.id, project.localFolderPath);
+      }
       setSelectedID(project.id);
       return project;
     },
@@ -214,6 +261,151 @@ export function useProjects() {
     [persist],
   );
 
+  const togglePaperFolder = useCallback(
+    async (id: string, folderID: string, linked?: boolean) => {
+      const prior = projectsRef.current.find((project) => project.id === id);
+      if (!prior) throw new Error("项目不存在。");
+      const shouldLink = linked ?? !prior.paperFolderIDs.includes(folderID);
+      const nextIDs = shouldLink
+        ? [...new Set([...prior.paperFolderIDs, folderID])]
+        : prior.paperFolderIDs.filter((item) => item !== folderID);
+      return persist({
+        ...prior,
+        paperFolderIDs: nextIDs,
+        updatedAt: Date.now(),
+      });
+    },
+    [persist],
+  );
+
+  const setLocalFolderPath = useCallback(
+    async (projectID: string, path?: string) => {
+      const prior = projectsRef.current.find(
+        (project) => project.id === projectID,
+      );
+      if (!prior) throw new Error("项目不存在。");
+      const updated = await persist(
+        withOptionalLocalFolder(
+          { ...prior, updatedAt: Date.now() },
+          path,
+        ),
+      );
+      emitLocalFolderChanged(projectID, updated.localFolderPath);
+      return updated;
+    },
+    [persist],
+  );
+
+  const bindLocalFolder = useCallback(
+    async (projectID: string): Promise<string | null> => {
+      const prior = projectsRef.current.find(
+        (project) => project.id === projectID,
+      );
+      if (!prior) throw new Error("项目不存在。");
+
+      const filesAPI =
+        typeof window !== "undefined"
+          ? window.illuminate?.projectFiles
+          : undefined;
+      if (filesAPI?.pickLocalFolder) {
+        const chosen = await filesAPI.pickLocalFolder(projectID);
+        const clean = chosen?.trim() || undefined;
+        if (clean) {
+          await setLocalFolderPath(projectID, clean);
+          return clean;
+        }
+        const existing =
+          (await filesAPI.getLocalFolder?.(projectID).catch(() => null))?.trim() ||
+          undefined;
+        if (existing !== prior.localFolderPath) {
+          await setLocalFolderPath(projectID, existing);
+        }
+        return null;
+      }
+
+      if (typeof window !== "undefined" && typeof window.prompt === "function") {
+        const entered = window.prompt(
+          "当前为浏览器预览环境，请输入模拟关联的本地文件夹路径：",
+          prior.localFolderPath ?? `D:\\Research\\${prior.name}`,
+        );
+        const clean = entered?.trim() || undefined;
+        if (!clean) return null;
+        await setLocalFolderPath(projectID, clean);
+        return clean;
+      }
+
+      return null;
+    },
+    [setLocalFolderPath],
+  );
+
+  const unbindLocalFolder = useCallback(
+    async (projectID: string): Promise<void> => {
+      const prior = projectsRef.current.find(
+        (project) => project.id === projectID,
+      );
+      if (!prior) throw new Error("项目不存在。");
+      const filesAPI =
+        typeof window !== "undefined"
+          ? window.illuminate?.projectFiles
+          : undefined;
+      if (filesAPI?.unbindLocalFolder) {
+        await filesAPI.unbindLocalFolder(projectID);
+      }
+      await setLocalFolderPath(projectID, undefined);
+    },
+    [setLocalFolderPath],
+  );
+
+  const update = useCallback(
+    async (
+      id: string,
+      patch: {
+        name?: string;
+        paperFolderIDs?: string[];
+        localFolderPath?: string | null;
+      },
+    ) => {
+      const prior = projectsRef.current.find((project) => project.id === id);
+      if (!prior) throw new Error("项目不存在。");
+      let nextName = prior.name;
+      if (patch.name !== undefined) {
+        const clean = patch.name.trim();
+        if (id === DEFAULT_PROJECT_ID && clean !== prior.name) {
+          throw new Error("默认工作区使用固定名称。");
+        }
+        if (!clean || clean.length > 100) {
+          throw new Error("项目名称须为1–100个字符。");
+        }
+        nextName = clean;
+      }
+      const nextFolders =
+        patch.paperFolderIDs !== undefined
+          ? [...new Set(patch.paperFolderIDs)]
+          : prior.paperFolderIDs;
+      const nextLocalFolder =
+        patch.localFolderPath === undefined
+          ? prior.localFolderPath
+          : patch.localFolderPath ?? undefined;
+      const updated = await persist(
+        withOptionalLocalFolder(
+          {
+            ...prior,
+            name: nextName,
+            paperFolderIDs: nextFolders,
+            updatedAt: Date.now(),
+          },
+          nextLocalFolder,
+        ),
+      );
+      if (patch.localFolderPath !== undefined) {
+        emitLocalFolderChanged(id, updated.localFolderPath);
+      }
+      return updated;
+    },
+    [persist],
+  );
+
   return {
     projects,
     selectedID,
@@ -226,6 +418,11 @@ export function useProjects() {
     archive,
     restore,
     setPaperFolders,
+    togglePaperFolder,
+    setLocalFolderPath,
+    bindLocalFolder,
+    unbindLocalFolder,
+    update,
     refresh,
   };
 }

@@ -27,9 +27,10 @@ import { HplcConversationCard } from "./HplcConversationCard";
 import { resolveHplcClient } from "./hplcTools";
 import { researchRunLabels } from "./researchSkill";
 import { ReactioDrawingCard } from "./ReactioDrawingCard";
+import { parseTerminalCommandReceipt } from "./terminalTools";
 import {
   conversationMarkdown, contextKey, contextKindTitle, workspaceForContext,
-  type ConversationContext, type ResearchAgentMode, type ResearchConversation, type ResearchMessage,
+  type ConversationContext, type ResearchAgentMode, type ResearchConversation, type ResearchMessage, type ResearchToolActivity,
 } from "./types";
 import type { ResearchController } from "./useResearchConversations";
 import "./research.css";
@@ -111,7 +112,7 @@ export function ResearchAssistantWorkspace({
   const projectUnavailable = !selectedProject || !!selectedProject.archivedAt;
   const busyHere = !!selected && controller.busyConversationID === selected.id;
   const draftInvocation = parseConversationSkill(draft);
-  const drawingFile = draftInvocation?.skill.id === "draw" && drawingAttachment?.projectID === projectID &&
+  const drawingFile = (!draftInvocation || draftInvocation.skill.id === "draw") && drawingAttachment?.projectID === projectID &&
     drawingAttachment.conversationID === selected?.id ? drawingAttachment.file : undefined;
   const activeHplcAttachment =
     hplcAttachment?.projectID === projectID &&
@@ -248,6 +249,7 @@ export function ResearchAssistantWorkspace({
     const add = (label: string, source: ConversationContext) => list.push({ label, context: source, key: contextKey(source) });
     add("当前项目资料", { kind: "project", sourceID: projectID, title: selectedProject?.name ?? "当前项目" });
     add("知识网络", { kind: "knowledge", sourceID: "library", title: "知识网络" });
+    add("终端（活动会话与输出）", { kind: "terminal", sourceID: "terminal", title: "终端", namespace: "terminal" });
     for (const paper of papers)
       add("论文 · " + paper.title, { kind: "paper", sourceID: paper.id, title: paper.title });
     for (const item of reactionProjects)
@@ -318,7 +320,6 @@ export function ResearchAssistantWorkspace({
       looseFiles.length === 1 &&
       /\.(?:cdx|cdxml)$/i.test(looseFiles[0].name)
     ) {
-      if (!draft.trim()) updateDraft("/draw ");
       setDrawingAttachment({
         projectID,
         conversationID: selected?.id,
@@ -471,7 +472,7 @@ export function ResearchAssistantWorkspace({
                 placeholder={
                   activeHplcAttachment
                     ? "可输入曲线或统计需求（如：生成二苯甲醇的产率随着各个pdf编号的曲线），或直接按 Enter 解析汇总"
-                    : "输入研究问题，或直接拖入 HPLC .rar / .zip / .pdf / .xlsx 数据包"
+                    : "直接用自然语言调用任意技能（项目/文献/知识网络/绘图/建模/数据/谱图/结构/HPLC/终端命令），或输入 / 选择技能"
                 }
                 onChange={(event) => {
                   setDismissedSlash(false);
@@ -741,15 +742,7 @@ function ConversationEntry({
       {!!message.tools?.length && (
         <div className="research-tools">
           {message.tools.map((tool) => (
-            <details key={tool.id} open={tool.state === "running"}>
-              <summary>
-                {tool.state === "running" ? <span className="operation-spinner" /> :
-                  <Icon name={tool.state === "complete" ? "check" : "warning"} size={13} />}
-                <span>{tool.title}</span>
-                <small>{{ complete: "完成", running: "执行中", interrupted: "已停止", failed: "失败" }[tool.state]}</small>
-              </summary>
-              <pre>{tool.arguments}{tool.result ? "\n\n" + tool.result : ""}</pre>
-            </details>
+            <ToolActivityView key={tool.id} tool={tool} />
           ))}
         </div>
       )}
@@ -790,6 +783,151 @@ function ConversationEntry({
       )}
       {message.issue && <p className="research-message-issue" role={message.state === "failed" ? "alert" : "note"}>{message.issue}</p>}
     </article>
+  );
+}
+
+export function ToolActivityView({ tool }: { tool: ResearchToolActivity }) {
+  const terminalReceipt =
+    tool.state === "complete"
+      ? parseTerminalCommandReceipt(tool.tool, tool.result)
+      : undefined;
+  let runningCommand: string | undefined;
+  let runningShell: string | undefined;
+  if (!terminalReceipt && tool.tool === "terminal_run_command") {
+    try {
+      const parsedArgs = JSON.parse(tool.arguments) as { command?: unknown; shell?: unknown };
+      if (typeof parsedArgs.command === "string") runningCommand = parsedArgs.command;
+      if (typeof parsedArgs.shell === "string") runningShell = parsedArgs.shell;
+    } catch {
+      /* Ignore partial args */
+    }
+  }
+
+  if (terminalReceipt || runningCommand) {
+    const command = terminalReceipt?.command ?? runningCommand ?? "";
+    const shell = (terminalReceipt?.shell ?? runningShell ?? "terminal").toUpperCase();
+    const exitLabel =
+      tool.state === "running"
+        ? "执行中…"
+        : tool.state === "failed"
+          ? "失败"
+          : terminalReceipt?.timedOut
+            ? "超时"
+            : terminalReceipt?.exitCode !== null && terminalReceipt?.exitCode !== undefined
+              ? `Exit ${terminalReceipt.exitCode}`
+              : "完成";
+    const isError =
+      tool.state === "failed" ||
+      Boolean(terminalReceipt?.timedOut) ||
+      (typeof terminalReceipt?.exitCode === "number" && terminalReceipt.exitCode !== 0);
+
+    return (
+      <details
+        className="research-terminal-tool"
+        open={tool.state === "running" || Boolean(terminalReceipt?.output.trim())}
+        style={{
+          borderRadius: 10,
+          border: "1px solid #2d3748",
+          background: "#141922",
+          color: "#e6edf3",
+          overflow: "hidden",
+        }}
+      >
+        <summary
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 7,
+            padding: "7px 10px",
+            cursor: "pointer",
+            fontSize: 12,
+            background: "#1c2330",
+            color: "#e6edf3",
+          }}
+        >
+          {tool.state === "running" ? (
+            <span className="operation-spinner" />
+          ) : (
+            <Icon name="terminal" size={13} />
+          )}
+          <span
+            style={{
+              padding: "1px 6px",
+              borderRadius: 4,
+              background: "#283447",
+              color: "#83b5ff",
+              fontSize: 10,
+              fontWeight: 600,
+            }}
+          >
+            {shell}
+          </span>
+          <code
+            style={{
+              flex: 1,
+              minWidth: 0,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              color: "#f0f6fc",
+              fontFamily: '"Cascadia Code", Consolas, monospace',
+              fontSize: 11.5,
+            }}
+          >
+            $ {command}
+          </code>
+          <small
+            style={{
+              marginLeft: "auto",
+              color: isError ? "#ffaaa1" : "#68c7a7",
+              fontWeight: 600,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {exitLabel}
+          </small>
+        </summary>
+        {(terminalReceipt?.output || (tool.state !== "running" && tool.result)) && (
+          <pre
+            style={{
+              margin: 0,
+              maxHeight: 220,
+              overflow: "auto",
+              padding: "8px 10px",
+              background: "#141922",
+              color: "#d2dce8",
+              fontFamily: '"Cascadia Code", Consolas, monospace',
+              fontSize: 11.5,
+              lineHeight: 1.5,
+              whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {terminalReceipt ? terminalReceipt.output || "(无标准输出)" : tool.result}
+          </pre>
+        )}
+      </details>
+    );
+  }
+
+  return (
+    <details open={tool.state === "running"}>
+      <summary>
+        {tool.state === "running" ? (
+          <span className="operation-spinner" />
+        ) : (
+          <Icon name={tool.state === "complete" ? "check" : "warning"} size={13} />
+        )}
+        <span>{tool.title}</span>
+        <small>
+          {{ complete: "完成", running: "执行中", interrupted: "已停止", failed: "失败" }[tool.state]}
+        </small>
+      </summary>
+      <pre>
+        {tool.arguments}
+        {tool.result ? "\n\n" + tool.result : ""}
+      </pre>
+    </details>
   );
 }
 

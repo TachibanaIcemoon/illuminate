@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Paper } from "../../shared/models";
 import {
+  WORKSPACE_IDS,
+  WORKSPACE_TITLES,
   filterPapers,
   mergeImportedPapers,
   reconcilePaperSelection,
@@ -22,6 +24,27 @@ const paper = (overrides: Partial<Paper> = {}): Paper => ({
   notes: "",
   reports: {},
   ...overrides,
+});
+
+describe("WORKSPACE_TITLES", () => {
+  it("aligns workspace titles with the canonical 2-level module names", () => {
+    expect(WORKSPACE_TITLES["research-runs"]).toBe("Research");
+    expect(WORKSPACE_TITLES.library).toBe("Literature");
+    expect(WORKSPACE_TITLES.drawing).toBe("Draw");
+    expect(WORKSPACE_TITLES.modeling).toBe("Model");
+    expect(WORKSPACE_TITLES.analysis).toBe("Data");
+    expect(WORKSPACE_TITLES.spectroscopy).toBe("Spectrum");
+    expect(WORKSPACE_TITLES.molecules).toBe("Structure");
+    expect(WORKSPACE_TITLES.wavefunction).toBe("Wavefunction");
+    expect(WORKSPACE_TITLES.hplc).toBe("HPLC");
+    expect(WORKSPACE_TITLES.concepts).toBe("知识网络");
+    expect(WORKSPACE_TITLES.terminal).toBe("终端");
+    expect(WORKSPACE_TITLES.projects).toBe("项目");
+
+    for (const id of WORKSPACE_IDS) {
+      expect(WORKSPACE_TITLES[id].trim().length).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe("filterPapers", () => {

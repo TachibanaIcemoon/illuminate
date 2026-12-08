@@ -17,6 +17,9 @@ export const terminalChannels = {
   makeDirectory: "terminal:make-directory",
   renameFile: "terminal:rename-file",
   cancelTransfer: "terminal:cancel-transfer",
+  listSessions: "terminal:list-sessions",
+  readOutput: "terminal:read-output",
+  execute: "terminal:execute",
 } as const;
 
 export type LocalShell = "powershell" | "cmd";
@@ -34,11 +37,50 @@ export interface SshProfile extends SshTarget {
   id: string;
 }
 
-export type TerminalOpen =
-  | { id: string; type: "local"; shell: LocalShell }
-  | { id: string; type: "ssh" | "sftp"; target: SshTarget; secret: string };
+export interface TerminalLocalOpen {
+  id: string;
+  type: "local";
+  shell: LocalShell;
+  cwd?: string;
+}
+
+export interface TerminalRemoteOpen {
+  id: string;
+  type: "ssh" | "sftp";
+  target: SshTarget;
+  secret: string;
+}
+
+export type TerminalOpen = TerminalLocalOpen | TerminalRemoteOpen;
+
+export interface TerminalSessionInfo {
+  id: string;
+  type: "local" | "ssh" | "sftp";
+  shell?: LocalShell;
+  title: string;
+  location?: string;
+  state: "opening" | "ready" | "closed" | "error";
+}
+
+export interface TerminalExecRequest {
+  id?: string;
+  shell?: LocalShell;
+  cwd?: string;
+  command: string;
+  timeoutMs?: number;
+}
+
+export interface TerminalExecResult {
+  sessionID: string;
+  shell: string;
+  command: string;
+  output: string;
+  exitCode: number | null;
+  timedOut: boolean;
+}
 
 export type TerminalEvent =
+  | { id: string; type: "opened"; session: TerminalSessionInfo }
   | { id: string; type: "output"; text: string }
   | { id: string; type: "ready" }
   | { id: string; type: "closed"; message?: string }
@@ -91,4 +133,7 @@ export interface TerminalAPI {
   makeDirectory(id: string, directory: string, name: string): Promise<void>;
   renameFile(id: string, directory: string, from: string, to: string): Promise<void>;
   cancelTransfer(id: string): Promise<void>;
+  listSessions(): Promise<TerminalSessionInfo[]>;
+  readOutput(id: string, maxChars?: number): Promise<{ id: string; output: string; state: string }>;
+  execute(request: TerminalExecRequest): Promise<TerminalExecResult>;
 }

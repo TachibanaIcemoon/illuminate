@@ -22,8 +22,76 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 5px 6px;
+  padding: 5px 8px;
   border-radius: 13px;
+}
+.terminal-mode-selector {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--content-edge);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 72%, var(--paper));
+}
+.terminal-mode-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--graphite);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.terminal-mode-button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.terminal-mode-button[data-active="true"] {
+  border-color: color-mix(in srgb, var(--system-blue) 32%, var(--glass-rim));
+  background: var(--system-blue-soft);
+  color: var(--system-blue-strong);
+  box-shadow: 0 1px 3px rgb(23 105 224 / 10%);
+}
+.terminal-cwd-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(210px, 26vw);
+  gap: 5px;
+  height: 27px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--signal-green) 30%, var(--line));
+  border-radius: 999px;
+  background: var(--signal-green-soft);
+  color: var(--signal-green);
+  font-size: 11.5px;
+  font-weight: 560;
+}
+.terminal-cwd-chip > svg {
+  flex: 0 0 auto;
+}
+.terminal-cwd-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.terminal-strip-divider {
+  width: 1px;
+  height: 18px;
+  flex: 0 0 auto;
+  background: var(--content-edge);
 }
 .terminal-tabs {
   display: flex;

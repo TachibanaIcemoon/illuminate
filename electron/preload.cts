@@ -61,6 +61,9 @@ const api: IlluminateAPI = {
     makeDirectory: (id, parent, name) => ipcRenderer.invoke("terminal:make-directory", id, parent, name),
     renameFile: (id, dir, from, to) => ipcRenderer.invoke("terminal:rename-file", id, dir, from, to),
     cancelTransfer: (id) => ipcRenderer.invoke("terminal:cancel-transfer", id),
+    listSessions: () => ipcRenderer.invoke("terminal:list-sessions"),
+    readOutput: (id, maxChars) => ipcRenderer.invoke("terminal:read-output", id, maxChars),
+    execute: (request) => ipcRenderer.invoke("terminal:execute", request),
   },
   hplc: {
     list: () => ipcRenderer.invoke("hplc:list"),
@@ -98,6 +101,12 @@ const api: IlluminateAPI = {
     write: (projectID, path, bytes) => ipcRenderer.invoke("project-files:write", projectID, path, bytes),
     importFiles: (projectID) => ipcRenderer.invoke("project-files:import", projectID),
     reveal: (projectID) => ipcRenderer.invoke("project-files:reveal", projectID),
+    getLocalFolder: (projectID) => ipcRenderer.invoke("project-files:get-local-folder", projectID),
+    pickLocalFolder: (projectID) => ipcRenderer.invoke("project-files:pick-local-folder", projectID),
+    unbindLocalFolder: (projectID) => ipcRenderer.invoke("project-files:unbind-local-folder", projectID),
+    revealLocalFolder: (projectID) => ipcRenderer.invoke("project-files:reveal-local-folder", projectID),
+    listLocal: (projectID, directory) => ipcRenderer.invoke("project-files:list-local", projectID, directory),
+    readLocal: (projectID, relativePath) => ipcRenderer.invoke("project-files:read-local", projectID, relativePath),
   },
   ocr: {
     recognize: (request) => ipcRenderer.invoke("ocr:recognize", request),

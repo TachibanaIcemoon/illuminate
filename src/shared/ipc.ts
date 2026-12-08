@@ -1,12 +1,54 @@
 import type { LibraryData, Paper, Preferences, Provider } from "./models.js";
 import type { AtomicModelingAPI } from "./atomic.js";
 import type { WavefunctionNativeAPI } from "./wavefunction.js";
-import type { ProjectFilesAPI } from "./projectFiles.js";
+import type {
+  ProjectFileData,
+  ProjectFileEntry,
+  ProjectFilesAPI as BaseProjectFilesAPI,
+} from "./projectFiles.js";
 import type { ReactionAPI } from "./reaction/ipc.js";
 import type { HplcAPI } from "./hplc/ipc.js";
 import type { OcrAPI } from "./ocr.js";
 import type { TerminalAPI } from "./terminal.js";
 import type { CitationNeighborhood, CitationPaper } from "./citations.js";
+
+export type { ProjectFileData, ProjectFileEntry };
+
+export interface ProjectLocalEntry {
+  name: string;
+  relativePath: string;
+  kind: "file" | "directory";
+  size: number;
+  updatedAt: number;
+}
+
+export interface ProjectLocalReadResult {
+  path: string;
+  bytes: Uint8Array;
+}
+
+export interface ProjectFilesAPI extends BaseProjectFilesAPI {
+  getLocalFolder(projectID: string): Promise<string | null>;
+  pickLocalFolder(projectID: string): Promise<string | null>;
+  unbindLocalFolder(projectID: string): Promise<void>;
+  revealLocalFolder(projectID: string): Promise<void>;
+  listLocal(projectID: string, directory?: string): Promise<ProjectLocalEntry[]>;
+  readLocal(projectID: string, relativePath: string): Promise<ProjectLocalReadResult>;
+}
+
+export const projectFileChannels = {
+  list: "project-files:list",
+  read: "project-files:read",
+  write: "project-files:write",
+  import: "project-files:import",
+  reveal: "project-files:reveal",
+  getLocalFolder: "project-files:get-local-folder",
+  pickLocalFolder: "project-files:pick-local-folder",
+  unbindLocalFolder: "project-files:unbind-local-folder",
+  revealLocalFolder: "project-files:reveal-local-folder",
+  listLocal: "project-files:list-local",
+  readLocal: "project-files:read-local",
+} as const;
 
 export interface ImportResult {
   imported: Paper[];

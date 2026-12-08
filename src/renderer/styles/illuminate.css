@@ -130,8 +130,8 @@
 .window-toolbar-controls .icon-button:disabled { opacity: .42; }
 
 .illuminate-shell {
-  --navigation-width: clamp(185px, 16vw, 224px);
-  --library-width: clamp(200px, 20vw, 278px);
+  --navigation-width: clamp(222px, 18.2vw, 250px);
+  --library-width: clamp(200px, 19vw, 268px);
   --assistant-width: clamp(276px, 23vw, 345px);
   position: relative;
   display: grid;
@@ -143,12 +143,24 @@
   grid-template: minmax(0, 1fr) / var(--navigation-width) minmax(0, 1fr);
 }
 
+.illuminate-shell[data-dock="present"] {
+  grid-template-columns: var(--navigation-width) minmax(0, 1fr) auto;
+}
+
 .illuminate-shell[data-workspace="papers"] {
-  grid-template-columns: var(--navigation-width) var(--library-width) minmax(0, 1fr) var(--assistant-width);
+  grid-template-columns: var(--navigation-width) var(--library-width) minmax(0, 1fr) auto;
 }
 
 .illuminate-shell[data-assistant="closed"] {
-  --assistant-width: 48px;
+  --assistant-width: 38px;
+}
+
+.illuminate-shell > .workspace-ai-dock {
+  border-radius: var(--window-radius);
+}
+
+.illuminate-shell > .workspace-ai-dock[data-open="true"] {
+  max-width: min(660px, calc(100vw - 380px));
 }
 
 .illuminate-shell[data-navigation="compact"] {
@@ -213,8 +225,13 @@
 
 .illuminate-main-nav {
   display: grid;
-  gap: 3px;
+  gap: 2px;
   margin-bottom: 10px;
+}
+
+.sidebar-category {
+  display: grid;
+  gap: 1px;
 }
 
 .sidebar .sidebar-nav-item {
@@ -223,9 +240,70 @@
   min-height: 32px;
 }
 
-.illuminate-main-nav .sidebar-nav-item {
-  min-height: 32px;
+.illuminate-main-nav .sidebar-level1-button {
+  min-height: 33px;
   padding-inline: 9px;
+  gap: 9px;
+  font-weight: 560;
+}
+
+.sidebar-level1-button[data-category-active="true"]:not([data-active="true"]) {
+  color: var(--system-blue-strong);
+}
+
+.sidebar-level1-button[data-category-active="true"]:not([data-active="true"]) > svg:first-child {
+  color: var(--system-blue);
+}
+
+.sidebar-chevron {
+  margin-left: auto;
+  opacity: 0.72;
+  transition: transform 140ms ease;
+}
+
+.sidebar-category[data-open="true"] .sidebar-chevron {
+  transform: rotate(90deg);
+}
+
+.sidebar-subnav {
+  display: grid;
+  gap: 1px;
+  margin: 1px 0 5px 11px;
+  padding-left: 6px;
+  border-left: 1px solid color-mix(in srgb, var(--line-strong) 68%, transparent);
+}
+
+.illuminate-main-nav .sidebar-sub-item {
+  min-height: 29px;
+  padding: 4px 7px;
+  gap: 7px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+
+.sidebar-sub-action {
+  color: var(--graphite);
+}
+
+.sidebar-plus {
+  display: inline-grid;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  place-items: center;
+  color: var(--system-blue);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.sidebar-skill-cmd {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--text-muted, #8a96a8);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 400;
 }
 
 .sidebar .sidebar-nav-item:hover {
@@ -250,6 +328,7 @@
 }
 
 .illuminate-shell[data-navigation="compact"] .sidebar .nav-label,
+.illuminate-shell[data-navigation="compact"] .sidebar-subnav,
 .illuminate-shell[data-navigation="compact"] .brand-copy,
 .illuminate-shell[data-navigation="compact"] .preview-badge {
   display: none;
@@ -320,23 +399,19 @@
   border-radius: 999px;
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 980px) {
   .illuminate-shell[data-workspace="papers"] {
-    grid-template-columns: var(--navigation-width) var(--library-width) minmax(0, 1fr);
+    grid-template-columns: var(--navigation-width) var(--library-width) minmax(0, 1fr) auto;
   }
 
-  .illuminate-shell > .assistant-pane {
+  .illuminate-shell > .workspace-ai-dock[data-open="true"] {
     position: absolute;
-    z-index: 4;
+    z-index: 12;
     inset: 1px var(--shell-inset) var(--shell-inset) auto;
-    width: min(355px, calc(100% - 96px));
+    height: auto;
+    max-width: min(420px, calc(100vw - 88px));
     box-shadow: var(--shadow-high);
   }
-
-  .illuminate-shell > .assistant-pane.collapsed {
-    display: none;
-  }
-
 }
 
 @media (max-width: 820px) {

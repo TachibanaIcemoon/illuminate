@@ -20,6 +20,7 @@ import {
   type ProjectAssetSummary,
   type WorkspaceProject,
 } from "../projects/types";
+import { OPEN_SKILL_TOOL_DEFINITIONS } from "./openSkillCatalog";
 import type {
   ConversationContext,
   ResearchConversation,
@@ -53,6 +54,7 @@ export function namespaceForContext(
         modeling: "modeling",
         wavefunction: "wavefunction",
         hplc: "hplc",
+        terminal: "terminal",
         file: "files",
       } as Partial<Record<ConversationContext["kind"], string>>
     )[context.kind]
@@ -306,8 +308,15 @@ export async function inspectBoundContext(
   if (context.kind === "project") {
     const assets = await listProjectAssets(project.id);
     signal.throwIfAborted();
+    const localFolder =
+      (project as WorkspaceProject & { localFolderPath?: string }).localFolderPath ??
+      (api?.projectFiles?.getLocalFolder
+        ? await api.projectFiles.getLocalFolder(project.id).catch(() => null)
+        : null);
+    signal.throwIfAborted();
     return (
       prefix +
+      `项目关联本地文件夹：${localFolder ?? "未关联本地文件夹"}\n` +
       "项目资源索引（仅名称和类型，尚未读取全文/数值）：\n" +
       boundedJSON(assets) +
       "\n关联论文：\n" +
@@ -318,6 +327,37 @@ export async function inspectBoundContext(
               paper.folderID && project.paperFolderIDs.includes(paper.folderID),
           )
           .map((paper) => ({ id: paper.id, title: paper.title })),
+      )
+    );
+  }
+  if (context.kind === "terminal") {
+    const { inspectTerminalBoundContext } = await import("./terminalTools");
+    const terminalSummary = await inspectTerminalBoundContext({
+      projectID: project.id,
+      sourceID: context.sourceID,
+      terminal: api?.terminal,
+      projectFiles: api?.projectFiles,
+      projectLocalFolder: (project as WorkspaceProject & { localFolderPath?: string }).localFolderPath,
+      signal,
+    });
+    return (
+      prefix +
+      "绑定的终端工作区（当前活动终端会话与最近屏幕输出）：\n" +
+      terminalSummary
+    );
+  }
+  if (context.kind === "folder") {
+    const folderPapers = papers.filter((item) => item.folderID === context.sourceID);
+    return (
+      prefix +
+      `文献文件夹：${context.title}（共 ${folderPapers.length} 篇文献）\n` +
+      boundedJSON(
+        folderPapers.map((paper) => ({
+          id: paper.id,
+          title: paper.title,
+          hasAnalysis: Boolean(paper.analysis),
+          summary: paper.analysis?.summary?.slice(0, 320),
+        })),
       )
     );
   }
@@ -478,6 +518,7 @@ const researchToolDefinitions: Record<string, string> = {
   open_workspace: '{"workspace":"目标工作区","id":"可选真实资料id","namespace":"可选实际类型"} 打开工作区或具体资料。选择文件、交互编辑和人工审核在对应工作区进行。',
   create_project: '{"name":"项目名称"} 工作区内修改模式且用户明确要求创建时执行。',
   save_note: '{"title":"标题","markdown":"完整内容"} 工作区内修改模式且用户明确要求保存时执行。',
+  ...OPEN_SKILL_TOOL_DEFINITIONS,
 };
 
 export function researchToolSpecification(allowed?: readonly string[]): string {
@@ -568,7 +609,18 @@ export function resolveOpenWorkspaceTarget(
     return { workspace, id, namespace: "hplc",
       context: { kind: "hplc", sourceID: id, title: batch.name, namespace: "hplc" } };
   }
-  if (workspace === "favorites" || workspace === "research-runs" || workspace === "terminal") {
+  if (workspace === "terminal") {
+    if (namespace !== undefined && namespace !== "terminal")
+      throw new Error("资料类型与终端工作区不匹配。");
+    if (!id) return { workspace };
+    return {
+      workspace,
+      id,
+      namespace: "terminal",
+      context: { kind: "terminal", sourceID: id, title: "终端", namespace: "terminal" },
+    };
+  }
+  if (workspace === "favorites" || workspace === "research-runs") {
     if (id || namespace) throw new Error("此工作区接收导航请求。");
     return { workspace };
   }
@@ -695,6 +747,15 @@ export const researchToolTitle = (tool: string): string =>
     read_docx: "读取 DOCX 正文与表格",
     ocr_scan: "离线识别扫描件",
     spectrum_interpretation: "谱图智能体解读",
+    terminal_list_sessions: "查看终端会话列表",
+    terminal_open_session: "打开本地终端",
+    terminal_run_command: "执行终端命令行",
+    terminal_read_output: "读取终端屏幕输出",
+    get_project_local_folder: "读取项目关联本地文件夹",
+    bind_project_local_folder: "关联项目本地文件夹",
+    list_literature_folders: "读取文献文件夹列表",
+    create_literature_folder: "新建文献文件夹",
+    assign_folder_to_project: "关联文献文件夹到项目",
   })[tool] ?? tool;
 
 export async function saveResearchNote(

@@ -16,10 +16,36 @@ export const sshTarget = z.strictObject({
   auth: z.enum(["password", "key"]),
   keyPath: z.string().min(1).max(2048).refine(isAbsolute, "请使用文件选择器指定私钥。").optional(),
 });
+const optionalCwd = z
+  .string()
+  .max(2048)
+  .refine((value) => !/[\u0000-\u001f]/.test(value), "工作目录路径无效。")
+  .transform((value) => value.trim() || undefined)
+  .optional();
+
 export const terminalRequest = z.discriminatedUnion("type", [
-  z.strictObject({ id: sessionID, type: z.literal("local"), shell: z.enum(["powershell", "cmd"]) }),
+  z.strictObject({
+    id: sessionID,
+    type: z.literal("local"),
+    shell: z.enum(["powershell", "cmd"]),
+    cwd: optionalCwd,
+  }),
   z.strictObject({ id: sessionID, type: z.enum(["ssh", "sftp"]), target: sshTarget, secret: z.string().max(16384) }),
 ]);
+
+export const terminalExecRequest = z.strictObject({
+  id: z
+    .string()
+    .max(128)
+    .optional()
+    .transform((value) => (value && value.trim() ? value.trim() : undefined)),
+  shell: z.enum(["powershell", "cmd"]).optional(),
+  cwd: optionalCwd,
+  command: z.string().trim().min(1, "终端命令不能为空。").max(65536),
+  timeoutMs: z.number().finite().optional(),
+});
+
+export const terminalReadMaxChars = z.number().int().min(100).max(200_000).optional();
 const profileSchema = sshTarget.extend({ id: sessionID });
 const profilesFile = z.strictObject({ version: z.literal(1), profiles: z.array(profileSchema).max(200) });
 const pinsFile = z.strictObject({

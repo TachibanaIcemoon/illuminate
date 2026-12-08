@@ -132,6 +132,20 @@ describe("transactional drawing plans", () => {
 });
 
 describe("bound-project drawing tools", () => {
+  const mockProjectFiles = (overrides: Partial<NonNullable<DrawingToolsAdapter["projectFiles"]>> = {}): NonNullable<DrawingToolsAdapter["projectFiles"]> => ({
+    list: vi.fn(),
+    read: vi.fn(),
+    write: vi.fn(),
+    importFiles: vi.fn(),
+    reveal: vi.fn(),
+    getLocalFolder: vi.fn(async () => null),
+    pickLocalFolder: vi.fn(async () => null),
+    unbindLocalFolder: vi.fn(async () => {}),
+    revealLocalFolder: vi.fn(async () => {}),
+    listLocal: vi.fn(async () => []),
+    readLocal: vi.fn(async () => ({ path: "", bytes: new Uint8Array() })),
+    ...overrides,
+  });
   it("supports upstream edit_structure metadata and refuses another drawing", async () => {
     const h = harness(), root = atom(0, 0); h.current().atoms.push(root);
     await h.run("edit_structure", { operation: "atom", drawing_id: h.current().id, parameters: { id: root.id, map: 7, isotope: 13, cip_stereo: "R" } });
@@ -140,7 +154,7 @@ describe("bound-project drawing tools", () => {
   });
   it("exports the current graph to the specified bound-project file", async () => {
     const h = harness(insertTemplate(newDrawing(), "pyrimidine")), write = vi.fn(async (_p, path, bytes) => ({ path, name: "structure.cdxml", bytesWritten: bytes.length }));
-    h.adapter.projectFiles = { list: vi.fn(), read: vi.fn(), write, importFiles: vi.fn(), reveal: vi.fn() };
+    h.adapter.projectFiles = mockProjectFiles({ write });
     await h.run("export_project_file", { path: "Results/structure.cdxml", format: "cdxml" });
     expect(write.mock.calls[0][0]).toBe("project-a"); expect(new TextDecoder().decode(write.mock.calls[0][2])).toContain("<CDXML");
   });
@@ -148,7 +162,7 @@ describe("bound-project drawing tools", () => {
     const h = harness(), one = insertTemplate(newDrawing("one"), "pyridine"), two = insertTemplate(newDrawing("two"), "furan");
     one.properties = { sample: "batch-A" }; two.properties = { sample: "batch-B" };
     const bytes = new TextEncoder().encode(writeSDF(one) + writeSDF(two));
-    h.adapter.projectFiles = { list: vi.fn(), read: vi.fn(async () => ({ name: "batch.sdf", path: "Sources/batch.sdf", bytes })), write: vi.fn(), importFiles: vi.fn(), reveal: vi.fn() };
+    h.adapter.projectFiles = mockProjectFiles({ read: vi.fn(async () => ({ name: "batch.sdf", path: "Sources/batch.sdf", bytes })) });
     await h.run("import_project_file", { path: "Sources/batch.sdf" });
     expect(h.adapter.commitBatch).toHaveBeenCalledTimes(1);
     const changes = vi.mocked(h.adapter.commitBatch!).mock.calls[0][1];
@@ -156,7 +170,7 @@ describe("bound-project drawing tools", () => {
   });
   it("does not retain the first import when a later SMILES fails", async () => {
     const h = harness(), before = clone(h.current()), bytes = new TextEncoder().encode("CC first\ninvalid second\n");
-    h.adapter.projectFiles = { list: vi.fn(), read: vi.fn(async () => ({ name: "batch.smi", path: "Sources/batch.smi", bytes })), write: vi.fn(), importFiles: vi.fn(), reveal: vi.fn() };
+    h.adapter.projectFiles = mockProjectFiles({ read: vi.fn(async () => ({ name: "batch.smi", path: "Sources/batch.smi", bytes })) });
     h.adapter.chemical = vi.fn().mockResolvedValueOnce({ drawing: insertTemplate(newDrawing("first"), "benzene") }).mockRejectedValueOnce(Error("invalid SMILES"));
     await expect(h.run("import_project_file", { path: "Sources/batch.smi" })).rejects.toThrow("invalid SMILES");
     expect(h.adapter.commitBatch).not.toHaveBeenCalled(); expect(h.current()).toEqual(before);
