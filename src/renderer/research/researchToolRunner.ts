@@ -16,6 +16,10 @@ import {
 import { executeExtendedResearchTool } from "./workspaceAutomation";
 import { checkSkillToolAccess, type ConversationSkill } from "./conversationSkills";
 import { executeCitationTool } from "./knowledgeTools";
+import {
+  executeLiteratureAgentTool,
+  isLiteratureAgentToolName,
+} from "./literatureAgentTools";
 import { executeProjectFolderTool, isProjectFolderToolName } from "./openSkillCatalog";
 import { executeTerminalTool, isTerminalToolName } from "./terminalTools";
 import { contextKey, type ResearchConversation, type ResearchToolCall } from "./types";
@@ -92,6 +96,24 @@ export function createResearchToolRunner({
         onCreateFolder: currentOptions.onCreateFolder,
         api,
         projectFiles: api.projectFiles,
+        signal,
+      });
+    }
+    if (isLiteratureAgentToolName(call.tool)) {
+      if (
+        !getCurrentProjects().some(
+          (item) => item.id === conversation.projectID && !item.archivedAt,
+        )
+      ) {
+        throw new Error("当前项目已归档或不可用。");
+      }
+      return executeLiteratureAgentTool(call, {
+        projectID: conversation.projectID,
+        mode: conversation.mode,
+        api,
+        citations,
+        getCurrentProjects,
+        onNavigate: currentOptions.onNavigate,
         signal,
       });
     }
@@ -230,14 +252,74 @@ export function createResearchToolRunner({
             item.id === conversation.projectID && !item.archivedAt,
         );
         if (!project) throw new Error("绑定项目已归档或不可用，未导航。");
+        const requestedWorkspace =
+          typeof call.arguments.workspace === "string"
+            ? call.arguments.workspace.trim()
+            : undefined;
+        if (requestedWorkspace === "literature") {
+          if (
+            call.arguments.namespace !== undefined &&
+            call.arguments.namespace !== "literature"
+          ) {
+            throw new Error("资料类型与 Literature 工作区不匹配，未导航。");
+          }
+          if (typeof window !== "undefined") {
+            const tab =
+              typeof call.arguments.tab === "string"
+                ? call.arguments.tab.trim()
+                : undefined;
+            const query =
+              typeof call.arguments.query === "string"
+                ? call.arguments.query.trim()
+                : undefined;
+            const doi =
+              typeof call.arguments.doi === "string"
+                ? call.arguments.doi.trim()
+                : undefined;
+            if (tab || query || doi) {
+              window.dispatchEvent(
+                new CustomEvent("illuminate:literature-navigate", {
+                  detail: { tab, query, doi },
+                }),
+              );
+            }
+          }
+          currentOptions.onNavigate(
+            "literature",
+            undefined,
+            undefined,
+            conversation.projectID,
+          );
+          return "已向literature工作区提交导航请求；加载结果以工作区实际状态为准。没有运行新的科学分析。";
+        }
+        const normalizedCall =
+          requestedWorkspace === "preview"
+            ? {
+                ...call,
+                arguments: { ...call.arguments, workspace: "library" },
+              }
+            : call;
+        const targetWorkspaceName = String(
+          normalizedCall.arguments.workspace ?? "",
+        );
+        const needsProjectAssets = ![
+          "library",
+          "favorites",
+          "terminal",
+          "research-runs",
+          "reaction",
+          "hplc",
+        ].includes(targetWorkspaceName);
         const target = resolveOpenWorkspaceTarget(
-          call,
+          normalizedCall,
           project,
-          await listProjectAssets(conversation.projectID),
+          needsProjectAssets
+            ? await listProjectAssets(conversation.projectID)
+            : [],
           currentOptions.papers,
-          call.arguments.workspace === "reaction" && call.arguments.id !== undefined && api.reaction
+          targetWorkspaceName === "reaction" && normalizedCall.arguments.id !== undefined && api.reaction
             ? (await api.reaction.list()).projects : [],
-          call.arguments.workspace === "hplc" && call.arguments.id !== undefined && api.hplc
+          targetWorkspaceName === "hplc" && normalizedCall.arguments.id !== undefined && api.hplc
             ? await api.hplc.list() : [],
         );
         const { workspace, id, namespace, context } = target;

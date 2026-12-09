@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { IlluminateAPI } from "../../shared/ipc";
+import type { LiteratureAPI, LiteratureTabID } from "../../shared/literature/types";
 import type { Paper, PaperFolder, Preferences } from "../../shared/models";
 import { scopedAIClient } from "../ai/scopedClient";
 import {
@@ -11,16 +12,20 @@ import {
 } from "../modules/data";
 import {
   DrawModuleWorkspace,
-  LiteratureModuleWorkspace,
   ModelModuleWorkspace,
 } from "../modules/explore";
-import { KnowledgeNetworkModuleWorkspace } from "../modules/literature";
+import { LiteratureHubModuleWorkspace } from "../modules/literature";
+import {
+  PreviewKnowledgeNetworkWorkspace,
+  PreviewReaderWorkspace,
+} from "../modules/preview";
 import type { WorkspaceModuleChromeProps } from "../modules/shared/WorkspaceProjectBar";
 import { TerminalConsoleModuleWorkspace } from "../modules/terminal";
 import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
 import { WORKSPACE_TITLES, type WorkspaceID } from "./libraryState";
 
 export interface WorkspaceSlots {
+  literature?: () => ReactNode;
   pdfReader?: (paper: Paper) => ReactNode;
   knowledgeGraph?: (papers: readonly Paper[]) => ReactNode;
   research?: () => ReactNode;
@@ -45,6 +50,9 @@ export interface WorkspaceProps {
   selectedPaper?: Paper;
   desktopAvailable: boolean;
   ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
+  literature?: LiteratureAPI;
+  literatureTab?: LiteratureTabID;
+  onLiteratureTabChange?: (tab: LiteratureTabID) => void;
   hplc?: IlluminateAPI["hplc"];
   citations?: IlluminateAPI["citations"];
   terminal?: IlluminateAPI["terminal"];
@@ -71,6 +79,9 @@ export interface WorkspaceProps {
   onPageChange: (paperID: string, pageIndex: number, pageCount: number) => void;
   onToggleBookmark: (paperID: string, pageIndex: number) => void;
   onOpenPaper: (paperID: string) => void;
+  onSelectPaper?: (paperID: string) => void;
+  onOpenInPreview?: (paperID: string, folderID?: string) => void;
+  onOpenInLiterature?: (doiOrTitle: string) => void;
   onGenerateConcepts?: (paperIDs: string[]) => Promise<void>;
   onCancelConceptGeneration?: () => void;
 }
@@ -82,6 +93,9 @@ export function Workspace({
   selectedPaper,
   desktopAvailable,
   ai,
+  literature,
+  literatureTab,
+  onLiteratureTabChange,
   hplc,
   citations,
   terminal,
@@ -102,6 +116,9 @@ export function Workspace({
   onPageChange,
   onToggleBookmark,
   onOpenPaper,
+  onSelectPaper,
+  onOpenInPreview,
+  onOpenInLiterature,
   onGenerateConcepts,
   onCancelConceptGeneration,
 }: WorkspaceProps) {
@@ -213,8 +230,27 @@ export function Workspace({
                 )
               ) : workspace === "research-runs" ? (
                 slots?.researchRuns?.()
+              ) : workspace === "literature" ? (
+                slots?.literature ? (
+                  slots.literature()
+                ) : (
+                  <LiteratureHubModuleWorkspace
+                    api={literature}
+                    ai={workspaceAI}
+                    papers={papers}
+                    folders={folders}
+                    preferences={preferences}
+                    activeTab={literatureTab}
+                    onTabChange={onLiteratureTabChange}
+                    onOpenInPreview={
+                      onOpenInPreview ?? ((paperID) => onOpenPaper(paperID))
+                    }
+                    onOpenAppSettings={onOpenSettings}
+                    {...mergedChrome}
+                  />
+                )
               ) : paperWorkspace ? (
-                <LiteratureModuleWorkspace
+                <PreviewReaderWorkspace
                   papers={papers}
                   selectedPaper={selectedPaper}
                   desktopAvailable={desktopAvailable}
@@ -224,6 +260,15 @@ export function Workspace({
                   onDropPDFs={onDropPDFs}
                   onPageChange={onPageChange}
                   onToggleBookmark={onToggleBookmark}
+                  onSelectPaper={onSelectPaper ?? onOpenPaper}
+                  onOpenInLiterature={onOpenInLiterature}
+                  onRevealSupplementPath={
+                    literature?.revealFile
+                      ? (filePath) => {
+                          void literature.revealFile(filePath);
+                        }
+                      : undefined
+                  }
                   {...mergedChrome}
                   hideProjectBar={
                     Boolean(literatureHeaderSlot) ||
@@ -234,7 +279,7 @@ export function Workspace({
                 slots?.knowledgeGraph ? (
                   slots.knowledgeGraph(papers)
                 ) : (
-                  <KnowledgeNetworkModuleWorkspace
+                  <PreviewKnowledgeNetworkWorkspace
                     api={citations}
                     request={openDocument}
                     papers={papers}

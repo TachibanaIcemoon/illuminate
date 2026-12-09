@@ -22,6 +22,7 @@ export interface ApplicationServices {
   vault: CredentialVault;
   atomic: AtomicModelingService;
   wavefunction: WavefunctionEngineService;
+  literature?: import("./literature-store.js").LiteratureStore;
   reaction?: ReactionStore;
   hplc?: HplcStore;
   hplcWorkbookPath?: string;
@@ -116,5 +117,16 @@ export async function initializeApplicationServices({
   const workbookDirectory = app.isPackaged || appPath.endsWith(".asar")
     ? join(resourcesRoot, HPLC_STATISTICS_WORKBOOK_RESOURCE) : resolve(appPath, HPLC_STATISTICS_WORKBOOK_DIRECTORY);
   const hplcWorkbookPath = join(workbookDirectory, HPLC_STATISTICS_WORKBOOK_NAME);
-  return { store, vault, atomic, wavefunction, hplc, hplcWorkbookPath, reaction: new ReactionStore(dataRoot) };
+  const { LiteratureStore } = await import("./literature-store.js");
+  const literature = new LiteratureStore(dataRoot, store);
+  return {
+    store,
+    vault,
+    atomic,
+    wavefunction,
+    literature,
+    hplc,
+    hplcWorkbookPath,
+    reaction: new ReactionStore(dataRoot),
+  };
 }

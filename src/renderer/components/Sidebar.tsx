@@ -5,13 +5,17 @@ import {
   getBlindReviewState,
   subscribeBlindReviewState,
 } from "../../shared/anonymize";
-import type { PaperFolder } from "../../shared/models";
 import { APP_NAME, BRAND_ASSET } from "../../shared/brand";
+import type { LiteratureTabID } from "../../shared/literature/types";
+import type { PaperFolder } from "../../shared/models";
+import { LITERATURE_NAV_EVENT } from "../modules/literature";
 import {
   DATA_MODULES,
   EXPLORE_MODULES,
   LEVEL1_CATEGORIES,
-  LITERATURE_KNOWLEDGE_ITEM,
+  LITERATURE_SUBMODULES,
+  PREVIEW_KNOWLEDGE_ITEM,
+  PREVIEW_READER_MODULE,
   categoryForWorkspace,
 } from "../modules/registry";
 import type { ModuleCategoryID, SkillModuleDefinition } from "../modules/types";
@@ -33,6 +37,8 @@ export interface SidebarProps {
   conversations: readonly ResearchConversation[];
   selectedConversationID?: string;
   busyConversationID?: string;
+  activeLiteratureTab?: LiteratureTabID;
+  onSelectLiteratureTab?: (tab: LiteratureTabID) => void;
   onNavigate(workspace: WorkspaceID, folderID?: string): void;
   onSelectProject?(projectID: string): void;
   onCreateProject?(): void;
@@ -59,6 +65,8 @@ export function Sidebar({
   conversations,
   selectedConversationID,
   busyConversationID,
+  activeLiteratureTab = "search",
+  onSelectLiteratureTab,
   onNavigate,
   onSelectProject,
   onCreateProject,
@@ -89,6 +97,7 @@ export function Sidebar({
     explore: activeCategory === "explore" || !activeCategory,
     data: activeCategory === "data",
     literature: activeCategory === "literature",
+    preview: activeCategory === "preview",
     terminal: false,
   }));
 
@@ -164,8 +173,26 @@ export function Sidebar({
     }));
   };
 
+  const handleLiteratureSubmoduleClick = (tab: LiteratureTabID) => {
+    if (onSelectLiteratureTab) {
+      onSelectLiteratureTab(tab);
+      return;
+    }
+    onNavigate("literature");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(LITERATURE_NAV_EVENT, {
+          detail: { tab },
+        }),
+      );
+    }
+  };
+
   const isSkillModuleActive = (mod: SkillModuleDefinition): boolean => {
     if (mod.id === "literature") {
+      return workspace === "literature";
+    }
+    if (mod.id === "preview") {
       return (
         (workspace === "library" && !activeFolderID) ||
         workspace === "favorites"
@@ -272,10 +299,16 @@ export function Sidebar({
                 >
                   <Icon name={category.icon} size={17} />
                   <span className="nav-label">{category.label}</span>
+                  {category.command && (
+                    <span className="nav-label sidebar-skill-cmd">
+                      {category.command}
+                    </span>
+                  )}
                   <Icon
                     name="chevron"
                     size={13}
                     className="nav-label sidebar-chevron"
+                    style={category.command ? { marginLeft: 2 } : undefined}
                   />
                 </button>
 
@@ -405,8 +438,64 @@ export function Sidebar({
                         );
                       })}
 
-                    {category.id === "literature" && (
+                    {category.id === "literature" &&
+                      LITERATURE_SUBMODULES.map((sub) => {
+                        const subActive =
+                          workspace === "literature" &&
+                          activeLiteratureTab === sub.id;
+                        return (
+                          <button
+                            className="sidebar-nav-item sidebar-sub-item"
+                            type="button"
+                            key={sub.id}
+                            data-literature-tab={sub.id}
+                            data-active={subActive}
+                            aria-current={subActive ? "page" : undefined}
+                            aria-label={sub.label}
+                            title={`Literature · ${sub.label}\n${sub.subtitle}`}
+                            onClick={() => handleLiteratureSubmoduleClick(sub.id)}
+                          >
+                            <Icon name={sub.icon} size={15} />
+                            <span className="nav-label">{sub.label}</span>
+                          </button>
+                        );
+                      })}
+
+                    {category.id === "preview" && (
                       <>
+                        <button
+                          className="sidebar-nav-item sidebar-sub-item"
+                          type="button"
+                          data-active={workspace === "library" && !activeFolderID}
+                          aria-current={
+                            workspace === "library" && !activeFolderID
+                              ? "page"
+                              : undefined
+                          }
+                          aria-label="PDF 阅读器 /preview"
+                          title={`PDF 阅读器（${PREVIEW_READER_MODULE.command}）\n${PREVIEW_READER_MODULE.description}`}
+                          onClick={() => onNavigate("library")}
+                        >
+                          <Icon name="document" size={15} />
+                          <span className="nav-label">PDF 阅读器</span>
+                          <span className="nav-label sidebar-skill-cmd">
+                            {PREVIEW_READER_MODULE.command}
+                          </span>
+                        </button>
+                        <button
+                          className="sidebar-nav-item sidebar-sub-item"
+                          type="button"
+                          data-active={workspace === "favorites"}
+                          aria-current={
+                            workspace === "favorites" ? "page" : undefined
+                          }
+                          aria-label="收藏文献"
+                          title="快速阅读与对比已收藏的重点文献"
+                          onClick={() => onNavigate("favorites")}
+                        >
+                          <Icon name="star" size={15} />
+                          <span className="nav-label">收藏文献</span>
+                        </button>
                         <button
                           className="sidebar-nav-item sidebar-sub-item sidebar-sub-action"
                           type="button"
@@ -453,25 +542,25 @@ export function Sidebar({
                           className="sidebar-nav-item sidebar-sub-item"
                           type="button"
                           data-active={
-                            workspace === LITERATURE_KNOWLEDGE_ITEM.workspace
+                            workspace === PREVIEW_KNOWLEDGE_ITEM.workspace
                           }
                           aria-current={
-                            workspace === LITERATURE_KNOWLEDGE_ITEM.workspace
+                            workspace === PREVIEW_KNOWLEDGE_ITEM.workspace
                               ? "page"
                               : undefined
                           }
-                          aria-label={LITERATURE_KNOWLEDGE_ITEM.label}
-                          title={LITERATURE_KNOWLEDGE_ITEM.description}
+                          aria-label={PREVIEW_KNOWLEDGE_ITEM.label}
+                          title={PREVIEW_KNOWLEDGE_ITEM.description}
                           onClick={() =>
-                            onNavigate(LITERATURE_KNOWLEDGE_ITEM.workspace)
+                            onNavigate(PREVIEW_KNOWLEDGE_ITEM.workspace)
                           }
                         >
                           <Icon
-                            name={LITERATURE_KNOWLEDGE_ITEM.icon}
+                            name={PREVIEW_KNOWLEDGE_ITEM.icon}
                             size={15}
                           />
                           <span className="nav-label">
-                            {LITERATURE_KNOWLEDGE_ITEM.label}
+                            {PREVIEW_KNOWLEDGE_ITEM.label}
                           </span>
                         </button>
                       </>

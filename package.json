@@ -27,6 +27,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:electron": "npm run build && node scripts/electron-smoke.mjs",
+    "test:literature:desktop": "npm run build && node scripts/literature-preview-smoke.mjs",
     "test:reaction": "vitest run src/shared/reaction src/renderer/reaction electron/reaction-store.test.ts",
     "test:reaction:desktop": "npm run build && node scripts/reaction-smoke.mjs",
     "test:hplc:desktop": "npm run build:main && npm run build:renderer && node scripts/hplc-desktop.mjs",

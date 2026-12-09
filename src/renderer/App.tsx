@@ -1,6 +1,10 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { setBlindReviewState } from "../shared/anonymize";
 import { APP_NAME, BRAND_ASSET } from "../shared/brand";
+import {
+  LITERATURE_TAB_IDS,
+  type LiteratureTabID,
+} from "../shared/literature/types";
 import { nowAsSwiftReferenceDate, type PaperFolder } from "../shared/models";
 
 import { useLibrary } from "./app/useLibrary";
@@ -17,6 +21,7 @@ import { LibraryDialog } from "./components/LibraryDialog";
 import {
   filterPapers,
   mergeImportedPapers,
+  normalizeWorkspaceID,
   reconcilePaperSelection,
   WORKSPACE_IDS,
   type WorkspaceID,
@@ -29,7 +34,8 @@ import { WindowToolbar } from "./components/WindowToolbar";
 import { Workspace, type WorkspaceSlots } from "./components/Workspace";
 import { WorkspaceAIDock } from "./modules/ai-dock";
 import { ResearchModuleWorkspace } from "./modules/explore";
-import { LiteratureFolderHeader } from "./modules/literature";
+import { LITERATURE_NAV_EVENT } from "./modules/literature";
+import { PreviewFolderHeader } from "./modules/preview";
 import {
   CreateProjectDialog,
   ProjectEditorDialog,
@@ -87,10 +93,18 @@ export default function App({ slots }: AppProps) {
     const value = requested ?? readSelection("active-workspace", "research");
     if (!requested && readSelection("conversation-layout") !== "1")
       return "research";
-    return WORKSPACE_IDS.includes(value as WorkspaceID)
-      ? (value as WorkspaceID)
-      : "research";
+    return normalizeWorkspaceID(value, "research");
   });
+  const [activeLiteratureTab, setActiveLiteratureTab] =
+    useState<LiteratureTabID>(() => {
+      const requestedTab = new URLSearchParams(window.location.search).get(
+        "literatureTab",
+      );
+      return requestedTab &&
+        (LITERATURE_TAB_IDS as readonly string[]).includes(requestedTab)
+        ? (requestedTab as LiteratureTabID)
+        : "search";
+    });
   const [activeFolderID, setActiveFolderID] = useState<string>();
   const [selectedPaperID, setSelectedPaperID] = useState<string>();
   const [query, setQuery] = useState("");
@@ -189,6 +203,55 @@ export default function App({ slots }: AppProps) {
     [],
   );
 
+  const handleOpenInPreview = useCallback(
+    async (paperID: string, folderID?: string) => {
+      if (
+        paperID &&
+        !libraryState.libraryRef.current.papers.some(
+          (item) => item.id === paperID,
+        )
+      ) {
+        await loadDesktopLibrary();
+      }
+      const targetPaper = libraryState.libraryRef.current.papers.find(
+        (item) => item.id === paperID,
+      );
+      const resolvedFolderID =
+        folderID && (!targetPaper || targetPaper.folderID === folderID)
+          ? folderID
+          : undefined;
+      setWorkspace("library");
+      setActiveFolderID(resolvedFolderID);
+      setQuery("");
+      setOpenDocument(undefined);
+      if (paperID) setSelectedPaperID(paperID);
+    },
+    [libraryState.libraryRef, loadDesktopLibrary],
+  );
+
+  const handleSelectLiteratureTab = useCallback(
+    (tab: LiteratureTabID) => {
+      setActiveLiteratureTab(tab);
+      navigate("literature");
+    },
+    [navigate],
+  );
+
+  const handleOpenInLiterature = useCallback(
+    (doiOrTitle: string) => {
+      const trimmed = doiOrTitle.trim();
+      setActiveLiteratureTab("search");
+      navigate("literature");
+      if (!trimmed || typeof window === "undefined") return;
+      const detail = { tab: "search" as LiteratureTabID, query: trimmed };
+      window.dispatchEvent(new CustomEvent(LITERATURE_NAV_EVENT, { detail }));
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent(LITERATURE_NAV_EVENT, { detail }));
+      }, 40);
+    },
+    [navigate],
+  );
+
   const selectProjectWorkspace = useCallback(
     (targetProjectID?: string) => {
       if (targetProjectID) projects.select(targetProjectID);
@@ -218,6 +281,15 @@ export default function App({ slots }: AppProps) {
         return;
       }
       if (projectID) projects.select(projectID);
+      if (
+        nextWorkspace === "library" &&
+        id &&
+        !namespace &&
+        !libraryState.libraryRef.current.papers.some((item) => item.id === id)
+      ) {
+        void handleOpenInPreview(id);
+        return;
+      }
       setWorkspace(nextWorkspace);
       setActiveFolderID(undefined);
       setQuery("");
@@ -232,7 +304,13 @@ export default function App({ slots }: AppProps) {
         });
       else setOpenDocument(undefined);
     },
-    [projects.select, projects.selectedID, projects.projects],
+    [
+      handleOpenInPreview,
+      libraryState.libraryRef,
+      projects.select,
+      projects.selectedID,
+      projects.projects,
+    ],
   );
 
   const openSkill = useCallback(
@@ -541,6 +619,33 @@ export default function App({ slots }: AppProps) {
         handleTerminalOpenFolder,
       );
   }, [navigate, projects.projects, projects.select]);
+
+  useEffect(() => {
+    const handleLiteratureNavigate = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          tab?: LiteratureTabID;
+          query?: string;
+          doi?: string;
+        }>
+      ).detail;
+      if (
+        detail?.tab &&
+        (LITERATURE_TAB_IDS as readonly string[]).includes(detail.tab)
+      ) {
+        setActiveLiteratureTab(detail.tab);
+      }
+      setWorkspace("literature");
+      setActiveFolderID(undefined);
+      setOpenDocument(undefined);
+    };
+    window.addEventListener(LITERATURE_NAV_EVENT, handleLiteratureNavigate);
+    return () =>
+      window.removeEventListener(
+        LITERATURE_NAV_EVENT,
+        handleLiteratureNavigate,
+      );
+  }, []);
 
   useEffect(() => {
     const handleProjectEditorRequest = (event: Event) => {
@@ -1078,6 +1183,8 @@ export default function App({ slots }: AppProps) {
           conversations={research.conversations}
           selectedConversationID={research.selectedID}
           busyConversationID={research.busyConversationID}
+          activeLiteratureTab={activeLiteratureTab}
+          onSelectLiteratureTab={handleSelectLiteratureTab}
           onNavigate={navigate}
           onSelectProject={(projectID) => selectProjectWorkspace(projectID)}
           onCreateProject={() => {
@@ -1131,6 +1238,9 @@ export default function App({ slots }: AppProps) {
             selectedPaper={selectedPaper}
             desktopAvailable={!isPreview}
             ai={desktopAPI?.ai}
+            literature={desktopAPI?.literature}
+            literatureTab={activeLiteratureTab}
+            onLiteratureTabChange={setActiveLiteratureTab}
             hplc={desktopAPI?.hplc}
             citations={desktopAPI?.citations}
             terminal={desktopAPI?.terminal}
@@ -1139,7 +1249,7 @@ export default function App({ slots }: AppProps) {
             chrome={workspaceChrome}
             literatureHeaderSlot={
               workspace === "library" && activeFolder ? (
-                <LiteratureFolderHeader
+                <PreviewFolderHeader
                   folder={activeFolder}
                   papers={library.papers}
                   projects={projects}
@@ -1281,6 +1391,11 @@ export default function App({ slots }: AppProps) {
             onPageChange={savePage}
             onToggleBookmark={toggleBookmark}
             onOpenPaper={openPaper}
+            onSelectPaper={setSelectedPaperID}
+            onOpenInPreview={(paperID, folderID) => {
+              void handleOpenInPreview(paperID, folderID);
+            }}
+            onOpenInLiterature={handleOpenInLiterature}
             onGenerateConcepts={
               !research.busy && (!task || task.kind === "concepts")
                 ? generateConcepts

@@ -6,5 +6,6 @@
 - **科学 Python 运行时**。来源与随附许可位置见 [科学运行时说明](resources/atomic-modeling/NOTICE.md)。安装环境保留各个分发包的许可和元数据。
 - **测试用参考数据**。Open Babel CDX 样例、pymatgen 和 IOData 体数据的来源及许可分别位于 [化学格式测试目录](src/renderer/chemistry/fixtures/chemdraw) 和 [波函数参考目录](src/renderer/wavefunction/reference)。
 - **Node.js 依赖**。确定版本、来源及摘要见 [npm 锁文件](package-lock.json)，依赖发行包随附各自的许可证。
+- **PaperSearch（外部可选命令行工具，适配验证版本 v0.9.1，commit `9f51ddc439790b7e1d074da55a1602d4b28c77de`，AGPL-3.0-only）**。上游项目地址为 [dr-dumpling/PaperSearch](https://github.com/dr-dumpling/PaperSearch)。PaperSearch 是由用户自行安装的可选外部命令行程序，Illuminate 仅在独立子进程（out-of-process）中通过标准命令行参数调用并读取其标准输出 JSON 结果；Illuminate 不内嵌、不修改、不捆绑也不再分发 PaperSearch 的任何源代码或二进制文件。任何对 PaperSearch 本身进行修改或再分发的用户与分发者须遵守 AGPL-3.0 许可证要求。
 
 各组件的原始版权、许可条件和数据归属由相应文件规定。

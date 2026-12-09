@@ -11,6 +11,7 @@ import type { HplcAPI } from "./hplc/ipc.js";
 import type { OcrAPI } from "./ocr.js";
 import type { TerminalAPI } from "./terminal.js";
 import type { CitationNeighborhood, CitationPaper } from "./citations.js";
+import type { LiteratureAPI } from "./literature/types.js";
 
 export type { ProjectFileData, ProjectFileEntry };
 
@@ -127,6 +128,7 @@ export const IPC_CHANNELS = {
 } as const;
 
 export interface IlluminateAPI {
+  literature?: LiteratureAPI;
   reaction?: ReactionAPI;
   hplc?: HplcAPI;
   terminal?: TerminalAPI;

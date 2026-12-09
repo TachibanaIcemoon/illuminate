@@ -318,9 +318,21 @@ async function runElectronChild() {
     Boolean(window.illuminate && document.readyState === "complete" && document.querySelector(".illuminate-shell"))
   `, 30_000);
   if (!(await window.webContents.executeJavaScript('Boolean(document.querySelector(".paper-list"))', true))) {
-    await window.webContents.executeJavaScript('document.querySelector(\'button[title="技能"]\')?.click()', true);
-    await waitForRenderer(window, "literature skill", 'Boolean(document.querySelector(\'[data-skill="literature"] button\'))', 15_000);
-    await window.webContents.executeJavaScript('document.querySelector(\'[data-skill="literature"] button\')?.click()', true);
+    await window.webContents.executeJavaScript(`(() => {
+      const previewSub = document.querySelector('button[aria-label^="PDF 阅读器"]');
+      if (previewSub) { previewSub.click(); return; }
+      const previewCat = document.querySelector('[data-category="preview"] > button');
+      if (previewCat) { previewCat.click(); return; }
+      document.querySelector('button[title="技能"]')?.click();
+    })()`, true);
+    await waitForRenderer(window, "preview reader entry", 'Boolean(document.querySelector(".paper-list") || document.querySelector(\'button[aria-label^="PDF 阅读器"]\') || document.querySelector(\'[data-skill="preview"] button\') || document.querySelector(\'[data-skill="literature"] button\'))', 15_000);
+    await window.webContents.executeJavaScript(`(() => {
+      if (document.querySelector(".paper-list")) return;
+      const btn = document.querySelector('button[aria-label^="PDF 阅读器"]')
+        ?? document.querySelector('[data-skill="preview"] button')
+        ?? document.querySelector('[data-skill="literature"] button');
+      btn?.click();
+    })()`, true);
   }
   await waitForRenderer(window, "initial library", `Boolean(document.querySelector(".paper-list"))`, 15_000);
   await installRendererHelpers(window);
@@ -621,6 +633,13 @@ async function exerciseFirstLaunch(window) {
   `);
 
   await runRenderer(window, `
+    if (!document.querySelector('[role="tab"][data-tab="notes"]')) {
+      [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("论文导读与笔记"))?.click();
+    }
+    return true;
+  `);
+  await waitForRenderer(window, "paper assistant tabs", `Boolean(document.querySelector('[role="tab"][data-tab="notes"]'))`);
+  await runRenderer(window, `
     document.querySelector('[role="tab"][data-tab="notes"]')?.click();
     return true;
   `);
@@ -794,6 +813,13 @@ async function verifyRestart(window) {
   await waitForRenderer(window, "restored favorite and bookmark", `
     document.querySelector('button[title="取消收藏"]') && document.querySelector('button[aria-pressed="true"]')
   `);
+  await runRenderer(window, `
+    if (!document.querySelector('[role="tab"][data-tab="notes"]')) {
+      [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("论文导读与笔记"))?.click();
+    }
+    return true;
+  `);
+  await waitForRenderer(window, "paper assistant tabs on restart", `Boolean(document.querySelector('[role="tab"][data-tab="notes"]'))`);
   await runRenderer(window, `document.querySelector('[role="tab"][data-tab="notes"]')?.click(); return true;`);
   await waitForRenderer(window, "restored notes", `document.querySelector("#paper-notes")?.value.includes("SMOKE_NOTES_OK")`);
   await runRenderer(window, `document.querySelector('[role="tab"][data-tab="overview"]')?.click(); return true;`);
