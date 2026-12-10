@@ -181,6 +181,17 @@ function parseReports(value: unknown, path: string): Record<string, string> {
   );
 }
 
+function parseAttachmentRole(
+  value: unknown,
+  path: string,
+): "main" | "supplement" {
+  const role = stringAt(value, path, 32);
+  if (role !== "main" && role !== "supplement") {
+    throw new LibraryValidationError(path, "附件角色只支持 main 或 supplement");
+  }
+  return role;
+}
+
 function parsePaper(value: unknown, path: string): Paper {
   const source = objectAt(value, path);
   const filename = stringAt(source.filename, `${path}.filename`, 1_024);
@@ -190,6 +201,14 @@ function parsePaper(value: unknown, path: string): Paper {
   const pageCount = integerAt(source.pageCount, `${path}.pageCount`, 1);
   const analysis = source.analysis;
   const folderID = source.folderID;
+  const doi = source.doi;
+  const authors = source.authors;
+  const journal = source.journal;
+  const year = source.year;
+  const literatureRecordId = source.literatureRecordId;
+  const parentPaperId = source.parentPaperId;
+  const attachmentRole = source.attachmentRole;
+  const supplementPaths = source.supplementPaths;
   return {
     id: idAt(source.id, `${path}.id`),
     filename,
@@ -208,6 +227,32 @@ function parsePaper(value: unknown, path: string): Paper {
     notes: stringAt(source.notes, `${path}.notes`, 10_000_000),
     reports: parseReports(source.reports, `${path}.reports`),
     ...(folderID === undefined ? {} : { folderID: idAt(folderID, `${path}.folderID`) }),
+    ...(doi === undefined ? {} : { doi: stringAt(doi, `${path}.doi`, 512) }),
+    ...(authors === undefined
+      ? {}
+      : {
+          authors: arrayAt(authors, `${path}.authors`, 500).map((item, i) =>
+            stringAt(item, `${path}.authors[${i}]`, 300),
+          ),
+        }),
+    ...(journal === undefined ? {} : { journal: stringAt(journal, `${path}.journal`, 1_000) }),
+    ...(year === undefined ? {} : { year: integerAt(year, `${path}.year`, 1000) }),
+    ...(literatureRecordId === undefined
+      ? {}
+      : { literatureRecordId: stringAt(literatureRecordId, `${path}.literatureRecordId`, 256) }),
+    ...(parentPaperId === undefined
+      ? {}
+      : { parentPaperId: idAt(parentPaperId, `${path}.parentPaperId`) }),
+    ...(attachmentRole === undefined
+      ? {}
+      : { attachmentRole: parseAttachmentRole(attachmentRole, `${path}.attachmentRole`) }),
+    ...(supplementPaths === undefined
+      ? {}
+      : {
+          supplementPaths: arrayAt(supplementPaths, `${path}.supplementPaths`, 500).map(
+            (item, i) => stringAt(item, `${path}.supplementPaths[${i}]`, 4_096),
+          ),
+        }),
   };
 }
 
@@ -248,12 +293,26 @@ export function parsePreferences(value: unknown, path = "preferences"): Preferen
   if (appearance !== "system" && appearance !== "light" && appearance !== "dark") {
     throw new LibraryValidationError(`${path}.appearance`, "外观设置无效");
   }
+  const blindReviewMode =
+    source.blindReviewMode === undefined
+      ? undefined
+      : booleanAt(source.blindReviewMode, `${path}.blindReviewMode`);
+  const blindReviewTerms =
+    source.blindReviewTerms === undefined
+      ? undefined
+      : arrayAt(source.blindReviewTerms, `${path}.blindReviewTerms`, 200)
+          .map((item, index) =>
+            stringAt(item, `${path}.blindReviewTerms[${index}]`, 120).trim(),
+          )
+          .filter(Boolean);
   return {
     provider: parseProvider(source.provider, `${path}.provider`),
     configurations,
     readerLevel: stringAt(source.readerLevel, `${path}.readerLevel`, 128),
     outputLanguage,
     appearance,
+    ...(blindReviewMode === undefined ? {} : { blindReviewMode }),
+    ...(blindReviewTerms === undefined ? {} : { blindReviewTerms }),
   };
 }
 

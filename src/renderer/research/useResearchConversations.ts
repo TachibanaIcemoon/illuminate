@@ -9,6 +9,7 @@ import type { HplcUpload } from "../../shared/hplc/ipc";
 import {
   configurationFor,
   type Paper,
+  type PaperFolder,
   type Preferences,
   type ResearchReport,
 } from "../../shared/models";
@@ -16,7 +17,8 @@ import type { WorkspaceID } from "../components/libraryState";
 import { waitForOperation } from "../ai/operation";
 import { researchReplyPreview } from "../ai/streamPreview";
 import { isToolMarkup } from "../ai/researchToolCalls";
-import { extendedResearchToolSpecification, workspaceToolSpecification } from "./workspaceAutomation";
+import { extendedResearchToolSpecification } from "./workspaceAutomation";
+import { OPEN_NATURAL_LANGUAGE_TOOL_SPEC } from "./openSkillCatalog";
 import { createResearchToolRunner } from "./researchToolRunner";
 import { savedDrawing } from "./researchDrawing";
 import { citationReceipt, citationToolNames, localKnowledgeRequest } from "./knowledgeTools";
@@ -51,7 +53,6 @@ import {
   inspectBoundContext,
   parseToolCall,
   RESEARCH_TOOL_SPECIFICATION,
-  researchToolSpecification,
   researchToolTitle,
 } from "./context";
 import {
@@ -67,6 +68,8 @@ import {
 interface ResearchOptions {
   projects: ProjectController;
   papers: readonly Paper[];
+  folders?: readonly PaperFolder[];
+  onCreateFolder?: (name: string) => Promise<PaperFolder> | PaperFolder;
   reports: readonly ResearchReport[];
   preferences: Preferences;
   api?: IlluminateAPI;
@@ -447,7 +450,7 @@ export function useResearchConversations(options: ResearchOptions) {
         return;
       }
       const skill = invocation?.skill;
-      if (drawingFile && skill?.id !== "draw") throw new Error("请在 /draw 中发送 ChemDraw 图稿。");
+      if (drawingFile && skill && skill.id !== "draw") throw new Error("请在 /draw 或自然语言对话中发送 ChemDraw 图稿。");
       const research = parseResearchSkill(clean);
       if (research && !research.topic) throw new Error("请在 /research 后输入研究问题。");
       const topic = invocation?.topic || clean;
@@ -458,7 +461,8 @@ export function useResearchConversations(options: ResearchOptions) {
         : undefined;
       const documentSkill = !hasHplcUploads && (skill?.id === "docx" || skill?.id === "ocr") ? skill.id : undefined;
       const spectrumSkill = !hasHplcUploads && skill?.id === "spectrum";
-      const directKnowledge = !hasHplcUploads && skill?.id === "knowledge" ? localKnowledgeRequest(topic) : undefined;
+      const isLegacyKnowledgeSkill = (skill?.id as string | undefined) === "knowledge";
+      const directKnowledge = !hasHplcUploads && isLegacyKnowledgeSkill ? localKnowledgeRequest(topic) : undefined;
       const directSkill = hasHplcUploads || !!directDrawing || !!documentSkill || spectrumSkill || !!directKnowledge;
       const pastReactionStudy = conversation.messages.some((message) =>
         message.researchRun && shouldPlanReaction(message.researchRun.topic, message.researchRun.source?.kind === "reaction"));
@@ -644,20 +648,25 @@ export function useResearchConversations(options: ResearchOptions) {
           localProposal = formatExploratoryDraft(fallbackExploratoryDraft(topic, history, reactionSnapshot));
         const system = `你是 ${APP_NAME} 研究助手，帮助用户讨论科研、写作、解释实际数据，并使用已接入的应用工具。${currentOptions.preferences.outputLanguage === "en" ? "用英文回答。" : "用中文回答。"}\n只据实际资料和工具结果作答，区分观察、推断与尚未执行的工作。不要虚构成功操作、图、指标或文件。当前模式：${conversation.mode === "workspace" ? "工作区内修改（只执行用户明确要求的写入）" : "只读（禁止写入项目和笔记）"}。\n用户当前请求：${topic}\n当前绑定来源：\n${source}\n${scope}`;
         const systemPrompt = [
-          system, skill ? researchToolSpecification(skill.tools) : RESEARCH_TOOL_SPECIFICATION,
-          skill ? workspaceToolSpecification(skill.tools) : extendedResearchToolSpecification,
-          skill?.id === "draw"
+          system,
+          RESEARCH_TOOL_SPECIFICATION,
+          extendedResearchToolSpecification,
+          OPEN_NATURAL_LANGUAGE_TOOL_SPEC,
+          skill?.id === "draw" || next.context?.kind === "drawing"
             ? "用户要求新建分子图或反应图时调用 reactio_draw。传入确定的分子 SMILES 或反应 SMILES。用 open_workspace 打开项目中的图稿进行交互编辑。"
             : "",
-          skill?.id === "knowledge"
-            ? "引用关系只根据引用工具回执。用户只要求本地数据时设置 localOnly=true，未找到路径时说明当前索引范围。"
+          isLegacyKnowledgeSkill || next.context?.kind === "knowledge"
+            ? "处理知识网络与引文脉络时：可调用 read_knowledge、citation_search、citation_expand、citation_compare、read_citation_network；引用关系只根据真实工具回执报告。用户只要求本地数据时设置 localOnly=true。"
             : "",
           skill?.id === "hplc" || next.context?.kind === "hplc"
             ? "处理 HPLC 色谱与产率数据时：用户要求绘制曲线、趋势、组间对比或散点相关性时调用 plot_hplc_curve 生成内嵌交互曲线卡片；查询批次或样品表时调用 list_hplc_batches 或 read_hplc_batch。严禁编造保留时间、峰面积或产率。"
             : "",
+          skill?.id === "terminal" || next.context?.kind === "terminal"
+            ? "处理终端与命令行操作时：需要运行命令时直接调用 terminal_run_command（省略 sessionId 时自动在当前焦点 PowerShell/CMD/SSH 终端实时执行并返回真实输出与退出码）；需要查看当前终端输出时调用 terminal_read_output。严禁虚构命令执行结果。"
+            : "",
           planReaction ? reactionPlanningPrompt : "",
           localProposal ? "应用会在答复前附上这份候选或初探草案。请补充仍需确认的假设、适用范围和验证方法。\n" + localProposal : "",
-        ].join("\n");
+        ].filter(Boolean).join("\n");
         const executed = new Set<string>();
         const citations: ResearchPaperSearchResult[] = [];
 

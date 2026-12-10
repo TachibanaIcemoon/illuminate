@@ -1,13 +1,460 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { HplcBatch, HplcBatchSummary, HplcResult } from "../../shared/hplc/types";
+import type { IlluminateAPI } from "../../shared/ipc";
 import { ffcaTemplate } from "../../shared/reaction/demo";
+import {
+  buildHplcBackfillCommands,
+  ensurePhotoreactionCalibrations,
+  matchHplcBatchToReactionBatch,
+  type HplcConditionMatch,
+} from "../../shared/reaction/hplc-bridge";
 import { calibrationInput, quantitationInput, type CalibrationCurve, type Measurement, type Peak, type QuantitationInput } from "../../shared/reaction/schema";
 import { decodeText } from "../scientific/archive";
+import { batchStatus } from "./BatchesPanel";
 import { integrateChromatogram, parseCalibrationRows, parsePeaks, parseSignal } from "./files";
-import { Card, DataTable, Field, formAction, num, percent, readable, str, type PanelProps } from "./ui";
+import { Card, DataTable, Field, dateLabel, errorText, formAction, formatCondition, num, percent, readable, str, type PanelProps } from "./ui";
 import { ReactionPlot } from "./ReactionPlot";
 
-export function UplcPanel(props: PanelProps) {
-  return <><CalibrationPanel {...props} /><SamplePanel {...props} /></>;
+const SKIP_BACKFILL = "__skip__";
+
+export function UplcPanel(
+  props: PanelProps & {
+    hplc?: IlluminateAPI["hplc"];
+    onOpenHplc?: () => void;
+  },
+) {
+  return (
+    <>
+      {props.hplc && <HplcBackfillCard {...props} hplc={props.hplc} />}
+      <CalibrationPanel {...props} />
+      <SamplePanel {...props} />
+    </>
+  );
+}
+
+function previewRowFromHplcResult(
+  hplcBatch: HplcBatch,
+  result: HplcResult,
+  autoRow?: HplcConditionMatch,
+): Pick<
+  HplcConditionMatch,
+  "sampleName" | "benzopinacoleYieldPct" | "benzhydrolYieldPct" | "conversionPct" | "massBalancePct" | "warnings"
+> {
+  if (autoRow && autoRow.hplcResultId === result.id) {
+    return autoRow;
+  }
+  const findYield = (keywords: readonly string[]) =>
+    result.measurements.find((m) =>
+      keywords.some((kw) => m.compound.toLowerCase().includes(kw)),
+    )?.yieldPct;
+  const benzopinacoleYieldPct = findYield(["苯频哪醇", "四苯基乙二醇", "benzopinacol", "pinacol"]);
+  const benzhydrolYieldPct = findYield(["二苯甲醇", "benzhydrol"]);
+  const conversionPct = result.conversionPct;
+  let massBalancePct: number | undefined;
+  if (
+    result.remainingPct !== undefined &&
+    (benzopinacoleYieldPct !== undefined || benzhydrolYieldPct !== undefined)
+  ) {
+    massBalancePct =
+      result.remainingPct + (benzopinacoleYieldPct ?? 0) + (benzhydrolYieldPct ?? 0);
+  }
+  const warnings: string[] = [];
+  if (massBalancePct !== undefined && massBalancePct > 105) {
+    warnings.push("表观物料衡算偏高（疑似溶剂挥发浓缩）");
+  }
+  const report = hplcBatch.reports.find((r) => r.fileID === result.fileID || r.id === result.id);
+  if (report?.mismatched) {
+    warnings.push("PDF 内外样品编号不一致");
+  }
+  if (benzopinacoleYieldPct === undefined) {
+    warnings.push("主产物苯频哪醇未检出");
+  }
+  return {
+    sampleName: result.sample,
+    benzopinacoleYieldPct,
+    benzhydrolYieldPct,
+    conversionPct,
+    massBalancePct,
+    warnings,
+  };
+}
+
+function HplcBackfillCard({
+  project,
+  busy,
+  apply,
+  perform,
+  hplc,
+  onOpenHplc,
+}: PanelProps & {
+  hplc: NonNullable<IlluminateAPI["hplc"]>;
+  onOpenHplc?: () => void;
+}) {
+  const [summaries, setSummaries] = useState<HplcBatchSummary[]>([]);
+  const [loadingList, setLoadingList] = useState(true);
+  const [selectedHplcId, setSelectedHplcId] = useState("");
+  const [loadedHplcBatch, setLoadedHplcBatch] = useState<HplcBatch>();
+  const [loadingBatch, setLoadingBatch] = useState(false);
+  const [selectedReactionBatchId, setSelectedReactionBatchId] = useState("");
+  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const [statusMessage, setStatusMessage] = useState<string>();
+  const [qcSummaryWarnings, setQcSummaryWarnings] = useState<string[]>([]);
+  const [loadError, setLoadError] = useState<string>();
+
+  const reactionBatches = useMemo(
+    () => project.batches.filter((item) => item.status !== "cancelled"),
+    [project.batches],
+  );
+
+  const defaultReactionBatch = useMemo(() => {
+    const quantified = new Set(project.results.map((item) => item.input.conditionId));
+    return (
+      [...reactionBatches].reverse().find((item) =>
+        item.conditions.some((cond) => !quantified.has(cond.id)),
+      ) ?? reactionBatches.at(-1)
+    );
+  }, [project.results, reactionBatches]);
+
+  const selectedReactionBatch =
+    reactionBatches.find((item) => item.id === selectedReactionBatchId) ??
+    defaultReactionBatch;
+
+  const refreshHplcList = useCallback(async () => {
+    setLoadingList(true);
+    setLoadError(undefined);
+    try {
+      const items = await hplc.list();
+      setSummaries(items);
+      setSelectedHplcId((prev) =>
+        items.some((item) => item.id === prev) ? prev : (items[0]?.id ?? ""),
+      );
+    } catch (error) {
+      setLoadError(errorText(error));
+    } finally {
+      setLoadingList(false);
+    }
+  }, [hplc]);
+
+  useEffect(() => {
+    void refreshHplcList();
+  }, [refreshHplcList]);
+
+  useEffect(() => {
+    if (!selectedHplcId) {
+      setLoadedHplcBatch(undefined);
+      return;
+    }
+    let cancelled = false;
+    setLoadingBatch(true);
+    setLoadError(undefined);
+    void hplc
+      .get(selectedHplcId)
+      .then((batch) => {
+        if (cancelled) return;
+        setLoadedHplcBatch(batch);
+        setOverrides({});
+      })
+      .catch((error) => {
+        if (!cancelled) setLoadError(errorText(error));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingBatch(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hplc, selectedHplcId]);
+
+  const matchPreview = useMemo(() => {
+    if (!loadedHplcBatch || !selectedReactionBatch) return undefined;
+    return matchHplcBatchToReactionBatch(loadedHplcBatch, selectedReactionBatch);
+  }, [loadedHplcBatch, selectedReactionBatch]);
+
+  const autoMatchByCondition = useMemo(
+    () => new Map((matchPreview?.matches ?? []).map((item) => [item.conditionId, item])),
+    [matchPreview],
+  );
+
+  const selectableResults = useMemo(
+    () => (loadedHplcBatch?.analysis.results ?? []).filter((item) => !item.excluded),
+    [loadedHplcBatch],
+  );
+
+  const resultById = useMemo(
+    () => new Map(selectableResults.map((item) => [item.id, item])),
+    [selectableResults],
+  );
+
+  const activeMappings = useMemo(() => {
+    if (!selectedReactionBatch) return [];
+    return selectedReactionBatch.conditions.flatMap((condition) => {
+      const override = overrides[condition.id];
+      const hplcResultId =
+        override === SKIP_BACKFILL
+          ? ""
+          : override || autoMatchByCondition.get(condition.id)?.hplcResultId || "";
+      return hplcResultId && resultById.has(hplcResultId)
+        ? [{ conditionId: condition.id, hplcResultId }]
+        : [];
+    });
+  }, [autoMatchByCondition, overrides, resultById, selectedReactionBatch]);
+
+  return (
+    <Card
+      title="从 HPLC Analyzer 批次一键回填定量结果（HITL 人机回环）"
+      hint="将 /hplc 已解包核验的外标定量结果（苯频哪醇产率、二苯甲醇副产物、底物转化率与表观物料衡算质控）自动匹配并回填到当前反应实验批次，驱动下一轮多目标 GP-EI 贝叶斯推荐。"
+      actions={
+        <>
+          <button
+            type="button"
+            className="button secondary-button"
+            disabled={busy || loadingList}
+            onClick={() => void refreshHplcList()}
+          >
+            刷新 HPLC 批次
+          </button>
+          {onOpenHplc && (
+            <button
+              type="button"
+              className="button secondary-button"
+              disabled={busy}
+              onClick={onOpenHplc}
+            >
+              前往 HPLC 色谱分析 (/hplc)
+            </button>
+          )}
+        </>
+      }
+    >
+      {loadError && <p className="rx-warning">{loadError}</p>}
+      {loadingList ? (
+        <p className="rx-hint">正在读取已导入的 HPLC 色谱批次…</p>
+      ) : summaries.length === 0 ? (
+        <div className="rx-settings-inline">
+          <p className="rx-hint" style={{ margin: 0 }}>
+            当前尚无已导入的 HPLC 色谱批次。请先前往 HPLC 色谱分析工作区导入 RAR / ZIP / PDF / XLSX 谱图包完成自动积分与外标定量，再返回此处一键回填。
+          </p>
+          {onOpenHplc && (
+            <button
+              type="button"
+              className="button primary-button"
+              disabled={busy}
+              onClick={onOpenHplc}
+            >
+              进入 HPLC 色谱分析 (/hplc)
+            </button>
+          )}
+        </div>
+      ) : reactionBatches.length === 0 ? (
+        <p className="rx-hint">当前反应项目尚无有效实验批次，请先在「实验设计」页面创建批次。</p>
+      ) : (
+        <>
+          <div className="rx-fields" style={{ marginBottom: 10 }}>
+            <Field label="选择来源 HPLC 色谱批次">
+              <select
+                value={selectedHplcId}
+                disabled={busy || loadingBatch}
+                onChange={(event) => {
+                  setSelectedHplcId(event.target.value);
+                  setStatusMessage(undefined);
+                  setQcSummaryWarnings([]);
+                }}
+              >
+                {summaries.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {item.samples} 样品 · {dateLabel(item.createdAt)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="目标反应实验批次">
+              <select
+                value={selectedReactionBatch?.id ?? ""}
+                disabled={busy}
+                onChange={(event) => {
+                  setSelectedReactionBatchId(event.target.value);
+                  setOverrides({});
+                  setStatusMessage(undefined);
+                  setQcSummaryWarnings([]);
+                }}
+              >
+                {reactionBatches.toReversed().map((batch) => (
+                  <option key={batch.id} value={batch.id}>
+                    {batch.request.name} · {batchStatus[batch.status]}（{batch.conditions.length} 组条件）
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+
+          {loadingBatch ? (
+            <p className="rx-hint">正在加载 HPLC 批次样品匹配预览…</p>
+          ) : (
+            loadedHplcBatch &&
+            selectedReactionBatch &&
+            matchPreview && (
+              <>
+                <p className="rx-hint">
+                  {matchPreview.summary}
+                  {matchPreview.unmatchedSamples.length > 0 &&
+                    ` · 未配对/空白样品：${matchPreview.unmatchedSamples.slice(0, 8).join("、")}${matchPreview.unmatchedSamples.length > 8 ? " 等" : ""}`}
+                </p>
+                <DataTable
+                  label="HPLC 定量回填映射预览"
+                  headers={[
+                    "反应实验编号",
+                    "瓶位与条件",
+                    "映射 HPLC 样品名",
+                    "苯频哪醇产率 (%)",
+                    "二苯甲醇产率 (%)",
+                    "底物转化率 (%)",
+                    "物料衡算 (%)",
+                    "质控状态 (QC)",
+                  ]}
+                >
+                  {selectedReactionBatch.conditions.map((condition) => {
+                    const autoRow = autoMatchByCondition.get(condition.id);
+                    const override = overrides[condition.id];
+                    const effectiveResultId =
+                      override === SKIP_BACKFILL
+                        ? ""
+                        : override || autoRow?.hplcResultId || "";
+                    const chosenResult = effectiveResultId
+                      ? resultById.get(effectiveResultId)
+                      : undefined;
+                    const rowMetrics = chosenResult
+                      ? previewRowFromHplcResult(loadedHplcBatch, chosenResult, autoRow)
+                      : undefined;
+                    const highEvaporation =
+                      rowMetrics?.massBalancePct !== undefined &&
+                      rowMetrics.massBalancePct > 105;
+
+                    return (
+                      <tr key={condition.id}>
+                        <td>
+                          <code>{condition.number}</code>
+                        </td>
+                        <td>
+                          {condition.position} · {formatCondition(condition.values)}
+                        </td>
+                        <td>
+                          <select
+                            aria-label={`${condition.number} 映射 HPLC 样品`}
+                            value={effectiveResultId || SKIP_BACKFILL}
+                            disabled={busy}
+                            onChange={(event) => {
+                              const nextValue = event.target.value;
+                              setOverrides((prev) => ({
+                                ...prev,
+                                [condition.id]: nextValue,
+                              }));
+                            }}
+                          >
+                            <option value={SKIP_BACKFILL}>不回填</option>
+                            {selectableResults.map((sample) => (
+                              <option key={sample.id} value={sample.id}>
+                                {sample.sample}
+                                {sample.group ? ` (${sample.group})` : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>{percent(rowMetrics?.benzopinacoleYieldPct)}</td>
+                        <td>{percent(rowMetrics?.benzhydrolYieldPct)}</td>
+                        <td>{percent(rowMetrics?.conversionPct)}</td>
+                        <td
+                          style={
+                            highEvaporation
+                              ? { color: "var(--warning)", fontWeight: 650 }
+                              : undefined
+                          }
+                        >
+                          {percent(rowMetrics?.massBalancePct)}
+                        </td>
+                        <td>
+                          {!chosenResult ? (
+                            <span className="rx-hint">跳过回填</span>
+                          ) : rowMetrics && rowMetrics.warnings.length > 0 ? (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                              {rowMetrics.warnings.map((warning, idx) => (
+                                <span
+                                  key={idx}
+                                  className="rx-pill"
+                                  style={{
+                                    background: "var(--warning-soft)",
+                                    color: "var(--warning)",
+                                  }}
+                                >
+                                  {warning}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="rx-pill">质控正常</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </DataTable>
+
+                <div className="rx-actions" style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="button primary-button"
+                    disabled={busy || activeMappings.length === 0}
+                    onClick={() =>
+                      perform(async () => {
+                        setStatusMessage(undefined);
+                        setQcSummaryWarnings([]);
+                        let latestProject = project;
+                        const missingCurves = ensurePhotoreactionCalibrations(
+                          latestProject,
+                          loadedHplcBatch,
+                        );
+                        for (const input of missingCurves) {
+                          latestProject = await apply({
+                            type: "calibration",
+                            input,
+                          });
+                        }
+                        const plan = buildHplcBackfillCommands(
+                          latestProject,
+                          selectedReactionBatch.id,
+                          loadedHplcBatch,
+                          activeMappings,
+                        );
+                        for (const command of plan.commands) {
+                          latestProject = await apply(command);
+                        }
+                        setQcSummaryWarnings(plan.qcWarnings);
+                        setStatusMessage(
+                          `已成功回填 ${plan.matchedCount} 组实验定量数据，可前往「优化」页运行下一轮多目标 GP-EI 推荐！`,
+                        );
+                      })
+                    }
+                  >
+                    一键回填定量并更新反应批次（{activeMappings.length} 组）
+                  </button>
+                </div>
+
+                {statusMessage && (
+                  <p className="rx-demo" role="status" style={{ marginTop: 10, marginBottom: 0 }}>
+                    {statusMessage}
+                  </p>
+                )}
+                {qcSummaryWarnings.length > 0 && (
+                  <p className="rx-warning" style={{ marginTop: 8, marginBottom: 0 }}>
+                    质控提示：{qcSummaryWarnings.join(" · ")}
+                  </p>
+                )}
+              </>
+            )
+          )}
+        </>
+      )}
+    </Card>
+  );
 }
 
 function CalibrationPanel(props: PanelProps) {

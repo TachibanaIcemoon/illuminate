@@ -8,6 +8,7 @@ import { listDocuments, saveDocumentBatch } from "../workbench/persistence";
 import { argumentString, boundedJSON } from "./context";
 import { runDocumentTool } from "./documentTools";
 import { executeReactioDrawingTool } from "./reactioDrawingTool";
+import { executeTerminalTool, isTerminalToolName } from "./terminalTools";
 import type { ConversationContext, ResearchAgentMode, ResearchToolCall } from "./types";
 
 const workspaceToolDefinitions: Record<string, string> = {
@@ -55,6 +56,15 @@ function isModelingReadTool(tool: string, args: Record<string, unknown>) {
 export async function executeExtendedResearchTool(call: ResearchToolCall, options: ExtendedResearchOptions): Promise<string> {
   const { api, projectID, signal } = options;
   signal.throwIfAborted();
+  if (isTerminalToolName(call.tool)) {
+    return executeTerminalTool(call, {
+      projectID,
+      mode: options.mode,
+      terminal: api.terminal,
+      projectFiles: api.projectFiles,
+      signal,
+    });
+  }
   if (call.tool === "read_docx" || call.tool === "ocr_scan") return runDocumentTool(call, options);
   if (call.tool === "reactio_draw" || call.tool === "reactio_import") {
     if (options.mode !== "workspace") throw Error("请在允许工作区内修改的对话中绘图。");

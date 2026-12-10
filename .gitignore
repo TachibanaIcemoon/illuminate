@@ -25,6 +25,7 @@ tests/fixtures/bader/NaCl_wcore/
 tests/fixtures/bader/NaCl_wcore.tar.gz
 /resources/hplc-workbooks/*
 !/resources/hplc-workbooks/README.md
+!/resources/hplc-workbooks/HPLC_2024与2025_样品统计.xlsx
 /data/
 /outputs/
 /*.sha256
@@ -36,6 +37,7 @@ tests/fixtures/bader/NaCl_wcore.tar.gz
 *.rar
 *.xls
 *.xlsx
+!/resources/hplc-workbooks/HPLC_2024与2025_样品统计.xlsx
 *.xlsm
 *.raw
 *.sqlite

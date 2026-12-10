@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { Paper } from "../../shared/models";
 import {
+  WORKSPACE_IDS,
+  WORKSPACE_TITLES,
   filterPapers,
   mergeImportedPapers,
+  normalizeWorkspaceID,
   reconcilePaperSelection,
   swiftTimestampToDate,
   updatePaper,
@@ -22,6 +25,38 @@ const paper = (overrides: Partial<Paper> = {}): Paper => ({
   notes: "",
   reports: {},
   ...overrides,
+});
+
+describe("WORKSPACE_TITLES & normalizeWorkspaceID", () => {
+  it("aligns workspace titles with the 6-category Literature + Preview module names", () => {
+    expect(WORKSPACE_TITLES["research-runs"]).toBe("Research");
+    expect(WORKSPACE_TITLES.literature).toBe("Literature");
+    expect(WORKSPACE_TITLES.library).toBe("Preview");
+    expect(WORKSPACE_TITLES.drawing).toBe("Draw");
+    expect(WORKSPACE_TITLES.modeling).toBe("Model");
+    expect(WORKSPACE_TITLES.analysis).toBe("Data");
+    expect(WORKSPACE_TITLES.spectroscopy).toBe("Spectrum");
+    expect(WORKSPACE_TITLES.molecules).toBe("Structure");
+    expect(WORKSPACE_TITLES.wavefunction).toBe("Wavefunction");
+    expect(WORKSPACE_TITLES.hplc).toBe("HPLC");
+    expect(WORKSPACE_TITLES.concepts).toBe("知识网络");
+    expect(WORKSPACE_TITLES.terminal).toBe("终端");
+    expect(WORKSPACE_TITLES.projects).toBe("项目");
+
+    for (const id of WORKSPACE_IDS) {
+      expect(WORKSPACE_TITLES[id].trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("normalizes requested or persisted 'preview' routes cleanly to 'library' (Preview)", () => {
+    expect(normalizeWorkspaceID("preview")).toBe("library");
+    expect(normalizeWorkspaceID("  preview  ")).toBe("library");
+    expect(normalizeWorkspaceID("literature")).toBe("literature");
+    expect(normalizeWorkspaceID("library")).toBe("library");
+    expect(normalizeWorkspaceID("unknown-route")).toBe("research");
+    expect(normalizeWorkspaceID(null, "library")).toBe("library");
+    expect(normalizeWorkspaceID(undefined)).toBe("research");
+  });
 });
 
 describe("filterPapers", () => {
@@ -95,10 +130,43 @@ describe("filterPapers", () => {
     ).toEqual(["a", "b"]);
   });
 
-  it("does not expose paper rows in workspaces with their own data source", () => {
+  it("does not expose Preview paper rows in workspaces with their own data source", () => {
     expect(
       filterPapers(papers, { workspace: "molecules", query: "" }),
     ).toEqual([]);
+    expect(
+      filterPapers(papers, { workspace: "literature", query: "" }),
+    ).toEqual([]);
+  });
+
+  it("matches optional doi, journal, and authors metadata when present on Preview papers", () => {
+    const linked = [
+      paper({
+        id: "linked-1",
+        title: "Photoreduction of Benzophenone",
+        doi: "10.1021/jacs.5c01234",
+        journal: "Journal of the American Chemical Society",
+        authors: ["Alice Smith", "Bob Chen"],
+      } as Partial<Paper>),
+    ];
+    expect(
+      filterPapers(linked, {
+        workspace: "library",
+        query: "10.1021/jacs.5c01234",
+      }).map((item) => item.id),
+    ).toEqual(["linked-1"]);
+    expect(
+      filterPapers(linked, {
+        workspace: "library",
+        query: "american chemical society",
+      }).map((item) => item.id),
+    ).toEqual(["linked-1"]);
+    expect(
+      filterPapers(linked, {
+        workspace: "library",
+        query: "bob chen",
+      }).map((item) => item.id),
+    ).toEqual(["linked-1"]);
   });
 });
 

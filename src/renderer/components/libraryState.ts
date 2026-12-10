@@ -6,6 +6,7 @@ export type WorkspaceID =
   | "hplc"
   | "terminal"
   | "research-runs"
+  | "literature"
   | "library"
   | "favorites"
   | "concepts"
@@ -21,19 +22,20 @@ export type WorkspaceID =
 export const WORKSPACE_TITLES: Record<WorkspaceID, string> = {
   skills: "研究技能",
   reaction: "反应项目",
-  hplc: "HPLC Analyzer",
+  hplc: "HPLC",
   terminal: "终端",
-  "research-runs": "研究工作台",
-  library: "论文阅读",
+  "research-runs": "Research",
+  literature: "Literature",
+  library: "Preview",
   favorites: "收藏",
   concepts: "知识网络",
   research: "对话",
-  molecules: "结构分析",
-  analysis: "数据分析",
-  spectroscopy: "谱图分析",
-  drawing: "结构绘制",
-  modeling: "三维建模",
-  wavefunction: "波函数分析",
+  molecules: "Structure",
+  analysis: "Data",
+  spectroscopy: "Spectrum",
+  drawing: "Draw",
+  modeling: "Model",
+  wavefunction: "Wavefunction",
   projects: "项目",
 };
 
@@ -43,6 +45,7 @@ export const WORKSPACE_IDS: readonly WorkspaceID[] = [
   "hplc",
   "terminal",
   "research-runs",
+  "literature",
   "library",
   "favorites",
   "concepts",
@@ -55,6 +58,18 @@ export const WORKSPACE_IDS: readonly WorkspaceID[] = [
   "wavefunction",
   "projects",
 ];
+
+export function normalizeWorkspaceID(
+  value: string | null | undefined,
+  fallback: WorkspaceID = "research",
+): WorkspaceID {
+  if (!value) return fallback;
+  const trimmed = value.trim();
+  if (trimmed === "preview") return "library";
+  return (WORKSPACE_IDS as readonly string[]).includes(trimmed)
+    ? (trimmed as WorkspaceID)
+    : fallback;
+}
 
 export interface PaperFilter {
   workspace: WorkspaceID;
@@ -83,6 +98,11 @@ export function filterPapers(
     const conceptText = paper.analysis?.concepts
       .map((concept) => `${concept.name} ${concept.definition}`)
       .join(" ");
+    const extended = paper as Paper & {
+      doi?: string;
+      journal?: string;
+      authors?: readonly string[];
+    };
     const searchable = normalize(
       [
         paper.title,
@@ -90,6 +110,9 @@ export function filterPapers(
         paper.notes,
         paper.analysis?.summary ?? "",
         conceptText ?? "",
+        extended.doi ?? "",
+        extended.journal ?? "",
+        extended.authors?.join(" ") ?? "",
       ].join(" "),
     );
 

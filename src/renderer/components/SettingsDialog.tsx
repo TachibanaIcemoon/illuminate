@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  formatBlindReviewTerms,
+  parseBlindReviewTerms,
+} from "../../shared/anonymize";
 import { APP_NAME, APP_TAGLINE, BRAND_ASSET } from "../../shared/brand";
 import {
   providerDefaults,
@@ -396,6 +400,11 @@ function GeneralSettings({
   draft: Preferences;
   setDraft: React.Dispatch<React.SetStateAction<Preferences>>;
 }) {
+  const blindReviewEnabled = Boolean(draft.blindReviewMode);
+  const [blindTermsText, setBlindTermsText] = useState(() =>
+    formatBlindReviewTerms(draft.blindReviewTerms),
+  );
+
   return (
     <div className="settings-section">
       <SettingsHeading title="通用" description="调整界面与后续 AI 输出方式。" />
@@ -454,6 +463,121 @@ function GeneralSettings({
           </select>
         </label>
         <p>这些选项用于新生成的内容，已有分析保持不变。</p>
+      </div>
+      <div
+        className="form-group"
+        style={{
+          padding: "14px 16px",
+          borderRadius: "var(--radius-medium)",
+          border: blindReviewEnabled
+            ? "1px solid color-mix(in srgb, var(--signal-green) 46%, var(--line))"
+            : "1px solid var(--line)",
+          background: blindReviewEnabled
+            ? "color-mix(in srgb, var(--signal-green-soft) 55%, var(--surface))"
+            : "color-mix(in srgb, var(--surface) 70%, transparent)",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "10px",
+          }}
+        >
+          <h3>竞赛盲审脱敏模式</h3>
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              padding: "2px 8px",
+              borderRadius: "999px",
+              fontSize: "11px",
+              fontWeight: 600,
+              color: blindReviewEnabled ? "var(--signal-green)" : "var(--graphite)",
+              background: blindReviewEnabled
+                ? "var(--signal-green-soft)"
+                : "var(--hover)",
+            }}
+          >
+            {blindReviewEnabled ? "盲审保护已启用" : "未启用"}
+          </span>
+        </div>
+        <label
+          style={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: "10px",
+            gridTemplateColumns: "none",
+            cursor: "pointer",
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={blindReviewEnabled}
+            onChange={(event) => {
+              const checked = event.currentTarget.checked;
+              setDraft((current) => ({
+                ...current,
+                blindReviewMode: checked,
+              }));
+            }}
+            style={{
+              width: "16px",
+              height: "16px",
+              marginTop: "2px",
+              padding: 0,
+              flex: "0 0 auto",
+              accentColor: "var(--signal-green)",
+              cursor: "pointer",
+            }}
+          />
+          <span style={{ lineHeight: 1.5 }}>
+            开启竞赛盲审脱敏模式（录屏、截图与导出材料自动隐藏高校名称、本地用户名路径与自定义姓名）
+          </span>
+        </label>
+        <label
+          style={{
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 1fr)",
+            gap: "6px",
+          }}
+        >
+          <span>
+            自定义脱敏词条（学校简称、指导教师、参赛学生姓名、设备编号等，用逗号或换行分隔）
+          </span>
+          <textarea
+            rows={3}
+            value={blindTermsText}
+            placeholder="例如：校名简称、导师姓名、参赛队员姓名、实验室房间号或设备标签"
+            onChange={(event) => {
+              const nextRaw = event.currentTarget.value;
+              setBlindTermsText(nextRaw);
+              const parsed = parseBlindReviewTerms(nextRaw);
+              setDraft((current) => ({
+                ...current,
+                blindReviewTerms: parsed,
+              }));
+            }}
+            style={{
+              width: "100%",
+              minWidth: 0,
+              minHeight: "66px",
+              padding: "7px 9px",
+              border: "1px solid var(--line-strong)",
+              borderRadius: "var(--radius-small)",
+              background: "var(--surface)",
+              color: "var(--ink)",
+              font: "inherit",
+              fontSize: "12px",
+              lineHeight: 1.5,
+              resize: "vertical",
+            }}
+          />
+        </label>
+        <p style={{ margin: 0 }}>
+          开启后也可随时通过窗口顶部工具栏的「盲审脱敏」徽章一键切换；底层真实工作目录与终端会话不受影响。
+        </p>
       </div>
     </div>
   );
@@ -665,6 +789,9 @@ function SettingsHeading({ title, description }: { title: string; description: s
 function clonePreferences(preferences: Preferences): Preferences {
   return {
     ...preferences,
+    ...(preferences.blindReviewTerms === undefined
+      ? {}
+      : { blindReviewTerms: [...preferences.blindReviewTerms] }),
     configurations: Object.fromEntries(
       Object.entries(preferences.configurations).map(([key, value]) => [
         key,

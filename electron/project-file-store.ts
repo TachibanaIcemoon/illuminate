@@ -1,9 +1,14 @@
 import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
+import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, unlink } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { ProjectLocalEntry, ProjectLocalReadResult } from "../src/shared/ipc.js";
 import type { ProjectFileData, ProjectFileEntry } from "../src/shared/projectFiles.js";
+import { atomicWriteJson } from "./atomic-file.js";
 
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
+const MAX_LOCAL_FILE_BYTES = 64 * 1024 * 1024;
+const LOCAL_FOLDERS_FILENAME = "project-local-folders.v1.json";
+const mappingQueues = new Map<string, Promise<unknown>>();
 
 export function projectFilePath(value: unknown, allowRoot = false): string {
   if (typeof value !== "string" || value.length > 1024)
@@ -22,9 +27,184 @@ export function projectFilePath(value: unknown, allowRoot = false): string {
 export class ProjectFileStore {
   constructor(private readonly dataRoot: string) {}
 
-  root(projectID: string): string {
+  private validateProjectID(projectID: string): string {
     if (typeof projectID !== "string" || !/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(projectID))
       throw new Error("项目标识无效。");
+    return projectID;
+  }
+
+  private localFoldersPath(): string {
+    return resolve(this.dataRoot, LOCAL_FOLDERS_FILENAME);
+  }
+
+  private serializeMapping<T>(work: () => Promise<T>): Promise<T> {
+    const key = this.localFoldersPath();
+    const previous = mappingQueues.get(key) ?? Promise.resolve();
+    const task = previous.then(work);
+    const settled = task.catch(() => undefined);
+    mappingQueues.set(key, settled);
+    void settled.then(() => {
+      if (mappingQueues.get(key) === settled) mappingQueues.delete(key);
+    });
+    return task;
+  }
+
+  private async loadLocalFolderMap(): Promise<Record<string, string>> {
+    try {
+      const raw = JSON.parse(await readFile(this.localFoldersPath(), "utf8")) as unknown;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw))
+        throw new Error("项目本地文件夹映射格式无效。");
+      const result: Record<string, string> = {};
+      for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(key) && typeof value === "string" && value.length > 0 && isAbsolute(value)) {
+          result[key] = value;
+        }
+      }
+      return result;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      throw error;
+    }
+  }
+
+  async getLocalFolder(projectID: string): Promise<string | null> {
+    this.validateProjectID(projectID);
+    const map = await this.loadLocalFolderMap();
+    return map[projectID] ?? null;
+  }
+
+  async bindLocalFolder(projectID: string, directoryPath: string): Promise<string> {
+    this.validateProjectID(projectID);
+    if (typeof directoryPath !== "string" || !directoryPath.trim() || !isAbsolute(directoryPath))
+      throw new Error("请选择有效的本地文件夹绝对路径。");
+    const resolved = await realpath(directoryPath);
+    const info = await lstat(resolved);
+    if (!info.isDirectory()) throw new Error("所选路径不是文件夹。");
+    await this.serializeMapping(async () => {
+      const map = await this.loadLocalFolderMap();
+      map[projectID] = resolved;
+      await atomicWriteJson(this.localFoldersPath(), map);
+    });
+    return resolved;
+  }
+
+  async unbindLocalFolder(projectID: string): Promise<void> {
+    this.validateProjectID(projectID);
+    await this.serializeMapping(async () => {
+      const map = await this.loadLocalFolderMap();
+      if (!(projectID in map)) return;
+      delete map[projectID];
+      await atomicWriteJson(this.localFoldersPath(), map);
+    });
+  }
+
+  async resolveRevealFolder(projectID: string): Promise<string> {
+    const local = await this.getLocalFolder(projectID);
+    if (local) {
+      const info = await lstat(local).catch(() => undefined);
+      if (info?.isDirectory()) return local;
+    }
+    return this.ensureRoot(projectID);
+  }
+
+  private isInsideRealRoot(boundReal: string, targetReal: string): boolean {
+    const rel = relative(boundReal, targetReal);
+    return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+  }
+
+  private async resolveBoundRoot(projectID: string): Promise<string | null> {
+    const configured = await this.getLocalFolder(projectID);
+    if (!configured) return null;
+    const resolved = await realpath(configured).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!resolved) throw new Error("关联的本地文件夹不存在或已被移动，请重新关联。");
+    const info = await lstat(resolved);
+    if (!info.isDirectory()) throw new Error("关联的本地路径不再是文件夹，请重新关联。");
+    return resolved;
+  }
+
+  private async locateLocal(boundReal: string, normalizedPath: string) {
+    const candidate = normalizedPath ? resolve(boundReal, ...normalizedPath.split("/")) : boundReal;
+    if (!this.isInsideRealRoot(boundReal, candidate))
+      throw new Error("文件路径超出当前项目关联的本地文件夹。");
+    const targetReal = await realpath(candidate).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!targetReal) return undefined;
+    if (!this.isInsideRealRoot(boundReal, targetReal))
+      throw new Error("文件路径超出当前项目关联的本地文件夹。");
+    const info = await lstat(targetReal);
+    return { targetReal, info };
+  }
+
+  async listLocal(projectID: string, directory = ""): Promise<ProjectLocalEntry[]> {
+    this.validateProjectID(projectID);
+    const normalized = projectFilePath(directory, true);
+    const boundReal = await this.resolveBoundRoot(projectID);
+    if (!boundReal) return [];
+    const located = await this.locateLocal(boundReal, normalized);
+    if (!located) throw new Error("关联的本地文件夹内不存在该子目录。");
+    if (!located.info.isDirectory()) throw new Error("请选择关联文件夹内的子目录。");
+    const items = await readdir(located.targetReal, { withFileTypes: true });
+    if (items.length > 2000) throw new Error("此目录条目超过2000个，请使用更具体的子目录。");
+    const entries: ProjectLocalEntry[] = [];
+    for (const item of items) {
+      // Ignore entries whose names are not valid relative segments (e.g. trailing dots or reserved names)
+      let relativePath: string;
+      try {
+        relativePath = projectFilePath([normalized, item.name].filter(Boolean).join("/"));
+      } catch {
+        continue;
+      }
+      const candidatePath = join(located.targetReal, item.name);
+      const resolvedItem = await realpath(candidatePath).catch(() => undefined);
+      if (!resolvedItem || !this.isInsideRealRoot(boundReal, resolvedItem)) continue;
+      const stat = await lstat(resolvedItem).catch(() => undefined);
+      if (!stat || (!stat.isFile() && !stat.isDirectory())) continue;
+      entries.push({
+        name: item.name,
+        relativePath,
+        kind: stat.isDirectory() ? "directory" : "file",
+        size: stat.isDirectory() ? 0 : stat.size,
+        updatedAt: Math.round(stat.mtimeMs),
+      });
+    }
+    return entries.sort(
+      (a, b) =>
+        Number(b.kind === "directory") - Number(a.kind === "directory") ||
+        a.name.localeCompare(b.name),
+    );
+  }
+
+  async readLocal(projectID: string, relativePath: string): Promise<ProjectLocalReadResult> {
+    this.validateProjectID(projectID);
+    const normalized = projectFilePath(relativePath);
+    const boundReal = await this.resolveBoundRoot(projectID);
+    if (!boundReal) throw new Error("当前项目未关联本地文件夹。");
+    const located = await this.locateLocal(boundReal, normalized);
+    if (!located || !located.info.isFile())
+      throw new Error("关联的本地文件夹内没有此文件。");
+    if (located.info.size > MAX_LOCAL_FILE_BYTES)
+      throw new Error("本地文件夹单次读取上限为 64 MiB。");
+    const handle = await open(located.targetReal, "r");
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > MAX_LOCAL_FILE_BYTES)
+        throw new Error("本地文件过大或无法读取（上限 64 MiB）。");
+      const bytes = await handle.readFile();
+      if (bytes.length > MAX_LOCAL_FILE_BYTES)
+        throw new Error("本地文件在读取期间超过 64 MiB 上限，请重试。");
+      return { path: normalized, bytes: new Uint8Array(bytes) };
+    } finally {
+      await handle.close();
+    }
+  }
+
+  root(projectID: string): string {
+    this.validateProjectID(projectID);
     return resolve(this.dataRoot, "Projects", projectID);
   }
 
@@ -62,26 +242,62 @@ export class ProjectFileStore {
   async list(projectID: string, directory = ""): Promise<ProjectFileEntry[]> {
     const path = projectFilePath(directory, true);
     const { target, info } = await this.locate(projectID, path);
-    if (!info) return [];
-    if (!info.isDirectory()) throw new Error("请选择项目内的文件夹。");
-    const names = await readdir(target, { withFileTypes: true });
-    if (names.length > 2000) throw new Error("此目录条目超过2000个，请使用更具体的子目录。");
-    const entries = await Promise.all(names.filter((name) => !name.isSymbolicLink()).map(async (item) => {
-      const stat = await lstat(join(target, item.name));
-      return {
-        path: [path, item.name].filter(Boolean).join("/"),
-        name: item.name,
-        size: stat.size,
-        directory: stat.isDirectory(),
-      };
-    }));
-    return entries.sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
+    if (info && !info.isDirectory()) throw new Error("请选择项目内的文件夹。");
+    const merged = new Map<string, ProjectFileEntry>();
+    if (info) {
+      const names = await readdir(target, { withFileTypes: true });
+      if (names.length > 2000) throw new Error("此目录条目超过2000个，请使用更具体的子目录。");
+      const internalEntries = await Promise.all(names.filter((name) => !name.isSymbolicLink()).map(async (item) => {
+        const stat = await lstat(join(target, item.name));
+        return {
+          path: [path, item.name].filter(Boolean).join("/"),
+          name: item.name,
+          size: stat.size,
+          directory: stat.isDirectory(),
+        };
+      }));
+      for (const entry of internalEntries) merged.set(entry.path, entry);
+    }
+    const boundReal = await this.resolveBoundRoot(projectID).catch(() => null);
+    if (boundReal) {
+      const located = await this.locateLocal(boundReal, path);
+      if (located) {
+        if (!located.info.isDirectory()) {
+          if (!info) throw new Error("请选择项目内的文件夹。");
+        } else {
+          const localEntries = await this.listLocal(projectID, path);
+          for (const item of localEntries) {
+            if (!merged.has(item.relativePath)) {
+              merged.set(item.relativePath, {
+                path: item.relativePath,
+                name: item.name,
+                size: item.size,
+                directory: item.kind === "directory",
+              });
+            }
+          }
+        }
+      }
+    }
+    return [...merged.values()].sort(
+      (a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name),
+    );
   }
 
   async read(projectID: string, requested: string): Promise<ProjectFileData> {
     const path = projectFilePath(requested);
     const { target, info } = await this.locate(projectID, path);
-    if (!info?.isFile()) throw new Error("项目内没有此文件，请先列出项目文件。");
+    if (!info?.isFile()) {
+      const boundReal = await this.resolveBoundRoot(projectID).catch(() => null);
+      if (boundReal) {
+        const located = await this.locateLocal(boundReal, path);
+        if (located?.info.isFile()) {
+          const local = await this.readLocal(projectID, path);
+          return { path: local.path, name: basename(local.path), bytes: local.bytes };
+        }
+      }
+      throw new Error("项目内没有此文件，请先列出项目文件。");
+    }
     if (info.size > MAX_FILE_BYTES) throw new Error("此文件超过128MB，请通过对应工作区的大文件导入入口读取。");
     const handle = await open(target, "r");
     try {

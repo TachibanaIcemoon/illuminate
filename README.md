@@ -6,13 +6,16 @@
 
 illuminate 是面向实验与科研工作流的 Windows 桌面应用。可以从对话提出问题，用技能查文献、处理文件、分析实验数据，或打开对应工作区继续操作。
 
-## 功能
+## 功能与六类二级模块化架构
 
-- **对话和研究**。输入 `/` 选择技能，使用 `/research` 发起多角色调研，在研究记录中查看运行状态、资料来源和报告。`/hplc` 和 `/terminal` 分别用于液相数据和远程主机。
-- **文献和知识网络**。阅读 PDF、整理引用、关联项目资料，识别扫描件文字和读取 DOCX 正文。侧栏可直接进入 **文献库** 和知识网络。
-- **反应研究**。在 **反应研究** 中设计化学空间与实验批次，录入 UPLC 结果，用高斯过程贝叶斯优化推荐下一轮条件，并保留人工审核记录。
-- **分子、三维建模与波函数**。使用 Reactio Draw 编辑分子和反应式，导入或导出 CDX/CDXML，在三维建模中手动搭建和分析结构（Python 建模运行时为可选组件，缺失时手动编辑和文件导入仍可用），并用波函数工作区处理体数据。
-- **终端**。在桌面应用中打开本地终端，或通过 SSH 和 SFTP 操作已授权的远程主机。
+左侧导航与模块化代码（`src/renderer/modules/<level1>/<level2>/`）统一组织为六个一级目录，其中 **`Literature`** 与 **`Preview`** 紧邻排列；所有功能工作区右侧均常驻可收起（`Ctrl+\`）、可拖动调整宽度的 **AI 助手侧栏**，并向自然语言全面开放全部模块工具接口：
+
+- **项目（`/project`）**：包含 **默认工作区**、用户自定义独立项目工作区与 **创建项目**。每个项目均可 **关联本地磁盘文件夹**、实时浏览本地目录与预览文件、关联文献文件夹并统一管理实验资料与笔记。
+- **探索**：`Research`（`/research` 多智能体科研调研）、`Draw`（`/draw` Reactio Draw 二维结构与反应式绘制、CDX/CDXML 导入导出）、`Model`（`/model` 三维原子与晶体建模），工作区内顶栏可随时切换所属项目。
+- **数据**：`Data`（`/data` 数据统计与回归）、`Spectrum`（`/spectrum` 谱图寻峰、积分与智能体解读）、`Structure`（`/structure` 分子结构、轨迹与集体变量，兼容 `/molecule`）、`Wavefunction`（`/wavefunction` 三维波函数与体数据积分）、`HPLC`（`/hplc` 液相批次解析与自然语言趋势曲线）。
+- **Literature（`/literature`）**：以开源 CLI 引擎 [PaperSearch](https://github.com/dr-dumpling/PaperSearch)（`v0.9.1`）为受控底层工具的原生学术文献平台，包含 **Search**（20+ 数据库与知网检索、DeepSeek 自然语言规划、DOI 权威核验与去重）、**Full Text**（正文片段检索与摘要/全文三态区分）、**Metrics**（IF / JCR / 中科院分区 / 新锐分区对比）、**Citations**（参考文献与施引追踪及真实引文网络可视化）、**Downloads**（开放获取全文与 Supporting Information 补充材料下载、复旦大学 CARSI 等高校订阅配置、队列管理）、**Zotero**（本地文献库协同、查重、缺失 PDF 补全及写入前 `dryRun` 授权预览）和专属 **Literature Settings**。详见 [Literature & PaperSearch 集成指南](docs/LITERATURE_PAPERSEARCH.md)。
+- **Preview（`/preview`）**：紧邻 `Literature` 的一级阅读与知识分析模块，100% 完整承接原 Literature 模块全部功能——**PDF 阅读器**（高亮批注、书签、收藏、带批注导出、拖放导入及 **正文 PDF ↔ 补充材料 SI 一键切换**）、**文献文件夹与项目关联**、跨文件夹多文献 **知识网络（概念图谱与引用脉络）**、DOCX 与离线 OCR 技能及右侧论文 AI 导读与笔记。
+- **终端（`/terminal`）**：单击直达，支持 **PowerShell**、**CMD** 与 **SSH / SFTP** 快速切换，自动继承项目关联本地目录作为工作目录，并支持右侧 AI 助手实时在终端内执行命令与解读输出。
 
 ### HPLC 数据分析
 
@@ -55,7 +58,7 @@ npm start
 
 Electron 主进程负责本地文件、凭据、分析任务和科学计算进程。React、TypeScript 和 Vite 提供界面。受限的 preload 在进程之间传递数据。Python Worker 管理原子建模，Multiwfn 和 Bader 为可选计算引擎。相关运行时的准备方式见[开发与打包](docs/repository.md)。
 
-- [使用说明](docs/USER_GUIDE.md) · [HPLC Analyzer](docs/HPLC_Analyzer/README.md)
+- [使用说明](docs/USER_GUIDE.md) · [Literature & PaperSearch 指南](docs/LITERATURE_PAPERSEARCH.md) · [HPLC Analyzer](docs/HPLC_Analyzer/README.md)
 - [技术架构](docs/ARCHITECTURE.md) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md)
 - [第三方许可与组件来源](THIRD_PARTY_NOTICES.md)
 

@@ -2,7 +2,14 @@ import { clipboard, dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent
 import { z } from "zod";
 import type { IPCHandlerOptions } from "./ipc-handlers.js";
 import { terminalChannels } from "../src/shared/terminal.js";
-import { TerminalProfiles, sessionID, terminalInput, terminalRequest } from "./terminal-profiles.js";
+import {
+  TerminalProfiles,
+  sessionID,
+  terminalExecRequest,
+  terminalInput,
+  terminalReadMaxChars,
+  terminalRequest,
+} from "./terminal-profiles.js";
 import { TerminalSessions, type VerifyHost } from "./terminal-sessions.js";
 import { downloadSftp, listSftp, makeSftpDirectory, remoteName, remotePath, renameSftpFile, safeDownloadName, uploadSftp } from "./terminal-files.js";
 
@@ -99,4 +106,9 @@ export function registerTerminalHandlers({ getMainWindow, services }: IPCHandler
   ipcMain.handle(terminalChannels.renameFile, trusted(async (window, id: unknown, path: unknown, from: unknown, to: unknown) =>
     renameSftpFile(await sessions(window).sftp(sessionID.parse(id)), remotePath.parse(path), remoteName.parse(from), remoteName.parse(to))));
   ipcMain.handle(terminalChannels.cancelTransfer, trusted((window, id: unknown) => sessions(window).cancelTransfer(sessionID.parse(id))));
+  ipcMain.handle(terminalChannels.listSessions, trusted((window) => sessions(window).listSessions()));
+  ipcMain.handle(terminalChannels.readOutput, trusted((window, rawID: unknown, maxChars?: unknown) =>
+    sessions(window).readOutput(z.string().trim().min(1).max(128).parse(rawID), terminalReadMaxChars.parse(maxChars))));
+  ipcMain.handle(terminalChannels.execute, trusted((window, input: unknown) =>
+    sessions(window).execute(terminalExecRequest.parse(input), verify(window))));
 }

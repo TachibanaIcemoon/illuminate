@@ -2,7 +2,7 @@ import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { atomicWriteJson } from "./atomic-file.js";
 import { id } from "../src/shared/reaction/schema.js";
-import { demoProject, demoTemplate } from "../src/shared/reaction/demo.js";
+import { demoProject, demoTemplate, photoreactionProject } from "../src/shared/reaction/demo.js";
 import {
   applyReactionCommand, createProjectInput, newProject, projectCommand, projectSchema,
   recordChange, validateProjectReferences,
@@ -84,7 +84,13 @@ export class ReactionStore {
   async create(input: CreateProject): Promise<ReactionProject> {
     const data = createProjectInput.parse(input);
     const at = this.timestamp();
-    return this.write(data.isDemo ? demoProject({ ...demoTemplate, name: data.name }, at) : newProject(data, at));
+    if (data.template === "photoreaction-bo") {
+      return this.write(photoreactionProject(data, at));
+    }
+    if (data.isDemo || data.template === "hmf-demo") {
+      return this.write(demoProject({ ...demoTemplate, name: data.name }, at));
+    }
+    return this.write(newProject(data, at));
   }
 
   async restore(text: string): Promise<ReactionProject> {

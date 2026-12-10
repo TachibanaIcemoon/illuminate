@@ -36,7 +36,13 @@ export const projectSchema = z.strictObject({
   optimizationRuns: z.array(optimization).max(500),
   audit: z.array(z.strictObject({ at: timestamp, revision, action: short, subject: z.string().max(4_000) })).max(40_000),
 });
-export const createProjectInput = z.strictObject({ name: short, reaction: reactionInfo, isDemo: z.boolean().default(false) });
+export const projectTemplates = ["blank", "hmf-demo", "photoreaction-bo"] as const;
+export const createProjectInput = z.strictObject({
+  name: short,
+  reaction: reactionInfo,
+  isDemo: z.boolean().default(false),
+  template: z.enum(projectTemplates).optional(),
+});
 export const projectVersion = z.strictObject({ projectId: id, revision });
 export const projectCommand = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("edit"), name: short, reaction: reactionInfo }),
@@ -64,7 +70,8 @@ export type ReactionProjectSummary = Pick<ReactionProject, "id" | "name" | "upda
 export function newProject(input: z.infer<typeof createProjectInput>, now: string): ReactionProject {
   return {
     schemaVersion: 1, id: crypto.randomUUID(), revision: 0, spaceRevision: 0,
-    ...input, createdAt: now, updatedAt: now, space: { reagents: [], factors: [], rules: [] },
+    name: input.name, reaction: input.reaction, isDemo: input.isDemo,
+    createdAt: now, updatedAt: now, space: { reagents: [], factors: [], rules: [] },
     spaceHistory: [], metadataHistory: [], screenings: [], batches: [], curves: [], results: [], literature: [], agentRuns: [], optimizationRuns: [],
     audit: [{ at: now, revision: 0, action: "create", subject: input.name }],
   };

@@ -57,6 +57,14 @@ export interface Paper {
   notes: string;
   reports: Record<string, string>;
   folderID?: string;
+  doi?: string;
+  authors?: string[];
+  journal?: string;
+  year?: number;
+  literatureRecordId?: string;
+  parentPaperId?: string;
+  attachmentRole?: "main" | "supplement";
+  supplementPaths?: string[];
 }
 
 export interface PaperFolder {
@@ -75,6 +83,8 @@ export interface Preferences {
   readerLevel: string;
   outputLanguage: "zh" | "en";
   appearance: "system" | "light" | "dark";
+  blindReviewMode?: boolean;
+  blindReviewTerms?: string[];
 }
 
 export interface ResearchReport {

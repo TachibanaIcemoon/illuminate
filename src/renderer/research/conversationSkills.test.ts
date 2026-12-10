@@ -1,43 +1,514 @@
 import { describe, expect, it, vi } from "vitest";
-import { demoProject, demoTemplate } from "../../shared/reaction/demo";
 import type { HplcAPI } from "../../shared/hplc/ipc";
 import type { HplcBatch } from "../../shared/hplc/types";
+import type { IlluminateAPI, ResearchPaperSearchResult } from "../../shared/ipc";
+import type { LiteratureAPI, UnifiedLiteratureRecord } from "../../shared/literature/types";
+import { demoProject, demoTemplate } from "../../shared/reaction/demo";
 import type { ReactionAPI } from "../../shared/reaction/ipc";
+import { WORKSPACE_IDS } from "../components/libraryState";
 import { filesToHplcUploads, isHplcArchiveFileName, isHplcCandidateFileName } from "../hplc/dropFiles";
-import * as moleculeStorage from "../molecule/projectStore";
-import { parseMoleculeText } from "../molecule/parsers";
 import {
-  checkSkillToolAccess, conversationSkills, findConversationSkill, isLocalSkillInvocation,
-  parseConversationSkill, searchConversationSkills, skillDraft, skillSourceMatches,
-} from "./conversationSkills";
+  ALL_SKILL_MODULES,
+  DATA_MODULES,
+  EXPLORE_MODULES,
+  LEVEL1_CATEGORIES,
+  LITERATURE_KNOWLEDGE_ITEM,
+  LITERATURE_PLATFORM_MODULE,
+  PREVIEW_KNOWLEDGE_ITEM,
+  PREVIEW_READER_MODULE,
+  TERMINAL_MODULE,
+  categoryForWorkspace,
+  moduleMetaForWorkspace,
+} from "../modules/registry";
+import { parseMoleculeText } from "../molecule/parsers";
+import * as moleculeStorage from "../molecule/projectStore";
 import { inspectBoundContext, researchToolSpecification, resolveOpenWorkspaceTarget } from "./context";
+import {
+  OPEN_SKILL_TOOLS,
+  checkSkillToolAccess,
+  conversationSkills,
+  findConversationSkill,
+  isLocalSkillInvocation,
+  parseConversationSkill,
+  searchConversationSkills,
+  skillDraft,
+  skillSourceMatches,
+} from "./conversationSkills";
 import { extractHplcBatchReceipt, importAndAnalyzeHplcUploads } from "./hplcTools";
+import { executeLiteratureAgentTool } from "./literatureAgentTools";
+import { OPEN_NATURAL_LANGUAGE_TOOL_SPEC } from "./openSkillCatalog";
+import { createResearchToolRunner } from "./researchToolRunner";
 import { executeSkillAnalysisTool } from "./skillAnalysisTools";
 import { contextKindTitle, workspaceForContext, type ResearchConversation, type ResearchToolCall } from "./types";
 
 const call = (tool: string, args: Record<string, unknown>): ResearchToolCall => ({ action: "tool", tool, arguments: args });
 
-describe("conversation skills", () => {
-  it("exposes every workbench and parses its canonical and alias commands", () => {
+describe("canonical 2-level module registry (6 Level-1 categories: Literature + adjacent Preview)", () => {
+  it("defines the 6 Level-1 categories and 2nd-level skill & non-skill modules", () => {
+    expect(LEVEL1_CATEGORIES.map((item) => [item.id, item.label, item.mode])).toEqual([
+      ["projects", "项目", "dropdown"],
+      ["explore", "探索", "dropdown"],
+      ["data", "数据", "dropdown"],
+      ["literature", "Literature", "dropdown"],
+      ["preview", "Preview", "dropdown"],
+      ["terminal", "终端", "direct"],
+    ]);
+    expect(EXPLORE_MODULES.map((item) => [item.title, item.command, item.workspace])).toEqual([
+      ["Research", "/research", "research-runs"],
+      ["Draw", "/draw", "drawing"],
+      ["Model", "/model", "modeling"],
+    ]);
+    expect(DATA_MODULES.map((item) => [item.title, item.command, item.workspace])).toEqual([
+      ["Data", "/data", "analysis"],
+      ["Spectrum", "/spectrum", "spectroscopy"],
+      ["Structure", "/structure", "molecules"],
+      ["Wavefunction", "/wavefunction", "wavefunction"],
+      ["HPLC", "/hplc", "hplc"],
+    ]);
+    expect(LITERATURE_PLATFORM_MODULE).toMatchObject({
+      category: "literature",
+      title: "Literature",
+      workspace: "literature",
+      command: "/literature",
+      isSkill: true,
+    });
+    expect(PREVIEW_READER_MODULE).toMatchObject({
+      category: "preview",
+      title: "Preview",
+      workspace: "library",
+      command: "/preview",
+      isSkill: true,
+    });
+    expect(PREVIEW_KNOWLEDGE_ITEM).toMatchObject({
+      category: "preview",
+      title: "知识网络",
+      workspace: "concepts",
+      isSkill: false,
+      command: undefined,
+    });
+    expect(LITERATURE_KNOWLEDGE_ITEM).toBe(PREVIEW_KNOWLEDGE_ITEM);
+    expect(TERMINAL_MODULE).toMatchObject({
+      category: "terminal",
+      title: "终端",
+      workspace: "terminal",
+      command: "/terminal",
+      isSkill: true,
+    });
+    expect(ALL_SKILL_MODULES).toHaveLength(11);
+  });
+
+  it("maps workspaces and folder scope to categories, badges, and quick prompts", () => {
+    expect(categoryForWorkspace("projects")).toBe("projects");
+    expect(categoryForWorkspace("research-runs")).toBe("explore");
+    expect(categoryForWorkspace("literature")).toBe("literature");
+    expect(categoryForWorkspace("library")).toBe("preview");
+    expect(categoryForWorkspace("library", "folder-chem")).toBe("preview");
+    expect(categoryForWorkspace("favorites")).toBe("preview");
+    expect(categoryForWorkspace("concepts")).toBe("preview");
+    expect(categoryForWorkspace("molecules")).toBe("data");
+    expect(categoryForWorkspace("hplc")).toBe("data");
+    expect(categoryForWorkspace("terminal")).toBe("terminal");
+    expect(categoryForWorkspace("research")).toBeUndefined();
+
+    expect(moduleMetaForWorkspace("literature").badge).toBe("Literature");
+    expect(moduleMetaForWorkspace("library").badge).toBe("Preview");
+    expect(moduleMetaForWorkspace("library", "folder-chem").badge).toBe("文献文件夹");
+    expect(moduleMetaForWorkspace("concepts").badge).toBe("知识网络");
+    expect(moduleMetaForWorkspace("concepts").isSkill).toBe(false);
+    expect(moduleMetaForWorkspace("molecules")).toMatchObject({
+      title: "Structure",
+      command: "/structure",
+      skillID: "structure",
+    });
+
+    for (const workspace of WORKSPACE_IDS) {
+      const meta = moduleMetaForWorkspace(workspace);
+      expect(meta.title.length).toBeGreaterThan(0);
+      expect(meta.quickPrompts.length).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
+describe("conversation skills (/literature vs /preview & verified PaperSearch tools)", () => {
+  it("separates /literature (PaperSearch platform) and /preview (PDF reader, folders & knowledge network)", () => {
     expect(conversationSkills.map((skill) => skill.workspace).filter(Boolean)).toEqual([
-      "research-runs", "projects", "library", "concepts", "analysis", "spectroscopy",
-      "molecules", "drawing", "modeling", "wavefunction", "reaction", "hplc", "terminal",
+      "research-runs",
+      "projects",
+      "literature",
+      "library",
+      "analysis",
+      "spectroscopy",
+      "molecules",
+      "drawing",
+      "modeling",
+      "wavefunction",
+      "reaction",
+      "hplc",
+      "terminal",
     ]);
     for (const skill of conversationSkills) {
       const invocation = parseConversationSkill(skill.command);
       expect(invocation?.skill.id).toBe(skill.id);
-      expect(isLocalSkillInvocation(invocation!)).toBe(skill.id === "settings" || (!!skill.workspace && skill.id !== "research"));
+      expect(isLocalSkillInvocation(invocation!)).toBe(
+        skill.id === "settings" || (!!skill.workspace && skill.id !== "research"),
+      );
     }
+
+    const litSkill = findConversationSkill("literature")!;
+    expect(litSkill).toMatchObject({
+      id: "literature",
+      command: "/literature",
+      title: "Literature",
+      workspace: "literature",
+    });
+    expect(litSkill.tools).toEqual([
+      "paper_search_query",
+      "paper_verify_doi",
+      "paper_search_snippets",
+      "paper_journal_metrics",
+      "paper_citations",
+      "paper_download",
+      "paper_open_in_preview",
+      "search_literature",
+      "open_workspace",
+    ]);
+
+    const previewSkill = findConversationSkill("preview")!;
+    expect(previewSkill).toMatchObject({
+      id: "preview",
+      command: "/preview",
+      title: "Preview",
+      workspace: "library",
+      workspaces: ["library", "favorites", "concepts"],
+    });
+    expect(previewSkill.tools).toEqual([
+      "read_paper",
+      "list_literature_folders",
+      "create_literature_folder",
+      "assign_folder_to_project",
+      "read_docx",
+      "ocr_scan",
+      "read_knowledge",
+      "citation_search",
+      "citation_expand",
+      "citation_compare",
+      "read_citation_network",
+      "open_workspace",
+    ]);
+    expect(parseConversationSkill("/pdf 总结当前论文")?.skill.id).toBe("preview");
+    expect(parseConversationSkill("/reader")?.skill.id).toBe("preview");
+    expect(parseConversationSkill("/预览")?.skill.id).toBe("preview");
+    expect(parseConversationSkill("/文献阅读")?.skill.id).toBe("preview");
+
+    // Zero-hallucination DeepSeek guidance in OPEN_NATURAL_LANGUAGE_TOOL_SPEC
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_search_query");
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_verify_doi");
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_journal_metrics");
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("严禁凭模型记忆编造");
+
+    // /knowledge remains omitted as a slash skill
+    expect(findConversationSkill("knowledge")).toBeUndefined();
+    expect(parseConversationSkill("/knowledge 展开引用")).toBeUndefined();
+
+    // /structure canonical + /molecule seamless alias compatibility
+    expect(findConversationSkill("molecule")?.id).toBe("structure");
+    expect(parseConversationSkill("/structure 计算 RMSD")?.skill.id).toBe("structure");
+    expect(parseConversationSkill("/molecule 计算 RMSD")?.skill.id).toBe("structure");
+    expect(parseConversationSkill("/轨迹")?.skill.id).toBe("structure");
+
+    // Terminal live execution tools & aliases
+    const terminal = findConversationSkill("terminal")!;
+    expect(terminal.tools).toEqual([
+      "terminal_list_sessions",
+      "terminal_open_session",
+      "terminal_run_command",
+      "terminal_read_output",
+      "open_workspace",
+    ]);
+    expect(parseConversationSkill("/powershell")?.skill.id).toBe("terminal");
+    expect(parseConversationSkill("/cmd")?.skill.id).toBe("terminal");
+    expect(parseConversationSkill("/ssh")?.skill.id).toBe("terminal");
+    expect(parseConversationSkill("/终端")?.skill.id).toBe("terminal");
+
     expect(parseConversationSkill("/MODEL 核对模型")?.topic).toBe("核对模型");
     expect(parseConversationSkill("/wave")?.skill.id).toBe("wavefunction");
     expect(parseConversationSkill("/uplc 生成二苯甲醇产率曲线")?.skill.id).toBe("hplc");
     expect(parseConversationSkill("/色谱")?.skill.id).toBe("hplc");
-    expect(parseConversationSkill("/ssh")?.skill.id).toBe("terminal");
-    expect(parseConversationSkill("/终端")?.skill.id).toBe("terminal");
     expect(parseConversationSkill("/data-info")).toBeUndefined();
     expect(searchConversationSkills("网格").map((skill) => skill.id)).toContain("wavefunction");
     expect(searchConversationSkills("液相").map((skill) => skill.id)).toContain("hplc");
     expect(searchConversationSkills("sftp").map((skill) => skill.id)).toContain("terminal");
+    expect(searchConversationSkills("分子").map((skill) => skill.id)).toContain("structure");
+  });
+
+  it("executes all 7 verified PaperSearch DeepSeek tools and navigates bidirectional Literature <-> Preview", async () => {
+    const sampleRecord: UnifiedLiteratureRecord = {
+      id: "rec-photo-1",
+      doi: "10.1021/jacs.5c01234",
+      title: "Photoreduction of Benzophenone via Ketyl Radical",
+      authors: ["Alice Smith", "Bob Chen"],
+      journal: "Journal of the American Chemical Society",
+      year: 2025,
+      abstract: "Quantitative study of benzophenone photoreduction in alcohol solvents.",
+      sources: ["crossref", "openalex"],
+      citationCount: 42,
+      pdfPath: "D:\\papers\\jacs_2025.pdf",
+      supplements: [
+        {
+          id: "si-1",
+          label: "Supporting Information",
+          filename: "ja5c01234_si_001.pdf",
+          path: "D:\\papers\\ja5c01234_si_001.pdf",
+          status: "saved",
+        },
+      ],
+      downloadStatus: "downloaded",
+      verified: {
+        doiVerified: true,
+        verifiedAt: "2026-12-09T10:00:00.000Z",
+        verifiedSources: ["crossref"],
+      },
+      previewPaperId: "paper-preview-1",
+      createdAt: "2026-12-09T10:00:00.000Z",
+      updatedAt: "2026-12-09T10:00:00.000Z",
+    };
+
+    const literatureAPI = {
+      search: vi.fn(async (req) => ({
+        query: req.query,
+        effectiveQuery: req.query,
+        mode: req.mode ?? "keyword",
+        sourcesRequested: ["crossref", "openalex"],
+        sourcesUsed: ["crossref", "openalex"],
+        sourceCounts: { crossref: 1, openalex: 1 },
+        failedSources: [],
+        errors: {},
+        warnings: [],
+        rawTotal: 2,
+        deduplicatedTotal: 1,
+        records: [sampleRecord],
+        searchedAt: "2026-12-09T10:00:00.000Z",
+      })),
+      verifyDois: vi.fn(async (dois: string[]) => ({
+        requested: dois,
+        found: [sampleRecord],
+        notFound: ["10.9999/fake.doi"],
+        lookupFailed: [],
+        verifiedAt: "2026-12-09T10:01:00.000Z",
+      })),
+      snippets: vi.fn(async (req) => ({
+        query: req.query,
+        total: 1,
+        bodyCount: 1,
+        abstractCount: 0,
+        titleCount: 0,
+        requiresApiKey: false,
+        configured: true,
+        message: "ok",
+        items: [
+          {
+            id: "snip-1",
+            contentKind: "body" as const,
+            section: "Experimental Section",
+            text: "Irradiation at 365 nm afforded benzhydrol in 92% yield.",
+            paper: {
+              paperId: "S2-123",
+              doi: sampleRecord.doi,
+              title: sampleRecord.title,
+              authors: sampleRecord.authors,
+              year: sampleRecord.year,
+              journal: sampleRecord.journal,
+            },
+          },
+        ],
+      })),
+      metrics: vi.fn(async () => ({
+        configured: true,
+        requiresKey: "EASYSCHOLAR_KEY" as const,
+        queriedAt: "2026-12-09T10:02:00.000Z",
+        dataSource: "EasyScholar (JCR / CAS)",
+        dataYearNote: "2024 JCR / 2025 中科院升级版",
+        message: "ok",
+        rows: [
+          {
+            journal: "Journal of the American Chemical Society",
+            status: "found" as const,
+            impactFactor: "14.5",
+            jcrQuartile: "Q1",
+            casUpgraded: "1区 Top",
+            citationCount: 42,
+            dataSource: "EasyScholar",
+            dataYearNote: "2024 JCR / 2025 CAS",
+          },
+        ],
+      })),
+      citations: vi.fn(async () => ({
+        targetDoi: sampleRecord.doi,
+        targetTitle: sampleRecord.title,
+        queriedAt: "2026-12-09T10:03:00.000Z",
+        citations: {
+          target: sampleRecord.doi,
+          relation: "citations" as const,
+          provider: "openalex" as const,
+          total: 1,
+          notes: [],
+          papers: [
+            {
+              paperId: "W999",
+              doi: "10.1002/anie.202509999",
+              title: "Automated Photochemical Continuous Flow",
+              authors: ["Carol Wu"],
+              year: 2026,
+              citationCount: 5,
+              referenceCount: 38,
+              source: "openalex" as const,
+            },
+          ],
+        },
+      })),
+      enqueueDownload: vi.fn(async () => [
+        {
+          taskId: "dl-1",
+          recordId: sampleRecord.id,
+          doi: sampleRecord.doi,
+          title: sampleRecord.title,
+          includeSupplements: true,
+          useEntitledAccess: false,
+          useSciHub: false,
+          status: "queued" as const,
+          stageLabel: "排队中",
+          supplements: [],
+          attempts: [],
+          createdAt: "2026-12-09T10:04:00.000Z",
+        },
+      ]),
+      openInPreview: vi.fn(async () => ({
+        paperId: "paper-preview-1",
+        record: sampleRecord,
+        alreadyInPreview: false,
+        importedSupplementPaperIds: ["paper-si-1"],
+      })),
+    } as unknown as LiteratureAPI;
+
+    const signal = new AbortController().signal;
+    const citations: ResearchPaperSearchResult[] = [];
+    const onNavigate = vi.fn();
+    const projects = [
+      { id: "proj-1", name: "光化学项目", createdAt: 1, updatedAt: 1, paperFolderIDs: [] },
+    ];
+
+    // 1. paper_search_query defaults verifyDois to true and appends verified citation
+    const searchOut = JSON.parse(
+      await executeLiteratureAgentTool(
+        call("paper_search_query", { query: "benzophenone photoreduction" }),
+        { projectID: "proj-1", mode: "readOnly", literature: literatureAPI, citations, signal },
+      ),
+    );
+    expect(literatureAPI.search).toHaveBeenCalledWith(
+      expect.objectContaining({ query: "benzophenone photoreduction", verifyDois: true }),
+    );
+    expect(searchOut.deduplicatedTotal).toBe(1);
+    expect(searchOut.records[0].doiVerified).toBe(true);
+    expect(citations).toHaveLength(1);
+
+    // 2. paper_verify_doi distinguishes verified vs notFound DOIs
+    const verifyOut = JSON.parse(
+      await executeLiteratureAgentTool(
+        call("paper_verify_doi", { dois: [sampleRecord.doi, "10.9999/fake.doi"] }),
+        { projectID: "proj-1", mode: "readOnly", literature: literatureAPI, citations, signal },
+      ),
+    );
+    expect(verifyOut.verifiedCount).toBe(1);
+    expect(verifyOut.notFound).toEqual(["10.9999/fake.doi"]);
+
+    // 3. paper_search_snippets
+    const snippetOut = JSON.parse(
+      await executeLiteratureAgentTool(
+        call("paper_search_snippets", { query: "365 nm benzhydrol yield" }),
+        { projectID: "proj-1", mode: "readOnly", literature: literatureAPI, citations, signal },
+      ),
+    );
+    expect(snippetOut.bodyCount).toBe(1);
+    expect(snippetOut.items[0].contentKind).toBe("body");
+
+    // 4. paper_journal_metrics
+    const metricsOut = JSON.parse(
+      await executeLiteratureAgentTool(
+        call("paper_journal_metrics", { journals: ["Journal of the American Chemical Society"] }),
+        { projectID: "proj-1", mode: "readOnly", literature: literatureAPI, signal },
+      ),
+    );
+    expect(metricsOut.rows[0]).toMatchObject({
+      impactFactor: "14.5",
+      jcrQuartile: "Q1",
+      casUpgraded: "1区 Top",
+    });
+
+    // 5. paper_citations
+    const citOut = JSON.parse(
+      await executeLiteratureAgentTool(
+        call("paper_citations", { doi: sampleRecord.doi, relation: "citations" }),
+        { projectID: "proj-1", mode: "readOnly", literature: literatureAPI, signal },
+      ),
+    );
+    expect(citOut.citations.total).toBe(1);
+
+    // 6. paper_download blocks readOnly mode and succeeds in workspace mode
+    await expect(
+      executeLiteratureAgentTool(
+        call("paper_download", { doi: sampleRecord.doi }),
+        { projectID: "proj-1", mode: "readOnly", literature: literatureAPI, signal },
+      ),
+    ).rejects.toThrow("工作区内修改");
+
+    const dlOut = JSON.parse(
+      await executeLiteratureAgentTool(
+        call("paper_download", { recordId: sampleRecord.id, includeSupplements: true }),
+        { projectID: "proj-1", mode: "workspace", literature: literatureAPI, signal },
+      ),
+    );
+    expect(dlOut.enqueuedCount).toBe(1);
+
+    // 7. paper_open_in_preview & createResearchToolRunner integration
+    const runner = createResearchToolRunner({
+      conversation: {
+        id: "conv-lit",
+        projectID: "proj-1",
+        title: "文献检索",
+        createdAt: 1,
+        updatedAt: 1,
+        draft: "",
+        mode: "workspace",
+        messages: [],
+      },
+      question: "在 Preview 中打开这篇论文",
+      currentOptions: {
+        projects: { projects, create: vi.fn() },
+        papers: [{ id: "paper-preview-1", title: sampleRecord.title } as never],
+        onNavigate,
+      },
+      getCurrentProjects: () => projects,
+      getConversation: () => undefined,
+      persist: vi.fn(async () => undefined),
+      api: { literature: literatureAPI } as unknown as IlluminateAPI,
+      signal,
+      sessionID: "sess-lit",
+      citations,
+      skill: findConversationSkill("literature"),
+    });
+
+    const previewOut = JSON.parse(
+      await runner(call("paper_open_in_preview", { recordId: sampleRecord.id })),
+    );
+    expect(previewOut.paperId).toBe("paper-preview-1");
+    expect(onNavigate).toHaveBeenCalledWith("library", "paper-preview-1", undefined, "proj-1");
+
+    // Verify open_workspace supports both "literature" and "preview"
+    await runner(call("open_workspace", { workspace: "literature" }));
+    expect(onNavigate).toHaveBeenCalledWith("literature", undefined, undefined, "proj-1");
+
+    await runner(call("open_workspace", { workspace: "preview", id: "paper-preview-1" }));
+    expect(onNavigate).toHaveBeenCalledWith("library", "paper-preview-1", undefined, "proj-1");
   });
 
   it("preserves the user's question while selecting or switching skills", () => {
@@ -47,15 +518,42 @@ describe("conversation skills", () => {
     expect(skillDraft(data, "/model 导出摘要")).toBe("/data 导出摘要");
   });
 
-  it("limits skill disclosure and actual tool targets to the selected area", () => {
-    const skill = findConversationSkill("data")!;
-    expect(researchToolSpecification(skill.tools)).toContain("analyze_data");
-    expect(researchToolSpecification(skill.tools)).not.toContain("analyze_spectrum");
-    expect(() => checkSkillToolAccess(skill, call("drawing_tool", {}))).toThrow("操作范围");
-    expect(() => checkSkillToolAccess(skill, call("inspect_asset", { namespace: "wavefunction" }))).toThrow("来源类型");
-    expect(() => checkSkillToolAccess(skill, call("open_workspace", { workspace: "analysis" }))).not.toThrow();
-    expect(() => checkSkillToolAccess(skill, call("open_workspace", { workspace: "reaction" }))).toThrow("工作区");
-    expect(skillSourceMatches(skill, { kind: "paper", title: "论文", sourceID: "p" })).toBe(false);
+  it("supports the open tool interface for cross-skill chaining while rejecting unregistered tools", () => {
+    const dataSkill = findConversationSkill("data")!;
+    const structureSkill = findConversationSkill("structure")!;
+    const litSkill = findConversationSkill("literature")!;
+    expect(researchToolSpecification(dataSkill.tools)).toContain("analyze_data");
+    expect(researchToolSpecification(litSkill.tools)).toContain("paper_search_query");
+    expect(OPEN_SKILL_TOOLS).toEqual(
+      expect.arrayContaining([
+        "paper_search_query",
+        "paper_verify_doi",
+        "paper_journal_metrics",
+        "paper_open_in_preview",
+        "analyze_data",
+        "analyze_spectrum",
+        "analyze_molecule",
+        "plot_hplc_curve",
+        "terminal_run_command",
+        "get_project_local_folder",
+        "citation_search",
+        "open_workspace",
+      ]),
+    );
+
+    expect(() => checkSkillToolAccess(dataSkill, call("analyze_spectrum", {}))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("terminal_run_command", { command: "dir" }))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("inspect_asset", { namespace: "wavefunction" }))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("open_workspace", { workspace: "literature" }))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("open_workspace", { workspace: "preview" }))).not.toThrow();
+
+    expect(() => checkSkillToolAccess(dataSkill, call("drawing_tool", {}))).toThrow("未注册的工具");
+    expect(() => checkSkillToolAccess(dataSkill, call("inspect_asset", { namespace: "invented_ns" }))).toThrow("来源类型");
+    expect(() => checkSkillToolAccess(dataSkill, call("open_workspace", { workspace: "invented_ws" }))).toThrow("工作区");
+
+    expect(skillSourceMatches(dataSkill, { kind: "paper", title: "论文", sourceID: "p" })).toBe(false);
+    expect(skillSourceMatches(structureSkill, { kind: "molecule", title: "结构", sourceID: "m1" })).toBe(true);
+    expect(skillSourceMatches(findConversationSkill("preview")!, { kind: "paper", title: "论文", sourceID: "p" })).toBe(true);
   });
 
   it("opens a real reaction project with its typed source", () => {

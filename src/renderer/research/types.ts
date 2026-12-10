@@ -17,6 +17,8 @@ export type ConversationContextKind =
   | "wavefunction"
   | "reaction"
   | "hplc"
+  | "terminal"
+  | "folder"
   | "file";
 
 export interface ConversationContext {
@@ -110,6 +112,8 @@ export const contextKindTitle = (kind: ConversationContextKind): string =>
     wavefunction: "波函数分析",
     reaction: "反应研究",
     hplc: "HPLC 批次",
+    terminal: "终端",
+    folder: "文献文件夹",
     file: "项目文件",
   })[kind];
 
@@ -117,7 +121,8 @@ export function workspaceForContext(context: ConversationContext): WorkspaceID {
   return ({
     paper: "library", molecule: "molecules", data: "analysis", project: "projects",
     knowledge: "concepts", spectrum: "spectroscopy", drawing: "drawing", modeling: "modeling",
-    wavefunction: "wavefunction", reaction: "reaction", hplc: "hplc", file: "projects",
+    wavefunction: "wavefunction", reaction: "reaction", hplc: "hplc", terminal: "terminal",
+    folder: "library", file: "projects",
   } as const)[context.kind];
 }
 

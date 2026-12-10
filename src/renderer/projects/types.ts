@@ -1,4 +1,11 @@
+import { clearBrandedStorage, readBrandedStorage } from "../workbench/brandStorage";
+
 export const DEFAULT_PROJECT_ID = "default-workspace";
+export const PROJECT_LOCAL_FOLDER_CHANGED_EVENT =
+  "illuminate:project-local-folder-changed";
+export const KNOWLEDGE_NETWORK_SELECT_EVENT =
+  "illuminate:knowledge-network-select";
+export const TERMINAL_OPEN_FOLDER_EVENT = "illuminate:terminal-open-folder";
 
 export interface WorkspaceProject {
   id: string;
@@ -6,6 +13,7 @@ export interface WorkspaceProject {
   createdAt: number;
   updatedAt: number;
   paperFolderIDs: string[];
+  localFolderPath?: string;
   archivedAt?: number;
 }
 
@@ -23,6 +31,99 @@ export interface ProjectAssetSummary {
   namespace: string;
   title: string;
   updatedAt: number | string;
+}
+
+export interface KnowledgeNetworkSelectionRequest {
+  paperIDs?: string[];
+  folderIDs?: string[];
+  mode?: "concepts" | "citations";
+  autoAnalyze?: boolean;
+  requestedAt: number;
+}
+
+let pendingKnowledgeSelection: KnowledgeNetworkSelectionRequest | undefined;
+
+export function requestKnowledgeNetworkSelection(
+  input: Omit<KnowledgeNetworkSelectionRequest, "requestedAt">,
+): KnowledgeNetworkSelectionRequest {
+  const detail: KnowledgeNetworkSelectionRequest = {
+    ...input,
+    paperIDs: input.paperIDs ? [...new Set(input.paperIDs)] : undefined,
+    folderIDs: input.folderIDs ? [...new Set(input.folderIDs)] : undefined,
+    requestedAt: Date.now(),
+  };
+  pendingKnowledgeSelection = detail;
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(
+        projectStorageKey("pending-knowledge-selection"),
+        JSON.stringify(detail),
+      );
+    } catch {
+      /* Session storage is optional; in-memory handoff still works. */
+    }
+    window.dispatchEvent(
+      new CustomEvent(KNOWLEDGE_NETWORK_SELECT_EVENT, { detail }),
+    );
+  }
+  return detail;
+}
+
+export function consumeKnowledgeNetworkSelection():
+  | KnowledgeNetworkSelectionRequest
+  | undefined {
+  let result = pendingKnowledgeSelection;
+  pendingKnowledgeSelection = undefined;
+  if (typeof window !== "undefined") {
+    try {
+      const key = projectStorageKey("pending-knowledge-selection");
+      const raw = window.sessionStorage.getItem(key);
+      window.sessionStorage.removeItem(key);
+      if (!result && raw) {
+        const parsed = JSON.parse(raw) as KnowledgeNetworkSelectionRequest;
+        if (
+          parsed &&
+          typeof parsed.requestedAt === "number" &&
+          Date.now() - parsed.requestedAt < 60_000
+        ) {
+          result = parsed;
+        }
+      }
+    } catch {
+      /* Ignore malformed or blocked sessionStorage. */
+    }
+  }
+  return result;
+}
+
+export function requestTerminalOpenFolder(
+  projectID: string,
+  cwd?: string,
+): void {
+  if (typeof window === "undefined") return;
+  const cleanCwd = cwd?.trim() || undefined;
+  try {
+    if (cleanCwd) {
+      window.sessionStorage.setItem(
+        projectStorageKey("pending-terminal-cwd"),
+        JSON.stringify({ projectID, cwd: cleanCwd, requestedAt: Date.now() }),
+      );
+    }
+  } catch {
+    /* Optional sessionStorage handoff. */
+  }
+  window.dispatchEvent(
+    new CustomEvent(TERMINAL_OPEN_FOLDER_EVENT, {
+      detail: { projectID, cwd: cleanCwd },
+    }),
+  );
+}
+
+export function localFolderBasename(folderPath?: string): string {
+  const trimmed = folderPath?.trim().replace(/[\\/]+$/, "") ?? "";
+  if (!trimmed) return "";
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) ?? trimmed;
 }
 
 export const workspaceForNamespace = (namespace: string): string | undefined =>
@@ -69,6 +170,7 @@ export const namespaceTitle = (namespace: string): string =>
 
 export function projectStorageKey(name: string): string {
   const preview =
+    typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("dataPreview") === "1";
   return `illuminate.${preview ? "data-preview." : ""}${name}`;
 }
@@ -92,5 +194,3 @@ export function writeSelection(name: string, value?: string): void {
     /* View selection is optional; document persistence reports its own errors. */
   }
 }
-import { clearBrandedStorage, readBrandedStorage } from "../workbench/brandStorage";
-

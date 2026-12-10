@@ -2,8 +2,23 @@
 
 ## 0.2.0-alpha · 2026-12-06
 
-### 待发布新增（HPLC 分析与平台完善）
+### 待发布新增（Literature & Preview 一级模块重构与 PaperSearch 学术引擎集成）
 
+- **原 Literature 无损整体迁移至一级模块 `Preview`（`/preview`）**：在侧边栏紧邻 `Literature` 新增一级功能 **`Preview`**，100% 完整保留原有 PDF 阅读器、高亮批注、书签、收藏、带批注 PDF 导出、拖放导入、快捷键、文献文件夹创建与多项目关联、跨文件夹多文献 **知识网络**、DOCX / 离线 OCR 技能、右侧论文 AI 导读（概览/导图/审稿/概念/图表/笔记/问答）以及 `library.json`（`v1`/`v2`）存储兼容性，并新增 **正文 PDF ↔ 补充材料 (SI) PDF 一键切换顶栏**。
+- **全新原生学术平台 `Literature`（`/literature`）与 PaperSearch `v0.9.1` 受控集成**：通过主进程受控进程外适配器（`electron/paper-search-adapter.ts`，`shell: false` + 临时 JSON 参数文件，严格隔离 `AGPL-3.0-only` 进程边界）构建蓝白 Liquid Glass 原生文献平台，包含 **Search**（21 数据源与知网检索、DeepSeek 零幻觉检索规划与后验 DOI 校验、批量 DOI 核验、去重与详情抽屉）、**Full Text**（正文语义片段检索及正文片段/摘要/完整论文三态区分）、**Metrics**（IF / 5Y-IF / JCR / 中科院升级版与基础版分区 / 新锐分区对比及数据来源年份标注）、**Citations**（参考文献与施引文献多跳追踪及真实引文交互式 SVG 网络可视化）、**Downloads**（开放获取全文与 PMC/Springer OA Supporting Information 自动发现下载、复旦大学 CARSI 等高校机构认证预设、5 阶段下载漏斗队列与 5 类故障诊断）、**Zotero**（本地安装版本检测、查重、缺失 PDF 补全、BibTeX/RIS/CSL-JSON/APA 导出及强制 `dryRun` 变更预览与一次性令牌用户授权）与专属 **Literature Settings**。
+- **`Literature` ↔ `Preview` 统一文献模型与 `Open in Preview` 零重复入库**：新增 `UnifiedLiteratureRecord`（持久化于 `Literature/literature-hub.v1.json`），支持从检索结果、文献详情与下载档案一键 **`Open in Preview`**，基于 SHA-256 内容哈希与规范化 DOI 自动复用已有条目、同步关联同一篇论文的正文与补充材料 PDF，并向对话开放 `papersearch_*` 与 `open_paper_in_preview` 自然语言工具。
+
+### 待发布新增（光化学多目标贝叶斯优化、HPLC–反应 HITL 定量回环与竞赛盲审脱敏）
+
+- **二苯甲酮光还原多目标贝叶斯优化与自动化定容工单（`/reaction`）**：内置「二苯甲酮光还原偶联 · 多目标优化」项目模板与 6 因子受约束化学空间，集成 `Matérn 5/2 GP-EI + Pareto` 多目标推荐引擎及 3 组寻优策略一键预设（高产率高选择性主路线、快速课时快筛路线、抑制过度还原路线）；**批次执行** 支持生成并导出 `20 mL` 反应瓶、`2000 µL` 恒定总体积的自动化工作站定容配液与防挥发旋盖工单（CSV / Excel）。
+- **`/hplc` → `/reaction` 一键 HITL 定量回填与跨模块 AI 工具**：反应工作区 **HPLC / UPLC** 页签新增「从 HPLC Analyzer 批次一键回填定量结果（HITL 人机回环）」卡片，支持样品与实验条件自动匹配及人工覆写、外标曲线自动对齐、转化率与产率预览，以及表观物料衡算超限（`>105%` 溶剂挥发浓缩提示）和 PDF 内外编号不一致的质量控制（QC）预警；开放自然语言跨模块 AI 工具 `create_photoreaction_bo_project` 与 `backfill_hplc_to_reaction`，并在 `/hplc`、`/reaction`、`/research` 与项目中心提供双向直达跳转。
+- **一键竞赛盲审脱敏模式（`竞赛盲审脱敏模式`）**：窗口顶部工具栏新增一键脱敏盾牌开关（`盲审脱敏` / `盲审脱敏已开启`），**设置 → 通用** 支持配置自定义脱敏词条；开启后实时在界面层脱敏高校与院系名称、自定义词条以及本地操作系统用户目录与工作区路径（映射为 `<USER_HOME>` / `<WORKSPACE>`），同时保持底层终端会话与文件读写路径完整可用。
+
+### 待发布新增（两级模块化架构、全局 AI 侧栏与 HPLC 分析）
+
+- **五类一级 / 二级模块化架构与代码分层**：侧栏与代码目录（`src/renderer/modules/<level1>/<level2>/`）统一重构为 **项目**、**探索**（`Research /research`、`Literature /literature`、`Draw /draw`、`Model /model`）、**数据**（`Data /data`、`Spectrum /spectrum`、`Structure /structure`、`Wavefunction /wavefunction`、`HPLC /hplc`）、**文献**（各文献文件夹与非斜杠技能二级模块 **知识网络**）和 **终端**（`/terminal`）五个一级入口，工作区顶栏支持随时选定和切换所属项目。
+- **项目本地文件夹挂载与跨文件夹知识网络**：每个独立项目工作区支持关联本机磁盘目录、实时浏览与预览文件；文献文件夹支持多项目关联调整，**知识网络**支持从单文件夹或跨多文件夹勾选多篇文献联合构建概念知识图谱与引用脉络网络。
+- **终端 AI 实时命令执行与全局可伸缩 AI 侧栏**：终端支持 **PowerShell / CMD / SSH** 快速切换并支持右侧 AI 实时调用命令行读取输出；所有功能工作区右侧均配备可收折、可拖拽调整宽度的 AI 对话侧栏，并向“新对话”与侧栏全面放开自然语言跨模块工具接口。
 - **HPLC 压缩包自动批处理**：2024 和 2025 的 RAR、ZIP 整包可一步导入，自动解包、逐份解析 PDF、识别二苯甲酮光还原体系，并套用经原始资料核验的内置预设（三个化合物、36.4 mg / 0.2 mmol / 2 mL 反应参数、2024 的 5 点和 2025 的 6 点外标曲线）；套用记录写入批次审计。
 - **校准曲线补全与自适应寻峰**：内嵌曲线只印有斜率和截距时自动补全浓度范围和校准点，相同的内嵌曲线自动合并去重；保留时间窗口按比例自适应放宽，导入时按编号前缀自动建立实验组。
 - **内置多层表头统计表**：与实验室 Excel 模板一致，底物列可切换剩余量或转化率，文件名与内部编号不一致的行有醒目提示，导出的 Excel 复现同样表头；支持加载本地参考工作簿。

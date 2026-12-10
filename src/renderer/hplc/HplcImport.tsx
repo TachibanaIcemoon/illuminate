@@ -1,4 +1,10 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import {
+  anonymizePath,
+  anonymizeText,
+  getBlindReviewState,
+  subscribeBlindReviewState,
+} from "../../shared/anonymize";
 import type { HplcBatch } from "../../shared/hplc/types";
 import { Icon } from "../components/Icon";
 import { formatLabels, HplcTable, shortFile } from "./HplcParts";
@@ -31,10 +37,24 @@ export function HplcImport({
 }: HplcImportProps) {
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
+  const blindReview = useSyncExternalStore(
+    subscribeBlindReviewState,
+    getBlindReviewState,
+    getBlindReviewState,
+  );
+  const formatSourcePath = (rawPath: string) =>
+    blindReview.enabled ? anonymizePath(rawPath) : rawPath;
   const dataFiles = batch?.files.filter((file) => file.format !== "archive") ?? [];
   const archives = batch?.files.filter((file) => file.format === "archive") ?? [];
-  const visible = batch?.files.filter((file) => (!status || file.state === status) &&
-    (!search.trim() || file.path.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()))) ?? [];
+  const visible =
+    batch?.files.filter(
+      (file) =>
+        (!status || file.state === status) &&
+        (!search.trim() ||
+          formatSourcePath(file.path)
+            .toLocaleLowerCase()
+            .includes(search.toLocaleLowerCase().trim())),
+    ) ?? [];
   const parsed = dataFiles.filter((file) => file.state === "parsed").length;
   const needsReview = dataFiles.filter((file) => file.state === "review").length;
   const failed = batch?.files.filter((file) => file.state === "failed").length ?? 0;
@@ -104,14 +124,49 @@ export function HplcImport({
             <option value="">全部状态</option>{Object.entries(states).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </div>
-        {visible.length ? <HplcTable label="来源文件" header={["来源路径", "类型", "状态", "详情", "原件"]}
-          rows={visible.map((file) => [
-            <span className="hplc-source-cell" title={file.path}><span className="hplc-path">{shortFile(file.path)}</span>
-              {file.path.includes("/") && <small className="hplc-path">{file.path.slice(0, file.path.lastIndexOf("/"))}</small>}
-            </span>, formatLabels[file.format],
-            <span className="hplc-state" data-state={file.state}>{states[file.state]}</span>, file.detail,
-            file.sha256 && <button className="button hplc-small" type="button" onClick={() => onOriginal(batch.id, file.id)}>保存副本</button>,
-          ])} /> : <p className="hplc-empty">没有符合条件的来源。</p>}
+        {visible.length ? (
+          <HplcTable
+            label="来源文件"
+            header={["来源路径", "类型", "状态", "详情", "原件"]}
+            rows={visible.map((file) => {
+              const displayPath = formatSourcePath(file.path);
+              const slashIndex = Math.max(
+                displayPath.lastIndexOf("/"),
+                displayPath.lastIndexOf("\\"),
+              );
+              const displayDetail =
+                file.detail && blindReview.enabled
+                  ? anonymizeText(file.detail)
+                  : file.detail;
+              return [
+                <span className="hplc-source-cell" title={displayPath}>
+                  <span className="hplc-path">{shortFile(displayPath)}</span>
+                  {slashIndex > 0 && (
+                    <small className="hplc-path">
+                      {displayPath.slice(0, slashIndex)}
+                    </small>
+                  )}
+                </span>,
+                formatLabels[file.format],
+                <span className="hplc-state" data-state={file.state}>
+                  {states[file.state]}
+                </span>,
+                displayDetail,
+                file.sha256 && (
+                  <button
+                    className="button hplc-small"
+                    type="button"
+                    onClick={() => onOriginal(batch.id, file.id)}
+                  >
+                    保存副本
+                  </button>
+                ),
+              ];
+            })}
+          />
+        ) : (
+          <p className="hplc-empty">没有符合条件的来源。</p>
+        )}
       </section>
     </>}
   </>;

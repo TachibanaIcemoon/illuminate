@@ -1,22 +1,42 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { Client, ConnectConfig, SFTPWrapper } from "ssh2";
-import type { LocalShell, SshTarget, TerminalEvent, TerminalOpen, TerminalTransfer } from "../src/shared/terminal.js";
+import type {
+  LocalShell,
+  SshTarget,
+  TerminalEvent,
+  TerminalExecRequest,
+  TerminalExecResult,
+  TerminalOpen,
+  TerminalSessionInfo,
+  TerminalTransfer,
+} from "../src/shared/terminal.js";
 
 const require = createRequire(import.meta.url);
 const maxSessions = 12;
 const maxPrivateKeyBytes = 1024 * 1024;
+const maxRecentOutputChars = 64 * 1024;
 export type VerifyHost = (target: SshTarget, fingerprint: string, isOpen: () => boolean) => Promise<boolean>;
 
 interface Session {
   id: string;
+  type: "local" | "ssh" | "sftp";
+  shell?: LocalShell;
+  title: string;
+  location?: string;
+  state: "opening" | "ready" | "closed" | "error";
   columns: number;
   rows: number;
   pending: string;
+  recentOutput: string;
+  outputListeners: Set<(chunk: string) => void>;
+  closeListeners: Set<() => void>;
+  execQueue: Promise<unknown>;
   timer?: ReturnType<typeof setTimeout>;
   dispose?: () => void;
   input?: (text: string) => void;
@@ -24,6 +44,56 @@ interface Session {
   ssh?: Client;
   sftp?: Promise<SFTPWrapper>;
   transfer?: AbortController;
+}
+
+function resolveLocalCwd(cwd?: string): string {
+  if (typeof cwd === "string" && cwd.trim()) {
+    try {
+      const candidate = resolve(cwd.trim());
+      if (statSync(candidate).isDirectory()) return candidate;
+    } catch {
+      // Fall back to homedir when requested directory does not exist.
+    }
+  }
+  return homedir();
+}
+
+export function stripTerminalAnsi(input: string): string {
+  if (!input) return "";
+  return input
+    .replace(/\x1b\[\d+;1[Hf]/g, "\n")
+    .replace(/\x1b\[(\d*)C/g, (_match, count: string) => " ".repeat(Math.min(Math.max(1, Number(count || 1)), 32)))
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b[P^_][^\x1b]*\x1b\\/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[@-Z\\-_]/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r(?!\n)/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+}
+
+function cleanExecOutput(raw: string, nonce: string, timedOut: boolean): string {
+  const plain = stripTerminalAnsi(raw);
+  const doneMatch = new RegExp(`__ILLUMINATE_DONE_${nonce}:(-?\\d+)__`).exec(plain);
+  const beforeSentinel = !timedOut && doneMatch ? plain.slice(0, doneMatch.index) : plain;
+  const lines = beforeSentinel.split("\n");
+  const filtered: string[] = [];
+  let skippingWrappedWriteHost = false;
+  for (const line of lines) {
+    if (skippingWrappedWriteHost) {
+      if (line.includes('"')) skippingWrappedWriteHost = false;
+      continue;
+    }
+    if (line.includes(`__ILLUMINATE_DONE_${nonce}`)) {
+      if (line.includes("Write-Host") && !line.trimEnd().endsWith('"')) {
+        skippingWrappedWriteHost = true;
+      }
+      continue;
+    }
+    filtered.push(line);
+  }
+  return filtered.join("\n").trim();
 }
 
 function shellCommand(shell: LocalShell): { file: string; args: string[] } {
@@ -52,19 +122,211 @@ export class TerminalSessions {
 
   constructor(private readonly send: (event: TerminalEvent) => void) {}
 
+  private sessionInfo(session: Session): TerminalSessionInfo {
+    return {
+      id: session.id,
+      type: session.type,
+      ...(session.shell ? { shell: session.shell } : {}),
+      title: session.title,
+      ...(session.location ? { location: session.location } : {}),
+      state: session.state,
+    };
+  }
+
+  listSessions(): TerminalSessionInfo[] {
+    return [...this.sessions.values()].map((session) => this.sessionInfo(session));
+  }
+
+  readOutput(id: string, maxChars = 16000): { id: string; output: string; state: string } {
+    const session = this.sessions.get(id);
+    if (!session) return { id, output: "", state: "closed" };
+    const limit = Math.min(maxRecentOutputChars, Math.max(100, Math.trunc(maxChars || 16000)));
+    const cleaned = stripTerminalAnsi(session.recentOutput);
+    return {
+      id: session.id,
+      output: cleaned.slice(-limit),
+      state: session.state,
+    };
+  }
+
   async open(request: TerminalOpen, verifyHost: VerifyHost): Promise<void> {
     if (this.sessions.has(request.id)) throw new Error("终端标签已经打开。");
     if (this.sessions.size >= maxSessions) throw new Error("最多同时打开 12 个终端会话。");
-    const session: Session = { id: request.id, columns: 80, rows: 24, pending: "" };
+    const resolvedCwd = request.type === "local" ? resolveLocalCwd(request.cwd) : undefined;
+    const session: Session = {
+      id: request.id,
+      type: request.type,
+      shell: request.type === "local" ? request.shell : undefined,
+      title:
+        request.type === "local"
+          ? request.shell === "cmd"
+            ? "CMD"
+            : "PowerShell"
+          : request.target.label,
+      location:
+        request.type === "local"
+          ? resolvedCwd
+          : `${request.target.username}@${request.target.host}:${request.target.port}`,
+      state: "opening",
+      columns: 80,
+      rows: 24,
+      pending: "",
+      recentOutput: "",
+      outputListeners: new Set(),
+      closeListeners: new Set(),
+      execQueue: Promise.resolve(),
+    };
     this.sessions.set(request.id, session);
+    this.send({ id: session.id, type: "opened", session: this.sessionInfo(session) });
     try {
-      if (request.type === "local") this.openLocal(session, request.shell);
+      if (request.type === "local") this.openLocal(session, request.shell, resolvedCwd!);
       else await this.openSSH(session, request.target, request.secret, request.type === "sftp", verifyHost);
-      if (this.isLive(session)) this.send({ id: session.id, type: "ready" });
+      if (this.isLive(session)) {
+        session.state = "ready";
+        this.send({ id: session.id, type: "ready" });
+      }
     } catch (error) {
+      session.state = "error";
       this.finish(session);
       throw error;
     }
+  }
+
+  async execute(request: TerminalExecRequest, verifyHost: VerifyHost): Promise<TerminalExecResult> {
+    const command = request.command.trim();
+    if (!command) throw new Error("终端命令不能为空。");
+    const timeoutMs = Math.min(60_000, Math.max(1_000, Math.round(request.timeoutMs ?? 20_000)));
+
+    let target: Session | undefined;
+    let autoOpened = false;
+
+    if (request.id) {
+      const candidate = this.sessions.get(request.id);
+      if (candidate && this.isLive(candidate) && candidate.type !== "sftp" && candidate.state === "ready" && candidate.input) {
+        target = candidate;
+      }
+    }
+
+    if (!target) {
+      const liveExecutable = [...this.sessions.values()].filter(
+        (item) => this.isLive(item) && item.type !== "sftp" && item.state === "ready" && Boolean(item.input),
+      );
+      if (request.shell) {
+        target = liveExecutable.filter((item) => item.type === "local" && item.shell === request.shell).at(-1);
+      } else {
+        target = liveExecutable.at(-1);
+      }
+    }
+
+    if (!target) {
+      const id = randomUUID();
+      const shell: LocalShell = request.shell ?? "powershell";
+      await this.open({ id, type: "local", shell, cwd: request.cwd }, verifyHost);
+      const created = this.sessions.get(id);
+      if (!created || !this.isLive(created) || !created.input) {
+        throw new Error("无法启动本地终端会话。");
+      }
+      target = created;
+      autoOpened = true;
+    }
+
+    const session = target;
+    const runTask = async (): Promise<TerminalExecResult> => {
+      if (!this.isLive(session) || !session.input) {
+        throw new Error("终端会话已关闭，无法执行命令。");
+      }
+
+      if (autoOpened) {
+        await this.waitInitialPrompt(session, 450);
+      }
+
+      const nonce = randomBytes(5).toString("hex");
+      const shellKind = session.type === "local" ? (session.shell ?? "powershell") : "ssh";
+      const payload =
+        shellKind === "powershell"
+          ? `${command}\r\nWrite-Host "__ILLUMINATE_DONE_${nonce}:$(if($?){0}elseif($LASTEXITCODE){$LASTEXITCODE}else{1})__"\r\n`
+          : shellKind === "cmd"
+            ? `${command}\r\necho __ILLUMINATE_DONE_${nonce}:%ERRORLEVEL%__\r\n`
+            : `${command}; printf "\\n__ILLUMINATE_DONE_${nonce}:%s__\\n" "$?"\n`;
+
+      const sentinelRegex = new RegExp(`__ILLUMINATE_DONE_${nonce}:(-?\\d+)__`);
+      let captured = "";
+
+      const outcome = await new Promise<{ exitCode: number | null; timedOut: boolean }>((resolvePromise) => {
+        let settled = false;
+        const finishWait = (result: { exitCode: number | null; timedOut: boolean }) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          session.outputListeners.delete(onChunk);
+          session.closeListeners.delete(onClose);
+          resolvePromise(result);
+        };
+        const onChunk = (chunk: string) => {
+          captured += chunk;
+          const stripped = stripTerminalAnsi(captured);
+          const match = sentinelRegex.exec(stripped);
+          if (match) {
+            finishWait({ exitCode: Number.parseInt(match[1], 10), timedOut: false });
+          }
+        };
+        const onClose = () => {
+          const stripped = stripTerminalAnsi(captured);
+          const match = sentinelRegex.exec(stripped);
+          finishWait({
+            exitCode: match ? Number.parseInt(match[1], 10) : null,
+            timedOut: false,
+          });
+        };
+        const timer = setTimeout(() => finishWait({ exitCode: null, timedOut: true }), timeoutMs);
+
+        session.outputListeners.add(onChunk);
+        session.closeListeners.add(onClose);
+        try {
+          session.input!(payload);
+        } catch (error) {
+          clearTimeout(timer);
+          session.outputListeners.delete(onChunk);
+          session.closeListeners.delete(onClose);
+          settled = true;
+          throw error;
+        }
+      });
+
+      return {
+        sessionID: session.id,
+        shell: shellKind,
+        command,
+        output: cleanExecOutput(captured, nonce, outcome.timedOut),
+        exitCode: outcome.exitCode,
+        timedOut: outcome.timedOut,
+      };
+    };
+
+    const queued = session.execQueue.then(runTask, runTask);
+    session.execQueue = queued.catch(() => undefined);
+    return queued;
+  }
+
+  private waitInitialPrompt(session: Session, maxWaitMs: number): Promise<void> {
+    if (!this.isLive(session)) return Promise.resolve();
+    return new Promise((resolvePromise) => {
+      let quietTimer: ReturnType<typeof setTimeout> | undefined;
+      const done = () => {
+        clearTimeout(hardTimer);
+        clearTimeout(quietTimer);
+        session.outputListeners.delete(onData);
+        session.closeListeners.delete(done);
+        resolvePromise();
+      };
+      const onData = () => {
+        clearTimeout(quietTimer);
+        quietTimer = setTimeout(done, 50);
+      };
+      const hardTimer = setTimeout(done, maxWaitMs);
+      session.outputListeners.add(onData);
+      session.closeListeners.add(done);
+    });
   }
 
   input(id: string, text: string) {
@@ -143,6 +405,13 @@ export class TerminalSessions {
 
   private output(session: Session, text: string) {
     if (!text || !this.isLive(session)) return;
+    session.recentOutput += text;
+    if (session.recentOutput.length > maxRecentOutputChars) {
+      session.recentOutput = session.recentOutput.slice(-maxRecentOutputChars);
+    }
+    for (const listener of session.outputListeners) {
+      try { listener(text); } catch { /* ignore listener errors */ }
+    }
     session.pending += text;
     if (session.pending.length >= 64 * 1024) this.flush(session);
     else session.timer ??= setTimeout(() => this.flush(session), 12);
@@ -158,18 +427,24 @@ export class TerminalSessions {
 
   private finish(session: Session, event?: TerminalEvent) {
     if (!this.isLive(session)) return;
+    session.state = event?.type === "error" ? "error" : "closed";
     this.sessions.delete(session.id);
     this.flush(session);
     session.transfer?.abort();
+    for (const listener of [...session.closeListeners]) {
+      try { listener(); } catch { /* ignore listener errors */ }
+    }
+    session.outputListeners.clear();
+    session.closeListeners.clear();
     try { session.dispose?.(); } catch { /* the process or stream may already be closed */ }
     if (event) this.send(event);
   }
 
-  private openLocal(session: Session, shell: LocalShell) {
+  private openLocal(session: Session, shell: LocalShell, cwd: string) {
     const { file, args } = shellCommand(shell);
     const entry = require.resolve("node-pty").replace(/([/\\])app\.asar([/\\])/, "$1app.asar.unpacked$2");
     const { spawn } = require(entry) as typeof import("node-pty");
-    const child = spawn(file, args, { cwd: homedir(), cols: session.columns, rows: session.rows,
+    const child = spawn(file, args, { cwd, cols: session.columns, rows: session.rows,
       name: "xterm-256color", useConptyDll: true, env: { ...process.env, TERM: "xterm-256color" } });
     session.dispose = () => child.kill();
     session.input = (text) => child.write(text);

@@ -1,11 +1,13 @@
 import { z } from "zod";
+import { buildHplcBackfillCommands, ensurePhotoreactionCalibrations } from "../../shared/reaction/hplc-bridge";
 import type { ReactionAPI } from "../../shared/reaction/ipc";
 import { previewOptimizationInput } from "../../shared/reaction/optimizer";
+import { photoreactionTemplate } from "../../shared/reaction/photoreaction-bo";
 import { previouslyDesigned, previewProjectRound, type ReactionProject } from "../../shared/reaction/project";
 import { designRequest } from "../../shared/reaction/schema";
 import { screenSpace } from "../../shared/reaction/space";
 import { boundedJSON, argumentString, summarizeReactionProject } from "./context";
-import { executeHplcTool, isHplcToolName, type HplcToolExecutionContext } from "./hplcTools";
+import { executeHplcTool, isHplcToolName, resolveHplcClient, type HplcToolExecutionContext } from "./hplcTools";
 import type { ResearchConversation, ResearchToolCall } from "./types";
 
 const limitedRank = previewOptimizationInput.extend({ count: z.number().int().min(1).max(12) });
@@ -77,6 +79,178 @@ export async function executeSkillAnalysisTool(
     signal.throwIfAborted();
     return boundedJSON(result.projects);
   }
+
+  if (call.tool === "create_photoreaction_bo_project") {
+    if (conversation.mode !== "workspace") {
+      throw new Error("创建二苯甲酮光还原多目标 BO 项目需要「工作区内修改」权限模式。");
+    }
+    const customName =
+      typeof call.arguments.name === "string" && call.arguments.name.trim()
+        ? argumentString(call, "name", 180)
+        : undefined;
+    const created = await reactionAPI.create({
+      ...photoreactionTemplate,
+      ...(customName ? { name: customName } : {}),
+    });
+    signal.throwIfAborted();
+    const latestRun = created.optimizationRuns.at(-1);
+    return boundedJSON({
+      projectId: created.id,
+      name: created.name,
+      revision: created.revision,
+      reaction: created.reaction,
+      chemicalSpace: {
+        factorCount: created.space.factors.length,
+        factors: created.space.factors.map((factor) => ({
+          key: factor.key,
+          label: factor.label,
+          levels: factor.levels,
+        })),
+        rules: created.space.rules,
+      },
+      calibrationCount: created.curves.length,
+      batchCount: created.batches.length,
+      resultCount: created.results.length,
+      initialOptimization: latestRun
+        ? {
+            runId: latestRun.id,
+            strategy: latestRun.strategy,
+            trainingConditions: latestRun.trainingConditions,
+            modelConditions: latestRun.modelConditions,
+            objectives: latestRun.input.objectives,
+            recommendations: latestRun.recommendations,
+          }
+        : null,
+      message: `已创建二苯甲酮光还原多目标贝叶斯优化项目「${created.name}」（id=${created.id}），内置 6 维光化学空间、${created.curves.length} 条外标校准曲线、${created.results.length} 组初始 DoE 基线及首轮 GP-EI 推荐。`,
+    });
+  }
+
+  if (call.tool === "backfill_hplc_to_reaction") {
+    if (conversation.mode !== "workspace") {
+      throw new Error("将 HPLC 定量结果回填到反应项目需要「工作区内修改」权限模式。");
+    }
+    const hplcClient = resolveHplcClient(hplcContext?.hplcAPI);
+    if (!hplcClient) {
+      throw new Error("当前桌面程序未提供 HPLC 批次接口。");
+    }
+
+    let reactionProjectId: string;
+    if (typeof call.arguments.reactionProjectId === "string" && call.arguments.reactionProjectId.trim()) {
+      reactionProjectId = argumentString(call, "reactionProjectId", 200);
+    } else if (typeof call.arguments.id === "string" && call.arguments.id.trim()) {
+      reactionProjectId = argumentString(call, "id", 200);
+    } else if (conversation.context?.kind === "reaction" && conversation.context.sourceID) {
+      reactionProjectId = conversation.context.sourceID;
+    } else {
+      const listed = await reactionAPI.list();
+      signal.throwIfAborted();
+      if (!listed.projects.length) {
+        throw new Error("当前没有可用的反应项目，请先调用 create_photoreaction_bo_project 或在 /reaction 中新建项目。");
+      }
+      reactionProjectId = listed.projects[0].id;
+    }
+
+    let currentProject = await reactionAPI.get(reactionProjectId);
+    signal.throwIfAborted();
+
+    let hplcBatchId: string;
+    if (typeof call.arguments.hplcBatchId === "string" && call.arguments.hplcBatchId.trim()) {
+      hplcBatchId = argumentString(call, "hplcBatchId", 200);
+    } else if (conversation.context?.kind === "hplc" && conversation.context.sourceID) {
+      hplcBatchId = conversation.context.sourceID;
+    } else {
+      const hplcList = await hplcClient.list();
+      signal.throwIfAborted();
+      if (!hplcList.length) {
+        throw new Error("当前尚无已导入的 HPLC 批次，请先在 /hplc 导入色谱数据包。");
+      }
+      hplcBatchId = hplcList[0].id;
+    }
+
+    const hplcBatch = await hplcClient.get(hplcBatchId);
+    signal.throwIfAborted();
+
+    const activeBatches = currentProject.batches.filter((item) => item.status !== "cancelled");
+    if (!activeBatches.length) {
+      throw new Error("目标反应项目中没有可回填的实验批次，请先在实验设计页面创建批次。");
+    }
+
+    let reactionBatchId: string;
+    if (typeof call.arguments.reactionBatchId === "string" && call.arguments.reactionBatchId.trim()) {
+      reactionBatchId = argumentString(call, "reactionBatchId", 200);
+      if (!activeBatches.some((item) => item.id === reactionBatchId)) {
+        throw new Error(`目标反应项目中找不到批次 ${reactionBatchId}（或该批次已取消）。`);
+      }
+    } else {
+      const quantifiedIds = new Set(currentProject.results.map((item) => item.input.conditionId));
+      const preferred =
+        [...activeBatches].reverse().find((item) =>
+          item.conditions.some((cond) => !quantifiedIds.has(cond.id)),
+        ) ?? activeBatches.at(-1)!;
+      reactionBatchId = preferred.id;
+    }
+
+    const missingCurves = ensurePhotoreactionCalibrations(currentProject, hplcBatch);
+    for (const input of missingCurves) {
+      signal.throwIfAborted();
+      currentProject = await reactionAPI.apply(currentProject.id, currentProject.revision, {
+        type: "calibration",
+        input,
+      });
+    }
+
+    const plan = buildHplcBackfillCommands(currentProject, reactionBatchId, hplcBatch);
+    for (const command of plan.commands) {
+      signal.throwIfAborted();
+      currentProject = await reactionAPI.apply(currentProject.id, currentProject.revision, command);
+    }
+
+    const updatedBatch = currentProject.batches.find((item) => item.id === reactionBatchId);
+    const batchConditionIds = new Set(updatedBatch?.conditions.map((cond) => cond.id) ?? []);
+    const latestByCondition = new Map(
+      currentProject.results
+        .filter((res) => batchConditionIds.has(res.input.conditionId))
+        .map((res) => [res.input.conditionId, res]),
+    );
+    const backfilledResults = (updatedBatch?.conditions ?? [])
+      .filter((cond) => latestByCondition.has(cond.id))
+      .map((cond) => {
+        const res = latestByCondition.get(cond.id)!;
+        return {
+          conditionNumber: cond.number,
+          position: cond.position,
+          conditions: cond.values,
+          analyte: res.product.analyte,
+          yieldPct: res.yieldPct,
+          conversionPct: res.conversionPct,
+          selectivityPct: res.selectivityPct,
+          byproducts: res.byproducts.map((bp) => ({
+            analyte: bp.analyte,
+            amountMmol: bp.amountMmol,
+            concentrationMm: bp.reactionConcentrationMm,
+          })),
+          flags: res.flags,
+        };
+      });
+
+    return boundedJSON({
+      reactionProjectId: currentProject.id,
+      reactionProjectName: currentProject.name,
+      reactionBatchId,
+      reactionBatchName: updatedBatch?.request.name,
+      reactionBatchStatus: updatedBatch?.status,
+      hplcBatchId: hplcBatch.id,
+      hplcBatchName: hplcBatch.name,
+      addedCalibrations: missingCurves.length,
+      appliedCommands: plan.commands.length,
+      matchedCount: plan.matchedCount,
+      skippedSamples: plan.skippedSamples,
+      qcWarnings: plan.qcWarnings,
+      backfilledResults,
+      message: `已将 HPLC 批次「${hplcBatch.name}」的 ${plan.matchedCount} 组定量结果回填至反应项目「${currentProject.name}」批次「${updatedBatch?.request.name ?? reactionBatchId}」。`,
+    });
+  }
+
   const id = boundAssetID(call, conversation, "reaction");
   const project: ReactionProject = await reactionAPI.get(id);
   signal.throwIfAborted();

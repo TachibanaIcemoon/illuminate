@@ -1,11 +1,56 @@
-import { useState } from "react";
-import { executionInput, type ExperimentBatch } from "../../shared/reaction/schema";
+import { useMemo, useState } from "react";
+import {
+  buildPhotoreactionDispensingRows,
+  isPhotoreactionProject,
+  photoreactionDispensingTable,
+} from "../../shared/reaction/photoreaction-bo";
+import type { ReactionProject } from "../../shared/reaction/project";
+import {
+  executionInput,
+  type CalculatedCharge,
+  type ExperimentBatch,
+  type ExperimentCondition,
+} from "../../shared/reaction/schema";
 import { batchTable, csvBytes, xlsxBytes } from "./files";
 import { Card, DataTable, Field, dateLabel, formAction, formatCondition, num, readable, str, type PanelProps } from "./ui";
 
 export const batchStatus: Record<ExperimentBatch["status"], string> = {
   draft: "草稿", approved: "已审核", running: "进行中", completed: "已结束", cancelled: "已取消",
 };
+
+function hasPhotoreactionBatchFactors(batch: ExperimentBatch): boolean {
+  return batch.conditions.some(
+    (item) =>
+      Object.hasOwn(item.values, "dipeaEquiv") ||
+      Object.hasOwn(item.values, "hoacEquiv"),
+  );
+}
+
+function plannedChargeUnit(charge: CalculatedCharge): "mg" | "mL" | "mmol" {
+  if (charge.volumeMl !== undefined) return "mL";
+  if (charge.massMg !== undefined) return "mg";
+  return "mmol";
+}
+
+function plannedChargeValue(charge: CalculatedCharge): number {
+  if (charge.volumeMl !== undefined) return Number(charge.volumeMl.toFixed(4));
+  if (charge.massMg !== undefined) return Number(charge.massMg.toFixed(3));
+  if (charge.amountMmol !== undefined) return Number(charge.amountMmol.toFixed(4));
+  return 0;
+}
+
+function plannedDurationMin(
+  condition: ExperimentCondition,
+  project: ReactionProject,
+): number | undefined {
+  if (typeof condition.values.timeMin === "number" && condition.values.timeMin > 0) {
+    return condition.values.timeMin;
+  }
+  if (typeof condition.values.durationMin === "number" && condition.values.durationMin > 0) {
+    return condition.values.durationMin;
+  }
+  return project.reaction.durationMin;
+}
 
 export function BatchesPanel(props: PanelProps & { onUplc(): void }) {
   const [id, setId] = useState("");
@@ -23,7 +68,7 @@ export function BatchesPanel(props: PanelProps & { onUplc(): void }) {
   </>;
 }
 
-function BatchDetail({ batch, busy, apply, perform, save, onUplc }: PanelProps & { batch: ExperimentBatch; onUplc(): void }) {
+function BatchDetail({ project, batch, busy, apply, perform, save, onUplc }: PanelProps & { batch: ExperimentBatch; onUplc(): void }) {
   const { request } = batch;
   const [conditionId, setConditionId] = useState("");
   const condition = batch.conditions.find((item) => item.id === conditionId) ??
@@ -31,8 +76,30 @@ function BatchDetail({ batch, busy, apply, perform, save, onUplc }: PanelProps &
   const record = batch.records.find((item) => item.conditionId === condition.id);
   const clean = batch.conditions.every((item) => !item.issues.length);
   const simulations = request.mode === "simulation";
+  const showPhotoreactionWorklist =
+    isPhotoreactionProject(project) || hasPhotoreactionBatchFactors(batch);
+
+  const dispensingRows = useMemo(
+    () => (showPhotoreactionWorklist ? buildPhotoreactionDispensingRows(batch) : []),
+    [batch, showPhotoreactionWorklist],
+  );
+
+  const defaultDuration = plannedDurationMin(condition, project);
+
   return <>
     <Card title={request.name} actions={<>
+      {showPhotoreactionWorklist && (
+        <>
+          <button type="button" className="button primary-button" disabled={busy}
+            onClick={() => perform(() => save("自动化定容配液工单-批次" + batch.sequence, "csv", csvBytes(photoreactionDispensingTable(batch))))}>
+            导出自动化定容配液工单 CSV
+          </button>
+          <button type="button" className="button secondary-button" disabled={busy}
+            onClick={() => perform(() => save("自动化定容配液工单-批次" + batch.sequence, "xlsx", xlsxBytes(photoreactionDispensingTable(batch))))}>
+            导出自动化定容配液工单 Excel
+          </button>
+        </>
+      )}
       <button type="button" className="button secondary-button" disabled={busy}
         onClick={() => perform(() => save("实验批次-" + batch.sequence, "csv", csvBytes(batchTable(batch))))}>导出投料 CSV</button>
       <button type="button" className="button secondary-button" disabled={busy}
@@ -66,9 +133,58 @@ function BatchDetail({ batch, busy, apply, perform, save, onUplc }: PanelProps &
           })}>取消批次</button>}
         {batch.status === "running" && <button className="button primary-button" disabled={busy || batch.records.length !== batch.conditions.length}
           type="button" onClick={() => perform(async () => { await apply({ type: "finishBatch", batchId: batch.id }); })}>结束批次</button>}
-        {!!batch.records.length && <button type="button" className="button secondary-button" disabled={busy} onClick={onUplc}>进入 UPLC 分析</button>}
+        {!!batch.records.length && <button type="button" className="button secondary-button" disabled={busy} onClick={onUplc}>进入 HPLC / UPLC 分析</button>}
       </div>
     </Card>
+    {showPhotoreactionWorklist && dispensingRows.length > 0 && (
+      <Card
+        title="自动化工作站定容配液与防挥发旋盖工单（20 mL 反应瓶 · 2000 µL 恒定总体积）"
+        hint="母液基准：二苯甲酮 0.50 mol/L、光敏剂 20 mg/mL、i-Pr2NEt 2.0 mol/L、HOAc 4.0 mol/L，各路分液体积与纯溶剂补足严格定容至 2000 µL，配液后自动旋盖防乙腈挥发。"
+      >
+        <details className="rx-details" open>
+          <summary>查看 {dispensingRows.length} 组恒定体积分液与旋盖取样明细</summary>
+          <DataTable
+            label="自动化工作站定容配液与防挥发旋盖工单"
+            headers={[
+              "实验编号",
+              "瓶位",
+              "条件 (溶剂 / DIPEA / HOAc / 光敏剂 / 光强 / 时间)",
+              "BP 母液 (µL)",
+              "光敏剂母液 (µL)",
+              "DIPEA 母液 (µL)",
+              "HOAc 母液 (µL)",
+              "纯溶剂补足 (µL)",
+              "总体积 (µL)",
+              "旋盖与取样说明",
+            ]}
+          >
+            {dispensingRows.map((row) => (
+              <tr key={row.conditionId}>
+                <td>
+                  <button
+                    type="button"
+                    className="button secondary-button"
+                    onClick={() => setConditionId(row.conditionId)}
+                    disabled={busy}
+                  >
+                    {row.conditionNumber}
+                  </button>
+                </td>
+                <td>{row.position}</td>
+                <td>{row.conditionSummary}</td>
+                <td>{readable(row.bpStockUl)}</td>
+                <td>{readable(row.psStockUl)}</td>
+                <td>{readable(row.dipeaStockUl)}</td>
+                <td>{readable(row.hoacStockUl)}</td>
+                <td>{readable(row.pureSolventTopUpUl)}</td>
+                <td><strong>{readable(row.totalVolumeUl)}</strong></td>
+                <td>{row.sealingMode}；{row.hplcDilutionNote}</td>
+              </tr>
+            ))}
+          </DataTable>
+        </details>
+      </Card>
+    )}
     <Card title="实验矩阵">
       <DataTable headers={["实验编号", "位置", "平行", "条件", "液体名义体积 mL", "状态"]}>
         {batch.conditions.map((c) => <tr key={c.id}>
@@ -108,16 +224,56 @@ function BatchDetail({ batch, busy, apply, perform, save, onUplc }: PanelProps &
         })}>
           <fieldset className="rx-fields" disabled={busy}>
             {condition.charges.map((charge) => <div className="rx-settings-inline" key={charge.code}>
-              <Field label={charge.code + " 实际用量"}><input name={"amount-" + charge.code} type="number" step="any" min={0} required={!simulations} /></Field>
-              <Field label={charge.code + " 单位"}><select name={"unit-" + charge.code} defaultValue={charge.volumeMl !== undefined ? "mL" : "mg"}>
-                {["mg", "mL", "mmol"].map((unit) => <option key={unit}>{unit}</option>)}
-              </select></Field>
+              <Field label={charge.code + " 实际用量"}>
+                <input
+                  name={"amount-" + charge.code}
+                  type="number"
+                  step="any"
+                  min={0}
+                  defaultValue={plannedChargeValue(charge)}
+                  required={!simulations}
+                />
+              </Field>
+              <Field label={charge.code + " 单位"}>
+                <select name={"unit-" + charge.code} defaultValue={plannedChargeUnit(charge)}>
+                  {["mg", "mL", "mmol"].map((unit) => <option key={unit}>{unit}</option>)}
+                </select>
+              </Field>
             </div>)}
             <Field label="实验人员"><input name="operator" defaultValue={request.operator} required /></Field>
-            <Field label="实际时间（min）"><input type="number" name="duration" step="any" min={0} /></Field>
+            <Field label="实际时间（min）"><input type="number" name="duration" step="any" min={0} defaultValue={defaultDuration} /></Field>
             <Field label="试剂成本（项目统一货币）"><input type="number" name="cost" step="any" min={0} /></Field>
             <Field label="实验现象" wide><textarea name="observations" rows={2} /></Field>
-            <div className="rx-wide rx-actions"><button className="button primary-button" type="submit">保存{simulations ? "模拟" : "实际"}记录</button></div>
+            <div className="rx-wide rx-actions">
+              <button className="button primary-button" type="submit">保存{simulations ? "模拟" : "实际"}记录</button>
+              <button
+                className="button secondary-button"
+                type="button"
+                onClick={() => perform(async () => {
+                  const actualCharges = condition.charges.map((charge) => ({
+                    code: charge.code,
+                    value: plannedChargeValue(charge),
+                    unit: plannedChargeUnit(charge),
+                  }));
+                  await apply({
+                    type: "saveRecord",
+                    batchId: batch.id,
+                    conditionId: condition.id,
+                    record: executionInput.parse({
+                      operator: request.operator,
+                      observations: showPhotoreactionWorklist
+                        ? "按 2000 µL 恒定体积配液工单与旋盖密封规范执行"
+                        : "按计划投料清单执行",
+                      actualCharges,
+                      durationMin: defaultDuration,
+                    }),
+                  });
+                  setConditionId("");
+                })}
+              >
+                一键按计划值预填并登记当前实验
+              </button>
+            </div>
           </fieldset>
         </form>
       )}
