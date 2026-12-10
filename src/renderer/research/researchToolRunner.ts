@@ -20,7 +20,13 @@ import {
   executeLiteratureAgentTool,
   isLiteratureAgentToolName,
 } from "./literatureAgentTools";
-import { executeProjectFolderTool, isProjectFolderToolName } from "./openSkillCatalog";
+import {
+  executeProjectFolderTool,
+  executeUnifiedExperimentTool,
+  isProjectFolderToolName,
+  isUnifiedExperimentToolName,
+} from "./openSkillCatalog";
+import { dispatchSkillRouteNavigate } from "../../core/routing";
 import { executeTerminalTool, isTerminalToolName } from "./terminalTools";
 import { contextKey, type ResearchConversation, type ResearchToolCall } from "./types";
 
@@ -96,6 +102,21 @@ export function createResearchToolRunner({
         onCreateFolder: currentOptions.onCreateFolder,
         api,
         projectFiles: api.projectFiles,
+        signal,
+      });
+    }
+    if (isUnifiedExperimentToolName(call.tool)) {
+      if (
+        !getCurrentProjects().some(
+          (item) => item.id === conversation.projectID && !item.archivedAt,
+        )
+      ) {
+        throw new Error("当前项目已归档或不可用。");
+      }
+      return executeUnifiedExperimentTool(call, {
+        projectID: conversation.projectID,
+        mode: conversation.mode,
+        api,
         signal,
       });
     }
@@ -291,6 +312,41 @@ export function createResearchToolRunner({
             conversation.projectID,
           );
           return "已向literature工作区提交导航请求；加载结果以工作区实际状态为准。没有运行新的科学分析。";
+        }
+        if (
+          requestedWorkspace === "experiment" ||
+          requestedWorkspace === "design" ||
+          requestedWorkspace === "separate" ||
+          requestedWorkspace === "optimization"
+        ) {
+          const subpageId =
+            typeof call.arguments.subpage === "string" && call.arguments.subpage.trim()
+              ? call.arguments.subpage.trim()
+              : requestedWorkspace === "experiment"
+                ? "overview"
+                : requestedWorkspace;
+          dispatchSkillRouteNavigate({ skillId: "experiment", subpageId });
+          currentOptions.onNavigate(
+            "experiment",
+            undefined,
+            undefined,
+            conversation.projectID,
+          );
+          return `已向experiment工作区（${subpageId}）提交导航请求；加载结果以工作区实际状态为准。没有运行新的科学分析。`;
+        }
+        if (requestedWorkspace === "spectrum") {
+          const subpageId =
+            typeof call.arguments.subpage === "string" && call.arguments.subpage.trim()
+              ? call.arguments.subpage.trim()
+              : "overview";
+          dispatchSkillRouteNavigate({ skillId: "spectrum", subpageId });
+          currentOptions.onNavigate(
+            "spectroscopy",
+            undefined,
+            undefined,
+            conversation.projectID,
+          );
+          return `已向spectroscopy工作区（${subpageId}）提交导航请求；加载结果以工作区实际状态为准。没有运行新的科学分析。`;
         }
         const normalizedCall =
           requestedWorkspace === "preview"

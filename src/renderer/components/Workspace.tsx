@@ -1,7 +1,11 @@
-import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { IlluminateAPI } from "../../shared/ipc";
 import type { LiteratureAPI, LiteratureTabID } from "../../shared/literature/types";
 import type { Paper, PaperFolder, Preferences } from "../../shared/models";
+import type {
+  ExperimentSubpageID,
+  SpectrumSubpageID,
+} from "../../shared/unified-skills/types";
 import { scopedAIClient } from "../ai/scopedClient";
 import {
   DataAnalysisModuleWorkspace,
@@ -25,6 +29,7 @@ import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
 import { WORKSPACE_TITLES, type WorkspaceID } from "./libraryState";
 
 export interface WorkspaceSlots {
+  experiment?: () => ReactNode;
   literature?: () => ReactNode;
   pdfReader?: (paper: Paper) => ReactNode;
   knowledgeGraph?: (papers: readonly Paper[]) => ReactNode;
@@ -53,6 +58,11 @@ export interface WorkspaceProps {
   literature?: LiteratureAPI;
   literatureTab?: LiteratureTabID;
   onLiteratureTabChange?: (tab: LiteratureTabID) => void;
+  experimentSubpage?: ExperimentSubpageID;
+  onExperimentSubpageChange?: (subpage: ExperimentSubpageID) => void;
+  spectrumSubpage?: SpectrumSubpageID;
+  onSpectrumSubpageChange?: (subpage: SpectrumSubpageID) => void;
+  onNavigateSkillWorkspace?: (workspace: string, subpageId?: string) => void;
   hplc?: IlluminateAPI["hplc"];
   citations?: IlluminateAPI["citations"];
   terminal?: IlluminateAPI["terminal"];
@@ -96,6 +106,11 @@ export function Workspace({
   literature,
   literatureTab,
   onLiteratureTabChange,
+  experimentSubpage,
+  onExperimentSubpageChange,
+  spectrumSubpage,
+  onSpectrumSubpageChange,
+  onNavigateSkillWorkspace,
   hplc,
   citations,
   terminal,
@@ -205,10 +220,31 @@ export function Workspace({
                 workspace === "research" ? undefined : onReturnToChat
               }
             >
-              {workspace === "skills" ? (
+              {workspace === "experiment" ? (
+                slots?.experiment ? (
+                  slots.experiment()
+                ) : (
+                  <LazyExperimentWorkspace
+                    subpage={experimentSubpage}
+                    onSubpageChange={onExperimentSubpageChange}
+                    ai={workspaceAI}
+                    onNavigateWorkspace={onNavigateSkillWorkspace}
+                    {...mergedChrome}
+                  />
+                )
+              ) : workspace === "skills" ? (
                 slots?.skills?.()
               ) : workspace === "reaction" ? (
-                slots?.reaction?.()
+                slots?.reaction ? (
+                  slots.reaction()
+                ) : (
+                  <LazyExperimentWorkspace
+                    initialSubpage="history"
+                    ai={workspaceAI}
+                    onNavigateWorkspace={onNavigateSkillWorkspace}
+                    {...mergedChrome}
+                  />
+                )
               ) : workspace === "hplc" ? (
                 slots?.hplc ? (
                   slots.hplc()
@@ -229,7 +265,16 @@ export function Workspace({
                   />
                 )
               ) : workspace === "research-runs" ? (
-                slots?.researchRuns?.()
+                slots?.researchRuns ? (
+                  slots.researchRuns()
+                ) : (
+                  <LazyExperimentWorkspace
+                    initialSubpage="workflow"
+                    ai={workspaceAI}
+                    onNavigateWorkspace={onNavigateSkillWorkspace}
+                    {...mergedChrome}
+                  />
+                )
               ) : workspace === "literature" ? (
                 slots?.literature ? (
                   slots.literature()
@@ -317,6 +362,18 @@ export function Workspace({
                   <SpectrumModuleWorkspace
                     className="workspace-spectroscopy"
                     ai={workspaceAI}
+                    hplc={hplc}
+                    preferences={preferences}
+                    onOpenSettings={onOpenSettings}
+                    onOpenReaction={onOpenReaction}
+                    requestedBatchID={
+                      requestedBatchID ??
+                      (openDocument?.namespace === "hplc"
+                        ? openDocument.id
+                        : undefined)
+                    }
+                    subpage={spectrumSubpage}
+                    onSubpageChange={onSpectrumSubpageChange}
                     {...mergedChrome}
                   />
                 )
@@ -367,6 +424,12 @@ export function Workspace({
     </main>
   );
 }
+
+const LazyExperimentWorkspace = lazy(() =>
+  import("../../skills/explore/experiment").then((mod) => ({
+    default: mod.ExperimentWorkspace,
+  })),
+);
 
 /** Effects inside the Suspense boundary run after the target lazy workspace has mounted. */
 function DispatchWorkspaceDocumentRequest({

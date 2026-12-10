@@ -4,6 +4,11 @@ import {
   type DataAnalysisModuleWorkspaceProps,
 } from "./data-analysis";
 import {
+  moduleDefinition as hplcModuleDefinition,
+  HplcModuleWorkspace,
+  type HplcModuleWorkspaceProps,
+} from "./hplc";
+import {
   moduleDefinition as spectrumModuleDefinition,
   SpectrumModuleWorkspace,
   type SpectrumModuleWorkspaceProps,
@@ -18,18 +23,15 @@ import {
   WavefunctionModuleWorkspace,
   type WavefunctionModuleWorkspaceProps,
 } from "./wavefunction";
-import {
-  moduleDefinition as hplcModuleDefinition,
-  HplcModuleWorkspace,
-  type HplcModuleWorkspaceProps,
-} from "./hplc";
 
+/**
+ * Canonical Data workspace module definitions (standalone HPLC merged into `spectrumModuleDefinition`).
+ */
 export const dataModuleDefinitions = [
   dataAnalysisModuleDefinition,
   spectrumModuleDefinition,
   structureModuleDefinition,
   wavefunctionModuleDefinition,
-  hplcModuleDefinition,
 ] as const;
 
 export {
@@ -45,7 +47,9 @@ export {
   wavefunctionModuleDefinition,
   WavefunctionModuleWorkspace,
   type WavefunctionModuleWorkspaceProps,
+  /** @deprecated Redirect shim to `SpectrumModuleWorkspace` (`initialSubpage="hplc-analysis"`). */
   hplcModuleDefinition,
+  /** @deprecated Redirect shim to `SpectrumModuleWorkspace` (`initialSubpage="hplc-analysis"`). */
   HplcModuleWorkspace,
   type HplcModuleWorkspaceProps,
 };

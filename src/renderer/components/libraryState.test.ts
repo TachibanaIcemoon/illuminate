@@ -28,7 +28,8 @@ const paper = (overrides: Partial<Paper> = {}): Paper => ({
 });
 
 describe("WORKSPACE_TITLES & normalizeWorkspaceID", () => {
-  it("aligns workspace titles with the 6-category Literature + Preview module names", () => {
+  it("aligns workspace titles with the 3-level Unified Skills architecture (including Experiment)", () => {
+    expect(WORKSPACE_TITLES.experiment).toBe("Experiment");
     expect(WORKSPACE_TITLES["research-runs"]).toBe("Research");
     expect(WORKSPACE_TITLES.literature).toBe("Literature");
     expect(WORKSPACE_TITLES.library).toBe("Preview");
@@ -48,11 +49,16 @@ describe("WORKSPACE_TITLES & normalizeWorkspaceID", () => {
     }
   });
 
-  it("normalizes requested or persisted 'preview' routes cleanly to 'library' (Preview)", () => {
+  it("normalizes 'experiment', 'preview' -> 'library', and hidden legacy 'hplc' -> 'spectroscopy' (Spectrum)", () => {
+    expect(normalizeWorkspaceID("experiment")).toBe("experiment");
+    expect(normalizeWorkspaceID("  experiment  ")).toBe("experiment");
     expect(normalizeWorkspaceID("preview")).toBe("library");
     expect(normalizeWorkspaceID("  preview  ")).toBe("library");
+    expect(normalizeWorkspaceID("hplc")).toBe("spectroscopy");
+    expect(normalizeWorkspaceID("  hplc  ")).toBe("spectroscopy");
     expect(normalizeWorkspaceID("literature")).toBe("literature");
     expect(normalizeWorkspaceID("library")).toBe("library");
+    expect(normalizeWorkspaceID("spectroscopy")).toBe("spectroscopy");
     expect(normalizeWorkspaceID("unknown-route")).toBe("research");
     expect(normalizeWorkspaceID(null, "library")).toBe("library");
     expect(normalizeWorkspaceID(undefined)).toBe("research");
@@ -136,6 +142,9 @@ describe("filterPapers", () => {
     ).toEqual([]);
     expect(
       filterPapers(papers, { workspace: "literature", query: "" }),
+    ).toEqual([]);
+    expect(
+      filterPapers(papers, { workspace: "experiment", query: "" }),
     ).toEqual([]);
   });
 

@@ -43,44 +43,43 @@ import { contextKindTitle, workspaceForContext, type ResearchConversation, type 
 
 const call = (tool: string, args: Record<string, unknown>): ResearchToolCall => ({ action: "tool", tool, arguments: args });
 
-describe("canonical 2-level module registry (6 Level-1 categories: Literature + adjacent Preview)", () => {
-  it("defines the 6 Level-1 categories and 2nd-level skill & non-skill modules", () => {
+describe("canonical 3-level module registry (4 Level-1 groups: 项目 / 探索 / 数据 / 终端)", () => {
+  it("defines the 4 Level-1 categories and consolidated Explore (4) & Data (5) skill modules without standalone HPLC", () => {
     expect(LEVEL1_CATEGORIES.map((item) => [item.id, item.label, item.mode])).toEqual([
       ["projects", "项目", "dropdown"],
       ["explore", "探索", "dropdown"],
       ["data", "数据", "dropdown"],
-      ["literature", "Literature", "dropdown"],
-      ["preview", "Preview", "dropdown"],
       ["terminal", "终端", "direct"],
     ]);
     expect(EXPLORE_MODULES.map((item) => [item.title, item.command, item.workspace])).toEqual([
-      ["Research", "/research", "research-runs"],
+      ["Experiment", "/experiment", "experiment"],
+      ["Literature", "/literature", "literature"],
       ["Draw", "/draw", "drawing"],
       ["Model", "/model", "modeling"],
     ]);
     expect(DATA_MODULES.map((item) => [item.title, item.command, item.workspace])).toEqual([
+      ["Preview", "/preview", "library"],
       ["Data", "/data", "analysis"],
       ["Spectrum", "/spectrum", "spectroscopy"],
       ["Structure", "/structure", "molecules"],
       ["Wavefunction", "/wavefunction", "wavefunction"],
-      ["HPLC", "/hplc", "hplc"],
     ]);
     expect(LITERATURE_PLATFORM_MODULE).toMatchObject({
-      category: "literature",
+      category: "explore",
       title: "Literature",
       workspace: "literature",
       command: "/literature",
       isSkill: true,
     });
     expect(PREVIEW_READER_MODULE).toMatchObject({
-      category: "preview",
+      category: "data",
       title: "Preview",
       workspace: "library",
       command: "/preview",
       isSkill: true,
     });
     expect(PREVIEW_KNOWLEDGE_ITEM).toMatchObject({
-      category: "preview",
+      category: "data",
       title: "知识网络",
       workspace: "concepts",
       isSkill: false,
@@ -94,22 +93,25 @@ describe("canonical 2-level module registry (6 Level-1 categories: Literature + 
       command: "/terminal",
       isSkill: true,
     });
-    expect(ALL_SKILL_MODULES).toHaveLength(11);
+    expect(ALL_SKILL_MODULES).toHaveLength(10);
   });
 
   it("maps workspaces and folder scope to categories, badges, and quick prompts", () => {
     expect(categoryForWorkspace("projects")).toBe("projects");
+    expect(categoryForWorkspace("experiment")).toBe("explore");
     expect(categoryForWorkspace("research-runs")).toBe("explore");
-    expect(categoryForWorkspace("literature")).toBe("literature");
-    expect(categoryForWorkspace("library")).toBe("preview");
-    expect(categoryForWorkspace("library", "folder-chem")).toBe("preview");
-    expect(categoryForWorkspace("favorites")).toBe("preview");
-    expect(categoryForWorkspace("concepts")).toBe("preview");
+    expect(categoryForWorkspace("literature")).toBe("explore");
+    expect(categoryForWorkspace("library")).toBe("data");
+    expect(categoryForWorkspace("library", "folder-chem")).toBe("data");
+    expect(categoryForWorkspace("favorites")).toBe("data");
+    expect(categoryForWorkspace("concepts")).toBe("data");
     expect(categoryForWorkspace("molecules")).toBe("data");
+    expect(categoryForWorkspace("spectroscopy")).toBe("data");
     expect(categoryForWorkspace("hplc")).toBe("data");
     expect(categoryForWorkspace("terminal")).toBe("terminal");
     expect(categoryForWorkspace("research")).toBeUndefined();
 
+    expect(moduleMetaForWorkspace("experiment").badge).toBe("Experiment");
     expect(moduleMetaForWorkspace("literature").badge).toBe("Literature");
     expect(moduleMetaForWorkspace("library").badge).toBe("Preview");
     expect(moduleMetaForWorkspace("library", "folder-chem").badge).toBe("文献文件夹");
@@ -129,23 +131,67 @@ describe("canonical 2-level module registry (6 Level-1 categories: Literature + 
   });
 });
 
-describe("conversation skills (/literature vs /preview & verified PaperSearch tools)", () => {
-  it("separates /literature (PaperSearch platform) and /preview (PDF reader, folders & knowledge network)", () => {
-    expect(conversationSkills.map((skill) => skill.workspace).filter(Boolean)).toEqual([
-      "research-runs",
-      "projects",
-      "literature",
-      "library",
-      "analysis",
-      "spectroscopy",
-      "molecules",
-      "drawing",
-      "modeling",
-      "wavefunction",
-      "reaction",
-      "hplc",
-      "terminal",
-    ]);
+describe("conversation skills (unified /experiment, /design, /separate, /optimization, /spectrum & hidden /hplc alias)", () => {
+  it("registers /experiment, /design, /separate, /optimization, /spectrum and hides /hplc from visible picker while resolving it to /spectrum (hplc-analysis)", () => {
+    // /hplc is removed from visible picker list
+    expect(conversationSkills.some((skill) => skill.id === "hplc" || skill.command === "/hplc")).toBe(false);
+
+    expect(conversationSkills.map((skill) => skill.id)).toEqual(
+      expect.arrayContaining([
+        "experiment",
+        "design",
+        "separate",
+        "optimization",
+        "literature",
+        "preview",
+        "data",
+        "spectrum",
+        "structure",
+        "draw",
+        "model",
+        "wavefunction",
+        "terminal",
+      ]),
+    );
+
+    expect(findConversationSkill("experiment")).toMatchObject({
+      id: "experiment",
+      command: "/experiment",
+      workspace: "experiment",
+      defaultSubpage: "overview",
+    });
+    expect(findConversationSkill("design")).toMatchObject({
+      id: "design",
+      command: "/design",
+      workspace: "experiment",
+      defaultSubpage: "design",
+    });
+    expect(findConversationSkill("separate")).toMatchObject({
+      id: "separate",
+      command: "/separate",
+      workspace: "experiment",
+      defaultSubpage: "separate",
+    });
+    expect(findConversationSkill("optimization")).toMatchObject({
+      id: "optimization",
+      command: "/optimization",
+      workspace: "experiment",
+      defaultSubpage: "optimization",
+    });
+
+    // Hidden backward-compatible /hplc alias transparently resolves to /spectrum (hplc-analysis)
+    const hplcAlias = findConversationSkill("hplc")!;
+    expect(hplcAlias).toMatchObject({
+      id: "spectrum",
+      command: "/spectrum",
+      workspace: "spectroscopy",
+      defaultSubpage: "hplc-analysis",
+    });
+    const parsedHplc = parseConversationSkill("/hplc 生成二苯甲醇产率曲线")!;
+    expect(parsedHplc.skill.id).toBe("spectrum");
+    expect(parsedHplc.skill.defaultSubpage).toBe("hplc-analysis");
+    expect(parsedHplc.topic).toBe("生成二苯甲醇产率曲线");
+
     for (const skill of conversationSkills) {
       const invocation = parseConversationSkill(skill.command);
       expect(invocation?.skill.id).toBe(skill.id);
@@ -232,11 +278,16 @@ describe("conversation skills (/literature vs /preview & verified PaperSearch to
 
     expect(parseConversationSkill("/MODEL 核对模型")?.topic).toBe("核对模型");
     expect(parseConversationSkill("/wave")?.skill.id).toBe("wavefunction");
-    expect(parseConversationSkill("/uplc 生成二苯甲醇产率曲线")?.skill.id).toBe("hplc");
-    expect(parseConversationSkill("/色谱")?.skill.id).toBe("hplc");
+    expect(parseConversationSkill("/uplc 生成二苯甲醇产率曲线")?.skill.id).toBe("spectrum");
+    expect(parseConversationSkill("/色谱")?.skill.id).toBe("spectrum");
+    expect(parseConversationSkill("/tlc 推荐洗脱剂")?.skill.id).toBe("separate");
+    expect(parseConversationSkill("/doe 首轮实验")?.skill.id).toBe("design");
+    expect(parseConversationSkill("/edbo 推荐下一轮")?.skill.id).toBe("optimization");
     expect(parseConversationSkill("/data-info")).toBeUndefined();
     expect(searchConversationSkills("网格").map((skill) => skill.id)).toContain("wavefunction");
-    expect(searchConversationSkills("液相").map((skill) => skill.id)).toContain("hplc");
+    expect(searchConversationSkills("液相").map((skill) => skill.id)).toContain("spectrum");
+    expect(searchConversationSkills("柱层析").map((skill) => skill.id)).toContain("separate");
+    expect(searchConversationSkills("贝叶斯").map((skill) => skill.id)).toContain("optimization");
     expect(searchConversationSkills("sftp").map((skill) => skill.id)).toContain("terminal");
     expect(searchConversationSkills("分子").map((skill) => skill.id)).toContain("structure");
   });
@@ -783,5 +834,87 @@ describe("conversation skills (/literature vs /preview & verified PaperSearch to
     expect(droppedOutcome.batchResult.batchID).toBe("batch-2025");
     expect(droppedOutcome.batchResult.spec?.series.length).toBeGreaterThanOrEqual(2);
     expect(droppedOutcome.markdown).toContain("2025秋季光反应");
+  });
+
+  it("executes unified /experiment, /design, /separate, /optimization tools and L3 workspace navigation via createResearchToolRunner", async () => {
+    const signal = new AbortController().signal;
+    const onNavigate = vi.fn();
+    const projects = [
+      { id: "proj-exp", name: "催化合成项目", createdAt: 1, updatedAt: 1, paperFolderIDs: [] },
+    ];
+    const runner = createResearchToolRunner({
+      conversation: {
+        id: "conv-exp",
+        projectID: "proj-exp",
+        title: "HMF 选择性氧化",
+        createdAt: 1,
+        updatedAt: 1,
+        draft: "",
+        mode: "workspace",
+        messages: [],
+      },
+      question: "帮我规划 HMF 到 DFF 选择性氧化",
+      currentOptions: {
+        projects: { projects, create: vi.fn() },
+        papers: [],
+        onNavigate,
+      },
+      getCurrentProjects: () => projects,
+      getConversation: () => undefined,
+      persist: vi.fn(async () => undefined),
+      api: {} as unknown as IlluminateAPI,
+      signal,
+      sessionID: "sess-exp",
+      citations: [],
+      skill: findConversationSkill("experiment"),
+    });
+
+    const planOut = JSON.parse(
+      await runner(call("experiment_plan_workflow", { goal: "设计首轮 DoE 矩阵并推荐柱层析纯化洗脱剂" })),
+    );
+    expect(planOut.selectedAgents).toEqual(["design", "separate", "result_synthesis"]);
+
+    const designOut = JSON.parse(
+      await runner(
+        call("design_generate_plan", {
+          objectiveText: "HMF 选择性氧化首轮实验 温度 70-110°C 时间 2-6h",
+          method: "latin_hypercube",
+          sampleCount: 6,
+          experimentId: "exp-chat-1",
+        }),
+      ),
+    );
+    expect(designOut.design.rows.length).toBeGreaterThanOrEqual(6);
+
+    const sepOut = JSON.parse(
+      await runner(
+        call("separate_plan_purification", {
+          title: "DFF 粗品柱层析",
+          crudeMassMg: 160,
+          experimentId: "exp-chat-1",
+        }),
+      ),
+    );
+    expect(sepOut.separation.eluentRecommendations.length).toBeGreaterThanOrEqual(1);
+
+    const optOut = JSON.parse(
+      await runner(
+        call("optimization_recommend_next", {
+          title: "DFF 首轮优化",
+          batchSize: 2,
+          experimentId: "exp-chat-1",
+        }),
+      ),
+    );
+    expect(optOut.campaign.recommendations.length).toBe(2);
+
+    await runner(call("open_workspace", { workspace: "experiment" }));
+    expect(onNavigate).toHaveBeenCalledWith("experiment", undefined, undefined, "proj-exp");
+
+    await runner(call("open_workspace", { workspace: "design" }));
+    expect(onNavigate).toHaveBeenCalledWith("experiment", undefined, undefined, "proj-exp");
+
+    await runner(call("open_workspace", { workspace: "spectrum" }));
+    expect(onNavigate).toHaveBeenCalledWith("spectroscopy", undefined, undefined, "proj-exp");
   });
 });

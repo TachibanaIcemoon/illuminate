@@ -15,6 +15,20 @@ export const PROJECT_FOLDER_TOOL_NAMES = [
   "assign_folder_to_project",
 ] as const;
 
+export const UNIFIED_EXPERIMENT_TOOL_NAMES = [
+  "experiment_plan_workflow",
+  "experiment_run_workflow",
+  "design_generate_plan",
+  "separate_plan_purification",
+  "optimization_recommend_next",
+] as const;
+
+export type UnifiedExperimentToolName = (typeof UNIFIED_EXPERIMENT_TOOL_NAMES)[number];
+
+export function isUnifiedExperimentToolName(tool: string): tool is UnifiedExperimentToolName {
+  return (UNIFIED_EXPERIMENT_TOOL_NAMES as readonly string[]).includes(tool);
+}
+
 export type ProjectFolderToolName = (typeof PROJECT_FOLDER_TOOL_NAMES)[number];
 
 export function isProjectFolderToolName(tool: string): tool is ProjectFolderToolName {
@@ -45,23 +59,32 @@ export const OPEN_SKILL_TOOL_DEFINITIONS: Readonly<Record<string, string>> = {
     '{"name":"可选项目名称"} 在工作区内修改模式下新建二苯甲酮光还原多目标贝叶斯优化（BO）反应项目，返回化学空间、初始批次与首轮 Matérn 5/2 GP-EI 推荐摘要。',
   backfill_hplc_to_reaction:
     '{"reactionProjectId":"可选反应项目id","reactionBatchId":"可选反应批次id","hplcBatchId":"可选HPLC批次id"} 在工作区内修改模式下将已解析的 HPLC 批次外标定量产率、转化率与选择性一键回填到目标反应项目批次，并返回质控提示。',
+  experiment_plan_workflow:
+    '{"goal":"研究目标描述","experimentId":"可选实验课题id"} 按需智能拆解实验研究目标，仅挑选当前项目状态所需的专职智能体（Literature / Design / Spectrum / Optimization / Separate），返回结构化步骤计划。',
+  experiment_run_workflow:
+    '{"goal":"研究目标描述","experimentId":"可选实验课题id"} 在工作区内修改模式下创建并启动多智能体实验研究工作流，持久化到项目统一科学存储（遇到投料或 BO 确认节点自动停在 waiting_approval）。',
+  design_generate_plan:
+    '{"objectiveText":"首轮实验目标描述","method":"latin_hypercube|sobol|full_factorial|fractional_factorial|plackett_burman","sampleCount":8,"experimentId":"可选实验id"} 生成首轮实验设计（DoE）矩阵、化学计量移液表与 SOP 并保存到项目统一存储。',
+  separate_plan_purification:
+    '{"title":"纯化方案标题","crudeMassMg":150,"experimentId":"可选实验id"} 生成化合物极性分析、TLC 洗脱体系推荐（含适用域与 ±Rf 不确定度）及快速硅胶柱层析梯度收集方案并保存到项目统一存储。',
+  optimization_recommend_next:
+    '{"title":"优化轮次标题","engine":"builtin-gp|edboplus|atlas","acquisition":"qehvi|ei|ts|ucb|active_learning","batchSize":3,"experimentId":"可选实验id"} 读取当前项目统一存储中的 Design 矩阵与 Spectrum 定量产率/选择性，运行高斯过程贝叶斯优化并生成下一轮候选实验。',
 };
 
 export const OPEN_NATURAL_LANGUAGE_TOOL_SPEC = [
   "【全工作区开放自然语言技能目录（无需 / 命令前缀，可直接按用户自然语言意图自由组合调用）】",
   "- 项目与本地文件夹（/project）：list_projects、get_project_local_folder、bind_project_local_folder、list_project_files、read_project_file、list_project_assets、inspect_asset、create_project、save_note",
-  "- 探索 · Research（/research）与反应优化（/reaction）：list_reaction_projects、read_reaction_project、create_photoreaction_bo_project、backfill_hplc_to_reaction、screen_reaction_conditions、rank_reaction_conditions",
+  "- 探索 · Experiment 主控与专职实验技能（/experiment、/design、/separate、/optimization）：experiment_plan_workflow、experiment_run_workflow、design_generate_plan（首轮 DoE 因子设计与配液 SOP）、separate_plan_purification（TLC 洗脱剂推荐与硅胶柱层析梯度）、optimization_recommend_next（多目标高斯过程与 EDBO+/Atlas 贝叶斯优化），兼容历史反应工具 list_reaction_projects、read_reaction_project、create_photoreaction_bo_project、backfill_hplc_to_reaction、screen_reaction_conditions、rank_reaction_conditions",
+  "- 探索 · Literature（/literature PaperSearch 权威多源学术文献平台）：paper_search_query（多源文献检索与自动 DOI 核验）、paper_verify_doi（批量 DOI 真实性核验）、paper_search_snippets（论文正文 Full Text 片段检索）、paper_journal_metrics（期刊影响因子 IF 与 JCR/中科院/新锐分区查询）、paper_citations（参考文献与施引文献网络）、paper_download（合法授权全文 PDF 与 SI 补充材料下载）、paper_open_in_preview（一键导入并在 Preview 阅读器打开）、search_literature",
   "- 探索 · Draw（/draw 二维化学绘图）：reactio_draw（传入分子 SMILES 或反应 SMILES 新建图稿）、reactio_import（导入 CDX/CDXML）",
   "- 探索 · Model（/model 三维原子建模）：modeling_tool（晶体/分子构建、对称性、位点与几何测量）",
+  "- 数据 · Preview（/preview 本地 PDF/SI 阅读批注、文献文件夹与知识网络）：read_paper、read_docx、ocr_scan、list_literature_folders、create_literature_folder、assign_folder_to_project、read_knowledge、citation_search、citation_expand、citation_compare、read_citation_network",
   "- 数据 · Data（/data 统计回归）：analyze_data（描述统计、OLS 线性拟合、分布直方图）",
-  "- 数据 · Spectrum（/spectrum 谱图分析）：analyze_spectrum（本地寻峰、区间积分与拟合）",
+  "- 数据 · Spectrum（/spectrum 统一光谱与 HPLC 色谱分析，兼容旧 /hplc）：analyze_spectrum（本地寻峰、区间积分与解卷积）、list_hplc_batches、read_hplc_batch、import_hplc_archive、plot_hplc_curve（自然语言生成内嵌产率/转化率/组间对比曲线卡片）",
   "- 数据 · Structure（/structure 结构与轨迹）：analyze_molecule（结构摘要、轨迹 RMSD/回转半径、距离/角度/二面角/配位数 CV）",
   "- 数据 · Wavefunction（/wavefunction 波函数体数据）：analyze_volume（三维网格积分、极值与平面平均）",
-  "- 数据 · HPLC（/hplc 色谱批次与曲线）：list_hplc_batches、read_hplc_batch、import_hplc_archive、plot_hplc_curve（自然语言生成内嵌产率/转化率/组间对比曲线卡片）",
-  "- 一级模块 · Literature（/literature PaperSearch 权威多源学术文献平台）：paper_search_query（多源文献检索与自动 DOI 核验）、paper_verify_doi（批量 DOI 真实性核验）、paper_search_snippets（论文正文 Full Text 片段检索）、paper_journal_metrics（期刊影响因子 IF 与 JCR/中科院/新锐分区查询）、paper_citations（参考文献与施引文献网络）、paper_download（合法授权全文 PDF 与 SI 补充材料下载）、paper_open_in_preview（一键导入并在相邻 Preview 阅读器打开）、search_literature",
-  "- 相邻一级模块 · Preview（/preview 本地 PDF/SI 阅读批注、文献文件夹与知识网络）：read_paper、read_docx、ocr_scan、list_literature_folders、create_literature_folder、assign_folder_to_project、read_knowledge、citation_search、citation_expand、citation_compare、read_citation_network",
   "- 终端 · Terminal（/terminal 实时命令行）：terminal_list_sessions、terminal_open_session、terminal_run_command（直接在 PowerShell/CMD/SSH 终端中实时运行命令并获取退出码与输出）、terminal_read_output",
-  "- 工作区跳转：open_workspace（支持 projects、research-runs、literature、preview/library、favorites、concepts、drawing、modeling、analysis、spectroscopy、molecules、wavefunction、reaction、hplc、terminal）",
+  "- 工作区跳转：open_workspace（支持 projects、experiment、design、separate、optimization、literature、preview/library、favorites、concepts、drawing、modeling、analysis、spectroscopy/spectrum、molecules、wavefunction、terminal，以及兼容历史别名 hplc、reaction、research-runs）",
   "【学术文献零幻觉硬性准则（DeepSeek 必须严格遵守）】：涉及任何学术文献检索、DOI 查验、论文正文片段、引文关系、期刊影响因子（IF）或 JCR/中科院分区查询时，必须先调用经过验证的 PaperSearch 工具（paper_search_query、paper_verify_doi、paper_search_snippets、paper_journal_metrics、paper_citations）；绝对严禁凭模型记忆编造任何虚假论文标题、作者、年份、虚假 DOI、正文引语或猜测期刊影响因子与分区（工具返回未找到或未配置密钥时必须如实告知）。",
   "调用原则：用户用自然语言描述任务时，直接输出对应工具调用 JSON 执行，无需提醒用户输入 / 命令；所有数值、文件内容、终端输出与文献引文均以工具真实回执为准。",
 ].join("\n");
@@ -336,4 +359,152 @@ export async function executeProjectFolderTool(
   }
 
   throw new Error(`未知的项目/文献目录工具：${call.tool}`);
+}
+
+export async function executeUnifiedExperimentTool(
+  call: ResearchToolCall,
+  context: {
+    projectID: string;
+    mode: ResearchAgentMode;
+    api?: Partial<IlluminateAPI>;
+    signal: AbortSignal;
+  },
+): Promise<string> {
+  context.signal.throwIfAborted();
+  const {
+    buildStructuredStepInput,
+    decomposeGoalDeterministically,
+    experimentOrchestrator,
+  } = await import("../../core/agents");
+  const { unifiedDataClient } = await import("../../core/data");
+  context.signal.throwIfAborted();
+
+  const snapshot = await unifiedDataClient.loadProjectSnapshot(context.projectID);
+  const experimentId =
+    typeof call.arguments.experimentId === "string" && call.arguments.experimentId.trim()
+      ? call.arguments.experimentId.trim()
+      : snapshot.experiments.at(-1)?.experimentId ?? `exp-${crypto.randomUUID().slice(0, 8)}`;
+
+  if (call.tool === "experiment_plan_workflow") {
+    const goal = argumentString(call, "goal", 2000);
+    const steps = decomposeGoalDeterministically({
+      goal,
+      snapshot,
+      experimentId,
+    });
+    return boundedJSON({
+      projectId: context.projectID,
+      experimentId,
+      goal,
+      selectedAgents: steps.map((s) => s.agentId),
+      steps,
+    });
+  }
+
+  if (context.mode !== "workspace") {
+    throw new Error("执行并保存统一实验/设计/优化/分离任务需要「工作区内修改」模式。");
+  }
+
+  if (call.tool === "experiment_run_workflow") {
+    const goal = argumentString(call, "goal", 2000);
+    const task = await experimentOrchestrator.createTask({
+      projectId: context.projectID,
+      experimentId,
+      goal,
+      autoRun: true,
+      ai: context.api?.ai,
+    });
+    return boundedJSON({
+      taskId: task.taskId,
+      experimentId: task.experimentId,
+      status: task.status,
+      selectedAgents: task.selectedAgents,
+      steps: task.steps.map((s) => ({
+        order: s.order,
+        agentId: s.agentId,
+        status: s.status,
+        requiresApproval: s.requiresApproval,
+        outputSummary: s.outputSummary,
+      })),
+      finalConclusionMarkdown: task.finalConclusionMarkdown,
+    });
+  }
+
+  if (call.tool === "design_generate_plan") {
+    const res = await experimentOrchestrator.stepExecutor.executeStep({
+      taskId: `chat-design-${Date.now()}`,
+      stepId: "step-design",
+      agentId: "design",
+      skillId: "design",
+      action: "generate_plan",
+      inputPayload: {
+        ...call.arguments,
+        projectId: context.projectID,
+        experimentId,
+      },
+      projectId: context.projectID,
+      experimentId,
+      ai: context.api?.ai,
+    });
+    return boundedJSON({
+      summary: res.outputSummary,
+      design: res.outputPayload,
+    });
+  }
+
+  if (call.tool === "separate_plan_purification") {
+    const built = buildStructuredStepInput({
+      agentId: "separate",
+      goal: typeof call.arguments.title === "string" ? call.arguments.title : "反应粗产物分离纯化",
+      projectId: context.projectID,
+      experimentId,
+      completedSteps: [],
+      snapshot,
+      seedInput: call.arguments,
+    });
+    const res = await experimentOrchestrator.stepExecutor.executeStep({
+      taskId: `chat-separate-${Date.now()}`,
+      stepId: "step-separate",
+      agentId: "separate",
+      skillId: "separate",
+      action: built.action,
+      inputPayload: built.payload,
+      projectId: context.projectID,
+      experimentId,
+      ai: context.api?.ai,
+    });
+    return boundedJSON({
+      summary: res.outputSummary,
+      separation: res.outputPayload,
+    });
+  }
+
+  if (call.tool === "optimization_recommend_next") {
+    const built = buildStructuredStepInput({
+      agentId: "optimization",
+      goal: typeof call.arguments.title === "string" ? call.arguments.title : "多目标贝叶斯优化",
+      projectId: context.projectID,
+      experimentId,
+      completedSteps: [],
+      snapshot,
+      seedInput: call.arguments,
+    });
+    const res = await experimentOrchestrator.stepExecutor.executeStep({
+      taskId: `chat-opt-${Date.now()}`,
+      stepId: "step-opt",
+      agentId: "optimization",
+      skillId: "optimization",
+      action: built.action,
+      inputPayload: built.payload,
+      projectId: context.projectID,
+      experimentId,
+      ai: context.api?.ai,
+    });
+    return boundedJSON({
+      summary: res.outputSummary,
+      campaign: res.outputPayload,
+    });
+  }
+
+  throw new Error(`未知的统一实验技能工具：${call.tool}`);
 }

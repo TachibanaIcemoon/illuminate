@@ -1,6 +1,7 @@
 import type { Paper } from "../../shared/models";
 
 export type WorkspaceID =
+  | "experiment"
   | "skills"
   | "reaction"
   | "hplc"
@@ -20,6 +21,7 @@ export type WorkspaceID =
   | "projects";
 
 export const WORKSPACE_TITLES: Record<WorkspaceID, string> = {
+  experiment: "Experiment",
   skills: "研究技能",
   reaction: "反应项目",
   hplc: "HPLC",
@@ -40,6 +42,7 @@ export const WORKSPACE_TITLES: Record<WorkspaceID, string> = {
 };
 
 export const WORKSPACE_IDS: readonly WorkspaceID[] = [
+  "experiment",
   "skills",
   "reaction",
   "hplc",
@@ -66,6 +69,8 @@ export function normalizeWorkspaceID(
   if (!value) return fallback;
   const trimmed = value.trim();
   if (trimmed === "preview") return "library";
+  // Hidden redirect of legacy `/hplc` workspace to unified Spectrum (`spectroscopy`).
+  if (trimmed === "hplc") return "spectroscopy";
   return (WORKSPACE_IDS as readonly string[]).includes(trimmed)
     ? (trimmed as WorkspaceID)
     : fallback;

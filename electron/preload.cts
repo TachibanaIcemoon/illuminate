@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { AIProgress, IlluminateAPI } from "../src/shared/ipc.js";
+import type { AIProgress, IlluminateAPI, unifiedSkillsChannels } from "../src/shared/ipc.js";
 import type { literatureChannels } from "../src/shared/literature/types.js";
 import type { LibraryData } from "../src/shared/models.js";
 
@@ -86,7 +86,42 @@ const literatureChannelMap = {
   zoteroCommitEdit: "literature:zotero-commit-edit",
 } as const satisfies typeof literatureChannels;
 
+const unifiedSkillsChannelMap = {
+  loadProjectSnapshot: "unified-skills:load-project-snapshot",
+  saveDesign: "unified-skills:save-design",
+  saveSpectrumResult: "unified-skills:save-spectrum-result",
+  saveSeparation: "unified-skills:save-separation",
+  saveCampaign: "unified-skills:save-campaign",
+  saveTask: "unified-skills:save-task",
+  saveExperiment: "unified-skills:save-experiment",
+  probeOptimizationEngines: "unified-skills:probe-optimization-engines",
+  runOptimizationCalculation: "unified-skills:run-optimization-calculation",
+  migrateLegacyProjectData: "unified-skills:migrate-legacy-project-data",
+} as const satisfies typeof unifiedSkillsChannels;
+
 const api: IlluminateAPI = {
+  unifiedSkills: {
+    loadProjectSnapshot: (projectId) =>
+      ipcRenderer.invoke(unifiedSkillsChannelMap.loadProjectSnapshot, projectId),
+    saveDesign: (projectId, design) =>
+      ipcRenderer.invoke(unifiedSkillsChannelMap.saveDesign, projectId, design),
+    saveSpectrumResult: (projectId, result) =>
+      ipcRenderer.invoke(unifiedSkillsChannelMap.saveSpectrumResult, projectId, result),
+    saveSeparation: (projectId, separation) =>
+      ipcRenderer.invoke(unifiedSkillsChannelMap.saveSeparation, projectId, separation),
+    saveCampaign: (projectId, campaign) =>
+      ipcRenderer.invoke(unifiedSkillsChannelMap.saveCampaign, projectId, campaign),
+    saveTask: (projectId, task) =>
+      ipcRenderer.invoke(unifiedSkillsChannelMap.saveTask, projectId, task),
+    saveExperiment: (projectId, experiment) =>
+      ipcRenderer.invoke(unifiedSkillsChannelMap.saveExperiment, projectId, experiment),
+    probeOptimizationEngines: () =>
+      ipcRenderer.invoke(unifiedSkillsChannelMap.probeOptimizationEngines),
+    runOptimizationCalculation: (request) =>
+      ipcRenderer.invoke(unifiedSkillsChannelMap.runOptimizationCalculation, request),
+    migrateLegacyProjectData: (projectId) =>
+      ipcRenderer.invoke(unifiedSkillsChannelMap.migrateLegacyProjectData, projectId),
+  },
   literature: {
     environment: (options) => ipcRenderer.invoke(literatureChannelMap.environment, options),
     saveAdapterSettings: (patch) => ipcRenderer.invoke(literatureChannelMap.saveAdapterSettings, patch),

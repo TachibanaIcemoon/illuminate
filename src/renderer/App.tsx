@@ -6,6 +6,20 @@ import {
   type LiteratureTabID,
 } from "../shared/literature/types";
 import { nowAsSwiftReferenceDate, type PaperFolder } from "../shared/models";
+import {
+  EXPERIMENT_SUBPAGE_IDS,
+  SPECTRUM_SUBPAGE_IDS,
+  type ExperimentSubpageID,
+  type SpectrumSubpageID,
+} from "../shared/unified-skills/types";
+import {
+  dispatchSkillRouteNavigate,
+  persistSkillRouteState,
+  resolveLegacyRouteRedirect,
+  resolvePreviewSubpageToWorkspace,
+  restoreSkillRouteState,
+  subscribeSkillRouteNavigate,
+} from "../core/navigation";
 
 import { useLibrary } from "./app/useLibrary";
 import { useLibraryCommands } from "./app/useLibraryCommands";
@@ -87,19 +101,55 @@ export default function App({ slots }: AppProps) {
   const isDataPreview =
     new URLSearchParams(window.location.search).get("dataPreview") === "1";
   const [workspace, setWorkspace] = useState<WorkspaceID>(() => {
-    const requested = new URLSearchParams(window.location.search).get(
-      "workspace",
-    );
-    const value = requested ?? readSelection("active-workspace", "research");
-    if (!requested && readSelection("conversation-layout") !== "1")
-      return "research";
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get("workspace");
+    const requestedSkill = params.get("skill");
+    if (requested || requestedSkill) {
+      const redirected = resolveLegacyRouteRedirect({
+        workspace: requested,
+        skillId: requestedSkill,
+      });
+      return normalizeWorkspaceID(redirected.workspace, "research");
+    }
+    const restored = restoreSkillRouteState();
+    const value =
+      restored?.workspace ?? readSelection("active-workspace", "research");
+    if (readSelection("conversation-layout") !== "1") return "research";
     return normalizeWorkspaceID(value, "research");
+  });
+  const [activeSkillSubpages, setActiveSkillSubpages] = useState<
+    Record<string, string>
+  >(() => {
+    const restored = restoreSkillRouteState();
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get("workspace");
+    const requestedSubpage = params.get("subpage");
+    const base: Record<string, string> = {
+      experiment: "overview",
+      spectrum: "overview",
+      ...(restored?.activeSubpages ?? {}),
+    };
+    if (requested === "hplc") {
+      base.spectrum = "hplc-analysis";
+    } else if (requestedSubpage) {
+      const redirected = resolveLegacyRouteRedirect({
+        workspace: requested,
+        skillId: params.get("skill"),
+        subpageId: requestedSubpage,
+      });
+      if (redirected.skillId && redirected.subpageId) {
+        base[redirected.skillId] = redirected.subpageId;
+      }
+    }
+    return base;
   });
   const [activeLiteratureTab, setActiveLiteratureTab] =
     useState<LiteratureTabID>(() => {
-      const requestedTab = new URLSearchParams(window.location.search).get(
-        "literatureTab",
-      );
+      const params = new URLSearchParams(window.location.search);
+      const requestedTab =
+        params.get("literatureTab") ??
+        (params.get("skill") === "literature" ? params.get("subpage") : null) ??
+        restoreSkillRouteState()?.activeSubpages?.literature;
       return requestedTab &&
         (LITERATURE_TAB_IDS as readonly string[]).includes(requestedTab)
         ? (requestedTab as LiteratureTabID)
@@ -349,8 +399,25 @@ export default function App({ slots }: AppProps) {
         );
       } else {
         projects.select(projectID);
+        if (skill.defaultSubpage) {
+          const targetKey =
+            skill.id === "design" ||
+            skill.id === "separate" ||
+            skill.id === "optimization" ||
+            skill.workspace === "experiment"
+              ? "experiment"
+              : skill.id;
+          setActiveSkillSubpages((prev) => ({
+            ...prev,
+            [targetKey]: skill.defaultSubpage!,
+          }));
+          dispatchSkillRouteNavigate({
+            skillId: targetKey,
+            subpageId: skill.defaultSubpage,
+          });
+        }
         if (skill.workspace === "projects") setProjectOverview(false);
-        navigate(skill.workspace);
+        navigate(normalizeWorkspaceID(skill.workspace, "research"));
       }
     },
     [navigate, navigateDocument, projects.projects, projects.select],
@@ -517,6 +584,96 @@ export default function App({ slots }: AppProps) {
 
   useEffect(() => writeSelection("active-workspace", workspace), [workspace]);
   useEffect(() => writeSelection("conversation-layout", "1"), []);
+
+  // Persist active workspace + L3 subpages across refreshes & project switches
+  useEffect(() => {
+    persistSkillRouteState({
+      projectId: projects.selectedID,
+      workspace,
+      folderId: activeFolderID,
+      activeSubpages: {
+        ...activeSkillSubpages,
+        literature: activeLiteratureTab,
+      },
+    });
+  }, [
+    projects.selectedID,
+    workspace,
+    activeFolderID,
+    activeSkillSubpages,
+    activeLiteratureTab,
+  ]);
+
+  // Listen to 3-Level Sidebar & cross-skill `illuminate:skill-route-navigate` events
+  useEffect(() => {
+    return subscribeSkillRouteNavigate((detail) => {
+      const redirected = resolveLegacyRouteRedirect({
+        skillId: detail.skillId,
+        subpageId: detail.subpageId,
+      });
+      const resolvedSkillId = redirected.skillId ?? detail.skillId;
+      const resolvedSubpageId = redirected.subpageId ?? detail.subpageId;
+
+      if (
+        resolvedSkillId === "design" ||
+        resolvedSkillId === "separate" ||
+        resolvedSkillId === "optimization"
+      ) {
+        setActiveSkillSubpages((prev) => ({
+          ...prev,
+          experiment: resolvedSkillId,
+        }));
+        setWorkspace("experiment");
+        setActiveFolderID(undefined);
+        setOpenDocument(undefined);
+        return;
+      }
+
+      if (resolvedSkillId && resolvedSubpageId) {
+        setActiveSkillSubpages((prev) =>
+          prev[resolvedSkillId] === resolvedSubpageId
+            ? prev
+            : { ...prev, [resolvedSkillId]: resolvedSubpageId },
+        );
+      }
+
+      if (resolvedSkillId === "literature") {
+        if (
+          resolvedSubpageId &&
+          (LITERATURE_TAB_IDS as readonly string[]).includes(resolvedSubpageId)
+        ) {
+          setActiveLiteratureTab(resolvedSubpageId as LiteratureTabID);
+        }
+        setWorkspace("literature");
+        setActiveFolderID(undefined);
+        setOpenDocument(undefined);
+        return;
+      }
+
+      if (resolvedSkillId === "preview") {
+        if (detail.folderId) {
+          setWorkspace("library");
+          setActiveFolderID(detail.folderId);
+        } else {
+          setWorkspace(resolvePreviewSubpageToWorkspace(resolvedSubpageId));
+          setActiveFolderID(undefined);
+        }
+        setOpenDocument(undefined);
+        return;
+      }
+
+      const targetWorkspace = normalizeWorkspaceID(
+        redirected.workspace,
+        "research",
+      );
+      setWorkspace((current) =>
+        current === targetWorkspace ? current : targetWorkspace,
+      );
+      if (!detail.folderId) {
+        setActiveFolderID(undefined);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     const receiveContext = (event: Event) => {
@@ -1184,6 +1341,7 @@ export default function App({ slots }: AppProps) {
           selectedConversationID={research.selectedID}
           busyConversationID={research.busyConversationID}
           activeLiteratureTab={activeLiteratureTab}
+          activeSkillSubpages={activeSkillSubpages}
           onSelectLiteratureTab={handleSelectLiteratureTab}
           onNavigate={navigate}
           onSelectProject={(projectID) => selectProjectWorkspace(projectID)}
@@ -1241,6 +1399,44 @@ export default function App({ slots }: AppProps) {
             literature={desktopAPI?.literature}
             literatureTab={activeLiteratureTab}
             onLiteratureTabChange={setActiveLiteratureTab}
+            experimentSubpage={
+              (EXPERIMENT_SUBPAGE_IDS as readonly string[]).includes(
+                activeSkillSubpages.experiment ?? "",
+              )
+                ? (activeSkillSubpages.experiment as ExperimentSubpageID)
+                : "overview"
+            }
+            onExperimentSubpageChange={(sub) =>
+              setActiveSkillSubpages((prev) => ({ ...prev, experiment: sub }))
+            }
+            spectrumSubpage={
+              (SPECTRUM_SUBPAGE_IDS as readonly string[]).includes(
+                activeSkillSubpages.spectrum ?? "",
+              )
+                ? (activeSkillSubpages.spectrum as SpectrumSubpageID)
+                : "overview"
+            }
+            onSpectrumSubpageChange={(sub) =>
+              setActiveSkillSubpages((prev) => ({ ...prev, spectrum: sub }))
+            }
+            onNavigateSkillWorkspace={(nextWs, subId) => {
+              const normalized = normalizeWorkspaceID(nextWs, "experiment");
+              if (normalized === "spectroscopy" && subId) {
+                setActiveSkillSubpages((prev) => ({ ...prev, spectrum: subId }));
+              } else if (normalized === "experiment" && subId) {
+                setActiveSkillSubpages((prev) => ({
+                  ...prev,
+                  experiment: subId,
+                }));
+              } else if (
+                normalized === "literature" &&
+                subId &&
+                (LITERATURE_TAB_IDS as readonly string[]).includes(subId)
+              ) {
+                setActiveLiteratureTab(subId as LiteratureTabID);
+              }
+              navigate(normalized);
+            }}
             hplc={desktopAPI?.hplc}
             citations={desktopAPI?.citations}
             terminal={desktopAPI?.terminal}
@@ -1269,7 +1465,13 @@ export default function App({ slots }: AppProps) {
             conceptGenerationProgress={conceptGenerationProgress}
             onReturnToChat={() => navigate("research")}
             onOpenSettings={() => setSettingsOpen(true)}
-            onOpenReaction={() => navigate("reaction")}
+            onOpenReaction={() => {
+              setActiveSkillSubpages((prev) => ({
+                ...prev,
+                experiment: "overview",
+              }));
+              navigate("experiment");
+            }}
             slots={{
               ...slots,
               skills:

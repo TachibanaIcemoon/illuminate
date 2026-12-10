@@ -1,0 +1,85 @@
+import type { SkillManifest } from "../../../shared/unified-skills/types";
+
+export const optimizationManifest: SkillManifest = {
+  id: "optimization",
+  name: "Optimization",
+  zhName: "多目标贝叶斯优化",
+  description:
+    "Bayesian Optimization & Multi-Objective Active Learning (ARD Matérn 5/2 · 3/2 · RBF GP, EI / Thompson Sampling / q-EHVI / UCB / Active Learning, Exact Pareto Front & Hypervolume, Unknown Feasibility Probit GP, and Isolated EDBO+ & Atlas Subprocess Adapters).",
+  category: "experiment-subskill",
+  route: "/optimization",
+  workspace: "experiment",
+  defaultSubpage: "optimization",
+  icon: "chart",
+  version: "2.0.0",
+  status: "ready",
+  commands: ["/optimization"],
+  children: [],
+  capabilities: [
+    "gaussian-process-surrogate",
+    "ard-matern-rbf-kernels",
+    "multi-objective-qehvi-pareto",
+    "thompson-sampling-batch",
+    "unknown-feasibility-constraints",
+    "isolated-edboplus-atlas-adapters",
+    "interaction-surface-2d",
+    "design-spectrum-direct-ingestion",
+    "human-in-the-loop-review",
+  ],
+  callableBy: ["user", "experiment", "optimization", "spectrum", "design", "*"],
+  dependencies: ["design", "spectrum"],
+  quickPrompts: [
+    "导入最新 Spectrum HPLC 定量产率与选择性，运行 q-EHVI 多目标贝叶斯优化推荐下一轮 4 组实验条件",
+    "使用 EDBO+ 物理化学描述符与 Matérn 5/2 核训练高斯过程模型并分析双因子交互响应面",
+    "针对二苯甲酮光还原体系同时最大化产率与选择性、最小化照射时间，计算帕累托前沿与超体积",
+  ],
+  inputSchema: {
+    type: "object",
+    title: "OptimizationCampaignRequest",
+    description:
+      "Structured Bayesian Optimization campaign execution, Design/Spectrum ingestion, Ask-Tell update, or Human Review request.",
+    required: ["projectId"],
+    properties: {
+      projectId: { type: "string", description: "Target unified project ID." },
+      experimentId: { type: "string", description: "Optional parent experiment ID." },
+      campaignId: { type: "string", description: "Campaign identifier." },
+      title: { type: "string", description: "Optimization campaign title." },
+      engine: {
+        type: "string",
+        description: "Optimization backend engine.",
+        enum: ["builtin-gp", "edboplus", "atlas"],
+      },
+      kernel: {
+        type: "string",
+        description: "Gaussian Process covariance kernel.",
+        enum: ["matern52", "matern32", "rbf"],
+      },
+      acquisition: {
+        type: "string",
+        description: "Acquisition function for next-round recommendation.",
+        enum: ["ei", "ts", "qehvi", "ucb", "active_learning"],
+      },
+    },
+  },
+  outputSchema: {
+    type: "object",
+    title: "OptimizationCampaignPayload",
+    description:
+      "Trained GP diagnostics, exact Pareto front & hypervolume, 2D factor interaction surface, ranked next-round recommendations, and HITL review status.",
+    required: [
+      "campaignId",
+      "projectId",
+      "engine",
+      "kernel",
+      "acquisition",
+      "variables",
+      "objectives",
+      "observations",
+      "paretoObservationIds",
+      "hypervolume",
+      "modelDiagnostics",
+      "recommendations",
+      "humanReview",
+    ],
+  },
+};

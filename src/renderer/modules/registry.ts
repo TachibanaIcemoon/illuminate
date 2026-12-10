@@ -3,6 +3,7 @@ import type { IconName } from "../components/Icon";
 import type { WorkspaceID } from "../components/libraryState";
 import type {
   Level1CategoryDefinition,
+  Level1CategoryID,
   ModuleCategoryID,
   NonSkillModuleDefinition,
   SkillModuleDefinition,
@@ -15,41 +16,23 @@ export const LEVEL1_CATEGORIES: readonly Level1CategoryDefinition[] = [
     label: "项目",
     icon: "folder",
     mode: "dropdown",
-    description: "切换默认工作区或独立项目工作区，关联本地文件夹与模块化资料。",
+    description: "切换默认工作区或独立项目工作区，关联本地文件夹与模块化实验资料。",
   },
   {
     id: "explore",
     label: "探索",
     icon: "flask",
     mode: "dropdown",
-    description: "多智能体深度科研调研、二维结构绘图与三维原子建模。",
+    description:
+      "多智能体实验研究总控（Experiment）、多源学术文献检索（Literature）、二维化学绘图（Draw）与三维原子建模（Model）。",
   },
   {
     id: "data",
     label: "数据",
     icon: "chart",
     mode: "dropdown",
-    description: "统计分析、谱图解析、分子结构与轨迹、波函数网格及 HPLC 定量曲线。",
-  },
-  {
-    id: "literature",
-    label: "Literature",
-    icon: "search",
-    mode: "dropdown",
-    workspace: "literature",
-    command: "/literature",
     description:
-      "基于 PaperSearch 的多源学术文献检索、正文片段、期刊指标、引文追踪、全文/SI 下载与 Zotero 管理平台。",
-  },
-  {
-    id: "preview",
-    label: "Preview",
-    icon: "library",
-    mode: "dropdown",
-    workspace: "library",
-    command: "/preview",
-    description:
-      "本地 PDF 与补充材料阅读批注、AI 导读与笔记、文献文件夹项目关联及多文献知识网络。",
+      "PDF 阅读与知识网络（Preview）、统计分析（Data）、统一光谱与 HPLC 色谱定量（Spectrum）、分子结构与轨迹（Structure）及波函数体数据（Wavefunction）。",
   },
   {
     id: "terminal",
@@ -112,26 +95,72 @@ export const LITERATURE_SUBMODULES: ReadonlyArray<{
   },
 ] as const;
 
+export const EXPERIMENT_MODULE: SkillModuleDefinition = {
+  id: "experiment",
+  category: "explore",
+  title: "Experiment",
+  label: "Experiment",
+  badge: "Experiment",
+  description:
+    "多智能体化学实验研究总控，协同编排文献检索、首轮实验设计（Design）、光谱/HPLC 定量（Spectrum）、贝叶斯优化（Optimization）与分离纯化（Separate）。",
+  workspace: "experiment",
+  icon: "flask",
+  isSkill: true,
+  skillID: "experiment",
+  command: "/experiment",
+  quickPrompts: [
+    "/experiment 帮我研究 HMF 到 DFF 的选择性氧化并生成首轮实验方案",
+    "/experiment 基于最新导入的 HPLC 定量产率启动下一轮多目标贝叶斯优化",
+    "查看当前实验项目的全流程数据谱系与待人工审核节点",
+    "为当前粗产物设计 TLC 洗脱体系与硅胶柱层析纯化梯度",
+  ],
+};
+
+export const LITERATURE_PLATFORM_MODULE: SkillModuleDefinition = {
+  id: "literature",
+  category: "explore",
+  title: "Literature",
+  label: "Literature",
+  badge: "Literature",
+  description:
+    "基于 PaperSearch 的多源学术文献检索、正文片段、期刊指标、引文追踪、全文/SI 下载与 Zotero 管理平台。",
+  workspace: "literature",
+  icon: "search",
+  isSkill: true,
+  skillID: "literature",
+  command: "/literature",
+  quickPrompts: [
+    "/literature 检索二苯甲酮光还原偶联的最新高被引文献并核验 DOI",
+    "在论文正文中检索 ketyl radical quantum yield 相关实验方法片段",
+    "查询 JACS、Angewandte Chemie 与 Nature Catalysis 的影响因子与中科院分区",
+    "追踪目标 DOI 文献的参考文献与施引文献网络",
+  ],
+};
+
+export const PREVIEW_READER_MODULE: SkillModuleDefinition = {
+  id: "preview",
+  category: "data",
+  title: "Preview",
+  label: "Preview",
+  badge: "Preview",
+  description:
+    "本地 PDF 与补充材料阅读批注、AI 导读与笔记、文献文件夹项目关联及多文献知识网络。",
+  workspace: "library",
+  icon: "library",
+  isSkill: true,
+  skillID: "preview",
+  command: "/preview",
+  quickPrompts: [
+    "总结当前论文的核心方法、关键数据与结论并标注页码",
+    "提取当前论文中的实验条件、底物范围与产率指标",
+    "列出所有文献文件夹及其与当前项目的关联情况",
+    "识别扫描页文字或整理为项目读书笔记",
+  ],
+};
+
 export const EXPLORE_MODULES: readonly SkillModuleDefinition[] = [
-  {
-    id: "research",
-    category: "explore",
-    title: "Research",
-    label: "Research",
-    badge: "Research",
-    description: "发起多智能体深度科研调研，查看阶段依据与工具回执。",
-    workspace: "research-runs",
-    icon: "flask",
-    isSkill: true,
-    skillID: "research",
-    command: "/research",
-    quickPrompts: [
-      "/research 调研当前课题的关键机理与最新文献进展",
-      "/research 对比不同反应条件对产率与选择性的影响",
-      "总结当前项目已有证据并提出下一轮实验假设",
-      "检索相关公开文献并核对核心实验条件",
-    ],
-  },
+  EXPERIMENT_MODULE,
+  LITERATURE_PLATFORM_MODULE,
   {
     id: "draw",
     category: "explore",
@@ -173,6 +202,7 @@ export const EXPLORE_MODULES: readonly SkillModuleDefinition[] = [
 ] as const;
 
 export const DATA_MODULES: readonly SkillModuleDefinition[] = [
+  PREVIEW_READER_MODULE,
   {
     id: "data",
     category: "data",
@@ -198,17 +228,18 @@ export const DATA_MODULES: readonly SkillModuleDefinition[] = [
     title: "Spectrum",
     label: "Spectrum",
     badge: "Spectrum",
-    description: "运行本地光谱/波谱找峰、区间积分、峰拟合与谱图智能体解读。",
+    description:
+      "统一光谱与 HPLC 色谱定量平台：支持多厂商仪器导入（OpenReadout）、基线与解卷积（MOCCA2）、DAD 峰纯度、HPLC 批量定量及 UV/IR/Raman/NMR 解读。",
     workspace: "spectroscopy",
     icon: "spectrum",
     isSkill: true,
     skillID: "spectrum",
     command: "/spectrum",
     quickPrompts: [
-      "自动寻找当前谱图的主要特征峰并计算积分面积",
-      "对指定区间执行峰拟合与谱图特征归属解读",
-      "对比当前项目中不同样品谱图的特征峰位置",
-      "列出当前项目已导入的光谱与波谱数据",
+      "汇总当前 HPLC 批次的标准曲线参数、定量产率与异常提示",
+      "自动寻找当前谱图的主要特征峰并执行基线校正与积分面积计算",
+      "对重叠共洗脱峰执行 Gaussian/EMG 解卷积并评估 DAD 峰纯度",
+      "将批量定量产率同步至当前项目供 Optimization 直接调用",
     ],
   },
   {
@@ -249,72 +280,11 @@ export const DATA_MODULES: readonly SkillModuleDefinition[] = [
       "列出当前项目已保存的波函数与体数据文件",
     ],
   },
-  {
-    id: "hplc",
-    category: "data",
-    title: "HPLC",
-    label: "HPLC",
-    badge: "HPLC",
-    description: "批量解析 RAR/ZIP/PDF/XLSX 色谱数据，汇总定量产率并生成趋势与对比曲线。",
-    workspace: "hplc",
-    icon: "chart",
-    isSkill: true,
-    skillID: "hplc",
-    command: "/hplc",
-    quickPrompts: [
-      "汇总当前 HPLC 批次的标准曲线参数、定量产率与异常提示",
-      "生成二苯甲醇的产率随着各个 PDF 编号变化的趋势曲线",
-      "对比各实验组的转化率与主副产物产率柱状图",
-      "检查当前批次中是否存在编号待核对或超校准范围样品",
-    ],
-  },
 ] as const;
-
-export const LITERATURE_PLATFORM_MODULE: SkillModuleDefinition = {
-  id: "literature",
-  category: "literature",
-  title: "Literature",
-  label: "Literature",
-  badge: "Literature",
-  description:
-    "基于 PaperSearch 的多源学术文献检索、正文片段、期刊指标、引文追踪、全文/SI 下载与 Zotero 管理平台。",
-  workspace: "literature",
-  icon: "search",
-  isSkill: true,
-  skillID: "literature",
-  command: "/literature",
-  quickPrompts: [
-    "/literature 检索二苯甲酮光还原偶联的最新高被引文献并核验 DOI",
-    "在论文正文中检索 ketyl radical quantum yield 相关实验方法片段",
-    "查询 JACS、Angewandte Chemie 与 Nature Catalysis 的影响因子与中科院分区",
-    "追踪目标 DOI 文献的参考文献与施引文献网络",
-  ],
-};
-
-export const PREVIEW_READER_MODULE: SkillModuleDefinition = {
-  id: "preview",
-  category: "preview",
-  title: "Preview",
-  label: "PDF 阅读与资料库",
-  badge: "Preview",
-  description:
-    "本地 PDF 与补充材料阅读批注、AI 导读与笔记、文献文件夹项目关联及扫描件 OCR。",
-  workspace: "library",
-  icon: "library",
-  isSkill: true,
-  skillID: "preview",
-  command: "/preview",
-  quickPrompts: [
-    "总结当前论文的核心方法、关键数据与结论并标注页码",
-    "提取当前论文中的实验条件、底物范围与产率指标",
-    "列出所有文献文件夹及其与当前项目的关联情况",
-    "识别扫描页文字或整理为项目读书笔记",
-  ],
-};
 
 export const PREVIEW_KNOWLEDGE_ITEM: NonSkillModuleDefinition = {
   id: "knowledge-network",
-  category: "preview",
+  category: "data",
   title: "知识网络",
   label: "知识网络",
   badge: "知识网络",
@@ -357,8 +327,6 @@ export const TERMINAL_MODULE: SkillModuleDefinition = {
 export const ALL_SKILL_MODULES: readonly SkillModuleDefinition[] = [
   ...EXPLORE_MODULES,
   ...DATA_MODULES,
-  LITERATURE_PLATFORM_MODULE,
-  PREVIEW_READER_MODULE,
   TERMINAL_MODULE,
 ] as const;
 
@@ -366,8 +334,8 @@ const CATEGORY_LABELS: Record<ModuleCategoryID, string> = {
   projects: "项目",
   explore: "探索",
   data: "数据",
-  literature: "Literature",
-  preview: "Preview",
+  literature: "探索",
+  preview: "数据",
   terminal: "终端",
 };
 
@@ -394,8 +362,8 @@ const PROJECTS_META: WorkspaceModuleMeta = {
 
 const PREVIEW_FOLDER_META: WorkspaceModuleMeta = {
   id: "literature-folder",
-  category: "preview",
-  categoryLabel: CATEGORY_LABELS.preview,
+  category: "data",
+  categoryLabel: CATEGORY_LABELS.data,
   title: "文献文件夹",
   label: "文献文件夹",
   badge: "文献文件夹",
@@ -413,8 +381,8 @@ const PREVIEW_FOLDER_META: WorkspaceModuleMeta = {
 
 const FAVORITES_META: WorkspaceModuleMeta = {
   id: "favorites",
-  category: "preview",
-  categoryLabel: CATEGORY_LABELS.preview,
+  category: "data",
+  categoryLabel: CATEGORY_LABELS.data,
   title: "收藏文献",
   label: "收藏",
   badge: "Preview",
@@ -427,26 +395,54 @@ const FAVORITES_META: WorkspaceModuleMeta = {
   quickPrompts: PREVIEW_READER_MODULE.quickPrompts,
 };
 
+const LEGACY_RESEARCH_RUNS_META: WorkspaceModuleMeta = {
+  id: "research",
+  category: "explore",
+  categoryLabel: CATEGORY_LABELS.explore,
+  title: "Experiment",
+  label: "Experiment",
+  badge: "Experiment",
+  description: EXPERIMENT_MODULE.description,
+  workspace: "research-runs",
+  icon: "flask",
+  isSkill: true,
+  skillID: "experiment",
+  command: "/experiment",
+  quickPrompts: EXPERIMENT_MODULE.quickPrompts,
+};
+
 const REACTION_META: WorkspaceModuleMeta = {
   id: "reaction",
   category: "explore",
   categoryLabel: CATEGORY_LABELS.explore,
   title: "反应项目",
   label: "反应项目",
-  badge: "Research",
+  badge: "Experiment",
   description:
-    "构建光化学/催化反应多目标贝叶斯优化空间，一键从 HPLC 批次回填实测定量产率并闭环推荐下一轮条件。",
+    "构建光化学/催化反应多目标贝叶斯优化空间，一键从 Spectrum/HPLC 回填实测定量产率并闭环推荐下一轮条件。",
   workspace: "reaction",
   icon: "flask",
   isSkill: true,
-  skillID: "reaction",
-  command: "/reaction",
-  quickPrompts: [
-    "新建二苯甲酮光还原偶联多目标贝叶斯优化项目并查看首轮推荐",
-    "将最新导入的 HPLC 批次定量结果一键回填到当前反应批次",
-    "读取当前反应项目的实测结果与最新批次摘要",
-    "按主产物产率、选择性与照射时间多目标排序下一轮候选条件",
-  ],
+  skillID: "experiment",
+  command: "/experiment",
+  quickPrompts: EXPERIMENT_MODULE.quickPrompts,
+};
+
+const LEGACY_HPLC_REDIRECT_META: WorkspaceModuleMeta = {
+  id: "spectrum-hplc",
+  category: "data",
+  categoryLabel: CATEGORY_LABELS.data,
+  title: "Spectrum · HPLC Analysis",
+  label: "HPLC Analysis",
+  badge: "Spectrum",
+  description:
+    "已统一并入 Spectrum 技能的 HPLC Analysis 子页面：批量解析 RAR/ZIP/PDF/XLSX 色谱数据，汇总定量产率并同步至 Optimization。",
+  workspace: "hplc",
+  icon: "spectrum",
+  isSkill: true,
+  skillID: "spectrum",
+  command: "/spectrum",
+  quickPrompts: DATA_MODULES[2]!.quickPrompts,
 };
 
 const GENERAL_CHAT_META: WorkspaceModuleMeta = {
@@ -455,13 +451,13 @@ const GENERAL_CHAT_META: WorkspaceModuleMeta = {
   label: "新对话",
   badge: "AI 助手",
   description:
-    "开放自然语言接口，可直接调用项目、探索、数据、Literature 多源文献检索、Preview 阅读知识网络与终端全部工具。",
+    "开放自然语言接口，可直接调用项目、探索（Experiment / Literature / Draw / Model）、数据（Preview / Data / Spectrum / Structure / Wavefunction）与终端全部工具。",
   workspace: "research",
   icon: "chat",
   isSkill: false,
   quickPrompts: [
-    "查看当前项目资料与关联本地文件夹中的文件",
-    "解析当前 HPLC 批次并生成主产物产率趋势曲线",
+    "帮我研究 HMF 到 DFF 的选择性氧化并规划首轮 DoE 实验",
+    "解析当前 Spectrum / HPLC 批次并生成主产物产率趋势曲线",
     "使用 PaperSearch 检索公开文献、核验 DOI 或分析知识网络引用关系",
     "在终端中检查当前目录文件并汇报环境状态",
   ],
@@ -502,22 +498,31 @@ function toWorkspaceMeta(
 export function categoryForWorkspace(
   workspace: WorkspaceID,
   _activeFolderID?: string,
-): ModuleCategoryID | undefined {
+): Level1CategoryID | undefined {
   if (workspace === "projects") return "projects";
   if (workspace === "terminal") return "terminal";
-  if (workspace === "literature") return "literature";
+  if (
+    workspace === "experiment" ||
+    workspace === "research-runs" ||
+    workspace === "reaction" ||
+    workspace === "literature" ||
+    workspace === "drawing" ||
+    workspace === "modeling"
+  ) {
+    return "explore";
+  }
   if (
     workspace === "library" ||
     workspace === "favorites" ||
-    workspace === "concepts"
+    workspace === "concepts" ||
+    workspace === "analysis" ||
+    workspace === "spectroscopy" ||
+    workspace === "hplc" ||
+    workspace === "molecules" ||
+    workspace === "wavefunction"
   ) {
-    return "preview";
+    return "data";
   }
-  const skillModule = ALL_SKILL_MODULES.find(
-    (item) => item.workspace === workspace,
-  );
-  if (skillModule) return skillModule.category;
-  if (workspace === "reaction") return "explore";
   return undefined;
 }
 
@@ -526,7 +531,6 @@ export function moduleMetaForWorkspace(
   activeFolderID?: string,
 ): WorkspaceModuleMeta {
   if (workspace === "projects") return PROJECTS_META;
-  if (workspace === "literature") return toWorkspaceMeta(LITERATURE_PLATFORM_MODULE);
   if (workspace === "library" && activeFolderID) return PREVIEW_FOLDER_META;
   if (workspace === "concepts") return toWorkspaceMeta(PREVIEW_KNOWLEDGE_ITEM);
   if (workspace === "terminal") return toWorkspaceMeta(TERMINAL_MODULE);
@@ -535,7 +539,9 @@ export function moduleMetaForWorkspace(
   );
   if (skillModule) return toWorkspaceMeta(skillModule);
   if (workspace === "favorites") return FAVORITES_META;
+  if (workspace === "research-runs") return LEGACY_RESEARCH_RUNS_META;
   if (workspace === "reaction") return REACTION_META;
+  if (workspace === "hplc") return LEGACY_HPLC_REDIRECT_META;
   if (workspace === "skills") return SKILLS_CATALOG_META;
   return GENERAL_CHAT_META;
 }

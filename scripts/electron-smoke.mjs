@@ -319,18 +319,26 @@ async function runElectronChild() {
   `, 30_000);
   if (!(await window.webContents.executeJavaScript('Boolean(document.querySelector(".paper-list"))', true))) {
     await window.webContents.executeJavaScript(`(() => {
-      const previewSub = document.querySelector('button[aria-label^="PDF 阅读器"]');
+      const dataCat = document.querySelector('[data-category="data"]');
+      if (dataCat && dataCat.getAttribute("data-open") !== "true") {
+        dataCat.querySelector('[data-category-toggle="data"]')?.click();
+      }
+    })()`, true);
+    await waitForRenderer(window, "data category expanded", 'Boolean(document.querySelector(\'[data-skill-button="preview"]\') || document.querySelector(\'button[aria-label^="PDF 阅读器"]\'))', 10_000);
+    await window.webContents.executeJavaScript(`(() => {
+      const previewSub = document.querySelector('[data-skill-id="preview"] [data-subpage-id="reader"]')
+        ?? document.querySelector('button[aria-label^="PDF 阅读器"]');
       if (previewSub) { previewSub.click(); return; }
-      const previewCat = document.querySelector('[data-category="preview"] > button');
-      if (previewCat) { previewCat.click(); return; }
+      const previewSkill = document.querySelector('[data-skill-button="preview"]');
+      if (previewSkill) { previewSkill.click(); return; }
       document.querySelector('button[title="技能"]')?.click();
     })()`, true);
-    await waitForRenderer(window, "preview reader entry", 'Boolean(document.querySelector(".paper-list") || document.querySelector(\'button[aria-label^="PDF 阅读器"]\') || document.querySelector(\'[data-skill="preview"] button\') || document.querySelector(\'[data-skill="literature"] button\'))', 15_000);
+    await waitForRenderer(window, "preview reader entry", 'Boolean(document.querySelector(".paper-list") || document.querySelector(\'[data-skill-id="preview"] [data-subpage-id="reader"]\') || document.querySelector(\'button[aria-label^="PDF 阅读器"]\'))', 15_000);
     await window.webContents.executeJavaScript(`(() => {
       if (document.querySelector(".paper-list")) return;
-      const btn = document.querySelector('button[aria-label^="PDF 阅读器"]')
-        ?? document.querySelector('[data-skill="preview"] button')
-        ?? document.querySelector('[data-skill="literature"] button');
+      const btn = document.querySelector('[data-skill-id="preview"] [data-subpage-id="reader"]')
+        ?? document.querySelector('button[aria-label^="PDF 阅读器"]')
+        ?? document.querySelector('[data-skill-button="preview"]');
       btn?.click();
     })()`, true);
   }

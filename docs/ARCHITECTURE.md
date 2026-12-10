@@ -1,6 +1,6 @@
 # illuminate 架构
 
-沿用 Electron 主进程、受限 preload 和 React 工作区。对话（`新对话`）是默认入口，左侧导航与前端代码均采用 **六类一级 / 二级模块化架构**（`src/renderer/modules/<level1>/<level2>/`），其中 **`Literature`** 与 **`Preview`** 紧邻排列；所有非主对话工作区右侧统一挂载可收折、可拖动调整宽度的 AI 助手侧栏（`<WorkspaceAIDock />`）。默认独立应用 profile 为 `%APPDATA%/illuminate`。
+沿用 Electron 主进程、受限 preload 和 React 工作区。对话（`新对话`）是默认入口，左侧导航与技能代码全面升级为 **`SkillRegistry` + `SkillRuntime` 驱动的三级统一 Skill 架构**（`src/core/skills/` + `src/skills/{explore,data,experiment-subskills}/`），包含 **项目**、可折叠一级分组 **探索**（`Experiment`、`Literature`、`Draw`、`Model`）、可折叠一级分组 **数据**（`Preview`、`Data`、`Spectrum`、`Structure`、`Wavefunction`）及直达工具 **终端**；所有非主对话工作区右侧统一挂载可收折、可拖动调整宽度的 AI 助手侧栏（`<WorkspaceAIDock />`）。默认独立应用 profile 为 `%APPDATA%/illuminate`，项目级统一科学数据图谱持久化于 `%APPDATA%/illuminate/UnifiedExperiments/<projectId>.v2.json`（参见 [统一 Skill 架构指南](UNIFIED_SKILLS_AND_WINDOWS_GUIDE.md) 与 [开发日志](../DEVELOPMENT_LOG.md)）。
 
 ## 二级模块化工作区与开放技能架构
 

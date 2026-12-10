@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import type { IlluminateAPI } from "../../../../shared/ipc";
+import type { SpectrumUnifiedWorkspaceProps } from "../../../../skills/data/spectrum";
 import { DEFAULT_PROJECT_ID } from "../../../projects/types";
 import { DATA_MODULES } from "../../registry";
 import {
@@ -8,9 +8,9 @@ import {
 } from "../../shared/WorkspaceProjectBar";
 import type { SkillModuleDefinition } from "../../types";
 
-const LazySpectroscopyWorkspace = lazy(() =>
-  import("../../../spectroscopy/SpectroscopyWorkspace").then((mod) => ({
-    default: mod.SpectroscopyWorkspace,
+const LazySpectrumUnifiedWorkspace = lazy(() =>
+  import("../../../../skills/data/spectrum").then((mod) => ({
+    default: mod.SpectrumUnifiedWorkspace,
   })),
 );
 
@@ -18,14 +18,25 @@ export const moduleDefinition: SkillModuleDefinition =
   DATA_MODULES.find((item) => item.id === "spectrum")!;
 
 export interface SpectrumModuleWorkspaceProps
-  extends WorkspaceModuleChromeProps {
-  className?: string;
-  ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
-}
+  extends WorkspaceModuleChromeProps,
+    Omit<SpectrumUnifiedWorkspaceProps, "projectID" | "projectId"> {}
 
 export function SpectrumModuleWorkspace({
   className = "workspace-spectroscopy",
   ai,
+  api,
+  hplcApi,
+  hplc,
+  preferences,
+  onOpenSettings,
+  onOpenReaction,
+  requestedBatchID,
+  subpage,
+  activeSubpage,
+  initialSubpage,
+  onSubpageChange,
+  experimentID,
+  experimentId,
   ...chrome
 }: SpectrumModuleWorkspaceProps) {
   const effectiveProjectID =
@@ -42,15 +53,24 @@ export function SpectrumModuleWorkspace({
       <Suspense
         fallback={
           <div className="workspace-empty-state" role="status">
-            正在打开 Spectrum 工作区…
+            正在打开统一 Spectrum 工作区…
           </div>
         }
       >
-        <LazySpectroscopyWorkspace
+        <LazySpectrumUnifiedWorkspace
           key={effectiveProjectID}
           projectID={effectiveProjectID}
+          experimentID={experimentId ?? experimentID}
           className={className}
           ai={ai}
+          api={api ?? hplcApi ?? hplc}
+          preferences={preferences}
+          onOpenSettings={onOpenSettings}
+          onOpenReaction={onOpenReaction}
+          requestedBatchID={requestedBatchID}
+          subpage={subpage ?? activeSubpage}
+          initialSubpage={initialSubpage}
+          onSubpageChange={onSubpageChange}
         />
       </Suspense>
     </WorkspaceModuleShell>

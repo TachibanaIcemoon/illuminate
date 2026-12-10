@@ -1,0 +1,292 @@
+/* ==========================================================================
+   Illuminate 3-Level Registry-Driven Sidebar — Blue-White + macOS 26 Liquid Glass
+   ========================================================================== */
+
+.illuminate-shell:not([data-navigation="compact"]) {
+  --navigation-width: clamp(258px, 20vw, 284px);
+}
+
+.sidebar .illuminate-main-nav {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 12px;
+}
+
+/* Level-1 Category Group */
+.sidebar .sidebar-category {
+  display: grid;
+  gap: 2px;
+}
+
+.sidebar .sidebar-level1-button {
+  min-height: 34px;
+  padding: 5px 10px;
+  gap: 9px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+/* Level-2 Container */
+.sidebar .sidebar-subnav {
+  display: grid;
+  gap: 2px;
+  margin: 2px 0 6px 8px;
+  padding-left: 6px;
+  border-left: 1.5px solid
+    color-mix(in srgb, var(--system-blue) 22%, var(--line-strong));
+}
+
+.sidebar-level2-group {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+/* Level-2 Skill Row — Zero Truncation & Liquid Glass Active Highlight */
+.sidebar .sidebar-level2-button {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 520;
+  line-height: 1.3;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.sidebar .sidebar-level2-button:hover {
+  background: var(--glass-hover);
+}
+
+.sidebar .sidebar-level2-button[data-active="true"] {
+  border-color: var(--glass-rim);
+  color: var(--system-blue-strong);
+  background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--glass-edge) 72%, transparent),
+      transparent 65%
+    ),
+    var(--glass-selected);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    0 2px 7px rgb(23 105 224 / 10%);
+  font-weight: 620;
+}
+
+.sidebar .sidebar-level2-button[data-active="true"][data-has-children="true"][data-expanded="true"] {
+  background: color-mix(in srgb, var(--glass-selected) 68%, transparent);
+}
+
+.sidebar .sidebar-level2-button[data-active="true"] > svg:first-child {
+  color: var(--system-blue);
+}
+
+/* Full Single-Line Label Display — Prevents Mid-Word Break, Truncation & Overflow */
+.sidebar .sidebar-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+  line-height: 1.28;
+}
+
+.sidebar .sidebar-level2-meta {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.sidebar .sidebar-skill-cmd {
+  flex: 0 0 auto;
+  margin-left: 0;
+  padding: 1px 4.5px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 52%, transparent);
+  background: color-mix(in srgb, var(--surface) 54%, transparent);
+  color: var(--graphite);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 10px;
+  font-weight: 450;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.sidebar .sidebar-level2-button[data-active="true"] .sidebar-skill-cmd {
+  border-color: color-mix(in srgb, var(--system-blue) 28%, var(--glass-rim));
+  background: color-mix(in srgb, var(--system-blue-soft) 78%, var(--surface));
+  color: var(--system-blue-strong);
+}
+
+.sidebar-l2-chevron {
+  flex: 0 0 auto;
+  opacity: 0.72;
+  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
+}
+
+.sidebar-level2-group[data-open="true"] .sidebar-l2-chevron {
+  transform: rotate(90deg);
+  opacity: 0.95;
+}
+
+/* Smooth CSS Grid 0fr -> 1fr Expand/Collapse Container for Level-3 Subpages */
+.sidebar-level3-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    grid-template-rows 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms ease,
+    visibility 190ms ease;
+}
+
+.sidebar-level3-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.sidebar-level3-inner {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.sidebar-level3-list {
+  display: grid;
+  gap: 1.5px;
+  margin: 2px 0 5px 8px;
+  padding: 2px 0 2px 6px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--system-blue) 26%, var(--line));
+}
+
+/* Level-3 Subpage Item */
+.sidebar .sidebar-level3-button {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--graphite);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 470;
+  line-height: 1.28;
+  text-align: left;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sidebar .sidebar-level3-button svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: color 140ms ease;
+}
+
+.sidebar .sidebar-level3-button:hover {
+  color: var(--ink);
+  background: var(--glass-hover);
+}
+
+.sidebar .sidebar-level3-button:hover svg {
+  color: var(--system-blue);
+}
+
+.sidebar .sidebar-level3-button[data-active="true"] {
+  border-color: color-mix(in srgb, var(--system-blue) 28%, var(--glass-rim));
+  color: var(--system-blue-strong);
+  background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--surface) 64%, var(--system-blue-soft)),
+      var(--glass-selected)
+    );
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    0 1px 4px rgb(18 91 197 / 10%);
+  font-weight: 610;
+}
+
+.sidebar .sidebar-level3-button[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 5px;
+  bottom: 5px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--system-blue);
+}
+
+.sidebar .sidebar-level3-button[data-active="true"] svg {
+  color: var(--system-blue);
+}
+
+.sidebar-subskill-pill {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 4.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--system-blue-soft) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--system-blue) 22%, transparent);
+  color: var(--system-blue-strong);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.sidebar-level3-divider {
+  height: 1px;
+  margin: 3px 4px;
+  background: color-mix(in srgb, var(--line) 65%, transparent);
+}
+
+.sidebar .folder-nav-row .sidebar-level3-button {
+  flex: 1 1 auto;
+}
+
+/* Compact Sidebar Mode Safety */
+.illuminate-shell[data-navigation="compact"] .sidebar-level3-collapse,
+.illuminate-shell[data-navigation="compact"] .sidebar-level2-meta,
+.illuminate-shell[data-navigation="compact"] .sidebar-item-label {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-level3-collapse,
+  .sidebar-l2-chevron {
+    transition: none !important;
+  }
+}

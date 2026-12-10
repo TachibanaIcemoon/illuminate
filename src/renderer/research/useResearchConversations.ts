@@ -658,7 +658,7 @@ export function useResearchConversations(options: ResearchOptions) {
           isLegacyKnowledgeSkill || next.context?.kind === "knowledge"
             ? "处理知识网络与引文脉络时：可调用 read_knowledge、citation_search、citation_expand、citation_compare、read_citation_network；引用关系只根据真实工具回执报告。用户只要求本地数据时设置 localOnly=true。"
             : "",
-          skill?.id === "hplc" || next.context?.kind === "hplc"
+          skill?.id === "spectrum" || skill?.id === "hplc" || next.context?.kind === "hplc"
             ? "处理 HPLC 色谱与产率数据时：用户要求绘制曲线、趋势、组间对比或散点相关性时调用 plot_hplc_curve 生成内嵌交互曲线卡片；查询批次或样品表时调用 list_hplc_batches 或 read_hplc_batch。严禁编造保留时间、峰面积或产率。"
             : "",
           skill?.id === "terminal" || next.context?.kind === "terminal"

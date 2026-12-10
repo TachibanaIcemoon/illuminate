@@ -65,7 +65,23 @@ async function smoke() {
 
   await until(() => evaluate(() => !!window.illuminate?.hplc), "HPLC preload");
   assert.equal(await evaluate(() => window.illuminate.app.version()), version);
-  await click("HPLC Analyzer");
+  await evaluate(() => {
+    const dataCat = document.querySelector('[data-category="data"]');
+    if (dataCat && dataCat.getAttribute("data-open") !== "true") {
+      dataCat.querySelector('[data-category-toggle="data"]')?.click();
+    }
+    return true;
+  });
+  await until(() => evaluate(() => {
+    const specGroup = document.querySelector('[data-skill-id="spectrum"]');
+    if (!specGroup) return false;
+    if (specGroup.getAttribute("data-open") !== "true") {
+      document.querySelector('[data-skill-button="spectrum"]')?.click();
+    }
+    const hplcSub = document.querySelector('[data-skill-id="spectrum"] [data-subpage-id="hplc-analysis"]');
+    hplcSub?.click();
+    return Boolean(hplcSub);
+  }), "Spectrum -> HPLC Analysis");
   await click("选择文件");
   await expectText(".hplc-banner", "批次已保存");
   await expectText(".hplc-worksheet", "样品乙");

@@ -5,6 +5,10 @@ import { researchSkill } from "./researchSkill";
 import type { ConversationContext, ResearchToolCall } from "./types";
 
 export type ConversationSkillID =
+  | "experiment"
+  | "design"
+  | "separate"
+  | "optimization"
   | "research"
   | "project"
   | "literature"
@@ -30,6 +34,8 @@ export interface ConversationSkill {
   example?: string;
   icon: IconName;
   workspace?: WorkspaceID;
+  /** Optional target Level-3 subpage when opening this skill or resolving a hidden alias. */
+  defaultSubpage?: string;
   workspaces?: readonly WorkspaceID[];
   namespaces?: readonly string[];
   tools: readonly string[];
@@ -67,6 +73,11 @@ export const OPEN_SKILL_TOOLS: readonly string[] = [
   "reactio_draw",
   "reactio_import",
   "modeling_tool",
+  "experiment_plan_workflow",
+  "experiment_run_workflow",
+  "design_generate_plan",
+  "separate_plan_purification",
+  "optimization_recommend_next",
   "list_reaction_projects",
   "read_reaction_project",
   "create_photoreaction_bo_project",
@@ -101,9 +112,101 @@ const OPEN_ASSET_NAMESPACES = new Set<string>([
   "reaction",
 ]);
 
-const VALID_WORKSPACES = new Set<string>([...WORKSPACE_IDS, "preview"]);
+const VALID_WORKSPACES = new Set<string>([
+  ...WORKSPACE_IDS,
+  "preview",
+  "spectrum",
+  "design",
+  "separate",
+  "optimization",
+]);
 
+/**
+ * Visible conversation skills shown in the `/` slash picker and Skills catalog.
+ * Note: standalone `/hplc` is intentionally removed from this visible picker list
+ * and resolved transparently as a hidden backward-compatible alias to `/spectrum` (`hplc-analysis`).
+ */
 export const conversationSkills: readonly ConversationSkill[] = [
+  {
+    id: "experiment",
+    command: "/experiment",
+    title: "Experiment",
+    icon: "flask",
+    description:
+      "多智能体化学实验研究总控平台，按需编排文献调研、首轮实验设计（Design）、光谱/HPLC 定量（Spectrum）、贝叶斯优化（Optimization）与分离纯化（Separate）。",
+    example: "帮我研究 HMF 到 DFF 的选择性氧化并规划首轮实验",
+    workspace: "experiment",
+    defaultSubpage: "overview",
+    tools: [
+      "experiment_plan_workflow",
+      "experiment_run_workflow",
+      "design_generate_plan",
+      "separate_plan_purification",
+      "optimization_recommend_next",
+      "list_reaction_projects",
+      "read_reaction_project",
+      "create_photoreaction_bo_project",
+      "backfill_hplc_to_reaction",
+      "screen_reaction_conditions",
+      "rank_reaction_conditions",
+      "list_hplc_batches",
+      "read_hplc_batch",
+      "open_workspace",
+    ],
+    aliases: ["实验", "实验总控", "多智能体实验"],
+  },
+  {
+    id: "design",
+    command: "/design",
+    title: "Design",
+    icon: "flask",
+    description:
+      "首轮实验因子设计（全因子、部分因子、Plackett-Burman、拉丁超立方、Sobol 序列）、精确计量移液表与实验 SOP 生成。",
+    example: "设计 HMF 选择性氧化的首轮实验，考察温度 60-110°C、时间 2-8h",
+    workspace: "experiment",
+    defaultSubpage: "design",
+    tools: [
+      "design_generate_plan",
+      "screen_reaction_conditions",
+      "open_workspace",
+    ],
+    aliases: ["doe", "首轮实验", "实验设计", "因子设计"],
+  },
+  {
+    id: "separate",
+    command: "/separate",
+    title: "Separate",
+    icon: "molecule",
+    description:
+      "基于化合物极性描述符与 TLC 薄层图像 Rf 自动识别，推荐正反相洗脱体系并生成快速硅胶柱层析装柱与梯度收集方案。",
+    example: "为 DFF 与残余 HMF 粗产物（180 mg）推荐洗脱剂与硅胶柱层析梯度",
+    workspace: "experiment",
+    defaultSubpage: "separate",
+    tools: [
+      "separate_plan_purification",
+      "open_workspace",
+    ],
+    aliases: ["tlc", "purification", "分离", "纯化", "柱层析", "过柱"],
+  },
+  {
+    id: "optimization",
+    command: "/optimization",
+    title: "Optimization",
+    icon: "chart",
+    description:
+      "自动读取 Design 与 Spectrum 定量产率/选择性，运行高斯过程代理模型（EI / TS / q-EHVI）及隔离式 EDBO+ / Atlas 引擎推荐下一轮实验。",
+    example: "基于当前项目已定量的产率与选择性推荐下一轮 3 组帕累托候选条件",
+    workspace: "experiment",
+    defaultSubpage: "optimization",
+    tools: [
+      "optimization_recommend_next",
+      "rank_reaction_conditions",
+      "create_photoreaction_bo_project",
+      "backfill_hplc_to_reaction",
+      "open_workspace",
+    ],
+    aliases: ["bo", "edbo", "edboplus", "atlas", "贝叶斯优化", "条件优化", "多目标优化"],
+  },
   {
     id: "research",
     command: researchSkill.command,
@@ -120,7 +223,8 @@ export const conversationSkills: readonly ConversationSkill[] = [
     command: "/project",
     title: "项目与笔记",
     icon: "folder",
-    description: "查找当前项目资料、关联本地文件夹、阅读文本文件、管理文献文件夹关联或保存笔记。",
+    description:
+      "查找当前项目资料、关联本地文件夹、阅读文本文件、管理文献文件夹关联或保存笔记。",
     example: "列出当前项目已保存的资料与本地文件夹",
     workspace: "projects",
     namespaces: [
@@ -173,7 +277,14 @@ export const conversationSkills: readonly ConversationSkill[] = [
       "search_literature",
       "open_workspace",
     ],
-    aliases: ["papersearch", "paper-search", "papers", "文献检索", "查文献", "期刊分区"],
+    aliases: [
+      "papersearch",
+      "paper-search",
+      "papers",
+      "文献检索",
+      "查文献",
+      "期刊分区",
+    ],
   },
   {
     id: "preview",
@@ -230,7 +341,12 @@ export const conversationSkills: readonly ConversationSkill[] = [
     example: "统计当前数据表各列并拟合线性趋势",
     workspace: "analysis",
     namespaces: ["analysis"],
-    tools: ["list_project_assets", "inspect_asset", "analyze_data", "open_workspace"],
+    tools: [
+      "list_project_assets",
+      "inspect_asset",
+      "analyze_data",
+      "open_workspace",
+    ],
     aliases: ["analysis", "数据分析", "统计"],
   },
   {
@@ -238,12 +354,31 @@ export const conversationSkills: readonly ConversationSkill[] = [
     command: "/spectrum",
     title: "Spectrum",
     icon: "spectrum",
-    description: "运行本地找峰、积分和拟合，将结果交给独立谱图智能体解读。",
-    example: "列出当前谱图的主要峰和积分",
+    description:
+      "统一光谱与 HPLC 色谱定量平台：支持多厂商仪器导入（OpenReadout）、基线校正与解卷积（MOCCA2）、DAD 峰纯度、RAR/ZIP/PDF 批量 HPLC 定量及产率曲线。",
+    example: "生成二苯甲醇的产率随着各个pdf编号的曲线",
     workspace: "spectroscopy",
-    namespaces: ["spectroscopy"],
-    tools: ["list_project_assets", "inspect_asset", "analyze_spectrum", "open_workspace"],
-    aliases: ["spectroscopy", "谱图", "光谱"],
+    defaultSubpage: "overview",
+    namespaces: ["spectroscopy", "hplc"],
+    tools: [
+      "list_project_assets",
+      "inspect_asset",
+      "analyze_spectrum",
+      "list_hplc_batches",
+      "read_hplc_batch",
+      "import_hplc_archive",
+      "plot_hplc_curve",
+      "open_workspace",
+    ],
+    aliases: [
+      "spectroscopy",
+      "uplc",
+      "chromatography",
+      "谱图",
+      "光谱",
+      "液相",
+      "色谱",
+    ],
   },
   {
     id: "structure",
@@ -254,7 +389,12 @@ export const conversationSkills: readonly ConversationSkill[] = [
     example: "计算当前轨迹的 RMSD 和回转半径",
     workspace: "molecules",
     namespaces: ["molecules"],
-    tools: ["list_project_assets", "inspect_asset", "analyze_molecule", "open_workspace"],
+    tools: [
+      "list_project_assets",
+      "inspect_asset",
+      "analyze_molecule",
+      "open_workspace",
+    ],
     aliases: ["molecule", "molecules", "分子", "结构", "轨迹"],
   },
   {
@@ -262,11 +402,18 @@ export const conversationSkills: readonly ConversationSkill[] = [
     command: "/draw",
     title: "Draw",
     icon: "drawing",
-    description: "在对话里绘制分子和反应式，预览图稿并导入或下载 ChemDraw 文件。",
+    description:
+      "在对话里绘制分子和反应式，预览图稿并导入或下载 ChemDraw 文件。",
     example: "反应 CCO>>CC=O",
     workspace: "drawing",
     namespaces: ["drawing", "reactio-draw"],
-    tools: ["list_project_assets", "inspect_asset", "reactio_draw", "reactio_import", "open_workspace"],
+    tools: [
+      "list_project_assets",
+      "inspect_asset",
+      "reactio_draw",
+      "reactio_import",
+      "open_workspace",
+    ],
     aliases: ["drawing", "绘图", "二维绘图"],
   },
   {
@@ -278,7 +425,12 @@ export const conversationSkills: readonly ConversationSkill[] = [
     example: "检查当前三维模型及其计算能力",
     workspace: "modeling",
     namespaces: ["modeling"],
-    tools: ["list_project_assets", "inspect_asset", "modeling_tool", "open_workspace"],
+    tools: [
+      "list_project_assets",
+      "inspect_asset",
+      "modeling_tool",
+      "open_workspace",
+    ],
     aliases: ["modeling", "三维建模", "建模"],
   },
   {
@@ -290,17 +442,24 @@ export const conversationSkills: readonly ConversationSkill[] = [
     example: "计算当前网格沿 Z 轴的平面平均",
     workspace: "wavefunction",
     namespaces: ["wavefunction"],
-    tools: ["list_project_assets", "inspect_asset", "analyze_volume", "open_workspace"],
+    tools: [
+      "list_project_assets",
+      "inspect_asset",
+      "analyze_volume",
+      "open_workspace",
+    ],
     aliases: ["wave", "波函数", "体数据"],
   },
   {
     id: "reaction",
     command: "/reaction",
-    title: "反应与实验",
+    title: "反应与实验 (历史项目)",
     icon: "flask",
-    description: "读取实验和 UPLC/HPLC 结果，创建光还原多目标 BO 项目、一键回填定量数据并推荐下一轮候选。",
+    description:
+      "读取历史反应项目和 UPLC/HPLC 结果，支持一键迁移至统一 Experiment 存储或执行兼容候选排序。",
     example: "根据当前项目的实测结果给出下一轮候选",
-    workspace: "reaction",
+    workspace: "experiment",
+    defaultSubpage: "history",
     tools: [
       "list_reaction_projects",
       "read_reaction_project",
@@ -313,29 +472,12 @@ export const conversationSkills: readonly ConversationSkill[] = [
     aliases: ["反应"],
   },
   {
-    id: "hplc",
-    command: "/hplc",
-    title: "HPLC",
-    icon: "chart",
-    description: "导入 RAR/ZIP 色谱包，汇总定量产率表格，并用自然语言生成趋势与对比曲线。",
-    example: "生成二苯甲醇的产率随着各个pdf编号的曲线",
-    workspace: "hplc",
-    namespaces: ["hplc"],
-    tools: [
-      "list_hplc_batches",
-      "read_hplc_batch",
-      "import_hplc_archive",
-      "plot_hplc_curve",
-      "open_workspace",
-    ],
-    aliases: ["uplc", "chromatography", "液相", "色谱"],
-  },
-  {
     id: "terminal",
     command: "/terminal",
     title: "Terminal",
     icon: "terminal",
-    description: "打开本地 PowerShell / CMD 或 SSH/SFTP 远程终端，并支持 AI 直接执行终端命令与读取输出。",
+    description:
+      "打开本地 PowerShell / CMD 或 SSH/SFTP 远程终端，并支持 AI 直接执行终端命令与读取输出。",
     example: "在终端查看当前目录文件",
     workspace: "terminal",
     tools: [
@@ -357,20 +499,53 @@ export const conversationSkills: readonly ConversationSkill[] = [
   },
 ];
 
-export const findConversationSkill = (id: string) => {
-  const normalized = id.trim().toLowerCase();
-  return conversationSkills.find(
+const HIDDEN_BACKWARD_COMPATIBLE_ALIASES: Readonly<
+  Record<string, { targetId: ConversationSkillID; defaultSubpage?: string }>
+> = {
+  hplc: { targetId: "spectrum", defaultSubpage: "hplc-analysis" },
+};
+
+export const findConversationSkill = (
+  id: string,
+): ConversationSkill | undefined => {
+  const normalized = id.trim().replace(/^\/+/, "").toLowerCase();
+  if (!normalized) return undefined;
+
+  const hidden = HIDDEN_BACKWARD_COMPATIBLE_ALIASES[normalized];
+  if (hidden) {
+    const target = conversationSkills.find(
+      (skill) => skill.id === hidden.targetId,
+    );
+    return target
+      ? {
+          ...target,
+          ...(hidden.defaultSubpage
+            ? { defaultSubpage: hidden.defaultSubpage }
+            : {}),
+        }
+      : undefined;
+  }
+
+  const direct = conversationSkills.find(
     (skill) =>
       skill.id === normalized ||
       skill.aliases?.some((alias) => alias.toLowerCase() === normalized),
   );
+  if (
+    direct &&
+    direct.id === "spectrum" &&
+    ["uplc", "chromatography", "液相", "色谱"].includes(normalized)
+  ) {
+    return { ...direct, defaultSubpage: "hplc-analysis" };
+  }
+  return direct;
 };
 
 export function parseConversationSkill(text: string) {
   const match = text.trim().match(/^\/([^\s/]+)(?:\s+([\s\S]+))?$/);
   const skill = match && findConversationSkill(match[1].toLowerCase());
   return skill && match ? { skill, topic: match[2]?.trim() ?? "" } : undefined;
-};
+}
 
 export function isLocalSkillInvocation(
   invocation: NonNullable<ReturnType<typeof parseConversationSkill>>,
@@ -396,9 +571,12 @@ export function skillDraft(skill: ConversationSkill, draft: string): string {
 export function searchConversationSkills(query: string) {
   const normalized = query.trim().replace(/^\//, "").toLowerCase();
   return conversationSkills.filter((skill) =>
-    [skill.command, skill.title, skill.description, ...(skill.aliases ?? [])].some(
-      (value) => value.toLowerCase().includes(normalized),
-    ),
+    [
+      skill.command,
+      skill.title,
+      skill.description,
+      ...(skill.aliases ?? []),
+    ].some((value) => value.toLowerCase().includes(normalized)),
   );
 }
 
@@ -406,7 +584,7 @@ export function searchConversationSkills(query: string) {
  * Open tool interface ("放开接口"):
  * Any registered skill or open tool in `OPEN_SKILL_TOOLS` (or declared on `skill.tools`)
  * is permitted so natural-language conversations and cross-skill multi-tool workflows
- * can chain analysis, project/folder, Literature PaperSearch, Preview reader, HPLC, terminal, and navigation tools freely.
+ * can chain analysis, project/folder, Experiment/Design/Separate/Optimization, Literature PaperSearch, Preview reader, Spectrum/HPLC, terminal, and navigation tools freely.
  * Unregistered or hallucinated tool names/targets are still rejected cleanly.
  */
 export function checkSkillToolAccess(
@@ -414,7 +592,9 @@ export function checkSkillToolAccess(
   call: ResearchToolCall,
 ): void {
   if (!skill.tools.includes(call.tool) && !OPEN_SKILL_TOOL_SET.has(call.tool)) {
-    throw new Error("未注册的工具：" + call.tool + "（不在开放技能工具接口范围内）。");
+    throw new Error(
+      "未注册的工具：" + call.tool + "（不在开放技能工具接口范围内）。",
+    );
   }
   if (
     call.tool === "inspect_asset" &&
@@ -441,9 +621,23 @@ export function skillSourceMatches(
   if (
     skill.id === "research" ||
     skill.id === "project" ||
+    skill.id === "experiment" ||
     source.kind === "project"
   ) {
     return true;
+  }
+  if (
+    skill.id === "design" ||
+    skill.id === "separate" ||
+    skill.id === "optimization"
+  ) {
+    return (
+      source.kind === "reaction" ||
+      source.kind === "hplc" ||
+      source.kind === "spectrum" ||
+      source.kind === "data" ||
+      source.kind === "paper"
+    );
   }
   if (skill.id === "literature") {
     return (
@@ -461,7 +655,9 @@ export function skillSourceMatches(
     );
   }
   if (skill.id === "reaction") return source.kind === "reaction";
-  if (skill.id === "hplc") return source.kind === "hplc";
+  if (skill.id === "spectrum" || skill.id === "hplc") {
+    return source.kind === "spectrum" || source.kind === "hplc";
+  }
   if (skill.id === "terminal") {
     return sourceKind === "terminal" || source.kind === "file";
   }
@@ -477,7 +673,6 @@ export function skillSourceMatches(
         draw: "drawing",
         model: "modeling",
         wavefunction: "wavefunction",
-        hplc: "hplc",
       } as Partial<Record<ConversationSkillID, string>>
     )[skill.id] === sourceKind
   );

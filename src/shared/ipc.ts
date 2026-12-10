@@ -12,6 +12,7 @@ import type { OcrAPI } from "./ocr.js";
 import type { TerminalAPI } from "./terminal.js";
 import type { CitationNeighborhood, CitationPaper } from "./citations.js";
 import type { LiteratureAPI } from "./literature/types.js";
+import type { UnifiedSkillsIPC } from "./unified-skills/types.js";
 
 export type { ProjectFileData, ProjectFileEntry };
 
@@ -49,6 +50,19 @@ export const projectFileChannels = {
   revealLocalFolder: "project-files:reveal-local-folder",
   listLocal: "project-files:list-local",
   readLocal: "project-files:read-local",
+} as const;
+
+export const unifiedSkillsChannels = {
+  loadProjectSnapshot: "unified-skills:load-project-snapshot",
+  saveDesign: "unified-skills:save-design",
+  saveSpectrumResult: "unified-skills:save-spectrum-result",
+  saveSeparation: "unified-skills:save-separation",
+  saveCampaign: "unified-skills:save-campaign",
+  saveTask: "unified-skills:save-task",
+  saveExperiment: "unified-skills:save-experiment",
+  probeOptimizationEngines: "unified-skills:probe-optimization-engines",
+  runOptimizationCalculation: "unified-skills:run-optimization-calculation",
+  migrateLegacyProjectData: "unified-skills:migrate-legacy-project-data",
 } as const;
 
 export interface ImportResult {
@@ -128,6 +142,7 @@ export const IPC_CHANNELS = {
 } as const;
 
 export interface IlluminateAPI {
+  unifiedSkills?: UnifiedSkillsIPC;
   literature?: LiteratureAPI;
   reaction?: ReactionAPI;
   hplc?: HplcAPI;

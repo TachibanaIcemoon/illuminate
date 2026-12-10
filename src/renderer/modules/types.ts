@@ -3,41 +3,45 @@ import type { WorkspaceID } from "../components/libraryState";
 import type { ConversationSkillID } from "../research/conversationSkills";
 
 /**
- * Canonical Level-1 navigation categories in the 2-level modular architecture:
- * 1. projects   ("项目")       — dropdown: 默认工作区 + user projects + 创建项目
- * 2. explore    ("探索")       — dropdown: Research, Draw, Model
- * 3. data       ("数据")       — dropdown: Data, Spectrum, Structure, Wavefunction, HPLC
- * 4. literature ("Literature") — dropdown: Search, Full Text, Metrics, Citations, Downloads, Zotero, Settings
- * 5. preview    ("Preview")    — dropdown (adjacent to Literature): PDF 阅读器, 收藏文献, 创建文件夹, user folders, 知识网络 (non-skill)
- * 6. terminal   ("终端")       — direct button: PowerShell / CMD / SSH + AI live terminal skill
+ * Canonical Level-1 navigation categories in the 3-level Registry-driven architecture:
+ * 1. projects ("项目") — collapsible group: 默认工作区 + user projects + 创建项目
+ * 2. explore  ("探索") — collapsible group: Experiment, Literature, Draw, Model
+ * 3. data     ("数据") — collapsible group: Preview, Data, Spectrum (includes HPLC), Structure, Wavefunction
+ * 4. terminal ("终端") — direct utility at bottom: PowerShell / CMD / SSH + AI live terminal skill
+ *
+ * Legacy `"literature"` and `"preview"` union members remain accepted on `ModuleCategoryID`
+ * so existing sub-module definitions compile cleanly without churn.
  */
-export type ModuleCategoryID =
-  | "projects"
-  | "explore"
-  | "data"
-  | "literature"
-  | "preview"
-  | "terminal";
+export type Level1CategoryID = "projects" | "explore" | "data" | "terminal";
+
+export type ModuleCategoryID = Level1CategoryID | "literature" | "preview";
 
 export type ModuleCategoryMode = "dropdown" | "direct";
 
-export type ExploreModuleID = "research" | "draw" | "model";
+export type ExploreModuleID = "experiment" | "literature" | "draw" | "model";
 
 export type DataModuleID =
+  | "preview"
   | "data"
   | "spectrum"
   | "structure"
-  | "wavefunction"
-  | "hplc";
+  | "wavefunction";
+
+export type UnifiedSkillCommandID =
+  | ConversationSkillID
+  | "experiment"
+  | "design"
+  | "separate"
+  | "optimization";
 
 export interface Level1CategoryDefinition {
-  readonly id: ModuleCategoryID;
+  readonly id: Level1CategoryID;
   readonly label: string;
   readonly icon: IconName;
   readonly mode: ModuleCategoryMode;
   readonly description: string;
   readonly workspace?: WorkspaceID;
-  readonly command?: `/${ConversationSkillID}`;
+  readonly command?: `/${UnifiedSkillCommandID}`;
 }
 
 export interface ModuleDefinition {
@@ -50,7 +54,7 @@ export interface ModuleDefinition {
   readonly workspace: WorkspaceID;
   readonly icon: IconName;
   readonly isSkill?: boolean;
-  readonly skillID?: ConversationSkillID;
+  readonly skillID?: UnifiedSkillCommandID;
   readonly command?: string;
   readonly quickPrompts: readonly string[];
 }
@@ -61,8 +65,8 @@ export interface SkillModuleDefinition extends ModuleDefinition {
   readonly badge: string;
   readonly description: string;
   readonly isSkill: true;
-  readonly skillID: ConversationSkillID;
-  readonly command: `/${ConversationSkillID}`;
+  readonly skillID: UnifiedSkillCommandID;
+  readonly command: `/${UnifiedSkillCommandID}`;
 }
 
 export interface NonSkillModuleDefinition extends ModuleDefinition {
@@ -85,7 +89,7 @@ export interface WorkspaceModuleMeta {
   readonly workspace: WorkspaceID;
   readonly icon: IconName;
   readonly isSkill: boolean;
-  readonly skillID?: ConversationSkillID;
-  readonly command?: `/${ConversationSkillID}`;
+  readonly skillID?: UnifiedSkillCommandID;
+  readonly command?: `/${UnifiedSkillCommandID}`;
   readonly quickPrompts: readonly string[];
 }

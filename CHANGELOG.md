@@ -2,6 +2,14 @@
 
 ## 0.2.0-alpha · 2026-12-06
 
+### 待发布新增（统一 Skill 架构重构、三级侧边栏、Spectrum/HPLC 整合与 Experiment 四大实验模块）
+
+- **统一 Skill 注册与运行时框架（`src/core/skills/`、`src/core/navigation/`、`src/core/routing/`）**：建立标准化 `SkillManifest`、`SkillRegistry`、`SkillRuntime` 与 `SkillLifecycle`，统一管理全部 12 个模块（4 个 `explore` 技能、5 个 `data` 技能与 3 个 `experiment-subskill` 专职子技能）的元数据、路由、二级/三级菜单、斜杠命令、依赖拓扑、调用权限与 `zod` 输入输出 Schema 校验。
+- **蓝白 Liquid Glass 三级自动生成侧边栏**：侧边栏 100% 由 `SkillRegistry` 自动驱动生成，保留 `项目` 与 `终端`，重构可折叠一级分组 **`探索`**（`Experiment`、`Literature`、`Draw`、`Model`）与 **`数据`**（`Preview`、`Data`、`Spectrum`、`Structure`、`Wavefunction`），支持三级子菜单平滑折叠动画、折叠保留当前子页面、键盘方向键无障碍导航及页面刷新后的完整二级/三级高亮恢复。
+- **`HPLC` 100% 无损合并入 `Spectrum`（`/spectrum`）并清理独立残留**：移除独立二级 `HPLC` 导航与重复技能入口（旧 `/hplc` 与 `?workspace=hplc` 保留为隐藏重定向至 `/spectrum/hplc`）；在 `Spectrum` 下构建 8 个三级功能页（`Overview`、`HPLC Analysis`、`Data Import`、`Chromatogram`、`Peak Integration`、`Calibration`、`Batch Analysis`、`Reports`），完整保留原有 RAR/ZIP/PDF/Excel 批量解析、2024/2025 光还原校准预设与自然语言趋势图，并新增 **OpenReadout** 多厂商仪器文件识别转换与 **MOCCA2** 兼容的 11 阶段色谱分析管线（AsLS/SNIP 基线、二维 UV-DAD 余弦峰纯度、Gaussian/EMG 重叠峰解卷积、手动积分边界微调、内外标校准与 Z-score 质控），支持一键推送定量结果至 `Optimization`。
+- **新增三大专业实验子技能 `Design`（`/design`）、`Separate`（`/separate`）与 `Optimization`（`/optimization`）**：`Design` 提供首轮全因子、$2^{k-p}$ 部分因子、Plackett-Burman、Maximin 拉丁超立方与 16 维 Joe-Kuo Sobol QMC 实验矩阵、试剂配液计量、可编辑矩阵与 SOP 生成；`Separate` 提供纯 TS SMILES 极性/TPSA/$\log P$ 解析、净室像素级 TLC 基线/前沿/斑点 $R_f$ 识别与交互拖拽校准（0 字节无许可 `TLC2.0` 代码）、带适用域与 $\pm\sigma_{R_f}$ 不确定度的洗脱推荐及快速硅胶柱梯度规划；`Optimization` 提供混合变量与物理化学描述符编码、ARD Matérn 5/2 & 3/2 & RBF 高斯过程、`EI`/`TS`/`q-EHVI`/`UCB`/`Active Learning`、Probit GP 未知可行域分类器、精确 Pareto 前沿与超体积、二维交互响应面、Ask-Tell 人工审核，以及独立子进程隔离的 **EDBO+ Adapter** 与 **Atlas Adapter**（`electron/bo-python-bridge.ts`）。
+- **`Experiment` 多智能体总控（`/experiment`）与项目级统一科学数据库（Schema v2）**：`Experiment` 提供 7 个三级功能页，按需智能拆解研究目标并通过 `StructuredAgentBus` 以严格结构化 JSON 协同调用 `Literature`、`Design`、`Separate`、`Spectrum` 与 `Optimization`，完整支持 6 态生命周期、HITL 人工审核关卡与失败节点无损重试；`electron/unified-experiment-store.ts` 建立 `Project -> ResearchTask -> Experiment -> Samples / Spectrum / Separation / Campaign` 统一持久化存储并提供历史 `ReactionStore` 与 `HplcStore` 的幂等无损 `v1 -> v2` 迁移。
+
 ### 待发布新增（Literature & Preview 一级模块重构与 PaperSearch 学术引擎集成）
 
 - **原 Literature 无损整体迁移至一级模块 `Preview`（`/preview`）**：在侧边栏紧邻 `Literature` 新增一级功能 **`Preview`**，100% 完整保留原有 PDF 阅读器、高亮批注、书签、收藏、带批注 PDF 导出、拖放导入、快捷键、文献文件夹创建与多项目关联、跨文件夹多文献 **知识网络**、DOCX / 离线 OCR 技能、右侧论文 AI 导读（概览/导图/审稿/概念/图表/笔记/问答）以及 `library.json`（`v1`/`v2`）存储兼容性，并新增 **正文 PDF ↔ 补充材料 (SI) PDF 一键切换顶栏**。

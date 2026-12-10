@@ -1,5 +1,4 @@
 import { lazy, Suspense } from "react";
-import { Icon } from "../../../components/Icon";
 import type { HplcWorkspaceProps } from "../../../hplc/HplcWorkspace";
 import { DEFAULT_PROJECT_ID } from "../../../projects/types";
 import { DATA_MODULES } from "../../registry";
@@ -9,21 +8,31 @@ import {
 } from "../../shared/WorkspaceProjectBar";
 import type { SkillModuleDefinition } from "../../types";
 
-const LazyHplcWorkspace = lazy(() =>
-  import("../../../hplc/HplcWorkspace").then((mod) => ({
-    default: mod.HplcWorkspace,
+const LazySpectrumUnifiedWorkspace = lazy(() =>
+  import("../../../../skills/data/spectrum").then((mod) => ({
+    default: mod.SpectrumUnifiedWorkspace,
   })),
 );
 
+/**
+ * @deprecated Standalone HPLC module has been merged into Unified `Spectrum` (`hplc-analysis` subpage).
+ * Retained as a thin backward-compatible redirect shim pointing to `Spectrum`.
+ */
 export const moduleDefinition: SkillModuleDefinition =
-  DATA_MODULES.find((item) => item.id === "hplc")!;
+  DATA_MODULES.find((item) => item.id === "spectrum")!;
 
+/**
+ * @deprecated Use `SpectrumModuleWorkspaceProps` (`initialSubpage="hplc-analysis"`).
+ */
 export interface HplcModuleWorkspaceProps
   extends WorkspaceModuleChromeProps,
     Omit<HplcWorkspaceProps, "projectID"> {
   onOpenReaction?: () => void;
 }
 
+/**
+ * @deprecated Thin redirect shim rendering Unified `Spectrum` opened directly at `hplc-analysis`.
+ */
 export function HplcModuleWorkspace({
   api,
   ai,
@@ -36,48 +45,31 @@ export function HplcModuleWorkspace({
   const effectiveProjectID =
     chrome.projects?.selectedID ?? chrome.projectID ?? DEFAULT_PROJECT_ID;
 
-  const composedChrome: WorkspaceModuleChromeProps = {
-    ...chrome,
-    projectBarActions:
-      onOpenReaction || chrome.projectBarActions ? (
-        <>
-          {onOpenReaction && (
-            <button
-              type="button"
-              className="workspace-project-bar-btn"
-              onClick={onOpenReaction}
-            >
-              <Icon name="flask" size={13} />
-              反应贝叶斯优化 (/reaction)
-            </button>
-          )}
-          {chrome.projectBarActions}
-        </>
-      ) : undefined,
-  };
-
   return (
     <WorkspaceModuleShell
       title={moduleDefinition.title}
       command={moduleDefinition.command}
       icon={moduleDefinition.icon}
       categoryLabel="数据"
-      chrome={composedChrome}
+      chrome={chrome}
     >
       <Suspense
         fallback={
           <div className="workspace-empty-state" role="status">
-            正在打开 HPLC 工作区…
+            正在跳转至统一 Spectrum (HPLC 定量)…
           </div>
         }
       >
-        <LazyHplcWorkspace
+        <LazySpectrumUnifiedWorkspace
+          key={effectiveProjectID}
+          projectID={effectiveProjectID}
+          initialSubpage="hplc-analysis"
           api={api}
           ai={ai}
           preferences={preferences}
           onOpenSettings={onOpenSettings}
+          onOpenReaction={onOpenReaction}
           requestedBatchID={requestedBatchID}
-          projectID={effectiveProjectID}
         />
       </Suspense>
     </WorkspaceModuleShell>

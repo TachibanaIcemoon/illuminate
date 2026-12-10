@@ -58,6 +58,7 @@ import {
 import type { ResearchController } from "../../research/useResearchConversations";
 import { listProjectAssets } from "../../workbench/persistence";
 import { moduleMetaForWorkspace } from "../registry";
+import { dispatchSkillRouteNavigate } from "../../../core/routing";
 import "./workspace-ai-dock.css";
 
 export const MIN_AI_DOCK_WIDTH = 300;
@@ -417,7 +418,9 @@ export function WorkspaceAIDock({
       : undefined;
   const activeHplcUploads =
     hplcAttachment?.projectID === projectID &&
-    (!draftInvocation || draftInvocation.skill.id === "hplc")
+    (!draftInvocation ||
+      draftInvocation.skill.id === "spectrum" ||
+      draftInvocation.skill.id === "hplc")
       ? hplcAttachment
       : undefined;
 
@@ -1076,9 +1079,13 @@ export function WorkspaceAIDock({
                   onOpenDrawing={(id, ns) =>
                     onNavigate("drawing", id, ns ?? "drawing", projectID)
                   }
-                  onOpenHplcBatch={(batchID) =>
-                    onNavigate("hplc", batchID, "hplc", projectID)
-                  }
+                  onOpenHplcBatch={(batchID) => {
+                    dispatchSkillRouteNavigate({
+                      skillId: "spectrum",
+                      subpageId: "hplc-analysis",
+                    });
+                    onNavigate("spectroscopy", batchID, "hplc", projectID);
+                  }}
                 />
               ))
             ) : (
@@ -1143,8 +1150,10 @@ export function WorkspaceAIDock({
                 placeholder={
                   workspace === "terminal"
                     ? "用自然语言让 AI 直接在当前终端运行命令或排查报错（或输入 / 选择技能）…"
-                    : workspace === "hplc"
-                      ? "拖入 RAR/ZIP/PDF/XLSX 或用自然语言生成产率趋势曲线…"
+                    : workspace === "spectroscopy" || workspace === "hplc"
+                      ? "拖入 RAR/ZIP/PDF/XLSX、多厂商色谱数据或用自然语言生成产率趋势曲线…"
+                      : workspace === "experiment"
+                        ? "输入化学实验研究目标（自动按需编排 Literature / Design / Spectrum / Optimization / Separate）…"
                       : workspace === "literature"
                         ? "用自然语言调用 PaperSearch 检索多源文献、核验 DOI、查正文片段或期刊 IF/分区…"
                         : `在「${meta.badge}」直接用自然语言调用任意技能，或输入 / 选择技能…`

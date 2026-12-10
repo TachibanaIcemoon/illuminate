@@ -1,4 +1,22 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from "react";
+import {
+  dispatchSkillRouteNavigate,
+  persistSkillRouteState,
+  resolveActiveNavigationForWorkspace,
+  resolvePreviewSubpageToWorkspace,
+  restoreSkillRouteState,
+  subscribeSkillRouteNavigate,
+} from "../../core/navigation";
+import type { SkillManifest, SkillMenuItem } from "../../core/skills/interfaces/types";
+import { skillRegistry } from "../../core/skills/registry/SkillRegistry";
 import {
   anonymizePath,
   anonymizeText,
@@ -9,19 +27,12 @@ import { APP_NAME, BRAND_ASSET } from "../../shared/brand";
 import type { LiteratureTabID } from "../../shared/literature/types";
 import type { PaperFolder } from "../../shared/models";
 import { LITERATURE_NAV_EVENT } from "../modules/literature";
-import {
-  DATA_MODULES,
-  EXPLORE_MODULES,
-  LEVEL1_CATEGORIES,
-  LITERATURE_SUBMODULES,
-  PREVIEW_KNOWLEDGE_ITEM,
-  PREVIEW_READER_MODULE,
-  categoryForWorkspace,
-} from "../modules/registry";
-import type { ModuleCategoryID, SkillModuleDefinition } from "../modules/types";
+import { LEVEL1_CATEGORIES, categoryForWorkspace } from "../modules/registry";
+import type { Level1CategoryID } from "../modules/types";
 import { DEFAULT_PROJECT_ID, type WorkspaceProject } from "../projects/types";
 import type { ResearchConversation } from "../research/types";
-import { Icon } from "./Icon";
+import "../styles/sidebar-skills.css";
+import { Icon, type IconName } from "./Icon";
 import { WORKSPACE_TITLES, type WorkspaceID } from "./libraryState";
 
 export interface SidebarProps {
@@ -38,7 +49,13 @@ export interface SidebarProps {
   selectedConversationID?: string;
   busyConversationID?: string;
   activeLiteratureTab?: LiteratureTabID;
+  activeSkillSubpages?: Partial<Record<string, string>>;
   onSelectLiteratureTab?: (tab: LiteratureTabID) => void;
+  onSelectSkillRoute?: (
+    skillId: string,
+    subpageId?: string,
+    folderId?: string,
+  ) => void;
   onNavigate(workspace: WorkspaceID, folderID?: string): void;
   onSelectProject?(projectID: string): void;
   onCreateProject?(): void;
@@ -50,6 +67,76 @@ export interface SidebarProps {
   onNewConversation(): void;
   onSelectConversation(id: string): void;
   onEditConversation(conversation: ResearchConversation): void;
+}
+
+const VALID_ICON_NAMES = new Set<IconName>([
+  "home",
+  "flask",
+  "library",
+  "star",
+  "network",
+  "search",
+  "molecule",
+  "folder",
+  "settings",
+  "import",
+  "panel",
+  "document",
+  "spark",
+  "note",
+  "close",
+  "chevron",
+  "warning",
+  "check",
+  "refresh",
+  "menu",
+  "chat",
+  "chat-add",
+  "chart",
+  "spectrum",
+  "drawing",
+  "cube",
+  "terminal",
+  "wave",
+]);
+
+const ICON_SEMANTIC_ALIASES: Readonly<Record<string, IconName>> = {
+  beaker: "flask",
+  experiment: "flask",
+  doe: "flask",
+  design: "flask",
+  separate: "molecule",
+  optimization: "chart",
+  analytics: "chart",
+  calibration: "chart",
+  hplc: "chart",
+  chromatogram: "spectrum",
+  peaks: "spectrum",
+  workflow: "spark",
+  deconvolution: "spark",
+  agents: "network",
+  graph: "network",
+  history: "note",
+  report: "note",
+  reports: "note",
+  pdf: "document",
+  reader: "document",
+  batch: "document",
+  upload: "import",
+  download: "import",
+  downloads: "import",
+};
+
+function resolveSkillIcon(
+  rawIcon: string | undefined,
+  fallback: IconName = "spark",
+): IconName {
+  if (!rawIcon) return fallback;
+  if (VALID_ICON_NAMES.has(rawIcon as IconName)) {
+    return rawIcon as IconName;
+  }
+  const lower = rawIcon.trim().toLowerCase();
+  return ICON_SEMANTIC_ALIASES[lower] ?? fallback;
 }
 
 export function Sidebar({
@@ -66,7 +153,9 @@ export function Sidebar({
   selectedConversationID,
   busyConversationID,
   activeLiteratureTab = "search",
+  activeSkillSubpages,
   onSelectLiteratureTab,
+  onSelectSkillRoute,
   onNavigate,
   onSelectProject,
   onCreateProject,
@@ -79,27 +168,119 @@ export function Sidebar({
   onSelectConversation,
   onEditConversation,
 }: SidebarProps) {
+  const navContainerRef = useRef<HTMLDivElement | null>(null);
   const [historySearch, setHistorySearch] = useState("");
   const blindReview = useSyncExternalStore(
     subscribeBlindReviewState,
     getBlindReviewState,
+    getBlindReviewState,
   );
+  const navigationGroups = useSyncExternalStore(
+    skillRegistry.subscribe,
+    skillRegistry.getNavigationGroups,
+    skillRegistry.getNavigationGroups,
+  );
+
   const displayText = (raw: string) =>
     blindReview.enabled ? anonymizeText(raw) : raw;
   const displayPath = (raw: string) =>
     blindReview.enabled ? anonymizePath(raw) : raw;
+
+  const effectiveSelectedProjectID = selectedProjectID ?? DEFAULT_PROJECT_ID;
   const activeCategory = categoryForWorkspace(workspace, activeFolderID);
 
+  // Per-skill remembered L3 subpage so collapsing or switching skills never loses active subpage state
+  const [rememberedSubpages, setRememberedSubpages] = useState<
+    Record<string, string>
+  >(() => {
+    const restored = restoreSkillRouteState(effectiveSelectedProjectID);
+    return {
+      experiment: "overview",
+      literature: activeLiteratureTab,
+      preview: "reader",
+      spectrum: workspace === "hplc" ? "hplc-analysis" : "overview",
+      ...(restored?.activeSubpages ?? {}),
+    };
+  });
+
+  // Sync remembered subpages when project switches
+  useEffect(() => {
+    const restored = restoreSkillRouteState(effectiveSelectedProjectID);
+    if (restored?.activeSubpages) {
+      setRememberedSubpages((current) => ({
+        ...current,
+        ...restored.activeSubpages,
+      }));
+    }
+  }, [effectiveSelectedProjectID]);
+
+  // Keep remembered literature tab synced with external Literature tab switches
+  useEffect(() => {
+    if (activeLiteratureTab) {
+      setRememberedSubpages((current) =>
+        current.literature === activeLiteratureTab
+          ? current
+          : { ...current, literature: activeLiteratureTab },
+      );
+    }
+  }, [activeLiteratureTab]);
+
+  // Sync external `illuminate:skill-route-navigate` events into remembered subpages & expansion state
+  useEffect(() => {
+    return subscribeSkillRouteNavigate((detail) => {
+      if (detail.subpageId) {
+        setRememberedSubpages((current) => ({
+          ...current,
+          [detail.skillId]: detail.subpageId!,
+        }));
+      }
+      setExpandedSkills((current) =>
+        current[detail.skillId]
+          ? current
+          : { ...current, [detail.skillId]: true },
+      );
+    });
+  }, []);
+
+  const mergedSubpages = useMemo<Record<string, string>>(() => {
+    const next: Record<string, string> = { ...rememberedSubpages };
+    for (const [skillId, subpageId] of Object.entries(
+      activeSkillSubpages ?? {},
+    )) {
+      if (typeof subpageId === "string" && subpageId.trim()) {
+        next[skillId] = subpageId.trim();
+      }
+    }
+    return next;
+  }, [rememberedSubpages, activeSkillSubpages]);
+
+  const activeNavMatch = useMemo(
+    () =>
+      resolveActiveNavigationForWorkspace(workspace, {
+        activeFolderId: activeFolderID,
+        activeSubpages: mergedSubpages,
+        activeLiteratureTab,
+      }),
+    [workspace, activeFolderID, mergedSubpages, activeLiteratureTab],
+  );
+
   const [openCategories, setOpenCategories] = useState<
-    Record<ModuleCategoryID, boolean>
+    Record<Level1CategoryID, boolean>
   >(() => ({
     projects: activeCategory === "projects",
     explore: activeCategory === "explore" || !activeCategory,
     data: activeCategory === "data",
-    literature: activeCategory === "literature",
-    preview: activeCategory === "preview",
     terminal: false,
   }));
+
+  const [expandedSkills, setExpandedSkills] = useState<Record<string, boolean>>(
+    () => ({
+      experiment: activeNavMatch.skill?.id === "experiment",
+      literature: activeNavMatch.skill?.id === "literature",
+      preview: activeNavMatch.skill?.id === "preview",
+      spectrum: activeNavMatch.skill?.id === "spectrum",
+    }),
+  );
 
   useEffect(() => {
     if (activeCategory && activeCategory !== "terminal") {
@@ -110,6 +291,20 @@ export function Sidebar({
       );
     }
   }, [activeCategory]);
+
+  // Auto-expand an L2 multi-page skill whenever workspace enters it externally
+  const activeSkillId = activeNavMatch.skill?.id;
+  useEffect(() => {
+    if (!activeSkillId) return;
+    const skill = skillRegistry.get(activeSkillId);
+    if (skill && skill.children.length > 0) {
+      setExpandedSkills((current) =>
+        current[activeSkillId]
+          ? current
+          : { ...current, [activeSkillId]: true },
+      );
+    }
+  }, [activeSkillId]);
 
   const activeProjects = useMemo(() => {
     const nonArchived = projects.filter((project) => !project.archivedAt);
@@ -128,8 +323,6 @@ export function Sidebar({
     return [defaultProject, ...userProjects];
   }, [projects]);
 
-  const effectiveSelectedProjectID = selectedProjectID ?? DEFAULT_PROJECT_ID;
-
   const query = compact ? "" : historySearch.trim().toLocaleLowerCase();
   const histories = conversations.filter((conversation) => {
     const currentSource =
@@ -138,8 +331,9 @@ export function Sidebar({
       !conversation.messages.length &&
       !conversation.draft.trim() &&
       !currentSource
-    )
+    ) {
       return false;
+    }
     if (!query) return true;
     const text =
       conversation.title +
@@ -161,7 +355,7 @@ export function Sidebar({
         ? displayText(activeFolder.name)
         : WORKSPACE_TITLES[workspace];
 
-  const handleToggleCategory = (categoryID: ModuleCategoryID) => {
+  const handleToggleCategory = (categoryID: Level1CategoryID) => {
     if (compact) {
       onExpandCompact?.();
       setOpenCategories((current) => ({ ...current, [categoryID]: true }));
@@ -173,35 +367,464 @@ export function Sidebar({
     }));
   };
 
-  const handleLiteratureSubmoduleClick = (tab: LiteratureTabID) => {
-    if (onSelectLiteratureTab) {
-      onSelectLiteratureTab(tab);
+  const triggerSkillNavigation = useCallback(
+    (skill: SkillManifest, subpageId?: string, folderId?: string) => {
+      const nextSubpages =
+        subpageId && !folderId
+          ? { ...mergedSubpages, [skill.id]: subpageId }
+          : mergedSubpages;
+
+      if (subpageId && !folderId) {
+        setRememberedSubpages((current) => ({
+          ...current,
+          [skill.id]: subpageId,
+        }));
+      }
+
+      let targetWorkspace = skill.workspace as WorkspaceID;
+      if (skill.id === "preview") {
+        targetWorkspace = folderId
+          ? "library"
+          : resolvePreviewSubpageToWorkspace(subpageId);
+      }
+
+      persistSkillRouteState({
+        projectId: effectiveSelectedProjectID,
+        workspace: targetWorkspace,
+        skillId: skill.id,
+        subpageId: folderId ? undefined : subpageId,
+        folderId,
+        activeSubpages: nextSubpages,
+      });
+
+      onSelectSkillRoute?.(skill.id, subpageId, folderId);
+      dispatchSkillRouteNavigate({
+        skillId: skill.id,
+        ...(subpageId ? { subpageId } : {}),
+        ...(folderId ? { folderId } : {}),
+      });
+
+      if (skill.id === "literature") {
+        const targetTab = (subpageId ??
+          mergedSubpages.literature ??
+          "search") as LiteratureTabID;
+        if (onSelectLiteratureTab) {
+          onSelectLiteratureTab(targetTab);
+        } else {
+          onNavigate("literature");
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent(LITERATURE_NAV_EVENT, {
+                detail: { tab: targetTab },
+              }),
+            );
+          }
+        }
+        return;
+      }
+
+      if (skill.id === "preview") {
+        if (folderId) {
+          onNavigate("library", folderId);
+        } else {
+          onNavigate(resolvePreviewSubpageToWorkspace(subpageId));
+        }
+        return;
+      }
+
+      onNavigate(targetWorkspace);
+    },
+    [
+      effectiveSelectedProjectID,
+      mergedSubpages,
+      onNavigate,
+      onSelectLiteratureTab,
+      onSelectSkillRoute,
+    ],
+  );
+
+  const handleLevel2SkillClick = (skill: SkillManifest) => {
+    if (compact) {
+      onExpandCompact?.();
+    }
+
+    const hasChildren = skill.children.length > 0;
+    if (!hasChildren) {
+      triggerSkillNavigation(skill);
       return;
     }
-    onNavigate("literature");
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent(LITERATURE_NAV_EVENT, {
-          detail: { tab },
-        }),
+
+    const isCurrentlyActive = activeNavMatch.skill?.id === skill.id;
+    const isCurrentlyExpanded = Boolean(expandedSkills[skill.id]);
+
+    if (isCurrentlyActive) {
+      // Toggle expand/collapse smoothly WITHOUT losing the active subpage state
+      setExpandedSkills((current) => ({
+        ...current,
+        [skill.id]: !isCurrentlyExpanded,
+      }));
+      return;
+    }
+
+    // Switching from another workspace/skill: expand L3 menu and restore remembered/default subpage
+    setExpandedSkills((current) => ({
+      ...current,
+      [skill.id]: true,
+    }));
+
+    // Preserve active Preview folder if user had selected one; otherwise open remembered/default subpage
+    if (skill.id === "preview" && activeFolderID && workspace === "library") {
+      triggerSkillNavigation(skill, undefined, activeFolderID);
+      return;
+    }
+
+    const targetSubpage =
+      mergedSubpages[skill.id] ??
+      skill.defaultSubpage ??
+      skill.children[0]?.id;
+    triggerSkillNavigation(skill, targetSubpage);
+  };
+
+  const handleLevel3SubpageClick = (
+    skill: SkillManifest,
+    item: SkillMenuItem,
+  ) => {
+    setExpandedSkills((current) =>
+      current[skill.id] ? current : { ...current, [skill.id]: true },
+    );
+    triggerSkillNavigation(skill, item.id);
+  };
+
+  const handleMainNavKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const container = navContainerRef.current;
+    if (!container) return;
+
+    const target = event.target as HTMLElement | null;
+    if (!target || target.tagName !== "BUTTON") return;
+
+    if (
+      event.key === "ArrowDown" ||
+      event.key === "ArrowUp" ||
+      event.key === "Home" ||
+      event.key === "End"
+    ) {
+      const visibleButtons = Array.from(
+        container.querySelectorAll<HTMLButtonElement>(
+          "button:not(:disabled):not([tabindex='-1'])",
+        ),
       );
+      if (!visibleButtons.length) return;
+      const currentIdx = visibleButtons.indexOf(target as HTMLButtonElement);
+      if (currentIdx === -1) return;
+
+      event.preventDefault();
+      if (event.key === "Home") {
+        visibleButtons[0]?.focus();
+        return;
+      }
+      if (event.key === "End") {
+        visibleButtons[visibleButtons.length - 1]?.focus();
+        return;
+      }
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      const nextIdx =
+        (currentIdx + delta + visibleButtons.length) % visibleButtons.length;
+      visibleButtons[nextIdx]?.focus();
+      return;
+    }
+
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      const skillToggleId = target.dataset.skillToggle;
+      if (skillToggleId) {
+        const isExpanded = Boolean(expandedSkills[skillToggleId]);
+        if (event.key === "ArrowRight" && !isExpanded) {
+          event.preventDefault();
+          setExpandedSkills((current) => ({
+            ...current,
+            [skillToggleId]: true,
+          }));
+        } else if (event.key === "ArrowLeft" && isExpanded) {
+          event.preventDefault();
+          setExpandedSkills((current) => ({
+            ...current,
+            [skillToggleId]: false,
+          }));
+        }
+        return;
+      }
+
+      const categoryToggleId = target.dataset.categoryToggle as
+        | Level1CategoryID
+        | undefined;
+      if (categoryToggleId && categoryToggleId !== "terminal") {
+        const isOpen = Boolean(openCategories[categoryToggleId]);
+        if (event.key === "ArrowRight" && !isOpen) {
+          event.preventDefault();
+          setOpenCategories((current) => ({
+            ...current,
+            [categoryToggleId]: true,
+          }));
+        } else if (event.key === "ArrowLeft" && isOpen) {
+          event.preventDefault();
+          setOpenCategories((current) => ({
+            ...current,
+            [categoryToggleId]: false,
+          }));
+        }
+      }
     }
   };
 
-  const isSkillModuleActive = (mod: SkillModuleDefinition): boolean => {
-    if (mod.id === "literature") {
-      return workspace === "literature";
-    }
-    if (mod.id === "preview") {
-      return (
-        (workspace === "library" && !activeFolderID) ||
-        workspace === "favorites"
-      );
-    }
-    if (mod.id === "research") {
-      return workspace === "research-runs" || workspace === "reaction";
-    }
-    return workspace === mod.workspace;
+  const renderPreviewFolderControls = (
+    previewSkill: SkillManifest,
+    isExpanded: boolean,
+  ) => (
+    <>
+      <div className="sidebar-level3-divider" role="separator" />
+      <button
+        className="sidebar-nav-item sidebar-level3-button sidebar-sub-action"
+        type="button"
+        tabIndex={isExpanded ? 0 : -1}
+        aria-label="创建文件夹"
+        title="创建文献文件夹"
+        onClick={onCreateFolder}
+      >
+        <span aria-hidden="true" className="sidebar-plus">
+          ＋
+        </span>
+        <span className="sidebar-item-label">创建文件夹</span>
+      </button>
+      {folders.map((folder) => {
+        const folderActive =
+          workspace === "library" && activeFolderID === folder.id;
+        const displayFolder = displayText(folder.name);
+        return (
+          <div className="folder-nav-row" key={folder.id}>
+            <button
+              className="sidebar-nav-item sidebar-level3-button"
+              type="button"
+              tabIndex={isExpanded ? 0 : -1}
+              data-active={folderActive}
+              data-skill-folder={folder.id}
+              aria-current={folderActive ? "page" : undefined}
+              title={displayFolder}
+              onClick={() =>
+                triggerSkillNavigation(previewSkill, undefined, folder.id)
+              }
+            >
+              <Icon name="folder" size={14} />
+              <span className="sidebar-item-label">{displayFolder}</span>
+            </button>
+            <button
+              className="icon-button folder-edit nav-label"
+              type="button"
+              tabIndex={isExpanded ? 0 : -1}
+              aria-label={"编辑文件夹 " + displayFolder}
+              title={"编辑文件夹 " + displayFolder}
+              onClick={() => onEditFolder(folder.id)}
+            >
+              ···
+            </button>
+          </div>
+        );
+      })}
+      <div className="sidebar-level3-divider" role="separator" />
+    </>
+  );
+
+  const renderSkillItem = (skill: SkillManifest) => {
+    const hasChildren = skill.children.length > 0;
+    const isSkillActive = activeNavMatch.skill?.id === skill.id;
+    const isSkillExpanded = hasChildren && Boolean(expandedSkills[skill.id]);
+    const primaryCommand = skill.commands[0];
+    const skillIcon = resolveSkillIcon(skill.icon, "spark");
+
+    const activeSubpageId = isSkillActive
+      ? activeNavMatch.subpageId
+      : undefined;
+
+    return (
+      <div
+        className="sidebar-level2-group"
+        key={skill.id}
+        data-skill-id={skill.id}
+        data-has-children={hasChildren}
+        data-open={hasChildren ? isSkillExpanded : undefined}
+      >
+        <button
+          className="sidebar-nav-item sidebar-sub-item sidebar-level2-button"
+          type="button"
+          data-skill-button={skill.id}
+          data-skill-toggle={hasChildren ? skill.id : undefined}
+          data-has-children={hasChildren}
+          data-expanded={hasChildren ? isSkillExpanded : undefined}
+          data-active={isSkillActive}
+          aria-expanded={hasChildren ? isSkillExpanded : undefined}
+          aria-current={
+            isSkillActive
+              ? !hasChildren || !isSkillExpanded
+                ? "page"
+                : "true"
+              : undefined
+          }
+          aria-label={
+            primaryCommand ? `${skill.name} ${primaryCommand}` : skill.name
+          }
+          title={
+            primaryCommand
+              ? `${skill.name}（${primaryCommand}）\n${skill.description}`
+              : `${skill.name}\n${skill.description}`
+          }
+          onClick={() => handleLevel2SkillClick(skill)}
+        >
+          <Icon name={skillIcon} size={15} />
+          <span className="sidebar-item-label">{skill.name}</span>
+          <span className="sidebar-level2-meta">
+            {primaryCommand && (
+              <span className="sidebar-skill-cmd">{primaryCommand}</span>
+            )}
+            {hasChildren && (
+              <Icon
+                name="chevron"
+                size={12}
+                className="sidebar-l2-chevron"
+              />
+            )}
+          </span>
+        </button>
+
+        {hasChildren && (
+          <div
+            className="sidebar-level3-collapse"
+            data-open={isSkillExpanded}
+            aria-hidden={!isSkillExpanded}
+          >
+            <div className="sidebar-level3-inner">
+              <div
+                className="sidebar-level3-list"
+                role="group"
+                aria-label={`${skill.name} 三级页面`}
+              >
+                {skill.id === "preview" ? (
+                  <>
+                    {skill.children
+                      .filter((child) => child.id !== "knowledge-network")
+                      .map((child) => {
+                        const subActive =
+                          isSkillActive &&
+                          !activeFolderID &&
+                          activeSubpageId === child.id;
+                        const childIcon = resolveSkillIcon(
+                          child.icon,
+                          "document",
+                        );
+                        return (
+                          <button
+                            className="sidebar-nav-item sidebar-level3-button"
+                            type="button"
+                            key={child.id}
+                            tabIndex={isSkillExpanded ? 0 : -1}
+                            data-subpage-id={child.id}
+                            data-active={subActive}
+                            aria-current={subActive ? "page" : undefined}
+                            aria-label={child.label}
+                            title={
+                              child.description
+                                ? `${skill.name} · ${child.label}\n${child.description}`
+                                : `${skill.name} · ${child.label}`
+                            }
+                            onClick={() =>
+                              handleLevel3SubpageClick(skill, child)
+                            }
+                          >
+                            <Icon name={childIcon} size={14} />
+                            <span className="sidebar-item-label">
+                              {child.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    {renderPreviewFolderControls(skill, isSkillExpanded)}
+                    {skill.children
+                      .filter((child) => child.id === "knowledge-network")
+                      .map((child) => {
+                        const subActive =
+                          isSkillActive && activeSubpageId === child.id;
+                        const childIcon = resolveSkillIcon(
+                          child.icon,
+                          "network",
+                        );
+                        return (
+                          <button
+                            className="sidebar-nav-item sidebar-level3-button"
+                            type="button"
+                            key={child.id}
+                            tabIndex={isSkillExpanded ? 0 : -1}
+                            data-subpage-id={child.id}
+                            data-active={subActive}
+                            aria-current={subActive ? "page" : undefined}
+                            aria-label={child.label}
+                            title={
+                              child.description
+                                ? `${skill.name} · ${child.label}\n${child.description}`
+                                : `${skill.name} · ${child.label}`
+                            }
+                            onClick={() =>
+                              handleLevel3SubpageClick(skill, child)
+                            }
+                          >
+                            <Icon name={childIcon} size={14} />
+                            <span className="sidebar-item-label">
+                              {child.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </>
+                ) : (
+                  skill.children.map((child) => {
+                    const subActive =
+                      isSkillActive && activeSubpageId === child.id;
+                    const childIcon = resolveSkillIcon(child.icon, "spark");
+                    return (
+                      <button
+                        className="sidebar-nav-item sidebar-level3-button"
+                        type="button"
+                        key={child.id}
+                        tabIndex={isSkillExpanded ? 0 : -1}
+                        data-subpage-id={child.id}
+                        data-literature-tab={
+                          skill.id === "literature" ? child.id : undefined
+                        }
+                        data-active={subActive}
+                        aria-current={subActive ? "page" : undefined}
+                        aria-label={child.label}
+                        title={
+                          child.description
+                            ? `${skill.name} · ${child.label}\n${child.description}`
+                            : `${skill.name} · ${child.label}`
+                        }
+                        onClick={() => handleLevel3SubpageClick(skill, child)}
+                      >
+                        <Icon name={childIcon} size={14} />
+                        <span className="sidebar-item-label">
+                          {child.label}
+                        </span>
+                        {child.subskillId && (
+                          <span className="sidebar-subskill-pill">
+                            /{child.subskillId}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -244,7 +867,13 @@ export function Sidebar({
       {isPreview && <div className="preview-badge">浏览器预览</div>}
 
       <nav className="sidebar-navigation">
-        <div className="illuminate-main-nav" role="list" aria-label="功能目录">
+        <div
+          ref={navContainerRef}
+          className="illuminate-main-nav"
+          role="list"
+          aria-label="功能目录"
+          onKeyDown={handleMainNavKeyDown}
+        >
           {LEVEL1_CATEGORIES.map((category) => {
             const categoryActive = activeCategory === category.id;
             if (category.mode === "direct") {
@@ -267,9 +896,9 @@ export function Sidebar({
                     onClick={() => onNavigate(targetWorkspace)}
                   >
                     <Icon name={category.icon} size={17} />
-                    <span className="nav-label">{category.label}</span>
+                    <span className="sidebar-item-label">{category.label}</span>
                     {category.command && (
-                      <span className="nav-label sidebar-skill-cmd">
+                      <span className="sidebar-skill-cmd">
                         {category.command}
                       </span>
                     )}
@@ -290,6 +919,7 @@ export function Sidebar({
                 <button
                   className="sidebar-nav-item sidebar-level1-button"
                   type="button"
+                  data-category-toggle={category.id}
                   data-active={categoryActive && (!isOpen || compact)}
                   data-category-active={categoryActive || undefined}
                   aria-expanded={!compact && isOpen}
@@ -298,17 +928,11 @@ export function Sidebar({
                   onClick={() => handleToggleCategory(category.id)}
                 >
                   <Icon name={category.icon} size={17} />
-                  <span className="nav-label">{category.label}</span>
-                  {category.command && (
-                    <span className="nav-label sidebar-skill-cmd">
-                      {category.command}
-                    </span>
-                  )}
+                  <span className="sidebar-item-label">{category.label}</span>
                   <Icon
                     name="chevron"
                     size={13}
                     className="nav-label sidebar-chevron"
-                    style={category.command ? { marginLeft: 2 } : undefined}
                   />
                 </button>
 
@@ -333,7 +957,7 @@ export function Sidebar({
                           return (
                             <div className="folder-nav-row" key={project.id}>
                               <button
-                                className="sidebar-nav-item sidebar-sub-item"
+                                className="sidebar-nav-item sidebar-sub-item sidebar-level2-button"
                                 type="button"
                                 data-active={itemActive}
                                 aria-current={itemActive ? "page" : undefined}
@@ -351,7 +975,9 @@ export function Sidebar({
                                 }}
                               >
                                 <Icon name="folder" size={15} />
-                                <span className="nav-label">{displayProjectName}</span>
+                                <span className="sidebar-item-label">
+                                  {displayProjectName}
+                                </span>
                                 {!itemActive && isSelectedProject && (
                                   <span
                                     className="current-project-dot nav-label"
@@ -374,7 +1000,7 @@ export function Sidebar({
                           );
                         })}
                         <button
-                          className="sidebar-nav-item sidebar-sub-item sidebar-sub-action"
+                          className="sidebar-nav-item sidebar-sub-item sidebar-level2-button sidebar-sub-action"
                           type="button"
                           aria-label="创建项目"
                           title="创建独立项目工作区"
@@ -387,184 +1013,20 @@ export function Sidebar({
                           <span aria-hidden="true" className="sidebar-plus">
                             ＋
                           </span>
-                          <span className="nav-label">创建项目</span>
+                          <span className="sidebar-item-label">创建项目</span>
                         </button>
                       </>
                     )}
 
                     {category.id === "explore" &&
-                      EXPLORE_MODULES.map((mod) => {
-                        const active = isSkillModuleActive(mod);
-                        return (
-                          <button
-                            className="sidebar-nav-item sidebar-sub-item"
-                            type="button"
-                            key={mod.id}
-                            data-active={active}
-                            aria-current={active ? "page" : undefined}
-                            aria-label={`${mod.label} ${mod.command}`}
-                            title={`${mod.title}（${mod.command}）\n${mod.description}`}
-                            onClick={() => onNavigate(mod.workspace)}
-                          >
-                            <Icon name={mod.icon} size={15} />
-                            <span className="nav-label">{mod.label}</span>
-                            <span className="nav-label sidebar-skill-cmd">
-                              {mod.command}
-                            </span>
-                          </button>
-                        );
-                      })}
+                      navigationGroups.explore.map((skill) =>
+                        renderSkillItem(skill),
+                      )}
 
                     {category.id === "data" &&
-                      DATA_MODULES.map((mod) => {
-                        const active = isSkillModuleActive(mod);
-                        return (
-                          <button
-                            className="sidebar-nav-item sidebar-sub-item"
-                            type="button"
-                            key={mod.id}
-                            data-active={active}
-                            aria-current={active ? "page" : undefined}
-                            aria-label={`${mod.label} ${mod.command}`}
-                            title={`${mod.title}（${mod.command}）\n${mod.description}`}
-                            onClick={() => onNavigate(mod.workspace)}
-                          >
-                            <Icon name={mod.icon} size={15} />
-                            <span className="nav-label">{mod.label}</span>
-                            <span className="nav-label sidebar-skill-cmd">
-                              {mod.command}
-                            </span>
-                          </button>
-                        );
-                      })}
-
-                    {category.id === "literature" &&
-                      LITERATURE_SUBMODULES.map((sub) => {
-                        const subActive =
-                          workspace === "literature" &&
-                          activeLiteratureTab === sub.id;
-                        return (
-                          <button
-                            className="sidebar-nav-item sidebar-sub-item"
-                            type="button"
-                            key={sub.id}
-                            data-literature-tab={sub.id}
-                            data-active={subActive}
-                            aria-current={subActive ? "page" : undefined}
-                            aria-label={sub.label}
-                            title={`Literature · ${sub.label}\n${sub.subtitle}`}
-                            onClick={() => handleLiteratureSubmoduleClick(sub.id)}
-                          >
-                            <Icon name={sub.icon} size={15} />
-                            <span className="nav-label">{sub.label}</span>
-                          </button>
-                        );
-                      })}
-
-                    {category.id === "preview" && (
-                      <>
-                        <button
-                          className="sidebar-nav-item sidebar-sub-item"
-                          type="button"
-                          data-active={workspace === "library" && !activeFolderID}
-                          aria-current={
-                            workspace === "library" && !activeFolderID
-                              ? "page"
-                              : undefined
-                          }
-                          aria-label="PDF 阅读器 /preview"
-                          title={`PDF 阅读器（${PREVIEW_READER_MODULE.command}）\n${PREVIEW_READER_MODULE.description}`}
-                          onClick={() => onNavigate("library")}
-                        >
-                          <Icon name="document" size={15} />
-                          <span className="nav-label">PDF 阅读器</span>
-                          <span className="nav-label sidebar-skill-cmd">
-                            {PREVIEW_READER_MODULE.command}
-                          </span>
-                        </button>
-                        <button
-                          className="sidebar-nav-item sidebar-sub-item"
-                          type="button"
-                          data-active={workspace === "favorites"}
-                          aria-current={
-                            workspace === "favorites" ? "page" : undefined
-                          }
-                          aria-label="收藏文献"
-                          title="快速阅读与对比已收藏的重点文献"
-                          onClick={() => onNavigate("favorites")}
-                        >
-                          <Icon name="star" size={15} />
-                          <span className="nav-label">收藏文献</span>
-                        </button>
-                        <button
-                          className="sidebar-nav-item sidebar-sub-item sidebar-sub-action"
-                          type="button"
-                          aria-label="创建文件夹"
-                          title="创建文献文件夹"
-                          onClick={onCreateFolder}
-                        >
-                          <span aria-hidden="true" className="sidebar-plus">
-                            ＋
-                          </span>
-                          <span className="nav-label">创建文件夹</span>
-                        </button>
-                        {folders.map((folder) => {
-                          const folderActive =
-                            workspace === "library" &&
-                            activeFolderID === folder.id;
-                          const displayFolder = displayText(folder.name);
-                          return (
-                            <div className="folder-nav-row" key={folder.id}>
-                              <button
-                                className="sidebar-nav-item sidebar-sub-item"
-                                type="button"
-                                data-active={folderActive}
-                                aria-current={folderActive ? "page" : undefined}
-                                title={displayFolder}
-                                onClick={() => onNavigate("library", folder.id)}
-                              >
-                                <Icon name="folder" size={15} />
-                                <span className="nav-label">{displayFolder}</span>
-                              </button>
-                              <button
-                                className="icon-button folder-edit nav-label"
-                                type="button"
-                                aria-label={"编辑文件夹 " + displayFolder}
-                                title={"编辑文件夹 " + displayFolder}
-                                onClick={() => onEditFolder(folder.id)}
-                              >
-                                ···
-                              </button>
-                            </div>
-                          );
-                        })}
-                        <button
-                          className="sidebar-nav-item sidebar-sub-item"
-                          type="button"
-                          data-active={
-                            workspace === PREVIEW_KNOWLEDGE_ITEM.workspace
-                          }
-                          aria-current={
-                            workspace === PREVIEW_KNOWLEDGE_ITEM.workspace
-                              ? "page"
-                              : undefined
-                          }
-                          aria-label={PREVIEW_KNOWLEDGE_ITEM.label}
-                          title={PREVIEW_KNOWLEDGE_ITEM.description}
-                          onClick={() =>
-                            onNavigate(PREVIEW_KNOWLEDGE_ITEM.workspace)
-                          }
-                        >
-                          <Icon
-                            name={PREVIEW_KNOWLEDGE_ITEM.icon}
-                            size={15}
-                          />
-                          <span className="nav-label">
-                            {PREVIEW_KNOWLEDGE_ITEM.label}
-                          </span>
-                        </button>
-                      </>
-                    )}
+                      navigationGroups.data.map((skill) =>
+                        renderSkillItem(skill),
+                      )}
                   </div>
                 )}
               </div>

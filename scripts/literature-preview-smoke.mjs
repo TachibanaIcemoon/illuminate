@@ -155,25 +155,36 @@ async function runElectronChild() {
   );
   await installHelpers(window);
 
-  // 1. Verify Sidebar L1 category order: Literature and Preview immediately adjacent!
+  // 1. Verify Unified 3-Level Sidebar L1 category order and expand Explore -> Literature & Data -> Preview
   const sidebarCategories = await window.webContents.executeJavaScript(
     `[...document.querySelectorAll(".illuminate-main-nav [data-category]")].map((el) => el.getAttribute("data-category"))`,
     true,
   );
   assert.deepEqual(
     sidebarCategories,
-    ["projects", "explore", "data", "literature", "preview", "terminal"],
+    ["projects", "explore", "data", "terminal"],
     `Unexpected sidebar category order: ${JSON.stringify(sidebarCategories)}`,
   );
 
-  // Expand both Literature and Preview in the sidebar so both adjacent L1/L2 menus are visible
+  // Expand Explore and Data L1 groups, then expand Literature and Preview L2 skills
   await window.webContents.executeJavaScript(
     `(() => {
-      for (const id of ["literature", "preview"]) {
+      for (const id of ["explore", "data"]) {
         const cat = document.querySelector('[data-category="' + id + '"]');
         if (cat && cat.getAttribute("data-open") !== "true") {
           cat.querySelector("button")?.click();
         }
+      }
+      return true;
+    })()`,
+    true,
+  );
+  await delay(150);
+  await window.webContents.executeJavaScript(
+    `(() => {
+      const litGroup = document.querySelector('[data-skill-id="literature"]');
+      if (litGroup && litGroup.getAttribute("data-open") !== "true") {
+        document.querySelector('[data-skill-button="literature"]')?.click();
       }
       return true;
     })()`,

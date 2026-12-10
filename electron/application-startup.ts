@@ -6,6 +6,7 @@ import { LibraryStore } from "./library-store.js";
 import { AtomicModelingService } from "./atomic-modeling-service.js";
 import { WavefunctionEngineService } from "./wavefunction-engine.js";
 import { ReactionStore } from "./reaction-store.js";
+import { UnifiedExperimentStore } from "./unified-experiment-store.js";
 import { APP_ID, APP_NAME } from "../src/shared/brand.js";
 import {
   HPLC_STATISTICS_WORKBOOK_DIRECTORY, HPLC_STATISTICS_WORKBOOK_NAME, HPLC_STATISTICS_WORKBOOK_RESOURCE,
@@ -26,6 +27,7 @@ export interface ApplicationServices {
   reaction?: ReactionStore;
   hplc?: HplcStore;
   hplcWorkbookPath?: string;
+  unifiedExperiments?: UnifiedExperimentStore;
 }
 
 // Run before ready, session access, or window creation so both launch modes
@@ -119,6 +121,11 @@ export async function initializeApplicationServices({
   const hplcWorkbookPath = join(workbookDirectory, HPLC_STATISTICS_WORKBOOK_NAME);
   const { LiteratureStore } = await import("./literature-store.js");
   const literature = new LiteratureStore(dataRoot, store);
+  const reaction = new ReactionStore(dataRoot);
+  const unifiedExperiments = new UnifiedExperimentStore(dataRoot, {
+    reactionStore: reaction,
+    hplcStore: hplc,
+  });
   return {
     store,
     vault,
@@ -127,6 +134,7 @@ export async function initializeApplicationServices({
     literature,
     hplc,
     hplcWorkbookPath,
-    reaction: new ReactionStore(dataRoot),
+    reaction,
+    unifiedExperiments,
   };
 }

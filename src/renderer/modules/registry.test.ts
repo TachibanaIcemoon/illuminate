@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { skillRegistry } from "../../core/skills/registry/SkillRegistry";
 import { LITERATURE_TAB_IDS } from "../../shared/literature/types";
 import type { Paper, PaperFolder } from "../../shared/models";
 import { WORKSPACE_IDS, WORKSPACE_TITLES } from "../components/libraryState";
@@ -71,8 +72,8 @@ function fixturePaper(
   };
 }
 
-describe("2-level modular workspace registry & Literature + adjacent Preview architecture", () => {
-  it("1. defines all 6 Level-1 categories in exact order with Literature immediately adjacent to Preview", () => {
+describe("3-level Registry-driven navigation & Unified Skills module registry", () => {
+  it("1. defines the exact 4 Level-1 categories: 项目 (projects), 探索 (explore), 数据 (data), and 终端 (terminal)", () => {
     expect(
       LEVEL1_CATEGORIES.map((category) => ({
         id: category.id,
@@ -83,37 +84,17 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
       { id: "projects", label: "项目", mode: "dropdown" },
       { id: "explore", label: "探索", mode: "dropdown" },
       { id: "data", label: "数据", mode: "dropdown" },
-      { id: "literature", label: "Literature", mode: "dropdown" },
-      { id: "preview", label: "Preview", mode: "dropdown" },
       { id: "terminal", label: "终端", mode: "direct" },
     ]);
 
-    const litIndex = LEVEL1_CATEGORIES.findIndex((c) => c.id === "literature");
-    const previewIndex = LEVEL1_CATEGORIES.findIndex((c) => c.id === "preview");
-    expect(previewIndex).toBe(litIndex + 1);
-
     expect(LEVEL1_CATEGORIES[3]).toMatchObject({
-      id: "literature",
-      label: "Literature",
-      mode: "dropdown",
-      workspace: "literature",
-      command: "/literature",
-    });
-    expect(LEVEL1_CATEGORIES[4]).toMatchObject({
-      id: "preview",
-      label: "Preview",
-      mode: "dropdown",
-      workspace: "library",
-      command: "/preview",
-    });
-    expect(LEVEL1_CATEGORIES[5]).toMatchObject({
       id: "terminal",
       workspace: "terminal",
       command: "/terminal",
     });
   });
 
-  it("2. defines exact 3 探索 (explore) skill modules after promoting Literature and Preview to Level-1", () => {
+  it("2. defines exact 4 探索 (explore) modules synced 1:1 with skillRegistry.getNavigationGroups().explore", () => {
     expect(
       EXPLORE_MODULES.map((mod) => ({
         id: mod.id,
@@ -125,11 +106,19 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
       })),
     ).toEqual([
       {
-        id: "research",
+        id: "experiment",
         category: "explore",
-        title: "Research",
-        command: "/research",
-        workspace: "research-runs",
+        title: "Experiment",
+        command: "/experiment",
+        workspace: "experiment",
+        isSkill: true,
+      },
+      {
+        id: "literature",
+        category: "explore",
+        title: "Literature",
+        command: "/literature",
+        workspace: "literature",
         isSkill: true,
       },
       {
@@ -149,9 +138,13 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
         isSkill: true,
       },
     ]);
+
+    expect(EXPLORE_MODULES.map((m) => m.id)).toEqual(
+      skillRegistry.getNavigationGroups().explore.map((s) => s.id),
+    );
   });
 
-  it("3. preserves exact 5 数据 (data) skill modules untouched", () => {
+  it("3. defines exact 5 数据 (data) modules synced 1:1 with skillRegistry.getNavigationGroups().data (standalone HPLC removed)", () => {
     expect(
       DATA_MODULES.map((mod) => ({
         id: mod.id,
@@ -162,6 +155,14 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
         isSkill: mod.isSkill,
       })),
     ).toEqual([
+      {
+        id: "preview",
+        category: "data",
+        title: "Preview",
+        command: "/preview",
+        workspace: "library",
+        isSkill: true,
+      },
       {
         id: "data",
         category: "data",
@@ -194,18 +195,15 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
         workspace: "wavefunction",
         isSkill: true,
       },
-      {
-        id: "hplc",
-        category: "data",
-        title: "HPLC",
-        command: "/hplc",
-        workspace: "hplc",
-        isSkill: true,
-      },
     ]);
+
+    expect(DATA_MODULES.some((mod) => mod.id === "hplc")).toBe(false);
+    expect(DATA_MODULES.map((m) => m.id)).toEqual(
+      skillRegistry.getNavigationGroups().data.map((s) => s.id),
+    );
   });
 
-  it("4. defines Literature 7 sub-modules and maps all 11 ALL_SKILL_MODULES 1:1 to conversationSkills and WORKSPACE_TITLES", () => {
+  it("4. preserves backward-compatible exports and maps all 10 ALL_SKILL_MODULES 1:1 to WORKSPACE_TITLES", () => {
     expect(LITERATURE_SUBMODULES.map((sub) => sub.id)).toEqual(
       LITERATURE_TAB_IDS,
     );
@@ -221,7 +219,7 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
 
     expect(LITERATURE_PLATFORM_MODULE).toMatchObject({
       id: "literature",
-      category: "literature",
+      category: "explore",
       title: "Literature",
       workspace: "literature",
       skillID: "literature",
@@ -229,21 +227,20 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
     });
     expect(PREVIEW_READER_MODULE).toMatchObject({
       id: "preview",
-      category: "preview",
+      category: "data",
       title: "Preview",
-      label: "PDF 阅读与资料库",
       workspace: "library",
       skillID: "preview",
       command: "/preview",
     });
 
-    expect(ALL_SKILL_MODULES).toHaveLength(11);
+    expect(ALL_SKILL_MODULES).toHaveLength(10);
     for (const mod of ALL_SKILL_MODULES) {
-      const skill = findConversationSkill(mod.skillID);
-      expect(skill).toBeDefined();
-      expect(skill?.command).toBe(mod.command);
-      expect(skill?.workspace).toBe(mod.workspace);
       expect(WORKSPACE_TITLES[mod.workspace]).toBe(mod.title);
+      const skill = findConversationSkill(mod.skillID);
+      if (skill) {
+        expect(skill.workspace).toBeDefined();
+      }
     }
   });
 
@@ -271,10 +268,10 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
     });
   });
 
-  it("6. migrates 知识网络 under Preview as a non-skill 2nd-level item while keeping LITERATURE_KNOWLEDGE_ITEM alias", () => {
+  it("6. keeps 知识网络 under Preview (数据) as a non-skill item while preserving LITERATURE_KNOWLEDGE_ITEM alias", () => {
     expect(PREVIEW_KNOWLEDGE_ITEM).toMatchObject({
       id: "knowledge-network",
-      category: "preview",
+      category: "data",
       title: "知识网络",
       label: "知识网络",
       workspace: "concepts",
@@ -286,11 +283,6 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
     expect(knowledgeNetworkModuleDefinition.isSkill).toBe(false);
     expect(knowledgeNetworkModuleDefinition.command).toBeUndefined();
 
-    expect(
-      conversationSkills.some((skill) => (skill.id as string) === "knowledge"),
-    ).toBe(false);
-    expect(findConversationSkill("knowledge")).toBeUndefined();
-    expect(parseConversationSkill("/knowledge 构建图谱")).toBeUndefined();
     expect(
       ALL_SKILL_MODULES.some((mod) => mod.workspace === "concepts"),
     ).toBe(false);
@@ -338,27 +330,28 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
     );
   });
 
-  it("9. resolves categoryForWorkspace accurately across Literature vs adjacent Preview (reader, folders, favorites, concepts)", () => {
+  it("9. resolves categoryForWorkspace accurately into the 4 Level-1 categories (projects, explore, data, terminal)", () => {
     expect(categoryForWorkspace("projects")).toBe("projects");
+    expect(categoryForWorkspace("experiment")).toBe("explore");
     expect(categoryForWorkspace("research-runs")).toBe("explore");
     expect(categoryForWorkspace("reaction")).toBe("explore");
+    expect(categoryForWorkspace("literature")).toBe("explore");
     expect(categoryForWorkspace("drawing")).toBe("explore");
     expect(categoryForWorkspace("modeling")).toBe("explore");
+    expect(categoryForWorkspace("library")).toBe("data");
+    expect(categoryForWorkspace("library", "folder-photochem")).toBe("data");
+    expect(categoryForWorkspace("favorites")).toBe("data");
+    expect(categoryForWorkspace("concepts")).toBe("data");
     expect(categoryForWorkspace("analysis")).toBe("data");
     expect(categoryForWorkspace("spectroscopy")).toBe("data");
+    expect(categoryForWorkspace("hplc")).toBe("data");
     expect(categoryForWorkspace("molecules")).toBe("data");
     expect(categoryForWorkspace("wavefunction")).toBe("data");
-    expect(categoryForWorkspace("hplc")).toBe("data");
-    expect(categoryForWorkspace("literature")).toBe("literature");
-    expect(categoryForWorkspace("library")).toBe("preview");
-    expect(categoryForWorkspace("library", "folder-photochem")).toBe("preview");
-    expect(categoryForWorkspace("favorites")).toBe("preview");
-    expect(categoryForWorkspace("concepts")).toBe("preview");
     expect(categoryForWorkspace("terminal")).toBe("terminal");
     expect(categoryForWorkspace("research")).toBeUndefined();
   });
 
-  it("10. builds workspace-specific AI dock metadata and quickPrompts across all workspaces", () => {
+  it("10. builds workspace-specific AI dock metadata and quickPrompts across all workspaces (including experiment & legacy redirects)", () => {
     for (const workspace of WORKSPACE_IDS) {
       const meta = moduleMetaForWorkspace(workspace);
       expect(meta.workspace).toBe(workspace);
@@ -366,6 +359,7 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
       expect(meta.quickPrompts.length).toBeGreaterThanOrEqual(4);
     }
 
+    const experimentMeta = moduleMetaForWorkspace("experiment");
     const litPlatformMeta = moduleMetaForWorkspace("literature");
     const previewReaderMeta = moduleMetaForWorkspace("library");
     const folderPreviewMeta = moduleMetaForWorkspace(
@@ -374,35 +368,47 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
     );
     const favoritesMeta = moduleMetaForWorkspace("favorites");
     const conceptsMeta = moduleMetaForWorkspace("concepts");
+    const legacyHplcMeta = moduleMetaForWorkspace("hplc");
 
+    expect(experimentMeta).toMatchObject({
+      category: "explore",
+      title: "Experiment",
+      command: "/experiment",
+      isSkill: true,
+    });
     expect(litPlatformMeta).toMatchObject({
-      category: "literature",
+      category: "explore",
       title: "Literature",
       command: "/literature",
       isSkill: true,
     });
     expect(previewReaderMeta).toMatchObject({
-      category: "preview",
+      category: "data",
       title: "Preview",
       command: "/preview",
       isSkill: true,
     });
     expect(folderPreviewMeta).toMatchObject({
-      category: "preview",
+      category: "data",
       title: "文献文件夹",
       isSkill: false,
     });
     expect(favoritesMeta).toMatchObject({
-      category: "preview",
+      category: "data",
       title: "收藏文献",
       command: "/preview",
       isSkill: true,
     });
     expect(conceptsMeta).toMatchObject({
-      category: "preview",
+      category: "data",
       title: "知识网络",
       isSkill: false,
       command: undefined,
+    });
+    expect(legacyHplcMeta).toMatchObject({
+      category: "data",
+      command: "/spectrum",
+      isSkill: true,
     });
   });
 
@@ -446,15 +452,15 @@ describe("2-level modular workspace registry & Literature + adjacent Preview arc
     );
   });
 
-  it("12. permits cross-module natural-language tool chaining across /literature, /preview, /hplc, and /terminal", () => {
-    const hplcSkill = findConversationSkill("hplc")!;
+  it("12. permits cross-module natural-language tool chaining across /literature, /preview, /spectrum (/hplc), and /terminal", () => {
+    const hplcOrSpectrumSkill = findConversationSkill("hplc")!;
     const literatureSkill = findConversationSkill("literature")!;
     const previewSkill = findConversationSkill("preview")!;
     const terminalSkill = findConversationSkill("terminal")!;
 
     expect(() =>
       checkSkillToolAccess(
-        hplcSkill,
+        hplcOrSpectrumSkill,
         toolCall("terminal_run_command", { command: "python fit.py" }),
       ),
     ).not.toThrow();

@@ -4,46 +4,38 @@
 
 **Intelligent Laboratory Research Platform**
 
-illuminate 是面向实验与科研工作流的 Windows 桌面应用。可以从对话提出问题，用技能查文献、处理文件、分析实验数据，或打开对应工作区继续操作。
+illuminate 是面向化学与材料实验科研工作流的 Windows 桌面平台。采用统一的 **`SkillRegistry` + `SkillRuntime` 三级技能架构**、蓝白简约 + macOS 26 Liquid Glass 界面体系，以及项目级统一科学数据图谱（Schema v2），支持从多智能体总控（`Experiment`）、自然语言对话或各专业工作台无缝协同完成文献调研、首轮实验设计、谱图/HPLC 定量、多目标贝叶斯优化与分离纯化。
 
-## 功能与六类二级模块化架构
+## 统一三级侧边栏与技能架构
 
-左侧导航与模块化代码（`src/renderer/modules/<level1>/<level2>/`）统一组织为六个一级目录，其中 **`Literature`** 与 **`Preview`** 紧邻排列；所有功能工作区右侧均常驻可收起（`Ctrl+\`）、可拖动调整宽度的 **AI 助手侧栏**，并向自然语言全面开放全部模块工具接口：
+左侧导航栏由 `SkillRegistry` 自动生成，所有非主对话工作区右侧均常驻可收起（`Ctrl+\`）、可拖拽缩放的 **AI 技能助手侧栏**：
 
-- **项目（`/project`）**：包含 **默认工作区**、用户自定义独立项目工作区与 **创建项目**。每个项目均可 **关联本地磁盘文件夹**、实时浏览本地目录与预览文件、关联文献文件夹并统一管理实验资料与笔记。
-- **探索**：`Research`（`/research` 多智能体科研调研）、`Draw`（`/draw` Reactio Draw 二维结构与反应式绘制、CDX/CDXML 导入导出）、`Model`（`/model` 三维原子与晶体建模），工作区内顶栏可随时切换所属项目。
-- **数据**：`Data`（`/data` 数据统计与回归）、`Spectrum`（`/spectrum` 谱图寻峰、积分与智能体解读）、`Structure`（`/structure` 分子结构、轨迹与集体变量，兼容 `/molecule`）、`Wavefunction`（`/wavefunction` 三维波函数与体数据积分）、`HPLC`（`/hplc` 液相批次解析与自然语言趋势曲线）。
-- **Literature（`/literature`）**：以开源 CLI 引擎 [PaperSearch](https://github.com/dr-dumpling/PaperSearch)（`v0.9.1`）为受控底层工具的原生学术文献平台，包含 **Search**（20+ 数据库与知网检索、DeepSeek 自然语言规划、DOI 权威核验与去重）、**Full Text**（正文片段检索与摘要/全文三态区分）、**Metrics**（IF / JCR / 中科院分区 / 新锐分区对比）、**Citations**（参考文献与施引追踪及真实引文网络可视化）、**Downloads**（开放获取全文与 Supporting Information 补充材料下载、复旦大学 CARSI 等高校订阅配置、队列管理）、**Zotero**（本地文献库协同、查重、缺失 PDF 补全及写入前 `dryRun` 授权预览）和专属 **Literature Settings**。详见 [Literature & PaperSearch 集成指南](docs/LITERATURE_PAPERSEARCH.md)。
-- **Preview（`/preview`）**：紧邻 `Literature` 的一级阅读与知识分析模块，100% 完整承接原 Literature 模块全部功能——**PDF 阅读器**（高亮批注、书签、收藏、带批注导出、拖放导入及 **正文 PDF ↔ 补充材料 SI 一键切换**）、**文献文件夹与项目关联**、跨文件夹多文献 **知识网络（概念图谱与引用脉络）**、DOCX 与离线 OCR 技能及右侧论文 AI 导读与笔记。
-- **终端（`/terminal`）**：单击直达，支持 **PowerShell**、**CMD** 与 **SSH / SFTP** 快速切换，自动继承项目关联本地目录作为工作目录，并支持右侧 AI 助手实时在终端内执行命令与解读输出。
-
-### HPLC 数据分析
-
-- **RAR / ZIP 一步处理**。把 2024、2025 的 RAR、ZIP（也支持 7z 和文件夹）整包拖进 **HPLC Analyzer** 或对话，自动解包、逐份解析 PDF、识别二苯甲酮光反应体系并套用内置校准曲线与反应参数，不需要先手动建曲线。
-- **内置多层表头统计表**。按二苯甲醇、二苯甲酮、四苯基乙二醇分组的统计表，与实验室 Excel 模板一致，可加载本地参考工作簿，并导出同样结构的 Excel。
-- **每份 PDF 的统计与色谱分析**。**单PDF统计** 给出重构色谱图、保留时间偏差、理论塔板数、分离度、物料衡算闭合度和组内 Z 分数，并自动提示编号错位、溶剂挥发和离群样品。
-- **DeepSeek 自然语言生成曲线**。直接说「生成二苯甲醇的产率随各个 pdf 编号的曲线」，应用只把数值摘要发给 DeepSeek，曲线由本地按真实数据计算；离线时自动改用本地解析。
-- **`/hplc` 对话技能**。在对话里拖入压缩包，即可得到批次概况、统计表预览和曲线，并一键打开完整工作区。
-
-详见 [HPLC Analyzer](docs/HPLC_Analyzer/README.md)。
+- **项目（`/project`）**：包含 **默认工作区**、用户自定义独立项目工作区与 **创建项目**。支持挂载本机磁盘文件夹、实时浏览预览文件并按 `projectId` 隔离或共享全流程科学实验数据。
+- **探索（`Explore`）**——可折叠一级分组，包含 4 个二级 Skill：
+  1. **`Experiment`（`/experiment`）**：多智能体实验研究总控平台，展开 7 个三级功能页：**Overview**、**Research Workflow**（按需智能拆解、结构化 JSON 总线、HITL 人工审核关卡与失败无损重试）、**Agent Management**、**Design**（`/design` 首轮全因子/部分因子/Plackett-Burman/LHS/Sobol 实验设计、配液计量与 SOP）、**Separate**（`/separate` SMILES 极性解析、净室像素级 TLC $R_f$ 识别与拖拽校准、带不确定度的洗脱剂推荐与硅胶柱层析梯度规划）、**Optimization**（`/optimization` 混合变量 ARD-GP、`EI`/`TS`/`q-EHVI`/`UCB`/`Active Learning` 多目标 Pareto 寻优及独立子进程 `EDBO+` / `Atlas` 适配器）与 **Research History**（审计谱系与 `v1 -> v2` 历史数据一键无损迁移）。其中 `/design`、`/separate`、`/optimization` 既可独立调用，也可由 `Experiment` 总控通过结构化 JSON 自动编排。
+  2. **`Literature`（`/literature`）**：以受控进程外 [PaperSearch](https://github.com/dr-dumpling/PaperSearch)（`v0.9.1`）为底层引擎的原生学术文献平台，保留全部 7 个三级子页面（`Search`、`Full Text`、`Metrics`、`Citations`、`Downloads`、`Zotero`、`Literature Settings`）。详见 [Literature & PaperSearch 指南](docs/LITERATURE_PAPERSEARCH.md)。
+  3. **`Draw`（`/draw`）**：Reactio Draw 离线二维化学结构与反应式绘制，支持 ChemDraw CDX / CDXML 导入导出与空格 3D 预览。
+  4. **`Model`（`/model`）**：三维原子、分子与晶体结构建模。
+- **数据（`Data`）**——可折叠一级分组，包含 5 个二级 Skill：
+  1. **`Preview`（`/preview`）**：完整承接本地 **PDF 阅读器**（高亮批注、书签、收藏、带批注导出及 **正文 PDF ↔ 补充材料 SI 一键切换**）、**收藏文献**、**文献文件夹管理** 及跨文件夹 **知识网络**。
+  2. **`Data`（`/data`）**：通用科学数据统计、拟合与可视化。
+  3. **`Spectrum`（`/spectrum`）**：统一光谱与色谱定量分析平台（已 100% 无损整合原 `HPLC` 模块，旧 `/hplc` 路由自动隐藏重定向至 `/spectrum/hplc`），展开 8 个三级功能页：**Overview**、**HPLC Analysis**（完整保留 RAR/ZIP/PDF/Excel 批量解析、2024/2025 光还原核验预设、多层表头统计表、单 PDF 统计与 DeepSeek 趋势图）、**Data Import**（OpenReadout 兼容 8 类厂商格式识别转换）、**Chromatogram**（MOCCA2 兼容 AsLS/SNIP 基线校正与 Savitzky-Golay 寻峰）、**Peak Integration**（二维 UV-DAD 余弦谱图峰纯度、Gaussian/EMG 重叠峰解卷积与手动积分边界微调）、**Calibration**（内外标加权校准）、**Batch Analysis**（批量定量与 Z-score 离群质控）与 **Reports**，定量结果一键推送至 `Optimization` 直接读取。
+  4. **`Structure`（`/structure`）**：三维分子轨迹（LAMMPS / DCD / XYZ）与集体变量分析（兼容 `/molecule`）。
+  5. **`Wavefunction`（`/wavefunction`）**：三维电子波函数、等值面与 Multiwfn / Bader 体数据积分。
+- **终端（`/terminal`）**：单击直达，支持 **PowerShell**、**CMD** 与 **SSH / SFTP** 快速切换及右侧 AI 实时命令执行。
 
 ## Download
 
-Windows x64 用户可在 [发行版页面](https://github.com/TachibanaIcemoon/illuminate/releases) 下载软件。
+Windows x64 用户可在 [发行版页面](https://github.com/TachibanaIcemoon/illuminate/releases) 下载软件：
 
-- **Windows Installer**。从 [v0.2.0-alpha](https://github.com/TachibanaIcemoon/illuminate/releases/tag/v0.2.0-alpha) 下载 `illuminate-Setup-0.2.0.exe` 并运行。卸载入口在 Windows 的已安装应用中。
-- **Windows Portable**。从同一个发行页下载 `illuminate-Portable-0.2.0.zip`，完整解压后打开 `illuminate.exe`。
-- **Latest Release**。正式版通过 [最新版入口](https://github.com/TachibanaIcemoon/illuminate/releases/latest) 下载。Alpha 和 Beta 见发行版列表。
+- **Windows Installer**：下载 `illuminate-Setup-0.2.0.exe` 并运行。
+- **Windows Portable**：下载 `illuminate-Portable-0.2.0.zip`，完整解压后打开 `illuminate.exe`。
 
-两种包随附 Electron、Python Worker 和科学计算运行时。使用者可直接运行，资料默认保存在当前 Windows 用户的 `%APPDATA%\illuminate`。发行页的 `SHA256SUMS.txt` 用于核对下载文件。
+两种发行包均随附 Electron 与科学计算运行时，用户数据默认保存在 `%APPDATA%\illuminate`。在 **设置 → AI 模型** 中可配置 DeepSeek（默认 `deepseek-chat`）或其他兼容服务商，API Key 经操作系统级加密存储。
 
-从 v0.1.0-alpha 升级时，请手动安装一次新版。免安装用户完整解压新版到单独目录再启动。v0.2.0-alpha 起，可在 **帮助 → 检查更新** 下载新版并在确认后重启。
+## 从源码运行与打包
 
-在 **设置 → AI 模型** 配置 DeepSeek（默认模型 `deepseek-chat`）或其他已支持的服务商，并用 **测试连接** 验证。API Key 保存在操作系统加密的本地凭据库中。
-
-## 从源码运行
-
-需要 Windows x64、Node.js 24.x 和 npm。
+需要 Windows 10/11 x64、Node.js `24.x` 和 `npm`：
 
 ```powershell
 git clone https://github.com/TachibanaIcemoon/illuminate.git
@@ -52,14 +44,17 @@ npm ci
 npm start
 ```
 
-`npm start` 先构建并执行单元测试，再启动 Electron。`npm run dev` 启动开发窗口，`npm run preview:web` 在构建后启动本地 HPLC 网页。Windows 对外打包和标签发布步骤见 [开发、科学运行时与发布](docs/repository.md)。
+- `npm run dev`：启动热重载桌面开发环境。
+- `npm test`：运行全量 Vitest 单元与集成测试套件。
+- `npm run test:skills:desktop`：构建并运行统一 Skill 架构与四大实验模块实机 Electron 端到端验收。
+- `npm run dist:win`：构建 Windows NSIS 安装包与 Portable 免安装版。
 
-## 架构与开发
+完整环境配置（含可选 `EDBO+` / `Atlas` 独立 Python 虚拟环境）与许可证审计见 [统一 Skill 架构、许可证报告与 Windows 运行打包指南](docs/UNIFIED_SKILLS_AND_WINDOWS_GUIDE.md) 及 [开发日志](DEVELOPMENT_LOG.md)。
 
-Electron 主进程负责本地文件、凭据、分析任务和科学计算进程。React、TypeScript 和 Vite 提供界面。受限的 preload 在进程之间传递数据。Python Worker 管理原子建模，Multiwfn 和 Bader 为可选计算引擎。相关运行时的准备方式见[开发与打包](docs/repository.md)。
+## 文档索引
 
+- [统一 Skill 架构、许可证与 Windows 打包指南](docs/UNIFIED_SKILLS_AND_WINDOWS_GUIDE.md) · [开发日志](DEVELOPMENT_LOG.md)
 - [使用说明](docs/USER_GUIDE.md) · [Literature & PaperSearch 指南](docs/LITERATURE_PAPERSEARCH.md) · [HPLC Analyzer](docs/HPLC_Analyzer/README.md)
-- [技术架构](docs/ARCHITECTURE.md) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md)
-- [第三方许可与组件来源](THIRD_PARTY_NOTICES.md)
+- [技术架构](docs/ARCHITECTURE.md) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [第三方许可与组件来源](THIRD_PARTY_NOTICES.md)
 
 应用源码权利由作者保留。第三方组件依各自的许可和版权声明分发。

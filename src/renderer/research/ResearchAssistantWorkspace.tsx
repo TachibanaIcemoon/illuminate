@@ -117,7 +117,7 @@ export function ResearchAssistantWorkspace({
   const activeHplcAttachment =
     hplcAttachment?.projectID === projectID &&
     hplcAttachment.conversationID === selected?.id &&
-    (!draftInvocation || draftInvocation.skill.id === "hplc")
+    (!draftInvocation || draftInvocation.skill.id === "spectrum" || draftInvocation.skill.id === "hplc")
       ? hplcAttachment
       : undefined;
   const hplcClientAvailable = Boolean(resolveHplcClient(hplcAPI));
@@ -550,7 +550,7 @@ export function ResearchAssistantWorkspace({
                     setShowContext(false);
                     setShowSkills(!pickerOpen);
                   }}><Icon name="spark" size={15} />{draftInvocation?.skill.command ?? "技能"}</button>
-                {(!draftInvocation || draftInvocation.skill.id === "hplc") && (
+                {(!draftInvocation || draftInvocation.skill.id === "spectrum" || draftInvocation.skill.id === "hplc") && (
                   <>
                     <button
                       type="button"

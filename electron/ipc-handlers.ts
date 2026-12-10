@@ -16,6 +16,7 @@ import { registerReactionHandlers } from "./reaction-ipc.js";
 import { registerHplcHandlers } from "./hplc-ipc.js";
 import { registerTerminalHandlers } from "./terminal-ipc.js";
 import { registerLiteratureHandlers } from "./literature-ipc.js";
+import { registerUnifiedExperimentHandlers } from "./unified-experiment-ipc.js";
 import { ocrChannels } from "../src/shared/ocr.js";
 import type { DocumentOcrService } from "./document-ocr.js";
 import { syncNativeTheme } from "./main-window.js";
@@ -40,6 +41,7 @@ export function registerIPCHandlers({
   registerHplcHandlers({ getMainWindow, services });
   registerTerminalHandlers({ getMainWindow, services });
   const literatureIPC = registerLiteratureHandlers({ getMainWindow, services });
+  const unifiedExperimentIPC = registerUnifiedExperimentHandlers({ getMainWindow, services });
   let activeAIController: AbortController | null = null;
   let documentOcr: Promise<DocumentOcrService> | undefined;
   let recoveryPending = false;
@@ -340,6 +342,16 @@ export function registerIPCHandlers({
         literatureIPC.dispose();
       } catch {
         // Ignore quit-time cleanup errors.
+      }
+      try {
+        unifiedExperimentIPC.dispose();
+      } catch {
+        // Ignore quit-time cleanup errors.
+      }
+      try {
+        services().unifiedExperiments?.dispose();
+      } catch {
+        // Services may not be initialized in isolated test harnesses.
       }
       try {
         services().literature?.dispose();
