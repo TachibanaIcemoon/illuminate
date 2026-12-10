@@ -1092,7 +1092,7 @@ export function WorkspaceAIDock({
                   </strong>
                   <p>
                     {meta.description}
-                    {" "}已全面放开自然语言技能接口，可直接提问或跨模块调用项目文件、文献知识网络、绘图建模、科学数据、HPLC 曲线与实时终端命令。
+                    {" "}已全面放开自然语言技能接口，可直接提问或跨模块调用项目文件、Literature 多源文献检索与期刊分区指标、Preview 本地阅读与知识网络、绘图建模、科学数据、HPLC 曲线与实时终端命令。
                   </p>
                 </div>
 
@@ -1145,7 +1145,9 @@ export function WorkspaceAIDock({
                     ? "用自然语言让 AI 直接在当前终端运行命令或排查报错（或输入 / 选择技能）…"
                     : workspace === "hplc"
                       ? "拖入 RAR/ZIP/PDF/XLSX 或用自然语言生成产率趋势曲线…"
-                      : `在「${meta.badge}」直接用自然语言调用任意技能，或输入 / 选择技能…`
+                      : workspace === "literature"
+                        ? "用自然语言调用 PaperSearch 检索多源文献、核验 DOI、查正文片段或期刊 IF/分区…"
+                        : `在「${meta.badge}」直接用自然语言调用任意技能，或输入 / 选择技能…`
                 }
                 onChange={(event) => {
                   setDismissedSlash(false);

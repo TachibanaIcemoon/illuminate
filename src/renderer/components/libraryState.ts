@@ -6,6 +6,7 @@ export type WorkspaceID =
   | "hplc"
   | "terminal"
   | "research-runs"
+  | "literature"
   | "library"
   | "favorites"
   | "concepts"
@@ -24,7 +25,8 @@ export const WORKSPACE_TITLES: Record<WorkspaceID, string> = {
   hplc: "HPLC",
   terminal: "终端",
   "research-runs": "Research",
-  library: "Literature",
+  literature: "Literature",
+  library: "Preview",
   favorites: "收藏",
   concepts: "知识网络",
   research: "对话",
@@ -43,6 +45,7 @@ export const WORKSPACE_IDS: readonly WorkspaceID[] = [
   "hplc",
   "terminal",
   "research-runs",
+  "literature",
   "library",
   "favorites",
   "concepts",
@@ -55,6 +58,18 @@ export const WORKSPACE_IDS: readonly WorkspaceID[] = [
   "wavefunction",
   "projects",
 ];
+
+export function normalizeWorkspaceID(
+  value: string | null | undefined,
+  fallback: WorkspaceID = "research",
+): WorkspaceID {
+  if (!value) return fallback;
+  const trimmed = value.trim();
+  if (trimmed === "preview") return "library";
+  return (WORKSPACE_IDS as readonly string[]).includes(trimmed)
+    ? (trimmed as WorkspaceID)
+    : fallback;
+}
 
 export interface PaperFilter {
   workspace: WorkspaceID;
@@ -83,6 +98,11 @@ export function filterPapers(
     const conceptText = paper.analysis?.concepts
       .map((concept) => `${concept.name} ${concept.definition}`)
       .join(" ");
+    const extended = paper as Paper & {
+      doi?: string;
+      journal?: string;
+      authors?: readonly string[];
+    };
     const searchable = normalize(
       [
         paper.title,
@@ -90,6 +110,9 @@ export function filterPapers(
         paper.notes,
         paper.analysis?.summary ?? "",
         conceptText ?? "",
+        extended.doi ?? "",
+        extended.journal ?? "",
+        extended.authors?.join(" ") ?? "",
       ].join(" "),
     );
 

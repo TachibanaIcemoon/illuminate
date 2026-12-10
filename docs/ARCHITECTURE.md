@@ -1,15 +1,16 @@
 # illuminate 架构
 
-沿用 Electron 主进程、受限 preload 和 React 工作区。对话（`新对话`）是默认入口，左侧导航与前端代码均采用 **五类一级 / 二级模块化架构**（`src/renderer/modules/<level1>/<level2>/`），所有非主对话工作区右侧统一挂载可收折、可拖动调整宽度的 AI 助手侧栏（`<WorkspaceAIDock />`）。默认独立应用 profile 为 `%APPDATA%/illuminate`。
+沿用 Electron 主进程、受限 preload 和 React 工作区。对话（`新对话`）是默认入口，左侧导航与前端代码均采用 **六类一级 / 二级模块化架构**（`src/renderer/modules/<level1>/<level2>/`），其中 **`Literature`** 与 **`Preview`** 紧邻排列；所有非主对话工作区右侧统一挂载可收折、可拖动调整宽度的 AI 助手侧栏（`<WorkspaceAIDock />`）。默认独立应用 profile 为 `%APPDATA%/illuminate`。
 
 ## 二级模块化工作区与开放技能架构
 
-前端模块按 `src/renderer/modules/registry.ts` 组织为五个一级目录与对应的二级子模块：
+前端模块按 `src/renderer/modules/registry.ts` 组织为六个一级目录与对应的二级子模块：
 
 - **`项目`（`modules/projects/`）**：`workspace`（独立项目工作区，含默认工作区与用户项目）与 `create`（创建项目并可立即关联本地磁盘文件夹）。`electron/project-file-store.ts` 将项目 ID 到本地文件夹的映射原子持久化至 `project-local-folders.v1.json`，经 `realpath` 目录边界校验防止路径越界，向前端文件浏览器、终端默认 `cwd` 与 AI 文件工具透明暴露本地目录。
-- **`探索`（`modules/explore/`）**：`research`（`Research` `/research`）、`literature`（`Literature` `/literature`）、`draw`（`Draw` `/draw`）、`model`（`Model` `/model`），顶部均配备 `<WorkspaceProjectBar />` 以在工作区内即时切换或新建所属项目。
+- **`探索`（`modules/explore/`）**：`research`（`Research` `/research`）、`draw`（`Draw` `/draw`）、`model`（`Model` `/model`），顶部均配备 `<WorkspaceProjectBar />` 以在工作区内即时切换或新建所属项目（保留 `modules/explore/literature/` 重导出垫片以向后兼容旧导入路径）。
 - **`数据`（`modules/data/`）**：`data-analysis`（`Data` `/data`）、`spectrum`（`Spectrum` `/spectrum`）、`structure`（`Structure` `/structure`，兼容 `/molecule` 别名）、`wavefunction`（`Wavefunction` `/wavefunction`）、`hplc`（`HPLC` `/hplc`），统一包裹 `<WorkspaceProjectBar />`。
-- **`文献`（`modules/literature/`）**：`folders`（创建/管理文献文件夹并在 `<LiteratureFolderHeader />` 中多选关联研究项目）与 `knowledge-network`（`知识网络` 二级工作区，非斜杠技能，支持跨单文件夹或多文件夹勾选 `1..N` 篇文献构建联合概念知识图谱与引用关联网络）。
+- **`Literature`（`modules/literature/`、`src/renderer/literature/`、`electron/paper-search-adapter.ts`、`electron/literature-store.ts`）**：全新学术文献检索、全文获取与文献管理一级平台（`/literature`），包含 `Search`、`Full Text`、`Metrics`、`Citations`、`Downloads`、`Zotero` 六大子模块与专属 `Literature Settings`。主进程通过进程外 `shell: false` + 临时 JSON 参数文件受控调用用户本机安装的 `PaperSearch` CLI（`AGPL-3.0-only` 进程边界严格隔离，不嵌入或捆绑分发外部源码），复用 DeepSeek 做零幻觉检索规划与真实结果后验 DOI 校验，并原生补全 NCBI PMC / Springer Nature 开放获取 Supporting Information（SI）探测与下载。详见 [Literature & PaperSearch 指南](LITERATURE_PAPERSEARCH.md)。
+- **`Preview`（`modules/preview/`）**：紧邻 `Literature` 的一级阅读与知识分析模块（`/preview`），100% 完整承接原 Literature 全部已有能力：`reader`（`PdfReader` 阅读器、高亮批注、书签、收藏、带批注导出、拖放导入及 **正文 PDF ↔ 补充材料 SI PDF 一键切换顶栏**）、`folders`（文献文件夹创建/管理与 `<PreviewFolderHeader />` 多项目关联）、`knowledge-network`（跨单文件夹或多文件夹勾选 `1..N` 篇文献构建联合概念知识图谱与引用脉络网络）、DOCX/离线 OCR 技能及右侧论文 AI 导读与问答。底层沿用 `library.json`（`v1`/`v2`）与 `"library"` 工作区标识，经 SHA-256 内容哈希、DOI 与关联 ID 实现 `Open in Preview` 零重复下载与零重复入库。
 - **`终端`（`modules/terminal/console/`）**：一级直达工作区（`/terminal`），顶栏提供 `PowerShell` | `CMD` | `SSH` 快速切换并自动继承当前项目关联的本地目录作为 `cwd`；`electron/terminal-sessions.ts` 维护滚动输出缓冲与串行执行队列，使 AI 工具 `terminal_run_command` 在活动 xterm 会话中实时流式执行并回传退出码与清洗后的文本回执。
 - **右侧可伸缩 AI 助手与开放自然语言接口（`modules/shared/WorkspaceAIDock.tsx`、`research/openSkillCatalog.ts`）**：所有功能工作区右侧均挂载 `<WorkspaceAIDock />`（支持 `300px–660px` 指针拖拽缩放与 `38px` 侧边栏收起，PDF 阅读时提供 `AI 对话` 与 `论文导读与笔记` 双模式切换）。`conversationSkills.ts` 与 `OPEN_SKILL_TOOLS` 开放跨模块工具权限，`新对话` 与右侧 AI 栏均可直接用自然语言或 `/命令` 跨模块调用项目、探索、数据、知识网络与终端工具。
 
@@ -49,7 +50,7 @@ HPLC 的领域逻辑放在 `src/shared/hplc/`，不依赖 Electron 或 React，�
 
 ### 对话研究技能与开放工具注册表
 
-`conversationSkills.ts` 与 `modules/registry.ts` 统一注册 `/project`、`/research`、`/literature`、`/draw`、`/model`、`/data`、`/spectrum`、`/structure`（兼容 `/molecule`）、`/wavefunction`、`/hplc`、`/terminal` 等技能命令、工具范围与目标工作区；`知识网络` 作为 `文献` 目录下的非技能二级模块通过自然语言引用与概念工具访问。纯导航命令由应用本地执行；`OPEN_SKILL_TOOLS` 与 `openSkillCatalog.ts` 允许模型在自然语言对话中按需串联任意已注册模块工具，同时拦截未注册的幻觉工具名。`skillAnalysisTools.ts` 与 `terminalTools.ts` 分别调用本地分子、体数据、反应计算引擎及实时 ConPTY/SSH 终端会话。
+`conversationSkills.ts` 与 `modules/registry.ts` 统一注册 `/project`、`/research`、`/literature`、`/preview`、`/draw`、`/model`、`/data`、`/spectrum`、`/structure`（兼容 `/molecule`）、`/wavefunction`、`/hplc`、`/terminal` 等技能命令、工具范围与目标工作区；`知识网络` 作为 `Preview` 目录下的非技能二级模块通过自然语言引用与概念工具访问。纯导航命令由应用本地执行；`OPEN_SKILL_TOOLS` 与 `openSkillCatalog.ts` 允许模型在自然语言对话中按需串联任意已注册模块工具（包括 `papersearch_search`、`papersearch_verify_doi`、`papersearch_fulltext_snippets`、`papersearch_metrics`、`papersearch_citations`、`papersearch_download`、`open_paper_in_preview`），同时拦截未注册的幻觉工具名。`skillAnalysisTools.ts` 与 `terminalTools.ts` 分别调用本地分子、体数据、反应计算引擎及实时 ConPTY/SSH 终端会话。
 
 `researchSkill.ts` 定义 `/research` 的触发规则与运行记录。`runResearchSkill.ts` 使用已有模型通道分别调用六个角色，每个阶段公布进度、查询或计算回执、验证后的分析摘要及其证据 ID。基于反应项目的候选排序复用项目优化引擎。结果回写到原对话，独立 Research 工作台显示对话中已持久化的运行记录。工作台和对话共用停止与中断恢复机制。
 
@@ -61,7 +62,7 @@ HPLC 的领域逻辑放在 `src/shared/hplc/`，不依赖 Electron 或 React，�
 
 ## 窗口布局与材质
 
-启动页（`新对话`）集中呈现开放自然语言输入框。左侧边栏顶部为品牌标志与 **新对话（`Ctrl+N`）**，主导航按 **项目、探索、数据、文献、终端** 五个一级目录组织（前四项为可自由展开/收起的二级下拉目录，`探索` 与 `数据` 二级项右侧以浅灰小字标注 `/命令`，`终端` 单击直达），下方保留最近对话与设置入口。所有非主对话工作区右侧常驻可收折（`Ctrl+\`）、左缘可拖动缩放的 `<WorkspaceAIDock />`。对话与项目上下文的布局参考 Codex。[Codex 应用介绍](https://openai.com/index/introducing-the-codex-app/)
+启动页（`新对话`）集中呈现开放自然语言输入框。左侧边栏顶部为品牌标志与 **新对话（`Ctrl+N`）**，主导航按 **项目、探索、数据、Literature、Preview、终端** 六个一级目录组织（前五项为可自由展开/收起的二级下拉目录，`Literature` 与 `Preview` 紧邻排列，`终端` 单击直达），下方保留最近对话与设置入口。所有非主对话工作区右侧常驻可收折（`Ctrl+\`）、左缘可拖动缩放的 `<WorkspaceAIDock />`。对话与项目上下文的布局参考 Codex。[Codex 应用介绍](https://openai.com/index/introducing-the-codex-app/)
 
 侧栏与工作区采用有间距的独立区域。玻璃材质集中在悬浮导航、工作区工具栏、反应项目与步骤控件、对话来源及输入栏。论文、表格、图表和实验记录使用清晰的实底。紧凑窗口默认收折导航，用户可通过顶栏按钮展开。浅色、深色和减少透明度偏好共用同一布局。[Apple Materials](https://developer.apple.com/design/human-interface-guidelines/materials)
 

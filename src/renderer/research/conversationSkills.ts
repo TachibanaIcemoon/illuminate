@@ -1,5 +1,6 @@
 import type { IconName } from "../components/Icon";
 import { WORKSPACE_IDS, type WorkspaceID } from "../components/libraryState";
+import { LITERATURE_AGENT_TOOL_NAMES } from "./literatureAgentTools";
 import { researchSkill } from "./researchSkill";
 import type { ConversationContext, ResearchToolCall } from "./types";
 
@@ -7,6 +8,7 @@ export type ConversationSkillID =
   | "research"
   | "project"
   | "literature"
+  | "preview"
   | "docx"
   | "ocr"
   | "data"
@@ -47,6 +49,7 @@ export const OPEN_SKILL_TOOLS: readonly string[] = [
   "assign_folder_to_project",
   "create_project",
   "save_note",
+  ...LITERATURE_AGENT_TOOL_NAMES,
   "search_literature",
   "read_paper",
   "read_docx",
@@ -98,7 +101,7 @@ const OPEN_ASSET_NAMESPACES = new Set<string>([
   "reaction",
 ]);
 
-const VALID_WORKSPACES = new Set<string>(WORKSPACE_IDS);
+const VALID_WORKSPACES = new Set<string>([...WORKSPACE_IDS, "preview"]);
 
 export const conversationSkills: readonly ConversationSkill[] = [
   {
@@ -154,22 +157,49 @@ export const conversationSkills: readonly ConversationSkill[] = [
     id: "literature",
     command: "/literature",
     title: "Literature",
+    icon: "search",
+    description:
+      "调用 PaperSearch 多源学术检索引擎查询论文、核验 DOI、检索正文片段、查期刊影响因子/分区、追踪引文并下载全文与 SI。",
+    example: "检索二苯甲酮光还原的最新高被引论文并核验 DOI",
+    workspace: "literature",
+    tools: [
+      "paper_search_query",
+      "paper_verify_doi",
+      "paper_search_snippets",
+      "paper_journal_metrics",
+      "paper_citations",
+      "paper_download",
+      "paper_open_in_preview",
+      "search_literature",
+      "open_workspace",
+    ],
+    aliases: ["papersearch", "paper-search", "papers", "文献检索", "查文献", "期刊分区"],
+  },
+  {
+    id: "preview",
+    command: "/preview",
+    title: "Preview",
     icon: "library",
-    description: "检索公开文献、读取绑定的 PDF，管理文献文件夹并打开阅读与批注。",
+    description:
+      "精读本地 PDF 与补充材料（SI）、管理文献文件夹与项目关联、识别扫描件，并探索多文献知识网络与引用脉络。",
     example: "总结当前论文的方法并标注页码",
     workspace: "library",
     workspaces: ["library", "favorites", "concepts"],
     tools: [
-      "search_literature",
       "read_paper",
       "list_literature_folders",
       "create_literature_folder",
       "assign_folder_to_project",
       "read_docx",
       "ocr_scan",
+      "read_knowledge",
+      "citation_search",
+      "citation_expand",
+      "citation_compare",
+      "read_citation_network",
       "open_workspace",
     ],
-    aliases: ["paper", "papers", "文献", "论文"],
+    aliases: ["pdf", "reader", "阅读", "预览", "文献阅读"],
   },
   {
     id: "docx",
@@ -340,7 +370,7 @@ export function parseConversationSkill(text: string) {
   const match = text.trim().match(/^\/([^\s/]+)(?:\s+([\s\S]+))?$/);
   const skill = match && findConversationSkill(match[1].toLowerCase());
   return skill && match ? { skill, topic: match[2]?.trim() ?? "" } : undefined;
-}
+};
 
 export function isLocalSkillInvocation(
   invocation: NonNullable<ReturnType<typeof parseConversationSkill>>,
@@ -376,7 +406,7 @@ export function searchConversationSkills(query: string) {
  * Open tool interface ("放开接口"):
  * Any registered skill or open tool in `OPEN_SKILL_TOOLS` (or declared on `skill.tools`)
  * is permitted so natural-language conversations and cross-skill multi-tool workflows
- * can chain analysis, project/folder, literature, HPLC, terminal, and navigation tools freely.
+ * can chain analysis, project/folder, Literature PaperSearch, Preview reader, HPLC, terminal, and navigation tools freely.
  * Unregistered or hallucinated tool names/targets are still rejected cleanly.
  */
 export function checkSkillToolAccess(
@@ -415,10 +445,18 @@ export function skillSourceMatches(
   ) {
     return true;
   }
-  if (skill.id === "literature" || skill.id === "ocr") {
+  if (skill.id === "literature") {
     return (
       source.kind === "paper" ||
       sourceKind === "folder" ||
+      sourceKind === "knowledge"
+    );
+  }
+  if (skill.id === "preview" || skill.id === "ocr") {
+    return (
+      source.kind === "paper" ||
+      sourceKind === "folder" ||
+      (skill.id === "preview" && sourceKind === "knowledge") ||
       (source.kind === "file" && source.namespace === "files")
     );
   }

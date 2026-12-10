@@ -21,7 +21,6 @@ import {
 
 export const exploreModuleDefinitions = [
   researchModuleDefinition,
-  literatureModuleDefinition,
   drawModuleDefinition,
   modelModuleDefinition,
 ] as const;

@@ -1,3 +1,5 @@
+import type { LiteratureTabID } from "../../shared/literature/types";
+import type { IconName } from "../components/Icon";
 import type { WorkspaceID } from "../components/libraryState";
 import type {
   Level1CategoryDefinition,
@@ -20,7 +22,7 @@ export const LEVEL1_CATEGORIES: readonly Level1CategoryDefinition[] = [
     label: "探索",
     icon: "flask",
     mode: "dropdown",
-    description: "科研调研、文献阅读、二维结构绘图与三维原子建模。",
+    description: "多智能体深度科研调研、二维结构绘图与三维原子建模。",
   },
   {
     id: "data",
@@ -31,10 +33,23 @@ export const LEVEL1_CATEGORIES: readonly Level1CategoryDefinition[] = [
   },
   {
     id: "literature",
-    label: "文献",
+    label: "Literature",
+    icon: "search",
+    mode: "dropdown",
+    workspace: "literature",
+    command: "/literature",
+    description:
+      "基于 PaperSearch 的多源学术文献检索、正文片段、期刊指标、引文追踪、全文/SI 下载与 Zotero 管理平台。",
+  },
+  {
+    id: "preview",
+    label: "Preview",
     icon: "library",
     mode: "dropdown",
-    description: "按文件夹组织文献并关联项目，或跨文件夹构建多文献知识网络。",
+    workspace: "library",
+    command: "/preview",
+    description:
+      "本地 PDF 与补充材料阅读批注、AI 导读与笔记、文献文件夹项目关联及多文献知识网络。",
   },
   {
     id: "terminal",
@@ -44,6 +59,56 @@ export const LEVEL1_CATEGORIES: readonly Level1CategoryDefinition[] = [
     workspace: "terminal",
     command: "/terminal",
     description: "直接进入 PowerShell、CMD 或 SSH 终端，支持右侧 AI 实时执行命令。",
+  },
+] as const;
+
+export const LITERATURE_SUBMODULES: ReadonlyArray<{
+  readonly id: LiteratureTabID;
+  readonly label: string;
+  readonly subtitle: string;
+  readonly icon: IconName;
+}> = [
+  {
+    id: "search",
+    label: "Search",
+    subtitle: "多源文献检索与 DOI 核验",
+    icon: "search",
+  },
+  {
+    id: "fulltext",
+    label: "Full Text",
+    subtitle: "正文片段与实验条件检索",
+    icon: "document",
+  },
+  {
+    id: "metrics",
+    label: "Metrics",
+    subtitle: "期刊影响因子与分区对比",
+    icon: "chart",
+  },
+  {
+    id: "citations",
+    label: "Citations",
+    subtitle: "参考文献与施引文献追踪",
+    icon: "network",
+  },
+  {
+    id: "downloads",
+    label: "Downloads",
+    subtitle: "全文 PDF 与补充材料 SI 下载",
+    icon: "import",
+  },
+  {
+    id: "zotero",
+    label: "Zotero",
+    subtitle: "本地 Zotero 文献库协同",
+    icon: "library",
+  },
+  {
+    id: "settings",
+    label: "Literature Settings",
+    subtitle: "PaperSearch 环境、密钥与学校认证",
+    icon: "settings",
   },
 ] as const;
 
@@ -65,25 +130,6 @@ export const EXPLORE_MODULES: readonly SkillModuleDefinition[] = [
       "/research 对比不同反应条件对产率与选择性的影响",
       "总结当前项目已有证据并提出下一轮实验假设",
       "检索相关公开文献并核对核心实验条件",
-    ],
-  },
-  {
-    id: "literature",
-    category: "explore",
-    title: "Literature",
-    label: "Literature",
-    badge: "Literature",
-    description: "检索公开文献、精读本地 PDF、识别扫描件并记录批注。",
-    workspace: "library",
-    icon: "library",
-    isSkill: true,
-    skillID: "literature",
-    command: "/literature",
-    quickPrompts: [
-      "总结当前论文的核心方法、关键数据与结论并标注页码",
-      "提取当前论文中的实验条件、底物范围与产率指标",
-      "检索与当前主题相关的最新公开文献",
-      "识别扫描页文字或整理为项目读书笔记",
     ],
   },
   {
@@ -224,9 +270,51 @@ export const DATA_MODULES: readonly SkillModuleDefinition[] = [
   },
 ] as const;
 
-export const LITERATURE_KNOWLEDGE_ITEM: NonSkillModuleDefinition = {
-  id: "knowledge-network",
+export const LITERATURE_PLATFORM_MODULE: SkillModuleDefinition = {
+  id: "literature",
   category: "literature",
+  title: "Literature",
+  label: "Literature",
+  badge: "Literature",
+  description:
+    "基于 PaperSearch 的多源学术文献检索、正文片段、期刊指标、引文追踪、全文/SI 下载与 Zotero 管理平台。",
+  workspace: "literature",
+  icon: "search",
+  isSkill: true,
+  skillID: "literature",
+  command: "/literature",
+  quickPrompts: [
+    "/literature 检索二苯甲酮光还原偶联的最新高被引文献并核验 DOI",
+    "在论文正文中检索 ketyl radical quantum yield 相关实验方法片段",
+    "查询 JACS、Angewandte Chemie 与 Nature Catalysis 的影响因子与中科院分区",
+    "追踪目标 DOI 文献的参考文献与施引文献网络",
+  ],
+};
+
+export const PREVIEW_READER_MODULE: SkillModuleDefinition = {
+  id: "preview",
+  category: "preview",
+  title: "Preview",
+  label: "PDF 阅读与资料库",
+  badge: "Preview",
+  description:
+    "本地 PDF 与补充材料阅读批注、AI 导读与笔记、文献文件夹项目关联及扫描件 OCR。",
+  workspace: "library",
+  icon: "library",
+  isSkill: true,
+  skillID: "preview",
+  command: "/preview",
+  quickPrompts: [
+    "总结当前论文的核心方法、关键数据与结论并标注页码",
+    "提取当前论文中的实验条件、底物范围与产率指标",
+    "列出所有文献文件夹及其与当前项目的关联情况",
+    "识别扫描页文字或整理为项目读书笔记",
+  ],
+};
+
+export const PREVIEW_KNOWLEDGE_ITEM: NonSkillModuleDefinition = {
+  id: "knowledge-network",
+  category: "preview",
   title: "知识网络",
   label: "知识网络",
   badge: "知识网络",
@@ -242,6 +330,9 @@ export const LITERATURE_KNOWLEDGE_ITEM: NonSkillModuleDefinition = {
     "总结跨文件夹所选文献之间的研究方法与结论关联",
   ],
 };
+
+export const LITERATURE_KNOWLEDGE_ITEM: NonSkillModuleDefinition =
+  PREVIEW_KNOWLEDGE_ITEM;
 
 export const TERMINAL_MODULE: SkillModuleDefinition = {
   id: "terminal",
@@ -266,6 +357,8 @@ export const TERMINAL_MODULE: SkillModuleDefinition = {
 export const ALL_SKILL_MODULES: readonly SkillModuleDefinition[] = [
   ...EXPLORE_MODULES,
   ...DATA_MODULES,
+  LITERATURE_PLATFORM_MODULE,
+  PREVIEW_READER_MODULE,
   TERMINAL_MODULE,
 ] as const;
 
@@ -273,7 +366,8 @@ const CATEGORY_LABELS: Record<ModuleCategoryID, string> = {
   projects: "项目",
   explore: "探索",
   data: "数据",
-  literature: "文献",
+  literature: "Literature",
+  preview: "Preview",
   terminal: "终端",
 };
 
@@ -298,10 +392,10 @@ const PROJECTS_META: WorkspaceModuleMeta = {
   ],
 };
 
-const LITERATURE_FOLDER_META: WorkspaceModuleMeta = {
+const PREVIEW_FOLDER_META: WorkspaceModuleMeta = {
   id: "literature-folder",
-  category: "literature",
-  categoryLabel: CATEGORY_LABELS.literature,
+  category: "preview",
+  categoryLabel: CATEGORY_LABELS.preview,
   title: "文献文件夹",
   label: "文献文件夹",
   badge: "文献文件夹",
@@ -319,18 +413,18 @@ const LITERATURE_FOLDER_META: WorkspaceModuleMeta = {
 
 const FAVORITES_META: WorkspaceModuleMeta = {
   id: "favorites",
-  category: "literature",
-  categoryLabel: CATEGORY_LABELS.literature,
+  category: "preview",
+  categoryLabel: CATEGORY_LABELS.preview,
   title: "收藏文献",
   label: "收藏",
-  badge: "文献文件夹",
+  badge: "Preview",
   description: "快速阅读与对比已收藏的重点文献。",
   workspace: "favorites",
   icon: "star",
   isSkill: true,
-  skillID: "literature",
-  command: "/literature",
-  quickPrompts: EXPLORE_MODULES[1].quickPrompts,
+  skillID: "preview",
+  command: "/preview",
+  quickPrompts: PREVIEW_READER_MODULE.quickPrompts,
 };
 
 const REACTION_META: WorkspaceModuleMeta = {
@@ -340,7 +434,8 @@ const REACTION_META: WorkspaceModuleMeta = {
   title: "反应项目",
   label: "反应项目",
   badge: "Research",
-  description: "构建光化学/催化反应多目标贝叶斯优化空间，一键从 HPLC 批次回填实测定量产率并闭环推荐下一轮条件。",
+  description:
+    "构建光化学/催化反应多目标贝叶斯优化空间，一键从 HPLC 批次回填实测定量产率并闭环推荐下一轮条件。",
   workspace: "reaction",
   icon: "flask",
   isSkill: true,
@@ -359,14 +454,15 @@ const GENERAL_CHAT_META: WorkspaceModuleMeta = {
   title: "新对话",
   label: "新对话",
   badge: "AI 助手",
-  description: "开放自然语言接口，可直接调用项目、探索、数据、文献知识网络与终端全部工具。",
+  description:
+    "开放自然语言接口，可直接调用项目、探索、数据、Literature 多源文献检索、Preview 阅读知识网络与终端全部工具。",
   workspace: "research",
   icon: "chat",
   isSkill: false,
   quickPrompts: [
     "查看当前项目资料与关联本地文件夹中的文件",
     "解析当前 HPLC 批次并生成主产物产率趋势曲线",
-    "检索相关公开文献或分析知识网络中的引用关系",
+    "使用 PaperSearch 检索公开文献、核验 DOI 或分析知识网络引用关系",
     "在终端中检查当前目录文件并汇报环境状态",
   ],
 };
@@ -405,13 +501,17 @@ function toWorkspaceMeta(
 
 export function categoryForWorkspace(
   workspace: WorkspaceID,
-  activeFolderID?: string,
+  _activeFolderID?: string,
 ): ModuleCategoryID | undefined {
   if (workspace === "projects") return "projects";
   if (workspace === "terminal") return "terminal";
-  if (workspace === "concepts" || workspace === "favorites") return "literature";
-  if (workspace === "library") {
-    return activeFolderID ? "literature" : "explore";
+  if (workspace === "literature") return "literature";
+  if (
+    workspace === "library" ||
+    workspace === "favorites" ||
+    workspace === "concepts"
+  ) {
+    return "preview";
   }
   const skillModule = ALL_SKILL_MODULES.find(
     (item) => item.workspace === workspace,
@@ -426,8 +526,9 @@ export function moduleMetaForWorkspace(
   activeFolderID?: string,
 ): WorkspaceModuleMeta {
   if (workspace === "projects") return PROJECTS_META;
-  if (workspace === "library" && activeFolderID) return LITERATURE_FOLDER_META;
-  if (workspace === "concepts") return toWorkspaceMeta(LITERATURE_KNOWLEDGE_ITEM);
+  if (workspace === "literature") return toWorkspaceMeta(LITERATURE_PLATFORM_MODULE);
+  if (workspace === "library" && activeFolderID) return PREVIEW_FOLDER_META;
+  if (workspace === "concepts") return toWorkspaceMeta(PREVIEW_KNOWLEDGE_ITEM);
   if (workspace === "terminal") return toWorkspaceMeta(TERMINAL_MODULE);
   const skillModule = ALL_SKILL_MODULES.find(
     (item) => item.workspace === workspace,

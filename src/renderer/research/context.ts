@@ -562,7 +562,8 @@ export function resolveOpenWorkspaceTarget(
   namespace?: string;
   context?: ConversationContext;
 } {
-  const workspace = argumentString(call, "workspace") as WorkspaceID;
+  const rawWorkspace = argumentString(call, "workspace");
+  const workspace = (rawWorkspace === "preview" ? "library" : rawWorkspace) as WorkspaceID;
   const moduleNamespaces: Partial<Record<WorkspaceID, string>> = {
     molecules: "molecules",
     drawing: "drawing",
@@ -577,6 +578,7 @@ export function resolveOpenWorkspaceTarget(
       "projects",
       "concepts",
       "library",
+      "literature",
       "favorites",
       "reaction",
       "hplc",
@@ -620,8 +622,8 @@ export function resolveOpenWorkspaceTarget(
       context: { kind: "terminal", sourceID: id, title: "终端", namespace: "terminal" },
     };
   }
-  if (workspace === "favorites" || workspace === "research-runs") {
-    if (id || namespace) throw new Error("此工作区接收导航请求。");
+  if (workspace === "favorites" || workspace === "research-runs" || workspace === "literature") {
+    if (workspace !== "literature" && (id || namespace)) throw new Error("此工作区接收导航请求。");
     return { workspace };
   }
   if (workspace === "library") {
@@ -756,6 +758,15 @@ export const researchToolTitle = (tool: string): string =>
     list_literature_folders: "读取文献文件夹列表",
     create_literature_folder: "新建文献文件夹",
     assign_folder_to_project: "关联文献文件夹到项目",
+    paper_search_query: "PaperSearch 多源文献检索",
+    paper_verify_doi: "PaperSearch 核验文献 DOI",
+    paper_search_snippets: "检索论文正文片段",
+    paper_journal_metrics: "查询期刊影响因子与分区",
+    paper_citations: "查询参考文献与施引文献",
+    paper_download: "下载文献全文与补充材料",
+    paper_open_in_preview: "在 Preview 中打开文献阅读",
+    create_photoreaction_bo_project: "创建光还原多目标贝叶斯优化项目",
+    backfill_hplc_to_reaction: "从 HPLC 批次一键回填反应定量",
   })[tool] ?? tool;
 
 export async function saveResearchNote(

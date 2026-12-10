@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LITERATURE_TAB_IDS } from "../../shared/literature/types";
 import type { Paper, PaperFolder } from "../../shared/models";
 import { WORKSPACE_IDS, WORKSPACE_TITLES } from "../components/libraryState";
 import {
@@ -11,14 +12,18 @@ import {
 import type { ResearchToolCall } from "../research/types";
 import {
   analyzeSelectedPaperConcepts,
-  moduleDefinition as knowledgeNetworkModuleDefinition,
-} from "./literature/knowledge-network/index";
+  knowledgeNetworkModuleDefinition,
+} from "./preview";
 import {
   ALL_SKILL_MODULES,
   DATA_MODULES,
   EXPLORE_MODULES,
   LEVEL1_CATEGORIES,
   LITERATURE_KNOWLEDGE_ITEM,
+  LITERATURE_PLATFORM_MODULE,
+  LITERATURE_SUBMODULES,
+  PREVIEW_KNOWLEDGE_ITEM,
+  PREVIEW_READER_MODULE,
   TERMINAL_MODULE,
   categoryForWorkspace,
   moduleMetaForWorkspace,
@@ -66,8 +71,8 @@ function fixturePaper(
   };
 }
 
-describe("2-level modular workspace registry & skill architecture", () => {
-  it("1. defines all 5 Level-1 categories in exact order with dropdown/direct modes", () => {
+describe("2-level modular workspace registry & Literature + adjacent Preview architecture", () => {
+  it("1. defines all 6 Level-1 categories in exact order with Literature immediately adjacent to Preview", () => {
     expect(
       LEVEL1_CATEGORIES.map((category) => ({
         id: category.id,
@@ -78,17 +83,37 @@ describe("2-level modular workspace registry & skill architecture", () => {
       { id: "projects", label: "项目", mode: "dropdown" },
       { id: "explore", label: "探索", mode: "dropdown" },
       { id: "data", label: "数据", mode: "dropdown" },
-      { id: "literature", label: "文献", mode: "dropdown" },
+      { id: "literature", label: "Literature", mode: "dropdown" },
+      { id: "preview", label: "Preview", mode: "dropdown" },
       { id: "terminal", label: "终端", mode: "direct" },
     ]);
+
+    const litIndex = LEVEL1_CATEGORIES.findIndex((c) => c.id === "literature");
+    const previewIndex = LEVEL1_CATEGORIES.findIndex((c) => c.id === "preview");
+    expect(previewIndex).toBe(litIndex + 1);
+
+    expect(LEVEL1_CATEGORIES[3]).toMatchObject({
+      id: "literature",
+      label: "Literature",
+      mode: "dropdown",
+      workspace: "literature",
+      command: "/literature",
+    });
     expect(LEVEL1_CATEGORIES[4]).toMatchObject({
+      id: "preview",
+      label: "Preview",
+      mode: "dropdown",
+      workspace: "library",
+      command: "/preview",
+    });
+    expect(LEVEL1_CATEGORIES[5]).toMatchObject({
       id: "terminal",
       workspace: "terminal",
       command: "/terminal",
     });
   });
 
-  it("2. defines exact 4 探索 (explore) skill modules with commands and workspaces", () => {
+  it("2. defines exact 3 探索 (explore) skill modules after promoting Literature and Preview to Level-1", () => {
     expect(
       EXPLORE_MODULES.map((mod) => ({
         id: mod.id,
@@ -105,14 +130,6 @@ describe("2-level modular workspace registry & skill architecture", () => {
         title: "Research",
         command: "/research",
         workspace: "research-runs",
-        isSkill: true,
-      },
-      {
-        id: "literature",
-        category: "explore",
-        title: "Literature",
-        command: "/literature",
-        workspace: "library",
         isSkill: true,
       },
       {
@@ -134,7 +151,7 @@ describe("2-level modular workspace registry & skill architecture", () => {
     ]);
   });
 
-  it("3. defines exact 5 数据 (data) skill modules with commands and workspaces", () => {
+  it("3. preserves exact 5 数据 (data) skill modules untouched", () => {
     expect(
       DATA_MODULES.map((mod) => ({
         id: mod.id,
@@ -188,8 +205,39 @@ describe("2-level modular workspace registry & skill architecture", () => {
     ]);
   });
 
-  it("4. maps all 10 ALL_SKILL_MODULES 1:1 to registered conversationSkills and WORKSPACE_TITLES", () => {
-    expect(ALL_SKILL_MODULES).toHaveLength(10);
+  it("4. defines Literature 7 sub-modules and maps all 11 ALL_SKILL_MODULES 1:1 to conversationSkills and WORKSPACE_TITLES", () => {
+    expect(LITERATURE_SUBMODULES.map((sub) => sub.id)).toEqual(
+      LITERATURE_TAB_IDS,
+    );
+    expect(LITERATURE_SUBMODULES.map((sub) => sub.label)).toEqual([
+      "Search",
+      "Full Text",
+      "Metrics",
+      "Citations",
+      "Downloads",
+      "Zotero",
+      "Literature Settings",
+    ]);
+
+    expect(LITERATURE_PLATFORM_MODULE).toMatchObject({
+      id: "literature",
+      category: "literature",
+      title: "Literature",
+      workspace: "literature",
+      skillID: "literature",
+      command: "/literature",
+    });
+    expect(PREVIEW_READER_MODULE).toMatchObject({
+      id: "preview",
+      category: "preview",
+      title: "Preview",
+      label: "PDF 阅读与资料库",
+      workspace: "library",
+      skillID: "preview",
+      command: "/preview",
+    });
+
+    expect(ALL_SKILL_MODULES).toHaveLength(11);
     for (const mod of ALL_SKILL_MODULES) {
       const skill = findConversationSkill(mod.skillID);
       expect(skill).toBeDefined();
@@ -223,17 +271,18 @@ describe("2-level modular workspace registry & skill architecture", () => {
     });
   });
 
-  it("6. keeps 知识网络 under 文献 as a non-skill 2nd-level item and removes /knowledge as a slash skill", () => {
-    expect(LITERATURE_KNOWLEDGE_ITEM).toMatchObject({
+  it("6. migrates 知识网络 under Preview as a non-skill 2nd-level item while keeping LITERATURE_KNOWLEDGE_ITEM alias", () => {
+    expect(PREVIEW_KNOWLEDGE_ITEM).toMatchObject({
       id: "knowledge-network",
-      category: "literature",
+      category: "preview",
       title: "知识网络",
       label: "知识网络",
       workspace: "concepts",
       isSkill: false,
       command: undefined,
     });
-    expect(knowledgeNetworkModuleDefinition).toBe(LITERATURE_KNOWLEDGE_ITEM);
+    expect(LITERATURE_KNOWLEDGE_ITEM).toBe(PREVIEW_KNOWLEDGE_ITEM);
+    expect(knowledgeNetworkModuleDefinition).toBe(PREVIEW_KNOWLEDGE_ITEM);
     expect(knowledgeNetworkModuleDefinition.isSkill).toBe(false);
     expect(knowledgeNetworkModuleDefinition.command).toBeUndefined();
 
@@ -289,13 +338,10 @@ describe("2-level modular workspace registry & skill architecture", () => {
     );
   });
 
-  it("9. resolves categoryForWorkspace accurately including Literature skill vs Literature folder scope", () => {
+  it("9. resolves categoryForWorkspace accurately across Literature vs adjacent Preview (reader, folders, favorites, concepts)", () => {
     expect(categoryForWorkspace("projects")).toBe("projects");
     expect(categoryForWorkspace("research-runs")).toBe("explore");
-    expect(categoryForWorkspace("library")).toBe("explore");
-    expect(categoryForWorkspace("library", "folder-photochem")).toBe(
-      "literature",
-    );
+    expect(categoryForWorkspace("reaction")).toBe("explore");
     expect(categoryForWorkspace("drawing")).toBe("explore");
     expect(categoryForWorkspace("modeling")).toBe("explore");
     expect(categoryForWorkspace("analysis")).toBe("data");
@@ -303,8 +349,11 @@ describe("2-level modular workspace registry & skill architecture", () => {
     expect(categoryForWorkspace("molecules")).toBe("data");
     expect(categoryForWorkspace("wavefunction")).toBe("data");
     expect(categoryForWorkspace("hplc")).toBe("data");
-    expect(categoryForWorkspace("concepts")).toBe("literature");
-    expect(categoryForWorkspace("favorites")).toBe("literature");
+    expect(categoryForWorkspace("literature")).toBe("literature");
+    expect(categoryForWorkspace("library")).toBe("preview");
+    expect(categoryForWorkspace("library", "folder-photochem")).toBe("preview");
+    expect(categoryForWorkspace("favorites")).toBe("preview");
+    expect(categoryForWorkspace("concepts")).toBe("preview");
     expect(categoryForWorkspace("terminal")).toBe("terminal");
     expect(categoryForWorkspace("research")).toBeUndefined();
   });
@@ -317,32 +366,56 @@ describe("2-level modular workspace registry & skill architecture", () => {
       expect(meta.quickPrompts.length).toBeGreaterThanOrEqual(4);
     }
 
-    const exploreLitMeta = moduleMetaForWorkspace("library");
-    const folderLitMeta = moduleMetaForWorkspace("library", "folder-catalysis");
+    const litPlatformMeta = moduleMetaForWorkspace("literature");
+    const previewReaderMeta = moduleMetaForWorkspace("library");
+    const folderPreviewMeta = moduleMetaForWorkspace(
+      "library",
+      "folder-catalysis",
+    );
+    const favoritesMeta = moduleMetaForWorkspace("favorites");
     const conceptsMeta = moduleMetaForWorkspace("concepts");
 
-    expect(exploreLitMeta).toMatchObject({
-      category: "explore",
+    expect(litPlatformMeta).toMatchObject({
+      category: "literature",
       title: "Literature",
       command: "/literature",
       isSkill: true,
     });
-    expect(folderLitMeta).toMatchObject({
-      category: "literature",
+    expect(previewReaderMeta).toMatchObject({
+      category: "preview",
+      title: "Preview",
+      command: "/preview",
+      isSkill: true,
+    });
+    expect(folderPreviewMeta).toMatchObject({
+      category: "preview",
       title: "文献文件夹",
       isSkill: false,
     });
+    expect(favoritesMeta).toMatchObject({
+      category: "preview",
+      title: "收藏文献",
+      command: "/preview",
+      isSkill: true,
+    });
     expect(conceptsMeta).toMatchObject({
-      category: "literature",
+      category: "preview",
       title: "知识网络",
       isSkill: false,
       command: undefined,
     });
   });
 
-  it("11. exposes comprehensive cross-module tools in OPEN_SKILL_TOOLS", () => {
+  it("11. exposes comprehensive cross-module & verified PaperSearch tools in OPEN_SKILL_TOOLS", () => {
     expect(OPEN_SKILL_TOOLS).toEqual(
       expect.arrayContaining([
+        "paper_search_query",
+        "paper_verify_doi",
+        "paper_search_snippets",
+        "paper_journal_metrics",
+        "paper_citations",
+        "paper_download",
+        "paper_open_in_preview",
         "get_project_local_folder",
         "bind_project_local_folder",
         "list_literature_folders",
@@ -373,9 +446,10 @@ describe("2-level modular workspace registry & skill architecture", () => {
     );
   });
 
-  it("12. permits cross-module natural-language tool chaining via checkSkillToolAccess", () => {
+  it("12. permits cross-module natural-language tool chaining across /literature, /preview, /hplc, and /terminal", () => {
     const hplcSkill = findConversationSkill("hplc")!;
     const literatureSkill = findConversationSkill("literature")!;
+    const previewSkill = findConversationSkill("preview")!;
     const terminalSkill = findConversationSkill("terminal")!;
 
     expect(() =>
@@ -386,32 +460,32 @@ describe("2-level modular workspace registry & skill architecture", () => {
     ).not.toThrow();
     expect(() =>
       checkSkillToolAccess(
-        hplcSkill,
-        toolCall("get_project_local_folder", {}),
+        literatureSkill,
+        toolCall("paper_search_query", { query: "benzophenone photoreduction" }),
       ),
     ).not.toThrow();
     expect(() =>
       checkSkillToolAccess(
         literatureSkill,
-        toolCall("read_citation_network", {}),
+        toolCall("paper_open_in_preview", { recordId: "rec-1" }),
       ),
     ).not.toThrow();
     expect(() =>
       checkSkillToolAccess(
-        literatureSkill,
-        toolCall("analyze_molecule", { mode: "rmsd" }),
+        previewSkill,
+        toolCall("paper_journal_metrics", { journals: ["JACS"] }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      checkSkillToolAccess(
+        previewSkill,
+        toolCall("open_workspace", { workspace: "literature" }),
       ),
     ).not.toThrow();
     expect(() =>
       checkSkillToolAccess(
         terminalSkill,
-        toolCall("plot_hplc_curve", { prompt: "产率随样品变化" }),
-      ),
-    ).not.toThrow();
-    expect(() =>
-      checkSkillToolAccess(
-        terminalSkill,
-        toolCall("open_workspace", { workspace: "concepts" }),
+        toolCall("open_workspace", { workspace: "preview" }),
       ),
     ).not.toThrow();
   });
@@ -506,7 +580,6 @@ describe("2-level modular workspace registry & skill architecture", () => {
     expect(analysis.uniqueConceptCount).toBe(6);
     expect(analysis.edgeCount).toBeGreaterThanOrEqual(4);
 
-    // Shared concepts appearing in >= 2 papers across folders
     expect(analysis.sharedConcepts.map((item) => item.name)).toEqual([
       "羰基自由基",
       "二苯甲酮三重态",
@@ -517,7 +590,6 @@ describe("2-level modular workspace registry & skill architecture", () => {
       folderCount: 3,
     });
 
-    // Cross-folder bridges spanning >= 2 distinct folders
     expect(analysis.crossFolderBridges.map((bridge) => bridge.name)).toEqual([
       "羰基自由基",
       "二苯甲酮三重态",
