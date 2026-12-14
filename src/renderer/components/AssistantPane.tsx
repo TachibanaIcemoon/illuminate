@@ -1,13 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import {
+  ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
+  dispatchPdfJumpToPage,
+  type PdfSelectionActionDetail,
+} from "../../shared/literature/pdfEvents";
 import type { MindNode, Paper } from "../../shared/models";
+import { consumePendingPdfSelectionAction } from "../pdf/pdfReaderUtils";
 import { downloadText } from "../utils/download";
 import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
-import { MarkdownText } from "./MarkdownText";
+import { MarkdownText, renderTextWithPageCitations } from "./MarkdownText";
 import type { PaperChatProgress } from "../app/usePaperTasks";
 
-export type AssistantToolKey = "methods" | "evidence" | "reproducibility" | "math" | "repo";
+export type AssistantToolKey =
+  | "methods"
+  | "evidence"
+  | "reproducibility"
+  | "conditions"
+  | "claims"
+  | "math"
+  | "repo";
 
 export interface AssistantPaneProps {
   paper?: Paper;
@@ -71,6 +84,20 @@ const toolPresets: Array<{
     description: "列出复现实验需要的材料、参数与缺失信息。",
     prompt: "生成复现清单：数据、材料、设备、软件、参数、统计方法和论文未提供的信息。标注依据页码。",
   },
+  {
+    key: "conditions",
+    label: "实验条件与数据表",
+    description: "提取关键实验条件、材料参数与定量结果并整理为带页码表格。",
+    prompt:
+      "提取论文中的关键实验条件、底物/材料、催化剂/参数、反应时间/温度与定量结果（产率、转化率、选择性或核心性能指标），整理为结构化 Markdown 表格，并在每行标注依据页码 [p.X]。",
+  },
+  {
+    key: "claims",
+    label: "核心贡献与引文速查",
+    description: "梳理核心痛点、关键定量发现、对比优势与未解决局限并附页码。",
+    prompt:
+      "逐条梳理本文解决的核心痛点、3-5 项关键定量发现、与前人工作的对比优势及未解决局限，每条结论必须附带原文依据页码 [p.X]。",
+  },
 ];
 
 export function AssistantPane({
@@ -131,6 +158,98 @@ export function AssistantPane({
   useEffect(() => {
     if (tab === "chat") chatEndRef.current?.scrollIntoView({ block: "end" });
   }, [paper?.messages.length, sending, tab, streaming?.text]);
+
+  const handlePageCitationClick = useCallback(
+    (pageNumber: number) => {
+      dispatchPdfJumpToPage({ paperId: paper?.id, pageNumber });
+    },
+    [paper?.id],
+  );
+
+  const applySelectionAction = useCallback(
+    (detail: PdfSelectionActionDetail) => {
+      if (!paper || detail.paperId !== paper.id) {
+        return;
+      }
+      const normalizedText = detail.text.replace(/\s+/g, " ").trim();
+      if (!normalizedText) {
+        return;
+      }
+
+      if (detail.action === "quote-to-note") {
+        const existingTimer = noteSaveTimersRef.current.get(paper.id);
+        if (existingTimer) {
+          clearTimeout(existingTimer);
+          noteSaveTimersRef.current.delete(paper.id);
+        }
+        const baseNotes = noteDraftsRef.current[paper.id] ?? paper.notes ?? "";
+        const formattedQuote = `> ${normalizedText} [p.${detail.pageNumber}]`;
+        const updatedNotes = baseNotes.trim()
+          ? `${baseNotes.trimEnd()}\n\n${formattedQuote}`
+          : formattedQuote;
+        const nextDrafts = { ...noteDraftsRef.current, [paper.id]: updatedNotes };
+        noteDraftsRef.current = nextDrafts;
+        setNoteDrafts(nextDrafts);
+        persistedNotesRef.current.set(paper.id, updatedNotes);
+        setTab("notes");
+        if (!open) {
+          onToggle();
+        }
+        onSaveNotes(paper.id, updatedNotes);
+        return;
+      }
+
+      if (detail.action === "ask-explain" || detail.action === "ask-translate") {
+        const excerpt = normalizedText.slice(0, 1200);
+        const promptDraft = `请结合论文上下文解读并中译以下原文片段 [p.${detail.pageNumber}]：\n“${excerpt}”`;
+        setQuestionDrafts((current) => ({ ...current, [paper.id]: promptDraft }));
+        setTab("chat");
+        if (!open) {
+          onToggle();
+        }
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            const input =
+              document.querySelector<HTMLTextAreaElement>("#assistant-question");
+            if (input && !input.disabled) {
+              input.focus();
+              input.setSelectionRange(input.value.length, input.value.length);
+            }
+          });
+        });
+      }
+    },
+    [onSaveNotes, onToggle, open, paper],
+  );
+
+  useEffect(() => {
+    const queued = consumePendingPdfSelectionAction(paper?.id);
+    if (queued) {
+      applySelectionAction(queued);
+    }
+  }, [applySelectionAction, paper?.id]);
+
+  useEffect(() => {
+    const handleSelectionAction = (event: Event) => {
+      const detail = (event as CustomEvent<PdfSelectionActionDetail>).detail;
+      if (!detail || !paper || detail.paperId !== paper.id) {
+        return;
+      }
+      consumePendingPdfSelectionAction(detail.paperId);
+      applySelectionAction(detail);
+    };
+
+    window.addEventListener(
+      ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
+      handleSelectionAction,
+    );
+    return () => {
+      window.removeEventListener(
+        ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
+        handleSelectionAction,
+      );
+    };
+  }, [applySelectionAction, paper]);
 
   if (!open) {
     return (
@@ -246,20 +365,26 @@ export function AssistantPane({
             desktopAvailable={desktopAvailable}
             canAnalyze={Boolean(onAnalyze)}
             onAnalyze={runAnalysis}
+            onPageCitationClick={handlePageCitationClick}
           />
         ) : tab === "mindmap" ? (
-          <MindMapPanel paper={paper} />
+          <MindMapPanel
+            paper={paper}
+            onPageCitationClick={handlePageCitationClick}
+          />
         ) : tab === "review" ? (
           <AnalysisTextPanel
             title="同行评审"
             empty="完成论文分析后，这里会显示创新性、严谨性、局限和可复现性评估。"
             text={paper.analysis?.review}
+            onPageCitationClick={handlePageCitationClick}
           />
         ) : tab === "figures" ? (
           <AnalysisTextPanel
             title="关键图表"
             empty="完成论文分析后，这里会根据图表标题和正文整理关键图表说明。"
             text={paper.analysis?.figures}
+            onPageCitationClick={handlePageCitationClick}
           />
         ) : tab === "chat" ? (
           <ChatPanel
@@ -272,6 +397,7 @@ export function AssistantPane({
             chatEndRef={chatEndRef}
             setQuestion={setQuestion}
             onSendQuestion={onSendQuestion}
+            onPageCitationClick={handlePageCitationClick}
           />
         ) : tab === "tools" ? (
           <ToolsPanel
@@ -281,6 +407,7 @@ export function AssistantPane({
             desktopAvailable={desktopAvailable}
             onRunTool={onRunTool}
             setRunningTool={setRunningTool}
+            onPageCitationClick={handlePageCitationClick}
           />
         ) : (
           <NotesPanel paper={paper} notes={notes} setNotes={setNotes} saveNotes={saveNotes} />
@@ -297,6 +424,7 @@ function OverviewPanel({
   desktopAvailable,
   canAnalyze,
   onAnalyze,
+  onPageCitationClick,
 }: {
   paper: Paper;
   analyzing: boolean;
@@ -304,6 +432,7 @@ function OverviewPanel({
   desktopAvailable: boolean;
   canAnalyze: boolean;
   onAnalyze: () => Promise<void>;
+  onPageCitationClick: (pageNumber: number) => void;
 }) {
   const actionDisabled = analyzing || busy || !desktopAvailable || !canAnalyze;
   if (!paper.analysis) {
@@ -348,13 +477,27 @@ function OverviewPanel({
           </button>
         </div>
       </div>
-      <section><MarkdownText text={paper.analysis.summary} /></section>
+      <section>
+        <MarkdownText
+          text={paper.analysis.summary}
+          onPageCitationClick={onPageCitationClick}
+        />
+      </section>
       <section>
         <h2>核心概念</h2>
         {paper.analysis.concepts.length > 0 ? (
           <ul className="concept-list">
             {paper.analysis.concepts.slice(0, 10).map((concept) => (
-              <li key={concept.name}><strong>{concept.name}</strong><span>{concept.definition}</span></li>
+              <li key={concept.name}>
+                <strong>{concept.name}</strong>
+                <span>
+                  {renderTextWithPageCitations(
+                    concept.definition,
+                    `concept-${concept.name}`,
+                    onPageCitationClick,
+                  )}
+                </span>
+              </li>
             ))}
           </ul>
         ) : <p className="muted-copy">这篇论文尚未提取概念。</p>}
@@ -368,30 +511,94 @@ function OverviewPanel({
   );
 }
 
-function MindMapPanel({ paper }: { paper: Paper }) {
+function MindMapPanel({
+  paper,
+  onPageCitationClick,
+}: {
+  paper: Paper;
+  onPageCitationClick: (pageNumber: number) => void;
+}) {
   const root = paper.analysis?.mindmap;
   if (!root) {
     return <PanelEmpty title="暂无导图" description="完成论文分析后，这里会显示研究问题、方法、结果和局限之间的层级关系。" />;
   }
-  return <div className="assistant-document-panel"><h2>论文导图</h2><div className="mindmap-tree"><MindMapNodeView node={root} depth={0} /></div></div>;
+  return (
+    <div className="assistant-document-panel">
+      <h2>论文导图</h2>
+      <div className="mindmap-tree">
+        <MindMapNodeView
+          node={root}
+          depth={0}
+          onPageCitationClick={onPageCitationClick}
+        />
+      </div>
+    </div>
+  );
 }
 
-function MindMapNodeView({ node, depth }: { node: MindNode; depth: number }) {
+function MindMapNodeView({
+  node,
+  depth,
+  onPageCitationClick,
+}: {
+  node: MindNode;
+  depth: number;
+  onPageCitationClick: (pageNumber: number) => void;
+}) {
   return (
     <div className="mindmap-node" data-depth={Math.min(depth, 4)}>
-      <div className="mindmap-node-copy"><strong>{node.label}</strong>{node.detail && <span>{node.detail}</span>}</div>
+      <div className="mindmap-node-copy">
+        <strong>
+          {renderTextWithPageCitations(
+            node.label,
+            `mindmap-label-${node.id}`,
+            onPageCitationClick,
+          )}
+        </strong>
+        {node.detail && (
+          <span>
+            {renderTextWithPageCitations(
+              node.detail,
+              `mindmap-detail-${node.id}`,
+              onPageCitationClick,
+            )}
+          </span>
+        )}
+      </div>
       {depth < 6 && node.children && node.children.length > 0 && (
         <div className="mindmap-children">
-          {node.children.map((child) => <MindMapNodeView key={child.id} node={child} depth={depth + 1} />)}
+          {node.children.map((child) => (
+            <MindMapNodeView
+              key={child.id}
+              node={child}
+              depth={depth + 1}
+              onPageCitationClick={onPageCitationClick}
+            />
+          ))}
         </div>
       )}
     </div>
   );
 }
 
-function AnalysisTextPanel({ title, text, empty }: { title: string; text?: string; empty: string }) {
+function AnalysisTextPanel({
+  title,
+  text,
+  empty,
+  onPageCitationClick,
+}: {
+  title: string;
+  text?: string;
+  empty: string;
+  onPageCitationClick: (pageNumber: number) => void;
+}) {
   if (!text?.trim()) return <PanelEmpty title={`暂无${title}`} description={empty} />;
-  return <div className="assistant-document-panel"><h2>{title}</h2><MarkdownText text={text} /></div>;
+  return (
+    <div className="assistant-document-panel">
+      <h2>{title}</h2>
+      <MarkdownText text={text} onPageCitationClick={onPageCitationClick} />
+    </div>
+  );
 }
 
 function ChatPanel({
@@ -404,6 +611,7 @@ function ChatPanel({
   chatEndRef,
   setQuestion,
   onSendQuestion,
+  onPageCitationClick,
 }: {
   paper: Paper;
   question: string;
@@ -414,6 +622,7 @@ function ChatPanel({
   chatEndRef: React.RefObject<HTMLDivElement | null>;
   setQuestion: (value: string) => void;
   onSendQuestion: (paperID: string, question: string) => Promise<boolean>;
+  onPageCitationClick: (pageNumber: number) => void;
 }) {
   return (
     <div className="assistant-chat">
@@ -427,8 +636,29 @@ function ChatPanel({
           paper.messages.filter((message) => message.role !== "system").map((message) => (
             <article className="chat-message" data-role={message.role} key={message.id}>
               <strong>{message.role === "user" ? "你" : "助手"}</strong>
-              {message.role === "assistant" && message.reasoning && <details className="numeric-tool-result"><summary>模型返回的思考摘要</summary><MarkdownText text={message.reasoning} /></details>}
-              {message.role === "assistant" ? <MarkdownText text={message.content} /> : <p>{message.content}</p>}
+              {message.role === "assistant" && message.reasoning && (
+                <details className="numeric-tool-result">
+                  <summary>模型返回的思考摘要</summary>
+                  <MarkdownText
+                    text={message.reasoning}
+                    onPageCitationClick={onPageCitationClick}
+                  />
+                </details>
+              )}
+              {message.role === "assistant" ? (
+                <MarkdownText
+                  text={message.content}
+                  onPageCitationClick={onPageCitationClick}
+                />
+              ) : (
+                <p>
+                  {renderTextWithPageCitations(
+                    message.content,
+                    `chat-user-${message.id}`,
+                    onPageCitationClick,
+                  )}
+                </p>
+              )}
             </article>
           ))
         ) : (
@@ -438,8 +668,24 @@ function ChatPanel({
             <p>可以追问研究方法、结果证据、页码来源或仍待验证的问题。</p>
           </div>
         )}
-        {sending && streaming?.reasoning && <details className="numeric-tool-result"><summary>模型返回的思考摘要</summary><MarkdownText text={streaming.reasoning} /></details>}
-        {sending && streaming?.text && <article className="chat-message" data-role="assistant"><strong>助手</strong><MarkdownText text={streaming.text} /></article>}
+        {sending && streaming?.reasoning && (
+          <details className="numeric-tool-result">
+            <summary>模型返回的思考摘要</summary>
+            <MarkdownText
+              text={streaming.reasoning}
+              onPageCitationClick={onPageCitationClick}
+            />
+          </details>
+        )}
+        {sending && streaming?.text && (
+          <article className="chat-message" data-role="assistant">
+            <strong>助手</strong>
+            <MarkdownText
+              text={streaming.text}
+              onPageCitationClick={onPageCitationClick}
+            />
+          </article>
+        )}
         {sending && <div role="status"><BrandMark variant="status-pill" message="正在生成回答…" /></div>}
         <div ref={chatEndRef} />
       </div>
@@ -485,6 +731,7 @@ function ToolsPanel({
   desktopAvailable,
   onRunTool,
   setRunningTool,
+  onPageCitationClick,
 }: {
   paper: Paper;
   runningTool?: AssistantToolKey;
@@ -492,6 +739,7 @@ function ToolsPanel({
   desktopAvailable: boolean;
   onRunTool?: AssistantPaneProps["onRunTool"];
   setRunningTool: (key: AssistantToolKey | undefined) => void;
+  onPageCitationClick: (pageNumber: number) => void;
 }) {
   const [formula, setFormula] = useState("");
   const [repositoryURL, setRepositoryURL] = useState("");
@@ -632,7 +880,10 @@ function ToolsPanel({
                   导出 Markdown
                 </button>
               </div>
-              <MarkdownText text={content} />
+              <MarkdownText
+                text={content}
+                onPageCitationClick={onPageCitationClick}
+              />
             </details>
           ))}
         </div>
@@ -699,6 +950,8 @@ function PanelEmpty({ title, description }: { title: string; description: string
 function reportTitle(key: string): string {
   if (key === "math") return "公式解释";
   if (key === "repo") return "GitHub 复现评估";
+  if (key === "conditions") return "实验条件与数据表";
+  if (key === "claims") return "核心贡献与引文速查";
   return toolPresets.find((preset) => preset.key === key)?.label ?? key;
 }
 

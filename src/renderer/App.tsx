@@ -5,6 +5,13 @@ import {
   LITERATURE_TAB_IDS,
   type LiteratureTabID,
 } from "../shared/literature/types";
+import {
+  ILLUMINATE_OPEN_PAPER_AT_PAGE_EVENT,
+  ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
+  dispatchPdfJumpToPage,
+  type OpenPaperAtPageDetail,
+  type PdfSelectionActionDetail,
+} from "../shared/literature/pdfEvents";
 import { nowAsSwiftReferenceDate, type PaperFolder } from "../shared/models";
 import {
   EXPERIMENT_SUBPAGE_IDS,
@@ -203,6 +210,12 @@ export default function App({ slots }: AppProps) {
     id: string;
     namespace: string;
     projectID: string;
+    token: number;
+  }>();
+  const [pendingPdfJump, setPendingPdfJump] = useState<{
+    paperId: string;
+    pageNumber: number;
+    searchQuery?: string;
     token: number;
   }>();
   const openDocumentToken = useRef(0);
@@ -863,6 +876,122 @@ export default function App({ slots }: AppProps) {
         handleLiteratureNavigate,
       );
   }, []);
+
+  useEffect(() => {
+    const handleOpenPaperAtPage = async (event: Event) => {
+      const detail = (
+        event as CustomEvent<OpenPaperAtPageDetail | undefined>
+      ).detail;
+      if (!detail?.paperId) return;
+      if (
+        !libraryState.libraryRef.current.papers.some(
+          (item) => item.id === detail.paperId,
+        )
+      ) {
+        await loadDesktopLibrary();
+      }
+      const targetPaper = libraryState.libraryRef.current.papers.find(
+        (item) => item.id === detail.paperId,
+      );
+      const safePage = Math.max(1, Math.floor(detail.pageNumber || 1));
+      if (targetPaper) {
+        savePage(
+          targetPaper.id,
+          Math.max(0, safePage - 1),
+          Math.max(targetPaper.pageCount, safePage),
+        );
+      }
+      const resolvedFolderID =
+        detail.folderId &&
+        (!targetPaper || targetPaper.folderID === detail.folderId)
+          ? detail.folderId
+          : undefined;
+      setResultThread(undefined);
+      setOpenDocument(undefined);
+      setQuery("");
+      setActiveFolderID(resolvedFolderID);
+      setActiveSkillSubpages((prev) => ({ ...prev, preview: "reader" }));
+      setSelectedPaperID(detail.paperId);
+      setWorkspace("library");
+      setPendingPdfJump({
+        paperId: detail.paperId,
+        pageNumber: safePage,
+        searchQuery: detail.searchQuery,
+        token: ++openDocumentToken.current,
+      });
+    };
+    const listener = (event: Event) => {
+      void handleOpenPaperAtPage(event);
+    };
+    window.addEventListener(ILLUMINATE_OPEN_PAPER_AT_PAGE_EVENT, listener);
+    return () =>
+      window.removeEventListener(
+        ILLUMINATE_OPEN_PAPER_AT_PAGE_EVENT,
+        listener,
+      );
+  }, [libraryState.libraryRef, loadDesktopLibrary, savePage]);
+
+  useEffect(() => {
+    if (
+      !pendingPdfJump ||
+      workspace !== "library" ||
+      selectedPaperID !== pendingPdfJump.paperId
+    ) {
+      return;
+    }
+    const jumpDetail = {
+      paperId: pendingPdfJump.paperId,
+      pageNumber: pendingPdfJump.pageNumber,
+      ...(pendingPdfJump.searchQuery
+        ? { searchQuery: pendingPdfJump.searchQuery }
+        : {}),
+    };
+    dispatchPdfJumpToPage(jumpDetail);
+    const t1 = window.setTimeout(() => dispatchPdfJumpToPage(jumpDetail), 70);
+    const t2 = window.setTimeout(() => {
+      dispatchPdfJumpToPage(jumpDetail);
+      setPendingPdfJump((curr) =>
+        curr?.token === pendingPdfJump.token ? undefined : curr,
+      );
+    }, 240);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [workspace, selectedPaperID, pendingPdfJump]);
+
+  useEffect(() => {
+    const handlePdfSelectionAction = (event: Event) => {
+      const detail = (
+        event as CustomEvent<PdfSelectionActionDetail | undefined>
+      ).detail;
+      if (!detail) return;
+      if (
+        detail.paperId &&
+        libraryState.libraryRef.current.papers.some(
+          (item) => item.id === detail.paperId,
+        )
+      ) {
+        setSelectedPaperID((prev) =>
+          prev === detail.paperId ? prev : detail.paperId,
+        );
+      }
+      if (workspace === "library" || workspace === "favorites") {
+        setAssistantPages((current) =>
+          current.library ? current : { ...current, library: true },
+        );
+      }
+    };
+    window.addEventListener(
+      ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
+      handlePdfSelectionAction,
+    );
+    return () =>
+      window.removeEventListener(
+        ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
+        handlePdfSelectionAction,
+      );
+  }, [libraryState.libraryRef, workspace]);
 
   useEffect(() => {
     const handleProjectEditorRequest = (event: Event) => {
@@ -1532,6 +1661,7 @@ export default function App({ slots }: AppProps) {
             folders={library.folders}
             selectedPaper={selectedPaper}
             desktopAvailable={!isPreview}
+            pdf={desktopAPI?.pdf}
             ai={desktopAPI?.ai}
             literature={desktopAPI?.literature}
             literatureTab={activeLiteratureTab}
@@ -1728,6 +1858,7 @@ export default function App({ slots }: AppProps) {
             onDropPDFs={handleDropPDFs}
             onPageChange={savePage}
             onToggleBookmark={toggleBookmark}
+            onSaveNotes={saveNotes}
             onOpenPaper={openPaper}
             onSelectPaper={setSelectedPaperID}
             onOpenInPreview={(paperID, folderID) => {

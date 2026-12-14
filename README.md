@@ -26,12 +26,13 @@ illuminate 是面向化学和材料研究的 Windows 桌面平台。在对话中
   2. **`Literature`（`/literature`）**：以受控进程外 [PaperSearch](https://github.com/dr-dumpling/PaperSearch)（`v0.9.1`）为底层引擎的原生学术文献平台，保留全部 7 个三级子页面（`Search`、`Full Text`、`Metrics`、`Citations`、`Downloads`、`Zotero`、`Literature Settings`）。详见 [Literature & PaperSearch 指南](docs/LITERATURE_PAPERSEARCH.md)。
   3. **`Draw`（`/draw`）**：Reactio Draw 离线二维化学结构与反应式绘制，支持 ChemDraw CDX / CDXML 导入导出与空格 3D 预览。
   4. **`Model`（`/model`）**：三维原子、分子与晶体结构建模。
-- **数据类工具**
-  1. **`Preview`（`/preview`）**：完整承接本地 **PDF 阅读器**（高亮批注、书签、收藏、带批注导出及 **正文 PDF ↔ 补充材料 SI 一键切换**）、**收藏文献**、**文献文件夹管理** 及跨文件夹 **知识网络**。
-  2. **`Data`（`/data`）**：通用科学数据统计、拟合与可视化。
-  3. **`Spectrum`（`/spectrum`）**：统一光谱与色谱定量分析平台（已 100% 无损整合原 `HPLC` 模块，旧 `/hplc` 路由自动隐藏重定向至 `/spectrum/hplc`），展开 8 个三级功能页：**Overview**、**HPLC Analysis**（完整保留 RAR/ZIP/PDF/Excel 批量解析、2024/2025 光还原核验预设、多层表头统计表、单 PDF 统计与 DeepSeek 趋势图）、**Data Import**（OpenReadout 兼容 8 类厂商格式识别转换）、**Chromatogram**（MOCCA2 兼容 AsLS/SNIP 基线校正与 Savitzky-Golay 寻峰）、**Peak Integration**（二维 UV-DAD 余弦谱图峰纯度、Gaussian/EMG 重叠峰解卷积与手动积分边界微调）、**Calibration**（内外标加权校准）、**Batch Analysis**（批量定量与 Z-score 离群质控）与 **Reports**，定量结果一键推送至 `Optimization` 直接读取。
-  4. **`Structure`（`/structure`）**　查看三维分子轨迹（LAMMPS / DCD / XYZ 等），按 ID 追踪原子，设置标注、配色、原子对截断与周期复制。支持右侧对话调图、集体变量分析及带标注的 PNG 和坐标 CSV 导出，兼容 `/molecule`。
-  5. **`Wavefunction`（`/wavefunction`）**：三维电子波函数、等值面与 Multiwfn / Bader 体数据积分。
+- **文献与数据类工具**
+  1. **`论文查阅`（`/lookup`）**：公开接口优先的一级学术论文查阅模块。无需配置商业 API Key 或外部 CLI，输入科研问题、关键词或 DOI 后自动拆解多路中英检索词，并发查阅 **`OpenAlex`**、**`Crossref`**、**`Europe PMC`**（含开放获取 JATS XML 正文实验与结果段落提取）、**`arXiv`** 与 **`Semantic Scholar`** 五大免密钥公开学术源，按 DOI 与规范化标题融合去重并生成零幻觉引文综述；支持一键从公开开放获取渠道（arXiv、PMC/Europe PMC、OpenAlex OA、Zenodo、bioRxiv/medRxiv、OSF、ChemRxiv、Research Square、TechRxiv、JSS 等）校验拉取 PDF 直达本地阅读器精读，同时提供本地多篇 PDF 逐页原文检索、跨篇横向对比矩阵（`.md` / `.csv`）与 5 种标准引文格式（`GB/T 7714`、`ACS`、`APA`、`BibTeX`、`RIS`）导出。
+  2. **`Preview`（`/preview`）**：完整承接本地 **PDF 阅读器**（划词摘录笔记、解读/中译、复制带页码引用、三色高亮批注、智能章节速览与搜索命中预览、导读面板 `[p.X]` 页码胶囊一键跳转、书签、收藏、带批注导出及 **正文 PDF ↔ 补充材料 SI 一键切换**）、**论文查阅台**、**收藏文献**、**文献文件夹管理** 及跨文件夹 **知识网络**。
+  3. **`Data`（`/data`）**：通用科学数据统计、拟合与可视化。
+  4. **`Spectrum`（`/spectrum`）**：统一光谱与色谱定量分析平台（已 100% 无损整合原 `HPLC` 模块，旧 `/hplc` 路由自动隐藏重定向至 `/spectrum/hplc`），展开 8 个三级功能页：**Overview**、**HPLC Analysis**（完整保留 RAR/ZIP/PDF/Excel 批量解析、2024/2025 光还原核验预设、多层表头统计表、单 PDF 统计与 DeepSeek 趋势图）、**Data Import**（OpenReadout 兼容 8 类厂商格式识别转换）、**Chromatogram**（MOCCA2 兼容 AsLS/SNIP 基线校正与 Savitzky-Golay 寻峰）、**Peak Integration**（二维 UV-DAD 余弦谱图峰纯度、Gaussian/EMG 重叠峰解卷积与手动积分边界微调）、**Calibration**（内外标加权校准）、**Batch Analysis**（批量定量与 Z-score 离群质控）与 **Reports**，定量结果一键推送至 `Optimization` 直接读取。
+  5. **`Structure`（`/structure`）**　查看三维分子轨迹（LAMMPS / DCD / XYZ 等），按 ID 追踪原子，设置标注、配色、原子对截断与周期复制。支持右侧对话调图、集体变量分析及带标注的 PNG 和坐标 CSV 导出，兼容 `/molecule`。
+  6. **`Wavefunction`（`/wavefunction`）**：三维电子波函数、等值面与 Multiwfn / Bader 体数据积分。
 - **终端（`/terminal`）**：单击直达，支持 **PowerShell**、**CMD** 与 **SSH / SFTP** 快速切换及右侧 AI 实时命令执行。
 
 ## Download
@@ -59,6 +60,7 @@ npm start
 - 用 `npm run test:dialog:desktop` 在临时资料目录验证对话流程。测试使用固定的模型和外部服务响应，实际运行数据计算及桌面交互。
 - 用 `npm run test:workspace:desktop` 验证选择目录、检索、写入确认、冲突保护、只读、运行本地命令与右侧对话。仅系统选择器回执和模型答复使用样例。
 - `npm run test:skills:desktop`：构建并运行统一 Skill 架构与四大实验模块实机 Electron 端到端验收。
+- `npm run test:lookup:desktop`：构建并运行「论文查阅（`/lookup`）」五大公开学术接口实时联调、开放全文 PDF 拉取、跨篇对比引文与 PDF 深度精读实机验收。
 - 用 `npm run test:reaction:desktop` 验证资料绑定、反应项目、六阶段研究记录和重启恢复。模型请求发送至本机测试服务，科研计算、导入导出和对话操作由应用实际执行。
 - 用 `npm run dist:win` 构建本地测试版。在 `release/v<版本号>` 中可找到 NSIS 安装包、免安装 ZIP、`win-unpacked` 和 `SHA256SUMS.txt`。本地版本可包含实验室工作簿和本地文献题录，请勿直接公开分发。
 - 用 `node scripts/verify-windows-release.mjs --local` 在独立预览目录验证本地包。脚本核对校验值，分别解包并启动程序，检查对话入口、Python 和 HPLC 数据读取。不会执行系统安装和卸载。

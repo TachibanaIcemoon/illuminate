@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { parsePageCitationsInText } from "../pdf/pdfReaderUtils";
+import "../pdf/PdfReader.css";
 
 type MarkdownBlock =
   | { type: "heading"; level: number; text: string }
@@ -12,10 +14,15 @@ type MarkdownBlock =
 export interface MarkdownTextProps {
   text: string;
   className?: string;
+  onPageCitationClick?: (pageNumber: number) => void;
 }
 
 /** Safe, deliberately small Markdown renderer for generated analysis text. */
-export function MarkdownText({ text, className }: MarkdownTextProps) {
+export function MarkdownText({
+  text,
+  className,
+  onPageCitationClick,
+}: MarkdownTextProps) {
   const blocks = parseMarkdownBlocks(text);
   const rootClassName = ["markdown-text", className].filter(Boolean).join(" ");
 
@@ -24,24 +31,32 @@ export function MarkdownText({ text, className }: MarkdownTextProps) {
       {blocks.map((block, index) => {
         const key = `${block.type}-${index}`;
         if (block.type === "heading") {
-          const content = renderInline(block.text, key);
+          const content = renderInline(block.text, key, onPageCitationClick);
           if (block.level === 1) return <h2 key={key}>{content}</h2>;
           if (block.level === 2) return <h3 key={key}>{content}</h3>;
           return <h4 key={key}>{content}</h4>;
         }
-        if (block.type === "paragraph") return <p key={key}>{renderInline(block.text, key)}</p>;
-        if (block.type === "quote") return <blockquote key={key}>{renderInline(block.text, key)}</blockquote>;
+        if (block.type === "paragraph") {
+          return <p key={key}>{renderInline(block.text, key, onPageCitationClick)}</p>;
+        }
+        if (block.type === "quote") {
+          return (
+            <blockquote key={key}>
+              {renderInline(block.text, key, onPageCitationClick)}
+            </blockquote>
+          );
+        }
         if (block.type === "code") return <CodeBlock key={key} text={block.text} />;
         if (block.type === "rule") return <hr key={key} />;
         if (block.type === "table") return (
           <div className="markdown-table-scroll" key={key}>
             <table>
               <thead><tr>{block.headers.map((item, column) => (
-                <th key={column} scope="col">{renderInline(item, key + "-header-" + column)}</th>
+                <th key={column} scope="col">{renderInline(item, key + "-header-" + column, onPageCitationClick)}</th>
               ))}</tr></thead>
               <tbody>{block.rows.map((row, rowIndex) => (
                 <tr key={rowIndex}>{row.map((item, column) => (
-                  <td key={column}>{renderInline(item, key + "-" + rowIndex + "-" + column)}</td>
+                  <td key={column}>{renderInline(item, key + "-" + rowIndex + "-" + column, onPageCitationClick)}</td>
                 ))}</tr>
               ))}</tbody>
             </table>
@@ -49,7 +64,9 @@ export function MarkdownText({ text, className }: MarkdownTextProps) {
         );
 
         const items = block.items.map((item, itemIndex) => (
-          <li key={`${key}-${itemIndex}`}>{renderInline(item, `${key}-${itemIndex}`)}</li>
+          <li key={`${key}-${itemIndex}`}>
+            {renderInline(item, `${key}-${itemIndex}`, onPageCitationClick)}
+          </li>
         ));
         return block.ordered ? <ol key={key}>{items}</ol> : <ul key={key}>{items}</ul>;
       })}
@@ -186,7 +203,83 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
   return blocks;
 }
 
-function renderInline(text: string, keyPrefix: string): ReactNode[] {
+function formatPageCitationPillLabel(raw: string, pageNumber: number): string {
+  const rangeMatch = /[-–—~～]\s*(\d+)/u.exec(raw);
+  if (rangeMatch) {
+    const endPage = Number.parseInt(rangeMatch[1], 10);
+    if (Number.isSafeInteger(endPage) && endPage > pageNumber) {
+      return `[p.${pageNumber}-${endPage}]`;
+    }
+  }
+  return `[p.${pageNumber}]`;
+}
+
+export function renderTextWithPageCitations(
+  text: string,
+  keyPrefix: string,
+  onPageCitationClick?: (pageNumber: number) => void,
+): ReactNode {
+  if (!onPageCitationClick || !text) {
+    return text;
+  }
+
+  const citations = parsePageCitationsInText(text);
+  if (citations.length === 0) {
+    return text;
+  }
+
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  citations.forEach((citation, index) => {
+    if (citation.start > cursor) {
+      nodes.push(text.slice(cursor, citation.start));
+    }
+    const page = citation.pageNumber;
+    nodes.push(
+      <button
+        key={`${keyPrefix}-cite-${index}`}
+        type="button"
+        className="markdown-page-cite"
+        onClick={(event) => {
+          event.stopPropagation();
+          onPageCitationClick(page);
+        }}
+        title={"跳转至论文第 " + page + " 页"}
+      >
+        {formatPageCitationPillLabel(citation.raw, page)}
+      </button>,
+    );
+    cursor = citation.end;
+  });
+  if (cursor < text.length) {
+    nodes.push(text.slice(cursor));
+  }
+  return nodes;
+}
+
+function appendTextOrCitations(
+  target: ReactNode[],
+  segment: string,
+  keyPrefix: string,
+  onPageCitationClick?: (pageNumber: number) => void,
+): void {
+  if (!onPageCitationClick) {
+    target.push(segment);
+    return;
+  }
+  const rendered = renderTextWithPageCitations(segment, keyPrefix, onPageCitationClick);
+  if (Array.isArray(rendered)) {
+    target.push(...rendered);
+  } else {
+    target.push(rendered);
+  }
+}
+
+function renderInline(
+  text: string,
+  keyPrefix: string,
+  onPageCitationClick?: (pageNumber: number) => void,
+): ReactNode[] {
   const pattern = /(\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|\*([^*\n]+)\*)/g;
   const result: ReactNode[] = [];
   let cursor = 0;
@@ -194,16 +287,46 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   let index = 0;
 
   while ((match = pattern.exec(text)) !== null) {
-    if (match.index > cursor) result.push(text.slice(cursor, match.index));
+    if (match.index > cursor) {
+      appendTextOrCitations(
+        result,
+        text.slice(cursor, match.index),
+        `${keyPrefix}-seg-${index}`,
+        onPageCitationClick,
+      );
+    }
     const key = `${keyPrefix}-inline-${index}`;
-    if (match[2]) result.push(<strong key={key}>{match[2]}</strong>);
-    else if (match[3]) result.push(<code key={key}>{match[3]}</code>);
-    else if (match[4] && match[5]) {
+    if (match[2]) {
+      result.push(
+        <strong key={key}>
+          {onPageCitationClick
+            ? renderTextWithPageCitations(match[2], `${key}-strong`, onPageCitationClick)
+            : match[2]}
+        </strong>,
+      );
+    } else if (match[3]) {
+      result.push(<code key={key}>{match[3]}</code>);
+    } else if (match[4] && match[5]) {
       result.push(<a key={key} href={match[5]} target="_blank" rel="noreferrer noopener">{match[4]}</a>);
-    } else if (match[6]) result.push(<em key={key}>{match[6]}</em>);
+    } else if (match[6]) {
+      result.push(
+        <em key={key}>
+          {onPageCitationClick
+            ? renderTextWithPageCitations(match[6], `${key}-em`, onPageCitationClick)
+            : match[6]}
+        </em>,
+      );
+    }
     cursor = pattern.lastIndex;
     index += 1;
   }
-  if (cursor < text.length) result.push(text.slice(cursor));
+  if (cursor < text.length) {
+    appendTextOrCitations(
+      result,
+      text.slice(cursor),
+      `${keyPrefix}-tail`,
+      onPageCitationClick,
+    );
+  }
   return result;
 }

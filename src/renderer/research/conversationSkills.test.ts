@@ -142,6 +142,7 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
         "design",
         "separate",
         "optimization",
+        "lookup",
         "literature",
         "preview",
         "data",
@@ -219,16 +220,42 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
       "open_workspace",
     ]);
 
+    const lookupSkill = findConversationSkill("lookup")!;
+    expect(lookupSkill).toMatchObject({
+      id: "lookup",
+      command: "/lookup",
+      title: "论文查阅",
+      workspace: "paper-lookup",
+      defaultSubpage: "lookup",
+    });
+    expect(lookupSkill.tools).toEqual([
+      "public_paper_lookup",
+      "lookup_paper_passages",
+      "read_paper",
+      "paper_open_in_preview",
+      "open_workspace",
+    ]);
+    expect(parseConversationSkill("/lookup 查阅 HMF 选择性氧化")?.skill.id).toBe("lookup");
+    expect(parseConversationSkill("/论文查阅")?.skill.id).toBe("lookup");
+    expect(parseConversationSkill("/全网查论文 HMF")?.skill.id).toBe("lookup");
+    expect(parseConversationSkill("请帮我打开论文查阅")?.skill).toMatchObject({
+      id: "lookup",
+      workspace: "paper-lookup",
+      defaultSubpage: "lookup",
+    });
+
     const previewSkill = findConversationSkill("preview")!;
     expect(previewSkill).toMatchObject({
       id: "preview",
       command: "/preview",
       title: "Preview",
       workspace: "library",
-      workspaces: ["library", "favorites", "concepts"],
+      workspaces: ["library", "paper-lookup", "favorites", "concepts"],
     });
     expect(previewSkill.tools).toEqual([
       "read_paper",
+      "public_paper_lookup",
+      "lookup_paper_passages",
       "list_literature_folders",
       "create_literature_folder",
       "assign_folder_to_project",
@@ -247,6 +274,7 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     expect(parseConversationSkill("/文献阅读")?.skill.id).toBe("preview");
 
     // Zero-hallucination DeepSeek guidance in OPEN_NATURAL_LANGUAGE_TOOL_SPEC
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("public_paper_lookup");
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_search_query");
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_verify_doi");
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_journal_metrics");
@@ -577,6 +605,8 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     expect(researchToolSpecification(litSkill.tools)).toContain("paper_search_query");
     expect(OPEN_SKILL_TOOLS).toEqual(
       expect.arrayContaining([
+        "public_paper_lookup",
+        "lookup_paper_passages",
         "paper_search_query",
         "paper_verify_doi",
         "paper_journal_metrics",
@@ -916,5 +946,143 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
 
     await runner(call("open_workspace", { workspace: "spectrum" }));
     expect(onNavigate).toHaveBeenCalledWith("spectroscopy", undefined, undefined, "proj-exp");
+  });
+
+  it("executes public_paper_lookup via /lookup skill with public OA snippets, citations, and graceful offline handling", async () => {
+    const signal = new AbortController().signal;
+    const projects = [
+      { id: "proj-lookup", name: "HMF 氧化", createdAt: 1, updatedAt: 1, paperFolderIDs: [] },
+    ];
+    const citations: ResearchPaperSearchResult[] = [];
+    const publicLookupSpy = vi.fn(async () => ({
+      query: "HMF selective oxidation DFF",
+      executedQueries: [
+        "HMF DFF selective oxidation catalyst",
+        "HMF DFF selective oxidation reaction mechanism",
+      ],
+      sourcesQueried: ["openalex", "crossref", "europepmc", "arxiv", "semanticscholar"] as const,
+      items: [
+        {
+          id: "doi:10.1021/acscatal.4c01111",
+          title: "Selective Aerobic Oxidation of HMF to DFF over Ru/CeO2",
+          authors: ["Alice Smith", "Bob Chen"],
+          year: 2024,
+          journal: "ACS Catalysis",
+          doi: "10.1021/acscatal.4c01111",
+          pmcid: "PMC10998877",
+          isOpenAccess: true,
+          citationCount: 38,
+          abstract: "Aerobic oxidation of HMF delivered 96.4% DFF selectivity at 90 °C.",
+          fullTextSnippets: [
+            {
+              section: "Experimental Section",
+              text: "Reaction in toluene at 90 °C under 1 atm O2 for 4 h afforded 94.8% yield of DFF.",
+              source: "europepmc-xml" as const,
+            },
+          ],
+          matchedSources: ["openalex", "crossref", "europepmc"] as const,
+          matchedQueries: ["HMF DFF selective oxidation catalyst"],
+          relevanceScore: 88.5,
+        },
+      ],
+      traces: [
+        {
+          source: "openalex" as const,
+          query: "HMF DFF selective oxidation catalyst",
+          status: "ok" as const,
+          count: 5,
+          durationMs: 120,
+        },
+      ],
+      totalRawHits: 5,
+      deduplicatedCount: 1,
+      openAccessCount: 1,
+      durationMs: 140,
+    }));
+
+    const lookupSkill = findConversationSkill("lookup")!;
+    const runner = createResearchToolRunner({
+      conversation: {
+        id: "conv-lookup",
+        projectID: "proj-lookup",
+        title: "论文查阅",
+        createdAt: 1,
+        updatedAt: 1,
+        draft: "",
+        mode: "readOnly",
+        messages: [],
+      },
+      question: "查阅 HMF 选择性氧化制备 DFF",
+      currentOptions: {
+        projects: { projects, create: vi.fn() },
+        papers: [],
+        onNavigate: vi.fn(),
+      },
+      getCurrentProjects: () => projects,
+      getConversation: () => undefined,
+      persist: vi.fn(async () => undefined),
+      api: { literature: { publicLookup: publicLookupSpy } } as unknown as IlluminateAPI,
+      signal,
+      sessionID: "sess-lookup",
+      citations,
+      skill: lookupSkill,
+    });
+
+    const out = JSON.parse(
+      await runner(
+        call("public_paper_lookup", {
+          query: "HMF selective oxidation DFF",
+          openAccessOnly: true,
+          limit: 8,
+          citationStyle: "gbt7714",
+        }),
+      ),
+    );
+    expect(publicLookupSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: "HMF selective oxidation DFF",
+        openAccessOnly: true,
+        limit: 8,
+      }),
+    );
+    expect(out.deduplicatedCount).toBe(1);
+    expect(out.openAccessCount).toBe(1);
+    expect(out.papers[0].doi).toBe("10.1021/acscatal.4c01111");
+    expect(out.papers[0].fullTextSnippets[0].source).toBe("europepmc-xml");
+    expect(out.citations[0].citation).toContain("DOI:10.1021/acscatal.4c01111");
+    expect(citations).toHaveLength(1);
+
+    // Graceful offline handling when api.literature is {}
+    const offlineRunner = createResearchToolRunner({
+      conversation: {
+        id: "conv-lookup-offline",
+        projectID: "proj-lookup",
+        title: "离线查阅",
+        createdAt: 1,
+        updatedAt: 1,
+        draft: "",
+        mode: "readOnly",
+        messages: [],
+      },
+      question: "查阅 HMF",
+      currentOptions: {
+        projects: { projects, create: vi.fn() },
+        papers: [],
+        onNavigate: vi.fn(),
+      },
+      getCurrentProjects: () => projects,
+      getConversation: () => undefined,
+      persist: vi.fn(async () => undefined),
+      api: { literature: {} } as unknown as IlluminateAPI,
+      signal,
+      sessionID: "sess-lookup-offline",
+      citations: [],
+      skill: lookupSkill,
+    });
+    const offlineOut = JSON.parse(
+      await offlineRunner(call("public_paper_lookup", { query: "HMF 选择性氧化" })),
+    );
+    expect(offlineOut.offlineFallback).toBe(true);
+    expect(offlineOut.papers).toEqual([]);
   });
 });

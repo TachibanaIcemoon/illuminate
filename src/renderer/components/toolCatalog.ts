@@ -15,7 +15,7 @@ export interface ToolEntry {
 // shortcuts into Spectrum and Preview. Adding a skill also adds a tool.
 const names: Partial<Record<ToolID, string>> = {
   experiment: "实验工作流", design: "实验设计", separate: "分离纯化", optimization: "条件优化",
-  research: "多智能体调研", reaction: "历史反应项目", literature: "文献检索", preview: "论文阅读",
+  research: "多智能体调研", reaction: "历史反应项目", lookup: "论文查阅", literature: "文献检索", preview: "论文阅读",
   data: "数据分析", spectrum: "光谱与色谱", structure: "结构与轨迹", draw: "分子与反应式绘图",
   model: "三维建模", wavefunction: "波函数分析", terminal: "终端与文件传输",
   hplc: "HPLC 批量分析", knowledge: "知识网络",
@@ -27,7 +27,7 @@ const icons: Partial<Record<ToolID, IconName>> = {
 
 const order: { title: string; ids: ToolID[] }[] = [
   { title: "研究与实验", ids: ["research", "experiment", "design", "separate", "optimization", "reaction"] },
-  { title: "文献与资料", ids: ["literature", "preview", "knowledge", "docx", "ocr"] },
+  { title: "文献与资料", ids: ["lookup", "literature", "preview", "knowledge", "docx", "ocr"] },
   { title: "分析与建模", ids: ["data", "spectrum", "hplc", "draw", "model", "structure", "wavefunction"] },
   { title: "其他工具", ids: ["project", "terminal", "settings"] },
 ];
@@ -67,6 +67,7 @@ export function currentTool(workspace: WorkspaceID, subpage?: string): ToolID | 
   }
   if (workspace === "reaction") return "reaction";
   if (workspace === "hplc" || (workspace === "spectroscopy" && subpage === "hplc-analysis")) return "hplc";
+  if (workspace === "paper-lookup") return "lookup";
   if (workspace === "favorites") return "preview";
   return tools.find(entry => entry.skill.workspace === workspace)?.id;
 }

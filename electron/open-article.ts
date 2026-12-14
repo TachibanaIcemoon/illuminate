@@ -227,6 +227,7 @@ const pdfOrigins = new Set([
   "proceedings.mlr.press","jmlr.org","www.jmlr.org","papers.nips.cc","proceedings.neurips.cc",
   "openaccess.thecvf.com","aclanthology.org","joss.theoj.org","www.nature.com","link.springer.com",
   "www.frontiersin.org","journals.aps.org","pubs.acs.org","www.science.org","academic.oup.com",
+  "www.mdpi.com","pubs.rsc.org","www.beilstein-journals.org","europepmc.org",
 ]);
 
 // Only use HTTPS locations from an independently fetched, matching OA
@@ -236,9 +237,10 @@ function repositoryPdf(value:unknown):string|undefined {
   let u:URL;
   try {u=new URL(value);} catch {return;}
   if (u.protocol!=="https:" || u.port || u.username || u.password || u.hash || u.search) return;
+  if (u.pathname.split("/").some(s=>s==="." || s==="..")) return;
   if (u.hostname==="arxiv.org" && /^\/pdf\/\d{4}\.\d{4,5}(?:v\d+)?(?:\.pdf)?$/i.test(u.pathname))
     return u.href.replace(/\.pdf$/i,"");
-  if (pdfOrigins.has(u.hostname) && (/\.pdf$/i.test(u.pathname) || /\/(?:pdf|pdfdirect)\//i.test(u.pathname)))
+  if (pdfOrigins.has(u.hostname) && (/\.pdf$/i.test(u.pathname) || /\/(?:pdf|pdfdirect|articlepdf)(?:\/|$)/i.test(u.pathname)))
     return u.href;
 }
 

@@ -12,6 +12,11 @@ import {
 } from "react";
 import { APP_NAME } from "../../../shared/brand";
 import { CITATION_NAMESPACE } from "../../../shared/citations";
+import {
+  ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
+  type PdfSelectionActionDetail,
+} from "../../../shared/literature/pdfEvents";
+import { enqueuePendingPdfSelectionAction } from "../../pdf/pdfReaderUtils";
 import type { HplcAPI } from "../../../shared/hplc/ipc";
 import type { HplcBatchSummary } from "../../../shared/hplc/types";
 import {
@@ -319,6 +324,39 @@ export function WorkspaceAIDock({
       setDockMode("chat");
     }
   }, [paperAssistant, dockMode]);
+
+  const paperAssistantMounted =
+    open && dockMode === "paper" && Boolean(paperAssistant);
+  const paperAssistantMountedRef = useRef(paperAssistantMounted);
+  paperAssistantMountedRef.current = paperAssistantMounted;
+
+  useEffect(() => {
+    const handlePdfSelectionAction = (event: Event) => {
+      const detail = (
+        event as CustomEvent<PdfSelectionActionDetail | undefined>
+      ).detail;
+      if (!detail) return;
+      if (
+        paperAssistant ||
+        workspace === "library" ||
+        workspace === "favorites"
+      ) {
+        if (!paperAssistantMountedRef.current) {
+          enqueuePendingPdfSelectionAction(detail);
+        }
+        setDockMode("paper");
+      }
+    };
+    window.addEventListener(
+      ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
+      handlePdfSelectionAction,
+    );
+    return () =>
+      window.removeEventListener(
+        ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
+        handlePdfSelectionAction,
+      );
+  }, [paperAssistant, workspace]);
 
   // Sync CSS custom property & callback for outer layout consumers
   useEffect(() => {

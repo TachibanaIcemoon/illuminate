@@ -1,0 +1,2956 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import {
+  anonymizeText,
+  getBlindReviewState,
+  subscribeBlindReviewState,
+} from "../../shared/anonymize";
+import type { IlluminateAPI } from "../../shared/ipc";
+import {
+  CITATION_STYLE_LABELS,
+  formatAcademicCitation,
+  formatAcademicCitationBatch,
+  type CitationStyle,
+} from "../../shared/literature/citationFormatter";
+import { dispatchOpenPaperAtPage } from "../../shared/literature/pdfEvents";
+import {
+  PUBLIC_ACADEMIC_SOURCES,
+  type PublicAcademicSourceID,
+  type PublicLookupPaperItem,
+  type PublicPaperLookupResponse,
+  type PublicSourceTraceEntry,
+} from "../../shared/literature/publicLookupTypes";
+import type {
+  LiteratureAPI,
+  UnifiedLiteratureRecord,
+} from "../../shared/literature/types";
+import {
+  defaultPreferences,
+  type Paper,
+  type PaperFolder,
+  type Preferences,
+} from "../../shared/models";
+import { buildAcademicSystemPrompt } from "../ai/paperAI";
+import { Icon } from "../components/Icon";
+import { MarkdownText } from "../components/MarkdownText";
+import {
+  WorkspaceModuleShell,
+  type WorkspaceModuleChromeProps,
+} from "../modules/shared/WorkspaceProjectBar";
+import { DEFAULT_PROJECT_ID } from "../projects/types";
+import { saveResearchNote } from "../research/context";
+import { downloadText } from "../utils/download";
+import {
+  PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS,
+  buildDeterministicPublicLookupBrief,
+  buildPaperComparisonMatrix,
+  comparisonRowToCitationInput,
+  exportComparisonMatrixCsv,
+  exportComparisonMatrixMarkdown,
+  findMatchingLocalPaperForLookupItem,
+  getPaperLookupIndexStats,
+  indexPapersBatch,
+  planAutonomousLookupQueries,
+  publicLookupItemToCitationInput,
+  resolvePaperMetadata,
+  runPublicPaperLookupClient,
+  searchAcrossPapers,
+  synthesizePublicLookupBrief,
+  type PaperPassageHit,
+  type PaperPassageSourceKind,
+  type PublicLiteratureCapableAPI,
+} from "./paperLookupEngine";
+import "./paper-lookup.css";
+
+export type PaperLookupTabID =
+  | "web-lookup"
+  | "lookup"
+  | "matrix"
+  | "citations";
+
+export interface PaperLookupWorkspaceProps extends WorkspaceModuleChromeProps {
+  readonly papers: readonly Paper[];
+  readonly folders: readonly PaperFolder[];
+  readonly selectedPaper?: Paper;
+  readonly desktopAvailable?: boolean;
+  readonly pdf?: Pick<IlluminateAPI["pdf"], "read">;
+  readonly literature?: LiteratureAPI & PublicLiteratureCapableAPI;
+  readonly ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
+  readonly preferences?: Preferences;
+  readonly initialTab?: PaperLookupTabID;
+  readonly initialWebQuery?: string;
+  readonly initialWebResponse?: PublicPaperLookupResponse;
+  readonly onSaveNotes?: (paperID: string, notes: string) => void;
+  readonly onOpenPaper?: (paperID: string) => void;
+  readonly onOpenInLiterature?: (doiOrTitle: string) => void;
+  readonly onImport?: () => void;
+}
+
+const PUBLIC_WEB_EXAMPLE_TOPICS: ReadonlyArray<{
+  readonly label: string;
+  readonly query: string;
+}> = [
+  {
+    label: "HMF 选择性氧化 → DFF 催化剂与机理",
+    query: "查阅 HMF 选择性氧化制备 DFF 的催化剂体系与反应机理最新进展",
+  },
+  {
+    label: "二苯甲酮光催化还原 ketyl radical",
+    query: "benzophenone photocatalytic reduction ketyl radical mechanism quantum yield",
+  },
+  {
+    label: "有机合成多目标贝叶斯优化",
+    query: "multi-objective Bayesian optimization reaction condition screening organic synthesis",
+  },
+  {
+    label: "固态电解质界面传输机器学习势",
+    query: "machine learning interatomic potential solid-state electrolyte Li-ion transport",
+  },
+];
+
+const QUICK_ACADEMIC_CHIPS: ReadonlyArray<{
+  readonly label: string;
+  readonly query: string;
+}> = [
+  { label: "产率 / Yield", query: "产率|收率|yield" },
+  { label: "实验条件 / Experimental", query: "°C|℃|experimental|mol%|equiv" },
+  { label: "机理 / Mechanism", query: "机理|自由基|过渡态|mechanism|radical|intermediate" },
+  { label: "催化剂 / Catalyst", query: "催化剂|配体|catalyst|ligand|photocatalyst" },
+  { label: "局限 / Limitation", query: "局限|挑战|副反应|limitation|drawback|challenge" },
+];
+
+const CITATION_STYLES: readonly CitationStyle[] = [
+  "gbt7714",
+  "acs",
+  "apa",
+  "bibtex",
+  "ris",
+];
+
+const SOURCE_KIND_LABELS: Readonly<Record<PaperPassageSourceKind, string>> = {
+  "pdf-page": "PDF 原文",
+  analysis: "AI 导读与概念",
+  notes: "研究笔记",
+  "literature-record": "Literature 题录",
+};
+
+const TRACE_STATUS_LABELS: Readonly<
+  Record<PublicSourceTraceEntry["status"], string>
+> = {
+  ok: "正常",
+  rate_limited: "限流降级",
+  timeout: "超时跳过",
+  error: "连接受限",
+};
+
+function buildSafeExternalPaperUrl(
+  item: Pick<PublicLookupPaperItem, "doi" | "url">,
+): string | undefined {
+  if (item.doi?.trim()) {
+    const clean = item.doi
+      .trim()
+      .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
+      .replace(/^doi:\s*/i, "")
+      .trim();
+    if (clean) {
+      return `https://doi.org/${encodeURI(clean)}`;
+    }
+  }
+  if (item.url && /^https:\/\/[^\s]+$/i.test(item.url.trim())) {
+    return item.url.trim();
+  }
+  return undefined;
+}
+
+function renderKeywordHighlightedText(
+  text: string,
+  keywords: readonly string[],
+): ReactNode {
+  if (!text || keywords.length === 0) return text;
+  const escaped = keywords
+    .map((k) => k.trim())
+    .filter((k) => k.length >= 2)
+    .slice(0, 10)
+    .sort((a, b) => b.length - a.length)
+    .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (escaped.length === 0) return text;
+
+  const pattern = new RegExp(`(${escaped.join("|")})`, "gi");
+  const parts = text.split(pattern);
+  if (parts.length <= 1) return text;
+  const lowerSet = new Set(keywords.map((k) => k.trim().toLowerCase()));
+
+  return parts.map((part, idx) =>
+    lowerSet.has(part.toLowerCase()) ? (
+      <mark key={idx} className="paper-lookup-hit-mark">
+        {part}
+      </mark>
+    ) : (
+      <span key={idx}>{part}</span>
+    ),
+  );
+}
+
+export function PaperLookupWorkspace({
+  papers,
+  folders,
+  selectedPaper,
+  desktopAvailable = true,
+  pdf,
+  literature,
+  ai,
+  preferences,
+  initialTab = "web-lookup",
+  initialWebQuery = "",
+  initialWebResponse,
+  onSaveNotes,
+  onOpenPaper,
+  onOpenInLiterature,
+  onImport,
+  ...chrome
+}: PaperLookupWorkspaceProps) {
+  const blindReview = useSyncExternalStore(
+    subscribeBlindReviewState,
+    getBlindReviewState,
+    getBlindReviewState,
+  );
+  const scrub = useCallback(
+    (value: string) => (blindReview.enabled ? anonymizeText(value) : value),
+    [blindReview.enabled],
+  );
+
+  // Default primary tab is "web-lookup" (全网公开接口查阅)
+  const [activeTab, setActiveTab] = useState<PaperLookupTabID>(initialTab);
+
+  // ==========================================================================
+  // Tab 1 State: Autonomous Public Academic API Web Lookup
+  // ==========================================================================
+  const [webQuery, setWebQuery] = useState<string>(
+    initialWebQuery || initialWebResponse?.query || "",
+  );
+  const [enabledSources, setEnabledSources] = useState<PublicAcademicSourceID[]>(
+    () => PUBLIC_ACADEMIC_SOURCES.map((s) => s.id),
+  );
+  const [webOpenAccessOnly, setWebOpenAccessOnly] = useState<boolean>(false);
+  const [webYearFromInput, setWebYearFromInput] = useState<string>("");
+  const [webYearToInput, setWebYearToInput] = useState<string>("");
+  const [webSearching, setWebSearching] = useState<boolean>(false);
+  const [webStageLabel, setWebStageLabel] = useState<string>("");
+  const [webStrategyNote, setWebStrategyNote] = useState<string>("");
+  const [webPlannerUsedAI, setWebPlannerUsedAI] = useState<boolean>(false);
+  const [webPlannedQueries, setWebPlannedQueries] = useState<string[]>(
+    () => initialWebResponse?.executedQueries ?? [],
+  );
+  const [webResponse, setWebResponse] =
+    useState<PublicPaperLookupResponse | null>(initialWebResponse ?? null);
+  const [webSynthesisMarkdown, setWebSynthesisMarkdown] = useState<string>(() =>
+    initialWebResponse
+      ? buildDeterministicPublicLookupBrief(
+          initialWebResponse.query,
+          initialWebResponse.items,
+        )
+      : "",
+  );
+  const [webSynthesisUsedAI, setWebSynthesisUsedAI] = useState<boolean>(false);
+  const [webSynthesizingAI, setWebSynthesizingAI] = useState<boolean>(false);
+  const [expandedAbstractIds, setExpandedAbstractIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [fetchingPdfIds, setFetchingPdfIds] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [fetchedPreviewMap, setFetchedPreviewMap] = useState<
+    Record<string, string>
+  >({});
+  const [fetchErrorMap, setFetchErrorMap] = useState<Record<string, string>>(
+    {},
+  );
+  const [pinnedPublicItems, setPinnedPublicItems] = useState<
+    Record<string, PublicLookupPaperItem>
+  >(() => {
+    if (!initialWebResponse) return {};
+    return Object.fromEntries(
+      initialWebResponse.items.map((it) => [it.id, it]),
+    );
+  });
+
+  // ==========================================================================
+  // Tab 2 State: Local PDF Per-Page Full-Text Passage Search
+  // ==========================================================================
+  const [scopeFilter, setScopeFilter] = useState<string>("__all__");
+  const [includeLiteratureRecords, setIncludeLiteratureRecords] =
+    useState<boolean>(true);
+  const [yearFromInput, setYearFromInput] = useState<string>("");
+  const [yearToInput, setYearToInput] = useState<string>("");
+  const [query, setQuery] = useState<string>("");
+
+  const [literatureRecords, setLiteratureRecords] = useState<
+    readonly UnifiedLiteratureRecord[]
+  >([]);
+  const [indexing, setIndexing] = useState<boolean>(false);
+  const [indexProgress, setIndexProgress] = useState<{
+    done: number;
+    total: number;
+  }>({ done: 0, total: 0 });
+  const [indexTick, setIndexTick] = useState<number>(0);
+
+  // ==========================================================================
+  // Tab 3 & Tab 4 State: Cross-Source Comparison Matrix & Standard Citations
+  // ==========================================================================
+  const [selectedMatrixIds, setSelectedMatrixIds] = useState<string[]>(() => {
+    const initial = papers.slice(0, 4).map((p) => p.id);
+    if (
+      selectedPaper &&
+      !initial.includes(selectedPaper.id) &&
+      papers.some((p) => p.id === selectedPaper.id)
+    ) {
+      return [selectedPaper.id, ...initial.slice(0, 3)];
+    }
+    return initial;
+  });
+
+  const [citationStyle, setCitationStyle] = useState<CitationStyle>("gbt7714");
+  const [feedbackBanner, setFeedbackBanner] = useState<string>("");
+  const [quotedHitKeys, setQuotedHitKeys] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [aiSynthesisText, setAiSynthesisText] = useState<string>("");
+  const [aiSynthesizing, setAiSynthesizing] = useState<boolean>(false);
+
+  const indexAbortRef = useRef<AbortController | null>(null);
+  const autoIndexedIdsRef = useRef<string>("");
+
+  const effectiveProjectID =
+    chrome.projects?.selectedID ?? chrome.projectID ?? DEFAULT_PROJECT_ID;
+
+  // Keep matrix selection valid as library papers load or change, preserving `pub:` public items!
+  useEffect(() => {
+    setSelectedMatrixIds((prev) => {
+      const valid = prev.filter(
+        (id) => id.startsWith("pub:") || papers.some((p) => p.id === id),
+      );
+      if (valid.length > 0) return valid;
+      if (papers.length === 0) return prev;
+      return papers.slice(0, Math.min(4, papers.length)).map((p) => p.id);
+    });
+  }, [papers]);
+
+  // Load LiteratureStore bibliographic records when available
+  useEffect(() => {
+    const listRecords =
+      literature?.listRecords ??
+      (typeof window !== "undefined"
+        ? window.illuminate?.literature?.listRecords
+        : undefined);
+    if (!listRecords) return;
+    let active = true;
+    void listRecords()
+      .then((records) => {
+        if (active && Array.isArray(records)) {
+          setLiteratureRecords(records);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [literature]);
+
+  const resolvePdfReader = useCallback(():
+    | ((paperId: string) => Promise<Uint8Array>)
+    | undefined => {
+    if (typeof pdf?.read === "function") return (id: string) => pdf.read(id);
+    const globalRead =
+      typeof window !== "undefined" ? window.illuminate?.pdf?.read : undefined;
+    if (typeof globalRead === "function") {
+      return (id: string) => globalRead(id);
+    }
+    return undefined;
+  }, [pdf]);
+
+  const runFullTextIndex = useCallback(
+    async (forceRefresh: boolean) => {
+      const readPdfBytes = resolvePdfReader();
+      if (!readPdfBytes || !desktopAvailable || papers.length === 0) {
+        setIndexTick((v) => v + 1);
+        if (forceRefresh && (!desktopAvailable || !readPdfBytes)) {
+          setFeedbackBanner(
+            "当前为预览或离线题录环境，已自动索引所有论文的导读摘要、概念、题录与研究笔记。",
+          );
+        }
+        return;
+      }
+
+      indexAbortRef.current?.abort();
+      const controller = new AbortController();
+      indexAbortRef.current = controller;
+      setIndexing(true);
+      const targetCount = Math.min(25, papers.length);
+      setIndexProgress({ done: 0, total: targetCount });
+
+      try {
+        const result = await indexPapersBatch(papers, readPdfBytes, {
+          maxPapers: 25,
+          forceRefresh,
+          signal: controller.signal,
+          onProgress: (done, total) => {
+            setIndexProgress({ done, total });
+            setIndexTick((v) => v + 1);
+          },
+        });
+        if (!controller.signal.aborted) {
+          setIndexTick((v) => v + 1);
+          if (forceRefresh) {
+            setFeedbackBanner(
+              `已完成全文索引刷新：共缓存 ${result.stats.indexedPdfCount}/${result.stats.totalPapers} 篇 PDF（${result.stats.totalIndexedPages} 页原文）。`,
+            );
+          }
+        }
+      } catch {
+        // Ignore abort on unmount or re-trigger
+      } finally {
+        if (indexAbortRef.current === controller) {
+          setIndexing(false);
+        }
+      }
+    },
+    [desktopAvailable, papers, resolvePdfReader],
+  );
+
+  // Automatic background indexing of up to 25 local PDFs on open
+  useEffect(() => {
+    if (papers.length === 0) return;
+    const signature = papers
+      .slice(0, 25)
+      .map((p) => `${p.id}:${p.pageCount}`)
+      .join("|");
+    if (autoIndexedIdsRef.current === signature) return;
+    autoIndexedIdsRef.current = signature;
+    void runFullTextIndex(false);
+  }, [papers, runFullTextIndex]);
+
+  useEffect(() => {
+    return () => {
+      indexAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!feedbackBanner) return;
+    const timer = window.setTimeout(() => {
+      setFeedbackBanner("");
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [feedbackBanner]);
+
+  const indexStats = useMemo(() => {
+    void indexTick;
+    return getPaperLookupIndexStats(papers);
+  }, [papers, indexTick]);
+
+  const parsedWebYearFrom = useMemo(() => {
+    const num = Number(webYearFromInput.trim());
+    return webYearFromInput.trim() && Number.isInteger(num) && num > 1500
+      ? num
+      : undefined;
+  }, [webYearFromInput]);
+
+  const parsedWebYearTo = useMemo(() => {
+    const num = Number(webYearToInput.trim());
+    return webYearToInput.trim() && Number.isInteger(num) && num > 1500
+      ? num
+      : undefined;
+  }, [webYearToInput]);
+
+  const parsedYearFrom = useMemo(() => {
+    const num = Number(yearFromInput.trim());
+    return yearFromInput.trim() && Number.isInteger(num) && num > 1500
+      ? num
+      : undefined;
+  }, [yearFromInput]);
+
+  const parsedYearTo = useMemo(() => {
+    const num = Number(yearToInput.trim());
+    return yearToInput.trim() && Number.isInteger(num) && num > 1500
+      ? num
+      : undefined;
+  }, [yearToInput]);
+
+  const togglePublicSource = useCallback((sourceId: PublicAcademicSourceID) => {
+    setEnabledSources((prev) => {
+      if (prev.includes(sourceId)) {
+        if (prev.length <= 1) {
+          setFeedbackBanner("请至少保留 1 个公开学术接口用于检索。");
+          return prev;
+        }
+        return prev.filter((id) => id !== sourceId);
+      }
+      return [...prev, sourceId];
+    });
+  }, []);
+
+  const handleRunPublicWebLookup = useCallback(
+    async (overrideGoal?: string) => {
+      const targetGoal = (overrideGoal ?? webQuery).trim();
+      if (!targetGoal) {
+        setFeedbackBanner("请输入研究课题、科学问题、关键词或 DOI 后开始查阅。");
+        return;
+      }
+      if (overrideGoal !== undefined) {
+        setWebQuery(overrideGoal);
+      }
+
+      const aiClient =
+        ai ?? (typeof window !== "undefined" ? window.illuminate?.ai : undefined);
+
+      setWebSearching(true);
+      setWebSynthesisUsedAI(false);
+      setFetchErrorMap({});
+      setWebStageLabel("步骤 1/4：正在拆解多角度互补学术检索式…");
+
+      try {
+        const plan = await planAutonomousLookupQueries(targetGoal, aiClient);
+        setWebPlannedQueries(plan.queries);
+        setWebStrategyNote(plan.strategyNote);
+        setWebPlannerUsedAI(plan.usedAI);
+
+        setWebStageLabel(
+          `步骤 2/4：正在并发请求 ${enabledSources.length} 大公开学术接口（${plan.queries.length} 路检索词）…`,
+        );
+
+        const response = await runPublicPaperLookupClient(
+          {
+            query: targetGoal,
+            expandedQueries: plan.queries,
+            sources: enabledSources,
+            openAccessOnly: webOpenAccessOnly,
+            yearFrom: parsedWebYearFrom,
+            yearTo: parsedWebYearTo,
+            limit: 18,
+            includeFullTextSnippets: true,
+          },
+          {
+            literature: literature as PublicLiteratureCapableAPI | undefined,
+            localPapers: papers,
+            literatureRecords,
+          },
+        );
+
+        setWebResponse(response);
+        if (response.items.length > 0) {
+          setPinnedPublicItems((prev) => {
+            const next = { ...prev };
+            for (const item of response.items) {
+              next[item.id] = item;
+            }
+            return next;
+          });
+        }
+
+        setWebStageLabel("步骤 4/4：正在生成带真实引文与 DOI 校验的查阅综述…");
+        const deterministicBrief = buildDeterministicPublicLookupBrief(
+          targetGoal,
+          response.items,
+        );
+        setWebSynthesisMarkdown(deterministicBrief);
+        setWebStageLabel("");
+      } catch (cause) {
+        setWebStageLabel("");
+        setFeedbackBanner(
+          cause instanceof Error
+            ? `公开接口查阅出错：${cause.message}`
+            : "公开接口查阅未完成，请检查网络连接。",
+        );
+      } finally {
+        setWebSearching(false);
+      }
+    },
+    [
+      ai,
+      enabledSources,
+      literature,
+      literatureRecords,
+      papers,
+      parsedWebYearFrom,
+      parsedWebYearTo,
+      webOpenAccessOnly,
+      webQuery,
+    ],
+  );
+
+  const handleRunAiWebSynthesis = useCallback(async () => {
+    if (!webResponse || webResponse.items.length === 0) return;
+    const aiClient =
+      ai ?? (typeof window !== "undefined" ? window.illuminate?.ai : undefined);
+    setWebSynthesizingAI(true);
+    try {
+      const result = await synthesizePublicLookupBrief(
+        webResponse.query,
+        webResponse.items,
+        aiClient,
+      );
+      setWebSynthesisMarkdown(result.markdown);
+      setWebSynthesisUsedAI(result.usedAI);
+      if (!result.usedAI) {
+        setFeedbackBanner(
+          "当前未配置在线大模型密钥，已为您展示零幻觉离线结构化查阅综述。",
+        );
+      } else {
+        setFeedbackBanner("已完成 AI 深度查阅综述（全部引文通过真实 DOI 守卫校验）。");
+      }
+    } finally {
+      setWebSynthesizingAI(false);
+    }
+  }, [ai, webResponse]);
+
+  const handleExportWebLookupReport = useCallback(() => {
+    if (!webResponse) return;
+    const bib = formatAcademicCitationBatch(
+      webResponse.items.map(publicLookupItemToCitationInput),
+      citationStyle,
+    );
+    const traceLines = webResponse.traces.map(
+      (t) =>
+        `- **${PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS[t.source] ?? t.source}** (\`${t.query}\`): ${TRACE_STATUS_LABELS[t.status]} · ${t.count} 条 · ${t.durationMs} ms`,
+    );
+    const reportMd = [
+      `# 公开学术接口论文查阅报告：${webResponse.query}`,
+      "",
+      `- **查阅时间**：${new Date().toLocaleString("zh-CN")}`,
+      `- **多路检索词**：${webResponse.executedQueries.map((q) => `\`${q}\``).join("、")}`,
+      `- **融合去重结果**：${webResponse.deduplicatedCount} 篇（原始命中 ${webResponse.totalRawHits} 条，开放全文 OA ${webResponse.openAccessCount} 篇，总耗时 ${webResponse.durationMs} ms）`,
+      "",
+      "## 一、五源并发检索轨迹",
+      "",
+      ...(traceLines.length > 0 ? traceLines : ["- 本地缓存回执"]),
+      "",
+      "## 二、查阅综述与核心发现",
+      "",
+      webSynthesisMarkdown.trim(),
+      "",
+      `## 三、核验参考文献（${CITATION_STYLE_LABELS[citationStyle]}）`,
+      "",
+      bib,
+      "",
+    ].join("\n");
+    downloadText("公开接口论文查阅报告.md", reportMd);
+  }, [citationStyle, webResponse, webSynthesisMarkdown]);
+
+  const handleOpenLocalPaperReader = useCallback(
+    (paperId: string, pageNumber = 1, searchQuery?: string, folderId?: string) => {
+      if (paperId.startsWith("lit:")) {
+        const rec = literatureRecords.find((r) => `lit:${r.id}` === paperId);
+        if (rec && onOpenInLiterature) {
+          onOpenInLiterature(rec.doi || rec.title);
+        }
+        return;
+      }
+      if (paperId.startsWith("pub:")) {
+        const pubItem = pinnedPublicItems[paperId.slice(4)];
+        if (pubItem) {
+          const localMatch =
+            fetchedPreviewMap[pubItem.id] ??
+            pubItem.localPreviewPaperId ??
+            findMatchingLocalPaperForLookupItem(
+              pubItem,
+              papers,
+              literatureRecords,
+            )?.id;
+          if (localMatch) {
+            onOpenPaper?.(localMatch);
+            dispatchOpenPaperAtPage({
+              paperId: localMatch,
+              pageNumber: Math.max(1, pageNumber),
+            });
+            return;
+          }
+        }
+        setActiveTab("web-lookup");
+        setFeedbackBanner(
+          "该文献尚未下载本地 PDF，可在「全网公开接口查阅」卡片点击「公开接口取全文并精读」一键拉取。",
+        );
+        return;
+      }
+      onOpenPaper?.(paperId);
+      dispatchOpenPaperAtPage({
+        paperId,
+        pageNumber: Math.max(1, pageNumber),
+        ...(searchQuery ? { searchQuery: searchQuery.slice(0, 80) } : {}),
+        ...(folderId ? { folderId } : {}),
+      });
+    },
+    [
+      fetchedPreviewMap,
+      literatureRecords,
+      onOpenInLiterature,
+      onOpenPaper,
+      papers,
+      pinnedPublicItems,
+    ],
+  );
+
+  const handleFetchPublicPdfAndRead = useCallback(
+    async (item: PublicLookupPaperItem) => {
+      const existingLocalId =
+        fetchedPreviewMap[item.id] ??
+        item.localPreviewPaperId ??
+        findMatchingLocalPaperForLookupItem(item, papers, literatureRecords)?.id;
+
+      if (existingLocalId) {
+        handleOpenLocalPaperReader(
+          existingLocalId,
+          1,
+          webResponse?.query?.slice(0, 60),
+        );
+        return;
+      }
+
+      const fetchPdfFn =
+        (literature as PublicLiteratureCapableAPI | undefined)?.publicFetchPdf ??
+        (typeof window !== "undefined"
+          ? (
+              window.illuminate?.literature as
+                | PublicLiteratureCapableAPI
+                | undefined
+            )?.publicFetchPdf
+          : undefined);
+
+      if (typeof fetchPdfFn !== "function") {
+        const safeUrl = buildSafeExternalPaperUrl(item);
+        if (safeUrl && typeof window !== "undefined") {
+          window.open(safeUrl, "_blank", "noopener,noreferrer");
+          setFeedbackBanner(
+            "当前为浏览器预览环境，已在新标签页打开论文公开原文页（Windows 桌面版支持一键拉取 PDF 直接在阅读器精读）。",
+          );
+        } else {
+          setFeedbackBanner(
+            "当前预览环境未连接桌面 PDF 下载通道，请使用 Windows 桌面版一键拉取公开 PDF 精读。",
+          );
+        }
+        return;
+      }
+
+      setFetchingPdfIds((prev) => ({ ...prev, [item.id]: true }));
+      setFetchErrorMap((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+
+      try {
+        const result = await fetchPdfFn({
+          doi: item.doi,
+          arxivId: item.arxivId,
+          pmcid: item.pmcid,
+          title: item.title,
+          authors: item.authors,
+          journal: item.journal,
+          year: item.year,
+          openAccessPdfUrl: item.openAccessPdfUrl,
+          importToPreview: true,
+        });
+
+        if (result.ok && result.previewPaperId) {
+          const previewPaperId = result.previewPaperId;
+          setFetchedPreviewMap((prev) => ({
+            ...prev,
+            [item.id]: previewPaperId,
+          }));
+          setFeedbackBanner(
+            `已通过公开开放获取渠道（${result.source ?? "OA"}）拉取全文 PDF 并导入资料库，正在打开阅读器精读…`,
+          );
+          onOpenPaper?.(previewPaperId);
+          dispatchOpenPaperAtPage({
+            paperId: previewPaperId,
+            pageNumber: 1,
+            ...(webResponse?.query
+              ? { searchQuery: webResponse.query.slice(0, 60) }
+              : {}),
+          });
+        } else {
+          const errMsg =
+            result.error ??
+            "当前公开开放获取渠道暂未提供该论文的直接 PDF，可点击「打开 DOI 原文页」核对。";
+          setFetchErrorMap((prev) => ({ ...prev, [item.id]: errMsg }));
+          setFeedbackBanner(errMsg);
+        }
+      } catch (cause) {
+        const errMsg =
+          cause instanceof Error ? cause.message : "拉取公开 PDF 失败。";
+        setFetchErrorMap((prev) => ({ ...prev, [item.id]: errMsg }));
+        setFeedbackBanner(errMsg);
+      } finally {
+        setFetchingPdfIds((prev) => ({ ...prev, [item.id]: false }));
+      }
+    },
+    [
+      fetchedPreviewMap,
+      handleOpenLocalPaperReader,
+      literature,
+      literatureRecords,
+      onOpenPaper,
+      papers,
+      webResponse?.query,
+    ],
+  );
+
+  // Aggregate per-source trace summaries for Step 2 trace UI
+  const sourceTraceSummary = useMemo(() => {
+    const traces = webResponse?.traces ?? [];
+    const queried = webResponse?.sourcesQueried ?? enabledSources;
+    return PUBLIC_ACADEMIC_SOURCES.map((src) => {
+      const matching = traces.filter((t) => t.source === src.id);
+      const isEnabled = queried.includes(src.id);
+      const totalHits = matching.reduce((acc, t) => acc + t.count, 0);
+      const maxDurationMs =
+        matching.length > 0
+          ? Math.max(...matching.map((t) => t.durationMs))
+          : 0;
+      const hasOk = matching.some((t) => t.status === "ok");
+      const status: PublicSourceTraceEntry["status"] | "idle" =
+        matching.length === 0
+          ? "idle"
+          : hasOk
+            ? "ok"
+            : matching[0]!.status;
+      return {
+        ...src,
+        shortLabel: PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS[src.id],
+        isEnabled,
+        callCount: matching.length,
+        totalHits,
+        maxDurationMs,
+        status,
+      };
+    });
+  }, [enabledSources, webResponse]);
+
+  const webHighlightKeywords = useMemo(() => {
+    const raw = [
+      webResponse?.query ?? webQuery,
+      ...(webResponse?.executedQueries ?? []),
+    ].join(" ");
+    return [
+      ...new Set(
+        raw
+          .split(/[\s,，;；/()]+/)
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 2),
+      ),
+    ].slice(0, 12);
+  }, [webQuery, webResponse]);
+
+  const allKnownPublicItems = useMemo<readonly PublicLookupPaperItem[]>(() => {
+    const map = new Map<string, PublicLookupPaperItem>();
+    for (const item of Object.values(pinnedPublicItems)) {
+      map.set(item.id, item);
+    }
+    for (const item of webResponse?.items ?? []) {
+      map.set(item.id, item);
+    }
+    return [...map.values()];
+  }, [pinnedPublicItems, webResponse]);
+
+  const passageHits = useMemo<readonly PaperPassageHit[]>(() => {
+    void indexTick;
+    if (!query.trim()) return [];
+    const favoritesOnly = scopeFilter === "__favorites__";
+    const folderID =
+      scopeFilter !== "__all__" && scopeFilter !== "__favorites__"
+        ? scopeFilter
+        : undefined;
+    return searchAcrossPapers(
+      papers,
+      query,
+      {
+        folderID,
+        favoritesOnly,
+        yearFrom: parsedYearFrom,
+        yearTo: parsedYearTo,
+        includeLiteratureRecords,
+        limit: 80,
+        maxHitsPerPaper: 6,
+      },
+      literatureRecords,
+    );
+  }, [
+    papers,
+    query,
+    scopeFilter,
+    parsedYearFrom,
+    parsedYearTo,
+    includeLiteratureRecords,
+    literatureRecords,
+    indexTick,
+  ]);
+
+  const matrixRows = useMemo(() => {
+    void indexTick;
+    if (selectedMatrixIds.length === 0) return [];
+    return buildPaperComparisonMatrix(papers, {
+      selectedPaperIds: selectedMatrixIds,
+      literatureRecords,
+      publicLookupItems: allKnownPublicItems,
+    });
+  }, [
+    papers,
+    selectedMatrixIds,
+    literatureRecords,
+    allKnownPublicItems,
+    indexTick,
+  ]);
+
+  const formattedBibliography = useMemo(() => {
+    if (matrixRows.length === 0) return "";
+    return formatAcademicCitationBatch(
+      matrixRows.map(comparisonRowToCitationInput),
+      citationStyle,
+    );
+  }, [matrixRows, citationStyle]);
+
+  const handleQuoteToPaperNote = useCallback(
+    (hit: PaperPassageHit, hitKey: string) => {
+      const targetPaper = papers.find((p) => p.id === hit.paperId);
+      if (!targetPaper || !onSaveNotes) {
+        setFeedbackBanner(
+          "该条目尚未导入为本地 PDF 论文，暂不支持直接写入单篇阅读笔记。",
+        );
+        return;
+      }
+      const pageBadge = hit.pageNumber ? ` [p.${hit.pageNumber}]` : "";
+      const verbatim = `${hit.snippetBefore}${hit.matchedText}${hit.snippetAfter}`
+        .replace(/\s+/g, " ")
+        .trim();
+      const quoteBlock = `> ${verbatim}${pageBadge}\n— 查阅词：\`${query.trim()}\``;
+      const existing = targetPaper.notes?.trim() ?? "";
+      const nextNotes = existing ? `${existing}\n\n${quoteBlock}` : quoteBlock;
+      onSaveNotes(targetPaper.id, nextNotes);
+      setQuotedHitKeys((prev) => ({ ...prev, [hitKey]: true }));
+      setFeedbackBanner(
+        `已将原文片段${pageBadge} 摘录至《${scrub(targetPaper.title)}》研究笔记。`,
+      );
+    },
+    [onSaveNotes, papers, query, scrub],
+  );
+
+  const toggleMatrixPaper = useCallback(
+    (matrixId: string, pubItem?: PublicLookupPaperItem) => {
+      if (pubItem) {
+        setPinnedPublicItems((prev) => ({ ...prev, [pubItem.id]: pubItem }));
+      }
+      setSelectedMatrixIds((prev) => {
+        if (prev.includes(matrixId)) {
+          return prev.filter((id) => id !== matrixId);
+        }
+        if (prev.length >= 8) {
+          setFeedbackBanner(
+            "横向对比矩阵最多同时勾选 8 篇论文，以保证表格清晰可读。",
+          );
+          return prev;
+        }
+        return [...prev, matrixId];
+      });
+    },
+    [],
+  );
+
+  const deterministicCrossSynthesis = useMemo(() => {
+    if (matrixRows.length === 0) return "";
+    const years = matrixRows
+      .map((r) => r.year)
+      .filter((y): y is number => typeof y === "number");
+    const yearSpan =
+      years.length >= 2
+        ? `${Math.min(...years)}–${Math.max(...years)} 年`
+        : years.length === 1
+          ? `${years[0]} 年`
+          : "年份待补充";
+
+    const conceptFreq = new Map<string, number>();
+    for (const row of matrixRows) {
+      for (const c of row.keyConcepts) {
+        conceptFreq.set(c, (conceptFreq.get(c) ?? 0) + 1);
+      }
+    }
+    const sharedConcepts = Array.from(conceptFreq.entries())
+      .filter(([, count]) => count >= 2)
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, count]) => `${name}（${count} 篇共享）`);
+
+    const papersWithMetrics = matrixRows.filter(
+      (r) => r.detectedMetrics.length > 0,
+    );
+    const publicRowCount = matrixRows.filter(
+      (r) => r.sourceType === "public-lookup",
+    ).length;
+
+    const lines = [
+      `**离线确定性横向归纳**（共对比 **${matrixRows.length}** 篇文献${
+        publicRowCount > 0 ? `，含 ${publicRowCount} 篇公开接口实时检索文献` : ""
+      }，时间跨度：${yearSpan}）：`,
+      sharedConcepts.length > 0
+        ? `- **跨篇共享核心概念**：${sharedConcepts.slice(0, 6).join("、")}`
+        : "- **核心概念分布**：各篇侧重不同子方向（详见下表「核心概念」列）",
+      papersWithMetrics.length > 0
+        ? `- **原文定量证据覆盖**：已在 ${papersWithMetrics.length}/${matrixRows.length} 篇文献中提取实测产率/选择性/反应条件指标（本地 PDF 点击任意 \`[p.X]\` 可直达原页核对）。`
+        : "- **原文定量证据覆盖**：当前所选文献暂未检出数值型指标，可拉取 OA PDF 或点击右上角「建立/刷新全文索引」提取全文页码。",
+    ];
+    return lines.join("\n");
+  }, [matrixRows]);
+
+  const handleRunAiComparison = useCallback(async () => {
+    const aiClient =
+      ai ?? (typeof window !== "undefined" ? window.illuminate?.ai : undefined);
+    if (!aiClient || matrixRows.length < 2) {
+      setAiSynthesisText(deterministicCrossSynthesis);
+      return;
+    }
+
+    setAiSynthesizing(true);
+    setAiSynthesisText("");
+    try {
+      const evidencePayload = matrixRows
+        .map((row, idx) => {
+          const metrics =
+            row.detectedMetrics.length > 0
+              ? row.detectedMetrics.join("; ")
+              : "未检出定量数值";
+          return [
+            `### 文献 ${idx + 1}: ${row.title}`,
+            `- 作者/期刊/年份/DOI: ${row.authorsLabel} | ${row.journal ?? "未知期刊"} | ${row.year ?? "n.d."} | ${row.doi ?? "无 DOI"}`,
+            `- 核心摘要: ${row.coreSummary}`,
+            `- 原文定量指标与实验条件: ${metrics}`,
+            `- 核心概念: ${row.keyConcepts.join("、") || "无"}`,
+          ].join("\n");
+        })
+        .join("\n\n");
+
+      const prompt = [
+        "请基于以下多篇论文已提取的真实摘要与定量实验指标，撰写结构化横向对比归纳（约 350–550 字）：",
+        "1. **研究方法与催化/体系路线差异**；",
+        "2. **关键定量指标（产率、选择性、转化率、温和度等）横向优劣对比**（严格保留原文数值与 [p.页码] 标记，严禁编造任何未给出的数值或文献）；",
+        "3. **对当前实验设计的启发与待验证空白**。",
+        "",
+        evidencePayload,
+      ].join("\n");
+
+      const generated = await aiClient.generate(
+        buildAcademicSystemPrompt(preferences ?? defaultPreferences),
+        [{ role: "user", content: prompt }],
+        2_400,
+      );
+      setAiSynthesisText(generated.trim() || deterministicCrossSynthesis);
+    } catch (cause) {
+      setAiSynthesisText(
+        `${deterministicCrossSynthesis}\n\n> AI 深度归纳未能完成：${
+          cause instanceof Error ? cause.message : "请检查模型连接设置"
+        }`,
+      );
+    } finally {
+      setAiSynthesizing(false);
+    }
+  }, [ai, deterministicCrossSynthesis, matrixRows, preferences]);
+
+  const handleCancelAiComparison = useCallback(() => {
+    const aiClient =
+      ai ?? (typeof window !== "undefined" ? window.illuminate?.ai : undefined);
+    void aiClient?.cancel();
+    setAiSynthesizing(false);
+  }, [ai]);
+
+  const handleSaveMatrixToProjectNote = useCallback(async () => {
+    if (matrixRows.length === 0) return;
+    const md = [
+      exportComparisonMatrixMarkdown(matrixRows, citationStyle).trim(),
+      aiSynthesisText
+        ? `\n\n## 横向归纳总结\n\n${aiSynthesisText.trim()}\n`
+        : "",
+    ].join("");
+    const title = `多篇论文横向对比（${matrixRows.length} 篇 · ${new Date().toLocaleDateString("zh-CN")}）`;
+    try {
+      await saveResearchNote(effectiveProjectID, title, md);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("illuminate:workspace-documents-changed", {
+            detail: { namespace: "notes", projectID: effectiveProjectID },
+          }),
+        );
+      }
+      setFeedbackBanner(
+        `已将横向对比表与参考文献存入当前项目研究笔记：《${title}》。`,
+      );
+    } catch (cause) {
+      setFeedbackBanner(
+        cause instanceof Error ? cause.message : "保存项目研究笔记失败。",
+      );
+    }
+  }, [aiSynthesisText, citationStyle, effectiveProjectID, matrixRows]);
+
+  const handleCopyAllCitations = useCallback(async () => {
+    if (!formattedBibliography) return;
+    try {
+      await navigator.clipboard.writeText(formattedBibliography);
+      setFeedbackBanner(
+        `已复制全部 ${matrixRows.length} 篇 ${CITATION_STYLE_LABELS[citationStyle]} 标准引文到剪贴板。`,
+      );
+    } catch {
+      setFeedbackBanner(
+        "浏览器环境限制剪贴板访问，请使用右侧「下载引文文件」导出。",
+      );
+    }
+  }, [citationStyle, formattedBibliography, matrixRows.length]);
+
+  const handleDownloadCitations = useCallback(() => {
+    if (!formattedBibliography) return;
+    const ext =
+      citationStyle === "bibtex"
+        ? "bib"
+        : citationStyle === "ris"
+          ? "ris"
+          : "txt";
+    const mime =
+      citationStyle === "bibtex"
+        ? "application/x-bibtex;charset=utf-8"
+        : citationStyle === "ris"
+          ? "application/x-research-info-systems;charset=utf-8"
+          : "text/plain;charset=utf-8";
+    downloadText(
+      `illuminate-citations-${citationStyle}.${ext}`,
+      formattedBibliography,
+      mime,
+    );
+  }, [citationStyle, formattedBibliography]);
+
+  return (
+    <WorkspaceModuleShell
+      title="论文查阅"
+      command="/lookup"
+      icon="search"
+      categoryLabel="文献与资料 · 论文查阅"
+      chrome={chrome}
+    >
+      <div className="paper-lookup-root">
+        <header className="paper-lookup-glass-header">
+          <div className="paper-lookup-brand">
+            <span className="paper-lookup-brand-icon">
+              <Icon name="search" size={18} />
+            </span>
+            <div className="paper-lookup-brand-copy">
+              <h1>论文查阅（论文查阅台）</h1>
+              <p>
+                五大免密钥公开学术接口自主多路查阅 · Europe PMC 开放全文片段 ·
+                本地 PDF 跨篇页码精读 · 横向对比与标准引文
+              </p>
+            </div>
+          </div>
+
+          <div
+            className="paper-lookup-tabs"
+            role="tablist"
+            aria-label="论文查阅功能分区"
+          >
+            <button
+              type="button"
+              role="tab"
+              className="paper-lookup-tab"
+              aria-selected={activeTab === "web-lookup"}
+              onClick={() => setActiveTab("web-lookup")}
+            >
+              <Icon name="spark" size={14} />
+              <span>全网公开接口查阅</span>
+              {webResponse && (
+                <span className="paper-lookup-tab-count">
+                  {webResponse.items.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="paper-lookup-tab"
+              aria-selected={activeTab === "lookup"}
+              onClick={() => setActiveTab("lookup")}
+            >
+              <Icon name="search" size={14} />
+              <span>本地 PDF 跨篇原文检索</span>
+              {query.trim() && (
+                <span className="paper-lookup-tab-count">
+                  {passageHits.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="paper-lookup-tab"
+              aria-selected={activeTab === "matrix"}
+              onClick={() => setActiveTab("matrix")}
+            >
+              <Icon name="grid" size={14} />
+              <span>多篇横向对比矩阵</span>
+              <span className="paper-lookup-tab-count">
+                {selectedMatrixIds.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="paper-lookup-tab"
+              aria-selected={activeTab === "citations"}
+              onClick={() => setActiveTab("citations")}
+            >
+              <Icon name="book" size={14} />
+              <span>标准引文与题录导出</span>
+            </button>
+          </div>
+
+          <div className="paper-lookup-index-bar">
+            <span
+              className="paper-lookup-index-pill"
+              role="status"
+              title="五大公开接口免密钥直连 + 本地 PDF 逐页全文内存缓存"
+            >
+              <span
+                className="paper-lookup-index-dot"
+                data-busy={indexing || webSearching ? "true" : "false"}
+              />
+              <span>
+                {webSearching
+                  ? "正在并发检索 5 大公开学术库…"
+                  : indexing
+                    ? `正在索引 ${indexProgress.done}/${indexProgress.total} 篇 PDF…`
+                    : `5 大公开源就绪 · 本地已索引 ${indexStats.indexedPdfCount}/${indexStats.totalPapers} 篇 PDF`}
+              </span>
+            </span>
+            {activeTab === "lookup" && (
+              <button
+                type="button"
+                className="paper-lookup-action-btn"
+                disabled={indexing || papers.length === 0}
+                onClick={() => void runFullTextIndex(true)}
+              >
+                <Icon name="refresh" size={13} />
+                <span>建立/刷新全文索引</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {feedbackBanner && (
+          <div className="paper-lookup-banner" role="status">
+            <span>{feedbackBanner}</span>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="关闭提示"
+              onClick={() => setFeedbackBanner("")}
+            >
+              <Icon name="close" size={13} />
+            </button>
+          </div>
+        )}
+
+        <div className="paper-lookup-body">
+          {/* ================================================================
+              TAB 1 (DEFAULT): 全网公开接口查阅 (AI Public Web Lookup)
+             ================================================================ */}
+          {activeTab === "web-lookup" && (
+            <>
+              <section
+                className="paper-lookup-glass-panel"
+                aria-label="公开学术接口自主多路查阅栏"
+              >
+                <form
+                  className="paper-lookup-web-search-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleRunPublicWebLookup();
+                  }}
+                >
+                  <div className="paper-lookup-search-box paper-lookup-search-box--hero">
+                    <Icon name="search" size={17} />
+                    <input
+                      type="search"
+                      className="paper-lookup-search-input"
+                      aria-label="公开学术接口全网查阅输入框"
+                      placeholder="输入课题、科学问题、关键词或 DOI，AI 自动拆解多路检索词并并发查阅 5 大公开学术库…"
+                      value={webQuery}
+                      onChange={(e) => setWebQuery(e.target.value)}
+                    />
+                    {webQuery && (
+                      <button
+                        type="button"
+                        className="icon-button"
+                        aria-label="清空课题输入"
+                        onClick={() => setWebQuery("")}
+                      >
+                        <Icon name="close" size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="paper-lookup-hero-submit"
+                    disabled={webSearching || !webQuery.trim()}
+                  >
+                    <Icon name="spark" size={15} />
+                    <span>
+                      {webSearching ? "正在全网查阅…" : "自主全网查阅"}
+                    </span>
+                  </button>
+                </form>
+
+                <div className="paper-lookup-sources-toolbar">
+                  <div
+                    className="paper-lookup-source-pills"
+                    role="group"
+                    aria-label="公开免密钥学术数据源开关"
+                  >
+                    <span className="paper-lookup-chip-label">
+                      优先公开接口：
+                    </span>
+                    {PUBLIC_ACADEMIC_SOURCES.map((source) => {
+                      const active = enabledSources.includes(source.id);
+                      return (
+                        <button
+                          key={source.id}
+                          type="button"
+                          className="paper-lookup-source-pill"
+                          data-active={active ? "true" : "false"}
+                          aria-pressed={active}
+                          onClick={() => togglePublicSource(source.id)}
+                        >
+                          <span className="paper-lookup-source-check">
+                            {active ? "✓" : "○"}
+                          </span>
+                          <span>{source.label}</span>
+                          <small className="paper-lookup-free-tag">
+                            公开免密钥
+                          </small>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="paper-lookup-web-filters">
+                    <label className="paper-lookup-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={webOpenAccessOnly}
+                        onChange={(e) => setWebOpenAccessOnly(e.target.checked)}
+                      />
+                      <span>仅看开放全文 (OA)</span>
+                    </label>
+
+                    <label className="paper-lookup-field">
+                      <span>年份</span>
+                      <input
+                        type="number"
+                        className="paper-lookup-year-input"
+                        placeholder="起始年"
+                        aria-label="公开检索起始年份"
+                        value={webYearFromInput}
+                        onChange={(e) => setWebYearFromInput(e.target.value)}
+                      />
+                      <span>—</span>
+                      <input
+                        type="number"
+                        className="paper-lookup-year-input"
+                        placeholder="截止年"
+                        aria-label="公开检索截止年份"
+                        value={webYearToInput}
+                        onChange={(e) => setWebYearToInput(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="paper-lookup-chips-row">
+                  <span className="paper-lookup-chip-label">
+                    课题查阅示例：
+                  </span>
+                  {PUBLIC_WEB_EXAMPLE_TOPICS.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      className="paper-lookup-query-chip"
+                      disabled={webSearching}
+                      data-active={webQuery === item.query ? "true" : undefined}
+                      onClick={() => void handleRunPublicWebLookup(item.query)}
+                    >
+                      <Icon name="spark" size={12} />
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* Live Autonomous Lookup Trace Card */}
+              {(webSearching || webResponse) && (
+                <section
+                  className="paper-lookup-trace-card"
+                  aria-label="公开接口自主查阅轨迹"
+                >
+                  <div className="paper-lookup-trace-header">
+                    <div className="paper-lookup-hit-title-group">
+                      <Icon name="network" size={15} />
+                      <strong>公开接口自主查阅轨迹</strong>
+                      <span className="paper-lookup-badge paper-lookup-badge--source">
+                        {webPlannerUsedAI
+                          ? "AI 多路检索拆解"
+                          : "双语学术词典确定性拆解"}
+                      </span>
+                    </div>
+                    {webStageLabel ? (
+                      <span className="paper-lookup-trace-live">
+                        {webStageLabel}
+                      </span>
+                    ) : (
+                      webResponse && (
+                        <span className="paper-lookup-trace-meta">
+                          总耗时 {webResponse.durationMs} ms · 免 API Key 直连
+                        </span>
+                      )
+                    )}
+                  </div>
+
+                  <div className="paper-lookup-trace-grid">
+                    <div className="paper-lookup-trace-step">
+                      <span className="paper-lookup-trace-step-num">
+                        Step 1 · 多路检索词拆解
+                      </span>
+                      <div className="paper-lookup-trace-queries">
+                        {(
+                          webResponse?.executedQueries ?? webPlannedQueries
+                        ).map((q) => (
+                          <code key={q} className="paper-lookup-executed-pill">
+                            {scrub(q)}
+                          </code>
+                        ))}
+                      </div>
+                      {webStrategyNote && (
+                        <small className="paper-lookup-trace-note">
+                          {webStrategyNote}
+                        </small>
+                      )}
+                    </div>
+
+                    <div className="paper-lookup-trace-step">
+                      <span className="paper-lookup-trace-step-num">
+                        Step 2 · 五源并发公开接口状态
+                      </span>
+                      <div className="paper-lookup-trace-sources">
+                        {sourceTraceSummary
+                          .filter((s) => s.isEnabled)
+                          .map((src) => (
+                            <span
+                              key={src.id}
+                              className="paper-lookup-trace-source-chip"
+                              data-status={src.status}
+                            >
+                              <strong>{src.label}</strong>
+                              <span>
+                                {src.status === "idle"
+                                  ? "请求中…"
+                                  : `${src.totalHits} 条 · ${src.maxDurationMs}ms`}
+                              </span>
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+
+                    <div className="paper-lookup-trace-step">
+                      <span className="paper-lookup-trace-step-num">
+                        Step 3 · DOI 融合去重与开放全文识别
+                      </span>
+                      <div className="paper-lookup-trace-stats">
+                        <span>
+                          去重文献{" "}
+                          <strong>
+                            {webResponse?.deduplicatedCount ?? 0}
+                          </strong>{" "}
+                          篇（原始命中 {webResponse?.totalRawHits ?? 0} 条）
+                        </span>
+                        <span>
+                          开放全文 (OA){" "}
+                          <strong>{webResponse?.openAccessCount ?? 0}</strong>{" "}
+                          篇
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="paper-lookup-trace-step">
+                      <span className="paper-lookup-trace-step-num">
+                        Step 4 · 带引文证据综述
+                      </span>
+                      <div className="paper-lookup-trace-stats">
+                        <span>
+                          零幻觉 DOI 守卫已启用 · 仅引用真实检索条目{" "}
+                          {webResponse && webResponse.items.length > 0
+                            ? `[1]..[${Math.min(10, webResponse.items.length)}]`
+                            : ""}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* Empty Welcome State before first search */}
+              {!webResponse && !webSearching && (
+                <div className="paper-lookup-empty">
+                  <Icon name="search" size={28} />
+                  <strong>
+                    优先调用五大公开学术接口，像 AI 一样自主多路查阅全网真实论文
+                  </strong>
+                  <p>
+                    无需配置任何商业 API Key 或外部 CLI，输入任意课题、科学问题或
+                    DOI，即可并发检索 <code>OpenAlex</code>、
+                    <code>Crossref</code>、<code>Europe PMC</code>、
+                    <code>arXiv</code> 与 <code>Semantic Scholar</code>
+                    ，自动提取开放全文原文段落、生成零幻觉引文综述，并一键拉取公开
+                    OA PDF 进入阅读器精读。
+                  </p>
+                </div>
+              )}
+
+              {/* Grounded Lookup Synthesis Card + Retrieved Paper Cards */}
+              {webResponse && (
+                <>
+                  <section
+                    className="paper-lookup-ai-card"
+                    aria-label="查阅综述与核心发现"
+                  >
+                    <div className="paper-lookup-ai-card-header">
+                      <div className="paper-lookup-hit-title-group">
+                        <Icon name="spark" size={15} />
+                        <strong>查阅综述与核心发现</strong>
+                        <span className="paper-lookup-badge paper-lookup-badge--doi">
+                          {webSynthesisUsedAI
+                            ? "AI 深度综述 · 真实 DOI 守卫核验 ✓"
+                            : "结构化证据综述 · 零幻觉真源引文"}
+                        </span>
+                      </div>
+
+                      <div className="paper-lookup-matrix-actions">
+                        {webResponse.items.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                              disabled={webSynthesizingAI}
+                              onClick={() => void handleRunAiWebSynthesis()}
+                            >
+                              <Icon name="spark" size={13} />
+                              <span>
+                                {webSynthesizingAI
+                                  ? "正在生成 AI 综述…"
+                                  : "AI 深度综述"}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="paper-lookup-action-btn"
+                              onClick={handleExportWebLookupReport}
+                            >
+                              <Icon name="document" size={13} />
+                              <span>导出查阅报告 (.md)</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="paper-lookup-action-btn"
+                              onClick={() => {
+                                const topMatrixIds = webResponse.items
+                                  .slice(0, 6)
+                                  .map((it) => {
+                                    const localId =
+                                      fetchedPreviewMap[it.id] ??
+                                      it.localPreviewPaperId ??
+                                      findMatchingLocalPaperForLookupItem(
+                                        it,
+                                        papers,
+                                        literatureRecords,
+                                      )?.id;
+                                    return localId ?? `pub:${it.id}`;
+                                  });
+                                setSelectedMatrixIds(topMatrixIds);
+                                setActiveTab("matrix");
+                              }}
+                            >
+                              <Icon name="grid" size={13} />
+                              <span>前 {Math.min(6, webResponse.items.length)} 篇载入对比矩阵</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <MarkdownText text={scrub(webSynthesisMarkdown)} />
+                  </section>
+
+                  {webResponse.items.length === 0 ? (
+                    <div className="paper-lookup-empty">
+                      <Icon name="document" size={26} />
+                      <strong>所选公开学术接口暂未返回匹配文献</strong>
+                      <p>
+                        可尝试取消「仅看开放全文 (OA)」筛选、放宽年份区间，或使用更通用的英文学术关键词重新查阅。
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="paper-lookup-results-header">
+                        <span>
+                          共融合去重{" "}
+                          <strong>{webResponse.items.length}</strong>{" "}
+                          篇高相关文献（其中开放获取全文 OA{" "}
+                          <strong>
+                            {
+                              webResponse.items.filter((it) => it.isOpenAccess)
+                                .length
+                            }
+                          </strong>{" "}
+                          篇）
+                        </span>
+                      </div>
+
+                      <div className="paper-lookup-hit-list">
+                        {webResponse.items.map((item, idx) => {
+                          const rankNum = idx + 1;
+                          const matchedLocalPaper =
+                            findMatchingLocalPaperForLookupItem(
+                              item,
+                              papers,
+                              literatureRecords,
+                            );
+                          const resolvedLocalId =
+                            fetchedPreviewMap[item.id] ??
+                            item.localPreviewPaperId ??
+                            matchedLocalPaper?.id;
+                          const justFetched = Boolean(
+                            fetchedPreviewMap[item.id],
+                          );
+                          const isFetchingPdf = Boolean(
+                            fetchingPdfIds[item.id],
+                          );
+                          const fetchErr = fetchErrorMap[item.id];
+                          const matrixId =
+                            resolvedLocalId ?? `pub:${item.id}`;
+                          const inMatrix =
+                            selectedMatrixIds.includes(matrixId) ||
+                            selectedMatrixIds.includes(`pub:${item.id}`);
+                          const xmlSnippets = item.fullTextSnippets.filter(
+                            (s) => s.source === "europepmc-xml",
+                          );
+                          const abstractExpanded = Boolean(
+                            expandedAbstractIds[item.id],
+                          );
+                          const abstractText = item.abstract?.trim() ?? "";
+                          const shownAbstract =
+                            abstractText.length > 340 && !abstractExpanded
+                              ? `${abstractText.slice(0, 340).trim()}…`
+                              : abstractText;
+                          const safeExternalUrl =
+                            buildSafeExternalPaperUrl(item);
+
+                          return (
+                            <article
+                              key={item.id}
+                              className="paper-lookup-hit-card paper-lookup-web-card"
+                            >
+                              <div className="paper-lookup-hit-top">
+                                <div className="paper-lookup-hit-title-group">
+                                  <span className="paper-lookup-badge paper-lookup-badge--page">
+                                    [#{rankNum}]
+                                  </span>
+                                  <strong className="paper-lookup-hit-title">
+                                    {scrub(item.title)}
+                                  </strong>
+                                  {item.isOpenAccess && (
+                                    <span className="paper-lookup-badge paper-lookup-badge--oa">
+                                      公开全文 OA
+                                    </span>
+                                  )}
+                                  {item.isPreprint && (
+                                    <span className="paper-lookup-badge">
+                                      预印本
+                                    </span>
+                                  )}
+                                  {resolvedLocalId && (
+                                    <span className="paper-lookup-badge paper-lookup-badge--doi">
+                                      已在本地资料库
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="paper-lookup-hit-title-group">
+                                  {item.matchedSources.map((src) => (
+                                    <span
+                                      key={src}
+                                      className="paper-lookup-badge paper-lookup-badge--source"
+                                    >
+                                      {PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS[
+                                        src
+                                      ] ?? src}
+                                    </span>
+                                  ))}
+                                  {typeof item.citationCount === "number" && (
+                                    <span className="paper-lookup-badge">
+                                      被引 {item.citationCount}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="paper-lookup-web-meta-line">
+                                <span>
+                                  {item.authors.length > 0
+                                    ? scrub(
+                                        item.authors.length > 4
+                                          ? `${item.authors.slice(0, 4).join(", ")} et al.`
+                                          : item.authors.join(", "),
+                                      )
+                                    : "作者待核"}
+                                </span>
+                                {item.journal && (
+                                  <span>· {scrub(item.journal)}</span>
+                                )}
+                                {item.year !== undefined && (
+                                  <span>· {item.year}</span>
+                                )}
+                                {item.doi && (
+                                  <span
+                                    className="paper-lookup-badge paper-lookup-badge--doi"
+                                    title={`已核验 DOI: ${item.doi}`}
+                                  >
+                                    DOI: {item.doi}
+                                  </span>
+                                )}
+                                {item.pmcid && (
+                                  <span className="paper-lookup-badge">
+                                    {item.pmcid}
+                                  </span>
+                                )}
+                                {item.arxivId && (
+                                  <span className="paper-lookup-badge">
+                                    arXiv:{item.arxivId}
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Europe PMC Open-Access Verbatim Full-Text Body Snippets */}
+                              {xmlSnippets.length > 0 && (
+                                <div className="paper-lookup-epmc-snippets">
+                                  {xmlSnippets.slice(0, 2).map((snip, sIdx) => (
+                                    <blockquote
+                                      key={`${item.id}-xml-${sIdx}`}
+                                      className="paper-lookup-passage paper-lookup-passage--oa"
+                                    >
+                                      <div className="paper-lookup-snippet-tag">
+                                        [{scrub(snip.section)} 原文段落 · Europe
+                                        PMC 开放全文]
+                                      </div>
+                                      <div>
+                                        {renderKeywordHighlightedText(
+                                          scrub(snip.text),
+                                          webHighlightKeywords,
+                                        )}
+                                      </div>
+                                    </blockquote>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Abstract with Keyword Highlighting */}
+                              {shownAbstract && (
+                                <div className="paper-lookup-web-abstract">
+                                  <span className="paper-lookup-abstract-label">
+                                    摘要：
+                                  </span>
+                                  <span>
+                                    {renderKeywordHighlightedText(
+                                      scrub(shownAbstract),
+                                      webHighlightKeywords,
+                                    )}
+                                  </span>
+                                  {abstractText.length > 340 && (
+                                    <button
+                                      type="button"
+                                      className="paper-lookup-inline-link"
+                                      onClick={() =>
+                                        setExpandedAbstractIds((prev) => ({
+                                          ...prev,
+                                          [item.id]: !abstractExpanded,
+                                        }))
+                                      }
+                                    >
+                                      {abstractExpanded ? "收起摘要" : "展开全文摘要"}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
+                              {fetchErr && (
+                                <div className="paper-lookup-inline-error">
+                                  {fetchErr}
+                                </div>
+                              )}
+
+                              <div className="paper-lookup-hit-actions">
+                                {resolvedLocalId ? (
+                                  <button
+                                    type="button"
+                                    className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                                    onClick={() =>
+                                      handleOpenLocalPaperReader(
+                                        resolvedLocalId,
+                                        1,
+                                        webResponse.query.slice(0, 60),
+                                      )
+                                    }
+                                  >
+                                    <Icon name="document" size={13} />
+                                    <span>
+                                      {justFetched
+                                        ? "立即打开 PDF 精读"
+                                        : "打开本地 PDF 精读"}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                                    disabled={isFetchingPdf}
+                                    onClick={() =>
+                                      void handleFetchPublicPdfAndRead(item)
+                                    }
+                                  >
+                                    <Icon name="import" size={13} />
+                                    <span>
+                                      {isFetchingPdf
+                                        ? "正在拉取公开 PDF…"
+                                        : "公开接口取全文并精读"}
+                                    </span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  className="paper-lookup-action-btn"
+                                  data-selected={inMatrix ? "true" : undefined}
+                                  aria-pressed={inMatrix}
+                                  onClick={() =>
+                                    toggleMatrixPaper(matrixId, item)
+                                  }
+                                >
+                                  <Icon
+                                    name={inMatrix ? "check" : "grid"}
+                                    size={13}
+                                  />
+                                  <span>
+                                    {inMatrix
+                                      ? "已加入对比矩阵"
+                                      : "加入对比矩阵"}
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  className="paper-lookup-action-btn"
+                                  onClick={() => {
+                                    const formatted = formatAcademicCitation(
+                                      publicLookupItemToCitationInput(item),
+                                      citationStyle,
+                                      rankNum,
+                                    );
+                                    void navigator.clipboard
+                                      ?.writeText(formatted)
+                                      .then(() =>
+                                        setFeedbackBanner(
+                                          `已复制 [#${rankNum}]《${scrub(item.title)}》${CITATION_STYLE_LABELS[citationStyle]} 引文。`,
+                                        ),
+                                      )
+                                      .catch(() =>
+                                        setFeedbackBanner(formatted),
+                                      );
+                                  }}
+                                >
+                                  <Icon name="copy" size={13} />
+                                  <span>复制引文</span>
+                                </button>
+
+                                {safeExternalUrl && (
+                                  <a
+                                    href={safeExternalUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="paper-lookup-action-btn paper-lookup-external-link"
+                                  >
+                                    <Icon name="book" size={13} />
+                                    <span>
+                                      {item.doi
+                                        ? "打开 DOI 原文页"
+                                        : "打开公开原文页"}
+                                    </span>
+                                  </a>
+                                )}
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+            </>
+          )}
+
+          {/* ================================================================
+              TAB 2: 本地 PDF 跨篇原文检索 (Local PDF Passage Search)
+             ================================================================ */}
+          {activeTab === "lookup" && (
+            <>
+              <section
+                className="paper-lookup-glass-panel"
+                aria-label="跨论文检索范围与关键词"
+              >
+                <div className="paper-lookup-scope-row">
+                  <label className="paper-lookup-field">
+                    <span>检索范围</span>
+                    <select
+                      className="paper-lookup-select"
+                      aria-label="论文检索范围"
+                      value={scopeFilter}
+                      onChange={(e) => setScopeFilter(e.target.value)}
+                    >
+                      <option value="__all__">
+                        全部本地论文 ({papers.length})
+                      </option>
+                      <option value="__favorites__">
+                        仅收藏 ({papers.filter((p) => p.isFavorite).length})
+                      </option>
+                      {folders.map((folder) => {
+                        const count = papers.filter(
+                          (p) => p.folderID === folder.id,
+                        ).length;
+                        return (
+                          <option key={folder.id} value={folder.id}>
+                            文件夹 · {scrub(folder.name)} ({count})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+
+                  <label className="paper-lookup-field">
+                    <span>年份</span>
+                    <input
+                      type="number"
+                      className="paper-lookup-year-input"
+                      placeholder="起始年"
+                      aria-label="起始年份"
+                      value={yearFromInput}
+                      onChange={(e) => setYearFromInput(e.target.value)}
+                    />
+                    <span>—</span>
+                    <input
+                      type="number"
+                      className="paper-lookup-year-input"
+                      placeholder="截止年"
+                      aria-label="截止年份"
+                      value={yearToInput}
+                      onChange={(e) => setYearToInput(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="paper-lookup-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={includeLiteratureRecords}
+                      onChange={(e) =>
+                        setIncludeLiteratureRecords(e.target.checked)
+                      }
+                    />
+                    <span>
+                      含已检索 Literature 题录
+                      {literatureRecords.length > 0
+                        ? ` (${literatureRecords.length})`
+                        : ""}
+                    </span>
+                  </label>
+
+                  {onImport && (
+                    <button
+                      type="button"
+                      className="paper-lookup-action-btn"
+                      style={{ marginInlineStart: "auto" }}
+                      onClick={onImport}
+                    >
+                      <Icon name="import" size={13} />
+                      <span>导入本地 PDF</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="paper-lookup-search-box">
+                  <Icon name="search" size={16} />
+                  <input
+                    type="search"
+                    className="paper-lookup-search-input"
+                    aria-label="跨论文全文检索输入框"
+                    placeholder='输入多关键词或精确短语（如："94.2% yield" Pd/C、80 °C、ketyl radical、外标定量）…'
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label="清空检索词"
+                      onClick={() => setQuery("")}
+                    >
+                      <Icon name="close" size={14} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="paper-lookup-chips-row">
+                  <span className="paper-lookup-chip-label">快捷学术检索：</span>
+                  {QUICK_ACADEMIC_CHIPS.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      className="paper-lookup-query-chip"
+                      data-active={query === chip.query ? "true" : undefined}
+                      onClick={() =>
+                        setQuery((prev) =>
+                          prev === chip.query ? "" : chip.query,
+                        )
+                      }
+                    >
+                      <Icon name="spark" size={12} />
+                      <span>{chip.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {papers.length === 0 && literatureRecords.length === 0 ? (
+                <div className="paper-lookup-empty">
+                  <Icon name="library" size={28} />
+                  <strong>本地资料库暂无已导入论文</strong>
+                  <p>
+                    您可以在「全网公开接口查阅」标签页直接检索并一键拉取公开 OA
+                    PDF，或点击下方导入本地 PDF 文献进行逐页原文检索。
+                  </p>
+                  <div className="paper-lookup-matrix-actions">
+                    <button
+                      type="button"
+                      className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                      onClick={() => setActiveTab("web-lookup")}
+                    >
+                      <Icon name="spark" size={14} />
+                      <span>前往全网公开接口查阅</span>
+                    </button>
+                    {onImport && (
+                      <button
+                        type="button"
+                        className="paper-lookup-action-btn"
+                        onClick={onImport}
+                      >
+                        <Icon name="import" size={14} />
+                        <span>导入本地 PDF 论文</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : !query.trim() ? (
+                <div className="paper-lookup-empty">
+                  <Icon name="search" size={26} />
+                  <strong>输入检索词或点击上方快捷学术标签开始跨篇查阅</strong>
+                  <p>
+                    支持多关键词组合与英文双引号精确短语（如{" "}
+                    <code>&quot;94.2% yield&quot;</code>），命中结果自动定位到具体{" "}
+                    <code>[p.X]</code> 页码并支持一键跳转 PDF 阅读器或摘录至研究笔记。
+                  </p>
+                </div>
+              ) : passageHits.length === 0 ? (
+                <div className="paper-lookup-empty">
+                  <Icon name="document" size={26} />
+                  <strong>未检索到匹配的原文片段</strong>
+                  <p>
+                    可尝试放宽文件夹/年份筛选、缩短关键词，或点击右上角「建立/刷新全文索引」确保全部
+                    PDF 页码已解析。
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="paper-lookup-results-header">
+                    <span>
+                      共命中 <strong>{passageHits.length}</strong> 处原文与导读证据（来自{" "}
+                      <strong>
+                        {new Set(passageHits.map((h) => h.paperId)).size}
+                      </strong>{" "}
+                      篇文献）
+                    </span>
+                    <button
+                      type="button"
+                      className="paper-lookup-action-btn"
+                      onClick={() => {
+                        const hitPaperIds = [
+                          ...new Set(
+                            passageHits
+                              .map((h) => h.paperId)
+                              .filter((id) => !id.startsWith("lit:")),
+                          ),
+                        ].slice(0, 8);
+                        if (hitPaperIds.length > 0) {
+                          setSelectedMatrixIds(hitPaperIds);
+                          setActiveTab("matrix");
+                        }
+                      }}
+                    >
+                      <Icon name="grid" size={13} />
+                      <span>将命中本地论文全部载入对比矩阵</span>
+                    </button>
+                  </div>
+
+                  <div className="paper-lookup-hit-list">
+                    {passageHits.map((hit, idx) => {
+                      const hitKey = `${hit.paperId}:${hit.sourceKind}:${hit.pageNumber ?? 0}:${idx}`;
+                      const quoteStateKey = `${hit.paperId}:${hit.sourceKind}:${hit.pageNumber ?? 0}:${hit.matchedText}:${hit.snippetBefore.slice(-20)}`;
+                      const isLocalPaper = !hit.paperId.startsWith("lit:");
+                      const inMatrix = selectedMatrixIds.includes(hit.paperId);
+                      const targetPage = hit.pageNumber ?? 1;
+
+                      return (
+                        <article
+                          key={hitKey}
+                          className="paper-lookup-hit-card"
+                        >
+                          <div className="paper-lookup-hit-top">
+                            <div className="paper-lookup-hit-title-group">
+                              <strong className="paper-lookup-hit-title">
+                                {scrub(hit.paperTitle)}
+                              </strong>
+                              <span className="paper-lookup-badge paper-lookup-badge--source">
+                                {SOURCE_KIND_LABELS[hit.sourceKind]}
+                              </span>
+                              {hit.pageNumber !== undefined && (
+                                <span className="paper-lookup-badge paper-lookup-badge--page">
+                                  第 {hit.pageNumber} 页 [p.{hit.pageNumber}]
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="paper-lookup-hit-title-group">
+                              {hit.journal && (
+                                <span className="paper-lookup-badge">
+                                  {scrub(hit.journal)}
+                                </span>
+                              )}
+                              {hit.year !== undefined && (
+                                <span className="paper-lookup-badge">
+                                  {hit.year}
+                                </span>
+                              )}
+                              {hit.doi && (
+                                <span
+                                  className="paper-lookup-badge paper-lookup-badge--doi"
+                                  title={`DOI: ${hit.doi}`}
+                                >
+                                  DOI: {hit.doi}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <blockquote className="paper-lookup-passage">
+                            <span>{scrub(hit.snippetBefore)}</span>
+                            <mark className="paper-lookup-hit-mark">
+                              {scrub(hit.matchedText)}
+                            </mark>
+                            <span>{scrub(hit.snippetAfter)}</span>
+                          </blockquote>
+
+                          <div className="paper-lookup-hit-actions">
+                            {isLocalPaper ? (
+                              <button
+                                type="button"
+                                className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                                onClick={() =>
+                                  handleOpenLocalPaperReader(
+                                    hit.paperId,
+                                    targetPage,
+                                    hit.matchedText,
+                                    hit.folderID,
+                                  )
+                                }
+                              >
+                                <Icon name="document" size={13} />
+                                <span>
+                                  {hit.pageNumber !== undefined
+                                    ? `跳转阅读第 ${hit.pageNumber} 页`
+                                    : "跳转阅读第 1 页"}
+                                </span>
+                              </button>
+                            ) : (
+                              onOpenInLiterature && (
+                                <button
+                                  type="button"
+                                  className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                                  onClick={() =>
+                                    onOpenInLiterature(
+                                      hit.doi || hit.paperTitle,
+                                    )
+                                  }
+                                >
+                                  <Icon name="search" size={13} />
+                                  <span>在 Literature 中查看并下载全文</span>
+                                </button>
+                              )
+                            )}
+
+                            {isLocalPaper && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="paper-lookup-action-btn"
+                                  disabled={!onSaveNotes}
+                                  onClick={() =>
+                                    handleQuoteToPaperNote(hit, quoteStateKey)
+                                  }
+                                >
+                                  <Icon name="note" size={13} />
+                                  <span>
+                                    {quotedHitKeys[quoteStateKey]
+                                      ? "已摘录至笔记 ✓"
+                                      : "摘录至该文笔记"}
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  className="paper-lookup-action-btn"
+                                  data-selected={inMatrix ? "true" : undefined}
+                                  aria-pressed={inMatrix}
+                                  onClick={() => toggleMatrixPaper(hit.paperId)}
+                                >
+                                  <Icon
+                                    name={inMatrix ? "check" : "grid"}
+                                    size={13}
+                                  />
+                                  <span>
+                                    {inMatrix
+                                      ? "已加入对比矩阵"
+                                      : "加入对比矩阵"}
+                                  </span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          {/* ================================================================
+              TAB 3: 多篇横向对比矩阵 (Comparison Matrix: Web + Local PDFs)
+             ================================================================ */}
+          {activeTab === "matrix" && (
+            <>
+              <section
+                className="paper-lookup-glass-panel"
+                aria-label="横向对比文献选择器"
+              >
+                <div className="paper-lookup-matrix-toolbar">
+                  <div>
+                    <strong>
+                      勾选对比论文（支持同时对比全网公开检索文献与本地 PDF，已选{" "}
+                      {selectedMatrixIds.length} 篇）
+                    </strong>
+                  </div>
+                  <div className="paper-lookup-matrix-actions">
+                    {allKnownPublicItems.length > 0 && (
+                      <button
+                        type="button"
+                        className="paper-lookup-action-btn"
+                        onClick={() =>
+                          setSelectedMatrixIds(
+                            allKnownPublicItems
+                              .slice(0, Math.min(4, allKnownPublicItems.length))
+                              .map((it) => `pub:${it.id}`),
+                          )
+                        }
+                      >
+                        选前 4 篇全网检索文献
+                      </button>
+                    )}
+                    {papers.length > 0 && (
+                      <button
+                        type="button"
+                        className="paper-lookup-action-btn"
+                        onClick={() =>
+                          setSelectedMatrixIds(
+                            papers
+                              .slice(0, Math.min(4, papers.length))
+                              .map((p) => p.id),
+                          )
+                        }
+                      >
+                        选前 4 篇本地 PDF
+                      </button>
+                    )}
+                    {papers.some((p) => p.isFavorite) && (
+                      <button
+                        type="button"
+                        className="paper-lookup-action-btn"
+                        onClick={() =>
+                          setSelectedMatrixIds(
+                            papers
+                              .filter((p) => p.isFavorite)
+                              .slice(0, 8)
+                              .map((p) => p.id),
+                          )
+                        }
+                      >
+                        仅选收藏
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="paper-lookup-action-btn"
+                      onClick={() => setSelectedMatrixIds([])}
+                    >
+                      清空选择
+                    </button>
+                  </div>
+                </div>
+
+                {allKnownPublicItems.length > 0 && (
+                  <div className="paper-lookup-selector-section">
+                    <span className="paper-lookup-chip-label">
+                      全网公开接口已检索候选（{allKnownPublicItems.length} 篇，无需先下 PDF 即可直接横向对比）：
+                    </span>
+                    <div className="paper-lookup-selector-grid">
+                      {allKnownPublicItems.map((pubItem) => {
+                        const key = `pub:${pubItem.id}`;
+                        const checked =
+                          selectedMatrixIds.includes(key) ||
+                          Boolean(
+                            pubItem.localPreviewPaperId &&
+                              selectedMatrixIds.includes(
+                                pubItem.localPreviewPaperId,
+                              ),
+                          );
+                        return (
+                          <label
+                            key={key}
+                            className="paper-lookup-paper-check"
+                            data-checked={checked ? "true" : undefined}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleMatrixPaper(key, pubItem)}
+                            />
+                            <span className="paper-lookup-paper-check-info">
+                              <strong>{scrub(pubItem.title)}</strong>
+                              <small>
+                                {[
+                                  pubItem.journal
+                                    ? scrub(pubItem.journal)
+                                    : undefined,
+                                  pubItem.year
+                                    ? String(pubItem.year)
+                                    : undefined,
+                                  pubItem.isOpenAccess ? "公开全文 OA" : "公开题录",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </small>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {papers.length > 0 ? (
+                  <div className="paper-lookup-selector-section">
+                    {allKnownPublicItems.length > 0 && (
+                      <span className="paper-lookup-chip-label">
+                        本地资料库已导入 PDF 论文（{papers.length} 篇）：
+                      </span>
+                    )}
+                    <div className="paper-lookup-selector-grid">
+                      {papers.map((paper) => {
+                        const meta = resolvePaperMetadata(
+                          paper,
+                          literatureRecords,
+                        );
+                        const checked = selectedMatrixIds.includes(paper.id);
+                        return (
+                          <label
+                            key={paper.id}
+                            className="paper-lookup-paper-check"
+                            data-checked={checked ? "true" : undefined}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleMatrixPaper(paper.id)}
+                            />
+                            <span className="paper-lookup-paper-check-info">
+                              <strong>{scrub(meta.title)}</strong>
+                              <small>
+                                {[
+                                  meta.journal ? scrub(meta.journal) : undefined,
+                                  meta.year ? String(meta.year) : undefined,
+                                  `${paper.pageCount} 页`,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </small>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  allKnownPublicItems.length === 0 && (
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: 12.5,
+                        color: "var(--graphite)",
+                      }}
+                    >
+                      暂无已选论文，可先在「全网公开接口查阅」检索并点击「加入对比矩阵」，或导入本地
+                      PDF。
+                    </p>
+                  )
+                )}
+              </section>
+
+              {matrixRows.length === 0 ? (
+                <div className="paper-lookup-empty">
+                  <Icon name="grid" size={26} />
+                  <strong>
+                    请在上方勾选至少 1–2 篇全网查阅文献或本地 PDF 生成横向对比矩阵
+                  </strong>
+                  <p>
+                    系统将自动从 Europe PMC 开放全文片段、公开摘要及本地 PDF
+                    全文中确定性抽取定量指标（产率、选择性、温度时间、TOF/TON、R²
+                    等）并保留出处溯源。
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="paper-lookup-matrix-toolbar">
+                    <div className="paper-lookup-matrix-actions">
+                      {aiSynthesizing ? (
+                        <button
+                          type="button"
+                          className="paper-lookup-action-btn"
+                          onClick={handleCancelAiComparison}
+                        >
+                          <Icon name="close" size={13} />
+                          <span>停止 AI 归纳</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                          disabled={matrixRows.length < 2}
+                          onClick={() => void handleRunAiComparison()}
+                        >
+                          <Icon name="spark" size={13} />
+                          <span>AI 深度归纳对比</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="paper-lookup-matrix-actions">
+                      <button
+                        type="button"
+                        className="paper-lookup-action-btn"
+                        onClick={() =>
+                          downloadText(
+                            "论文横向对比矩阵.md",
+                            exportComparisonMatrixMarkdown(
+                              matrixRows,
+                              citationStyle,
+                            ),
+                          )
+                        }
+                      >
+                        <Icon name="document" size={13} />
+                        <span>导出对比表 (.md)</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="paper-lookup-action-btn"
+                        onClick={() =>
+                          downloadText(
+                            "论文横向对比矩阵.csv",
+                            exportComparisonMatrixCsv(
+                              matrixRows,
+                              citationStyle,
+                            ),
+                            "text/csv;charset=utf-8",
+                          )
+                        }
+                      >
+                        <Icon name="chart" size={13} />
+                        <span>导出 Excel CSV (.csv)</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="paper-lookup-action-btn"
+                        onClick={() => void handleSaveMatrixToProjectNote()}
+                      >
+                        <Icon name="note" size={13} />
+                        <span>存入当前研究笔记</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <section
+                    className="paper-lookup-ai-card"
+                    aria-label="多篇文献横向归纳"
+                  >
+                    <div className="paper-lookup-ai-card-header">
+                      <strong>
+                        {aiSynthesisText
+                          ? "多篇方法学与定量证据横向归纳"
+                          : "确定性跨篇证据概览（无需联网 AI 即可实时核查）"}
+                      </strong>
+                      {aiSynthesisText && (
+                        <button
+                          type="button"
+                          className="paper-lookup-action-btn"
+                          onClick={() => setAiSynthesisText("")}
+                        >
+                          切换回离线概览
+                        </button>
+                      )}
+                    </div>
+                    <MarkdownText
+                      text={scrub(
+                        aiSynthesisText || deterministicCrossSynthesis,
+                      )}
+                    />
+                  </section>
+
+                  <div className="paper-lookup-table-wrap">
+                    <table className="paper-lookup-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: "22%" }}>
+                            题名 / 年份 / 期刊 / DOI
+                          </th>
+                          <th style={{ width: "24%" }}>摘要与核心方法</th>
+                          <th style={{ width: "25%" }}>
+                            原文定量指标与实验条件 [p.X]
+                          </th>
+                          <th style={{ width: "15%" }}>核心概念</th>
+                          <th style={{ width: "14%" }}>来源状态与研究笔记</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {matrixRows.map((row) => (
+                          <tr key={row.paperId}>
+                            <td>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: 5,
+                                }}
+                              >
+                                <strong style={{ fontSize: 13 }}>
+                                  {scrub(row.title)}
+                                </strong>
+                                <span
+                                  style={{
+                                    fontSize: 11.5,
+                                    color: "var(--graphite)",
+                                  }}
+                                >
+                                  {scrub(row.authorsLabel)}
+                                  {row.journal ? ` · ${scrub(row.journal)}` : ""}
+                                  {row.year ? ` (${row.year})` : ""}
+                                </span>
+                                {row.doi && (
+                                  <span
+                                    className="paper-lookup-badge paper-lookup-badge--doi"
+                                    title={`DOI: ${row.doi}`}
+                                  >
+                                    DOI: {row.doi}
+                                  </span>
+                                )}
+                                <div>
+                                  {row.sourceType === "paper" ? (
+                                    <button
+                                      type="button"
+                                      className="paper-lookup-page-jump"
+                                      onClick={() =>
+                                        handleOpenLocalPaperReader(
+                                          row.paperId,
+                                          1,
+                                        )
+                                      }
+                                    >
+                                      打开阅读器 [p.1]
+                                    </button>
+                                  ) : (
+                                    row.doi && (
+                                      <a
+                                        href={`https://doi.org/${encodeURI(row.doi)}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="paper-lookup-page-jump"
+                                        style={{ textDecoration: "none" }}
+                                      >
+                                        DOI 原文页 ↗
+                                      </a>
+                                    )
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+
+                            <td>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: 6,
+                                }}
+                              >
+                                <span>{scrub(row.coreSummary)}</span>
+                                {row.coreSummaryPage !== undefined && (
+                                  <div>
+                                    <button
+                                      type="button"
+                                      className="paper-lookup-page-jump"
+                                      title={`跳转至第 ${row.coreSummaryPage} 页`}
+                                      onClick={() =>
+                                        handleOpenLocalPaperReader(
+                                          row.paperId,
+                                          row.coreSummaryPage,
+                                        )
+                                      }
+                                    >
+                                      [p.{row.coreSummaryPage}]
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+
+                            <td>
+                              {row.detectedMetricItems.length > 0 ? (
+                                <div className="paper-lookup-metric-list">
+                                  {row.detectedMetricItems.map((item, mIdx) => (
+                                    <span
+                                      key={`${row.paperId}-m-${mIdx}`}
+                                      className="paper-lookup-metric-pill"
+                                    >
+                                      <span>{scrub(item.expression)}</span>
+                                      {item.pageNumber !== undefined && (
+                                        <button
+                                          type="button"
+                                          className="paper-lookup-page-jump"
+                                          title={`跳转至 PDF 阅读器第 ${item.pageNumber} 页核对原文`}
+                                          onClick={() =>
+                                            handleOpenLocalPaperReader(
+                                              row.paperId,
+                                              item.pageNumber,
+                                              item.expression,
+                                            )
+                                          }
+                                        >
+                                          [p.{item.pageNumber}]
+                                        </button>
+                                      )}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span
+                                  style={{
+                                    color: "var(--graphite)",
+                                    fontSize: 12,
+                                  }}
+                                >
+                                  未检出原文定量数值（绝不伪造）
+                                </span>
+                              )}
+                            </td>
+
+                            <td>
+                              {row.keyConcepts.length > 0 ? (
+                                <div className="paper-lookup-concept-pills">
+                                  {row.keyConcepts.map((concept) => (
+                                    <span
+                                      key={concept}
+                                      className="paper-lookup-badge"
+                                      style={{ cursor: "pointer" }}
+                                      title="点击以此概念跨篇检索"
+                                      onClick={() => {
+                                        if (row.sourceType === "public-lookup") {
+                                          void handleRunPublicWebLookup(concept);
+                                          setActiveTab("web-lookup");
+                                        } else {
+                                          setQuery(concept);
+                                          setActiveTab("lookup");
+                                        }
+                                      }}
+                                    >
+                                      {scrub(concept)}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span style={{ color: "var(--graphite)" }}>
+                                  —
+                                </span>
+                              )}
+                            </td>
+
+                            <td>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: 6,
+                                }}
+                              >
+                                {row.bookmarkPages.length > 0 && (
+                                  <div className="paper-lookup-metric-list">
+                                    {row.bookmarkPages.map((pg) => (
+                                      <button
+                                        key={pg}
+                                        type="button"
+                                        className="paper-lookup-page-jump"
+                                        title={`跳转至书签第 ${pg} 页`}
+                                        onClick={() =>
+                                          handleOpenLocalPaperReader(
+                                            row.paperId,
+                                            pg,
+                                          )
+                                        }
+                                      >
+                                        书签 [p.{pg}]
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                                <span
+                                  style={{
+                                    fontSize: 12,
+                                    color: "var(--graphite)",
+                                  }}
+                                >
+                                  {scrub(row.bookmarksAndNotes)}
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          {/* ================================================================
+              TAB 4: 标准引文与题录导出 (GB/T 7714 · ACS · APA · BibTeX · RIS)
+             ================================================================ */}
+          {activeTab === "citations" && (
+            <>
+              <section
+                className="paper-lookup-glass-panel"
+                aria-label="标准引文格式切换与导出"
+              >
+                <div className="paper-lookup-matrix-toolbar">
+                  <div
+                    className="paper-lookup-style-switcher"
+                    role="radiogroup"
+                    aria-label="引文格式标准"
+                  >
+                    {CITATION_STYLES.map((style) => (
+                      <button
+                        key={style}
+                        type="button"
+                        className="paper-lookup-query-chip"
+                        data-active={
+                          citationStyle === style ? "true" : undefined
+                        }
+                        aria-pressed={citationStyle === style}
+                        onClick={() => setCitationStyle(style)}
+                      >
+                        <span>{CITATION_STYLE_LABELS[style]}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="paper-lookup-matrix-actions">
+                    <button
+                      type="button"
+                      className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                      disabled={!formattedBibliography}
+                      onClick={() => void handleCopyAllCitations()}
+                    >
+                      <Icon name="copy" size={13} />
+                      <span>一键复制全部引文</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="paper-lookup-action-btn"
+                      disabled={!formattedBibliography}
+                      onClick={handleDownloadCitations}
+                    >
+                      <Icon name="import" size={13} />
+                      <span>
+                        下载引文文件 (
+                        {citationStyle === "bibtex"
+                          ? ".bib"
+                          : citationStyle === "ris"
+                            ? ".ris"
+                            : ".txt"}
+                        )
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {matrixRows.length === 0 ? (
+                  <div className="paper-lookup-empty">
+                    <Icon name="book" size={26} />
+                    <strong>尚未勾选需要生成引文的论文</strong>
+                    <p>
+                      可在「全网公开接口查阅」卡片点击「加入对比矩阵」，或在「多篇横向对比矩阵」中勾选目标文献，此处将基于公开权威元数据生成零幻觉标准引文。
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <pre
+                      className="paper-lookup-citation-preview"
+                      aria-label="格式化标准引文预览"
+                    >
+                      {scrub(formattedBibliography)}
+                    </pre>
+
+                    <div className="paper-lookup-citation-audit-list">
+                      <strong style={{ fontSize: 12.5 }}>
+                        题录元数据完整性核查（已选 {matrixRows.length}{" "}
+                        篇，缺失字段绝不编造）
+                      </strong>
+                      {matrixRows.map((row, idx) => {
+                        const singleCitation = formatAcademicCitation(
+                          comparisonRowToCitationInput(row),
+                          citationStyle,
+                          idx + 1,
+                        );
+                        const missingFields: string[] = [];
+                        if (row.authors.length === 0) missingFields.push("作者");
+                        if (!row.journal) missingFields.push("期刊");
+                        if (row.year === undefined) missingFields.push("年份");
+                        if (!row.doi) missingFields.push("DOI");
+
+                        return (
+                          <div
+                            key={row.paperId}
+                            className="paper-lookup-citation-audit-row"
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                alignItems: "center",
+                                gap: 8,
+                                minWidth: 0,
+                              }}
+                            >
+                              <strong>
+                                [{idx + 1}] {scrub(row.title)}
+                              </strong>
+                              {missingFields.length === 0 ? (
+                                <span
+                                  className="paper-lookup-badge paper-lookup-badge--doi"
+                                  title="作者、期刊、年份、DOI 均已齐备"
+                                >
+                                  元数据完整 ✓
+                                </span>
+                              ) : (
+                                <span className="paper-lookup-badge">
+                                  待补充：{missingFields.join(" / ")}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="paper-lookup-matrix-actions">
+                              {missingFields.length > 0 &&
+                                onOpenInLiterature && (
+                                  <button
+                                    type="button"
+                                    className="paper-lookup-action-btn"
+                                    onClick={() =>
+                                      onOpenInLiterature(row.doi || row.title)
+                                    }
+                                  >
+                                    <Icon name="search" size={12} />
+                                    <span>在 Literature 核验补全 DOI</span>
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                className="paper-lookup-action-btn"
+                                onClick={() => {
+                                  void navigator.clipboard
+                                    ?.writeText(singleCitation)
+                                    .then(() =>
+                                      setFeedbackBanner(
+                                        `已复制《${scrub(row.title)}》单条引文。`,
+                                      ),
+                                    )
+                                    .catch(() => undefined);
+                                }}
+                              >
+                                <Icon name="copy" size={12} />
+                                <span>复制单条</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+    </WorkspaceModuleShell>
+  );
+}

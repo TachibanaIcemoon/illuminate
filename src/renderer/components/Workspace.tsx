@@ -23,6 +23,7 @@ import {
   PreviewKnowledgeNetworkWorkspace,
   PreviewReaderWorkspace,
 } from "../modules/preview";
+import { PaperLookupWorkspace } from "../lookup";
 import type { WorkspaceModuleChromeProps } from "../modules/shared/WorkspaceProjectBar";
 import { TerminalConsoleModuleWorkspace } from "../modules/terminal";
 import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
@@ -31,6 +32,7 @@ import { WORKSPACE_TITLES, type WorkspaceID } from "./libraryState";
 export interface WorkspaceSlots {
   experiment?: () => ReactNode;
   literature?: () => ReactNode;
+  paperLookup?: () => ReactNode;
   pdfReader?: (paper: Paper) => ReactNode;
   knowledgeGraph?: (papers: readonly Paper[]) => ReactNode;
   research?: () => ReactNode;
@@ -54,6 +56,7 @@ export interface WorkspaceProps {
   folders: readonly PaperFolder[];
   selectedPaper?: Paper;
   desktopAvailable: boolean;
+  pdf?: IlluminateAPI["pdf"];
   ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
   literature?: LiteratureAPI;
   literatureTab?: LiteratureTabID;
@@ -88,6 +91,7 @@ export interface WorkspaceProps {
   onDropPDFs?: (files: File[]) => void;
   onPageChange: (paperID: string, pageIndex: number, pageCount: number) => void;
   onToggleBookmark: (paperID: string, pageIndex: number) => void;
+  onSaveNotes?: (paperID: string, notes: string) => void;
   onOpenPaper: (paperID: string) => void;
   onSelectPaper?: (paperID: string) => void;
   onOpenInPreview?: (paperID: string, folderID?: string) => void;
@@ -102,6 +106,7 @@ export function Workspace({
   folders,
   selectedPaper,
   desktopAvailable,
+  pdf,
   ai,
   literature,
   literatureTab,
@@ -130,6 +135,7 @@ export function Workspace({
   onDropPDFs,
   onPageChange,
   onToggleBookmark,
+  onSaveNotes,
   onOpenPaper,
   onSelectPaper,
   onOpenInPreview,
@@ -292,6 +298,26 @@ export function Workspace({
                       onOpenInPreview ?? ((paperID) => onOpenPaper(paperID))
                     }
                     onOpenAppSettings={onOpenSettings}
+                    {...mergedChrome}
+                  />
+                )
+              ) : workspace === "paper-lookup" ? (
+                slots?.paperLookup ? (
+                  slots.paperLookup()
+                ) : (
+                  <PaperLookupWorkspace
+                    papers={papers}
+                    folders={folders}
+                    selectedPaper={selectedPaper}
+                    desktopAvailable={desktopAvailable}
+                    pdf={pdf}
+                    literature={literature}
+                    ai={workspaceAI}
+                    preferences={preferences}
+                    onSaveNotes={onSaveNotes}
+                    onOpenPaper={onOpenPaper}
+                    onOpenInLiterature={onOpenInLiterature}
+                    onImport={onImport}
                     {...mergedChrome}
                   />
                 )

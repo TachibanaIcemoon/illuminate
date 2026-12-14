@@ -239,4 +239,207 @@ describe("open-access download for a selected citation",()=>{
     const article=await openArticle(source,doi,"PMC98765",directory);
     expect((await readFile(article!.path)).equals(body)).toBe(true);
   });
+  it("verifies Zenodo open-access records, single PDF identity, and MD5 checksums",async()=>{
+    const zenodoDoi="10.5281/zenodo.8123456";
+    const digest=createHash("md5").update(pdf).digest("hex");
+    const contentUrl="https://zenodo.org/api/records/8123456/files/manuscript.pdf/content";
+    const baseRecord={
+      doi:zenodoDoi,
+      state:"done",
+      metadata:{access_right:"open"},
+      files:[{key:"manuscript.pdf",checksum:"md5:"+digest,links:{content:contentUrl,self:"https://zenodo.org/api/records/8123456/files/manuscript.pdf"}}],
+    };
+    const makeFetcher=(record:Record<string,unknown>)=>vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+      expect(init).toMatchObject({credentials:"omit",redirect:"manual"});
+      const url=String(input);
+      if (url==="https://zenodo.org/api/records/8123456") return Response.json(record);
+      if (url===contentUrl) return new Response(pdf);
+      throw new Error("unexpected url: "+url);
+    });
+    const okFetcher=makeFetcher(baseRecord);
+    const saved=await openRepositoryArticle(okFetcher,zenodoDoi,directory);
+    expect(saved?.source).toBe("zenodo");
+    expect(saved?.isPreprint).toBeUndefined();
+    expect(await readFile(saved!.path)).toEqual(pdf);
+
+    // MD5 mismatch rejection
+    const badMd5Fetcher=makeFetcher({
+      ...baseRecord,
+      files:[{key:"manuscript.pdf",checksum:"md5:"+"0".repeat(32),links:{self:contentUrl}}],
+    });
+    await expect(openRepositoryArticle(badMd5Fetcher,zenodoDoi,directory)).rejects.toThrow("校验");
+
+    // Metadata / withdrawal / tombstone / ambiguous-files / off-site rejections
+    for (const invalid of [
+      {...baseRecord,doi:"10.5281/zenodo.9999999"},
+      {...baseRecord,metadata:{access_right:"restricted"}},
+      {...baseRecord,state:"retracted"},
+      {...baseRecord,tombstone:{removal_reason:"withdrawn by author"}},
+      {...baseRecord,metadata:{access_right:"open",relations:{version:[{is_withdrawn:true}]}}},
+      {...baseRecord,files:[{key:"a.pdf"},{key:"b.pdf"}]},
+      {...baseRecord,files:[{key:"manuscript.pdf",links:{self:"https://evil.example.org/manuscript.pdf"}}]},
+    ]) {
+      const f=makeFetcher(invalid);
+      await expect(openRepositoryArticle(f,zenodoDoi,directory)).rejects.toMatchObject({code:"source_mismatch"});
+      expect(f).toHaveBeenCalledTimes(1);
+    }
+  });
+  it("resolves bioRxiv and medRxiv 404 fallback while rejecting silent version upgrades",async()=>{
+    const bioBase="10.1101/2024.02.10.579700";
+    const bioV1=bioBase+"v1";
+    const bioPdfV1="https://www.biorxiv.org/content/10.1101/2024.02.10.579700v1.full.pdf";
+    const bioPdfV2="https://www.biorxiv.org/content/10.1101/2024.02.10.579700v2.full.pdf";
+    const bioFetcher=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+      expect(init).toMatchObject({credentials:"omit",redirect:"manual"});
+      const url=String(input);
+      if (url==="https://www.biorxiv.org/content/"+bioV1) {
+        return new Response(`<meta name="citation_doi" content="${bioBase}"><meta name="citation_pdf_url" content="${bioPdfV1}">`);
+      }
+      if (url===bioPdfV1) return new Response(pdf);
+      throw new Error("unexpected url: "+url);
+    });
+    const savedBio=await openRepositoryArticle(bioFetcher,bioV1,directory);
+    expect(savedBio).toMatchObject({source:"biorxiv",isPreprint:true});
+    expect(await readFile(savedBio!.path)).toEqual(pdf);
+
+    // Versioned v1 request must NEVER silently resolve to v2.full.pdf
+    const silentUpgrade=vi.fn(async(input:RequestInfo|URL)=>{
+      const url=String(input);
+      expect(url).toBe("https://www.biorxiv.org/content/"+bioV1);
+      return new Response(`<meta name="citation_doi" content="${bioBase}"><meta name="citation_pdf_url" content="${bioPdfV2}">`);
+    });
+    await expect(openRepositoryArticle(silentUpgrade,bioV1,directory)).rejects.toMatchObject({code:"source_mismatch"});
+    expect(silentUpgrade).toHaveBeenCalledTimes(1);
+
+    // HTTP 404 on bioRxiv falls back to medRxiv
+    const medDoi="10.1101/2023.11.01.23297901";
+    const medPdf="https://www.medrxiv.org/content/10.1101/2023.11.01.23297901v2.full.pdf";
+    const hops:string[]=[];
+    const medFetcher=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+      expect(init).toMatchObject({credentials:"omit",redirect:"manual"});
+      const url=String(input);
+      hops.push(url);
+      if (url==="https://www.biorxiv.org/content/"+medDoi) return new Response("Not Found",{status:404});
+      if (url==="https://www.medrxiv.org/content/"+medDoi) {
+        return new Response(`<meta name="citation_doi" content="${medDoi}"><meta name="citation_pdf_url" content="${medPdf}">`);
+      }
+      if (url===medPdf) return new Response(pdf);
+      throw new Error("unexpected url: "+url);
+    });
+    const savedMed=await openRepositoryArticle(medFetcher,medDoi,directory);
+    expect(hops).toEqual([
+      "https://www.biorxiv.org/content/"+medDoi,
+      "https://www.medrxiv.org/content/"+medDoi,
+      medPdf,
+    ]);
+    expect(savedMed).toMatchObject({source:"biorxiv",isPreprint:true});
+    expect(await readFile(savedMed!.path)).toEqual(pdf);
+  });
+  it("resolves OSF Preprints via verified files.osf.io redirect and rejects withdrawn preprints",async()=>{
+    const osfDoi="10.31234/osf.io/abc12";
+    const digest=createHash("md5").update(pdf).digest("hex");
+    const storageUrl="https://files.osf.io/v1/resources/abc12/providers/osfstorage/65f0011223344?action=download&direct&version=1";
+    const buildOsfFetcher=(opts:{withdrawn?:string|null;doi?:string;fileName?:string;md5?:string;redirectTo?:string}={})=>
+      vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+        expect(init).toMatchObject({credentials:"omit",redirect:"manual"});
+        const url=String(input);
+        if (url==="https://api.osf.io/v2/preprints/abc12/") {
+          return Response.json({
+            data:{
+              id:"abc12",
+              attributes:{date_withdrawn:opts.withdrawn ?? null},
+              links:{preprint_doi:"https://doi.org/"+(opts.doi ?? osfDoi)},
+              relationships:{primary_file:{data:{id:"file99abc"}}},
+            },
+          });
+        }
+        if (url==="https://api.osf.io/v2/files/file99abc/") {
+          return Response.json({
+            data:{
+              id:"file99abc",
+              attributes:{
+                name:opts.fileName ?? "preprint.pdf",
+                extra:{hashes:{md5:opts.md5 ?? digest}},
+              },
+            },
+          });
+        }
+        if (url==="https://osf.io/download/file99abc/") {
+          return Response.redirect(opts.redirectTo ?? storageUrl,302);
+        }
+        if (url===storageUrl) return new Response(pdf);
+        throw new Error("unexpected url: "+url);
+      });
+
+    const okOsf=buildOsfFetcher();
+    const saved=await openRepositoryArticle(okOsf,osfDoi,directory);
+    expect(saved).toMatchObject({source:"osf",isPreprint:true});
+    expect(await readFile(saved!.path)).toEqual(pdf);
+
+    // Withdrawn preprint rejection before fetching primary file
+    const withdrawn=buildOsfFetcher({withdrawn:"2025-03-01T12:00:00Z"});
+    await expect(openRepositoryArticle(withdrawn,osfDoi,directory)).rejects.toMatchObject({code:"source_mismatch"});
+    expect(withdrawn).toHaveBeenCalledTimes(1);
+
+    // DOI mismatch & non-PDF primary file rejection
+    await expect(openRepositoryArticle(buildOsfFetcher({doi:"10.31234/osf.io/zzz99"}),osfDoi,directory))
+      .rejects.toMatchObject({code:"source_mismatch"});
+    await expect(openRepositoryArticle(buildOsfFetcher({fileName:"supplement.zip"}),osfDoi,directory))
+      .rejects.toMatchObject({code:"source_mismatch"});
+
+    // MD5 mismatch rejection
+    await expect(openRepositoryArticle(buildOsfFetcher({md5:"0".repeat(32)}),osfDoi,directory))
+      .rejects.toThrow("校验");
+
+    // Unverified redirect origins / open-redirect params rejected
+    for (const badLoc of [
+      "https://evil.example.org/file.pdf",
+      "https://files.osf.io.example.org/v1/file",
+      "http://files.osf.io/v1/file",
+      "https://files.osf.io/v1/file?url=https://evil.example.org",
+    ]) {
+      await expect(openRepositoryArticle(buildOsfFetcher({redirectTo:badLoc}),osfDoi,directory))
+        .rejects.toMatchObject({code:"source_mismatch"});
+    }
+  });
+  it("resolves ChemRxiv preprints only from verified gateway PDF assets",async()=>{
+    const chemDoi="10.26434/chemrxiv-2024-abcde-v2";
+    const apiUrl="https://chemrxiv.org/engage/chemrxiv/public-api/v1/items/doi/"+encodeURIComponent(chemDoi);
+    const assetUrl="https://chemrxiv.org/engage/api-gateway/chemrxiv/assets/orp/resource/item/65f123456/original/catalysis-study.pdf";
+    const fetcher=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+      expect(init).toMatchObject({credentials:"omit",redirect:"manual"});
+      const url=String(input);
+      if (url===apiUrl) return Response.json({doi:chemDoi,asset:{original:{url:assetUrl}}});
+      if (url===assetUrl) return new Response(pdf);
+      throw new Error("unexpected url: "+url);
+    });
+    const saved=await openRepositoryArticle(fetcher,chemDoi,directory);
+    expect(saved).toMatchObject({source:"chemrxiv",isPreprint:true});
+    expect(await readFile(saved!.path)).toEqual(pdf);
+
+    for (const badItem of [
+      {doi:"10.26434/chemrxiv-2024-other",asset:{original:{url:assetUrl}}},
+      {doi:chemDoi,asset:{original:{url:"https://evil.example.org/catalysis.pdf"}}},
+      {doi:chemDoi,asset:{original:{url:"https://chemrxiv.org/engage/api-gateway/chemrxiv/assets/item.docx"}}},
+    ]) {
+      const badFetch=vi.fn(async()=>Response.json(badItem));
+      await expect(openRepositoryArticle(badFetch,chemDoi,directory)).rejects.toMatchObject({code:"source_mismatch"});
+      expect(badFetch).toHaveBeenCalledTimes(1);
+    }
+  });
+  it.each([
+    "https://www.mdpi.com/2073-4344/13/5/812/pdf",
+    "https://pubs.rsc.org/en/content/articlepdf/2023/sc/d3sc01234a",
+    "https://www.beilstein-journals.org/bjoc/content/pdf/1860-5397-19-45.pdf",
+    "https://europepmc.org/articles/pmc9876543/pdf/main.pdf",
+  ])("allows OpenAlex OA PDFs from trusted chemistry and life-science host %s",async pdf_url=>{
+    const item={doi:"https://doi.org/"+doi,is_retracted:false,open_access:{is_oa:true},locations:[{is_oa:true,pdf_url}]};
+    const fetcher=vi.fn(async(input:RequestInfo|URL)=>{
+      if (String(input).startsWith("https://api.openalex.org/")) return Response.json(item);
+      expect(String(input)).toBe(pdf_url);
+      return new Response(pdf);
+    });
+    const result=await openIndexedArticle(fetcher,doi,directory);
+    expect(result?.source).toBe("openalex-oa");
+  });
 });

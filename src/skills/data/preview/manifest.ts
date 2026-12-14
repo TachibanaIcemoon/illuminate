@@ -14,6 +14,18 @@ export const previewManifest: SkillManifest = {
   version: "1.0.0",
   status: "ready",
   commands: ["/preview"],
+  hiddenAliases: [
+    {
+      alias: "/lookup",
+      targetSubpage: "lookup",
+      note: "Shortcut /lookup route redirected to Preview -> Paper Lookup Workbench.",
+    },
+    {
+      alias: "lookup",
+      targetSubpage: "lookup",
+      note: "Shortcut lookup id redirected to Preview -> Paper Lookup Workbench.",
+    },
+  ],
   children: [
     {
       id: "reader",
@@ -22,6 +34,14 @@ export const previewManifest: SkillManifest = {
       route: "/preview/reader",
       icon: "document",
       description: "本地 PDF 与补充材料阅读批注、AI 导读与扫描件 OCR",
+    },
+    {
+      id: "lookup",
+      label: "论文查阅台",
+      zhLabel: "论文查阅台",
+      route: "/preview/lookup",
+      icon: "search",
+      description: "跨论文 PDF 全文页码检索、原文定量指标横向对比矩阵与标准引文格式化核查",
     },
     {
       id: "favorites",

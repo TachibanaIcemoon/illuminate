@@ -376,3 +376,399 @@ export const stepSearchMatchIndex = (
 
   return (currentIndex + direction + safeCount) % safeCount;
 };
+
+export interface PdfIndexedPageText {
+  readonly pageNumber: number;
+  readonly text: string;
+}
+
+export interface PdfDetectedAcademicSection {
+  id: string;
+  title: string;
+  pageNumber: number;
+}
+
+export interface PdfSearchMatchSnippet {
+  pageNumber: number;
+  matchIndexOnPage: number;
+  snippet: string;
+}
+
+export interface PdfPageCitationMatch {
+  start: number;
+  end: number;
+  raw: string;
+  pageNumber: number;
+}
+
+interface CanonicalSectionRule {
+  readonly id: string;
+  readonly title: string;
+  readonly pattern: RegExp;
+}
+
+const CANONICAL_SECTION_RULES: readonly CanonicalSectionRule[] = [
+  { id: "abstract", title: "Abstract", pattern: /^abstract$/i },
+  { id: "abstract", title: "摘要", pattern: /^(?:摘要|内容提要)$/u },
+  { id: "introduction", title: "Introduction", pattern: /^introduction$/i },
+  { id: "introduction", title: "引言", pattern: /^(?:引言|前言|绪论)$/u },
+  {
+    id: "background",
+    title: "Background",
+    pattern: /^(?:background|theoretical\s+background|literature\s+review)$/i,
+  },
+  { id: "background", title: "背景", pattern: /^(?:背景|研究背景)$/u },
+  {
+    id: "materials-and-methods",
+    title: "Materials and Methods",
+    pattern: /^materials?\s+(?:and|&)\s+methods?$/i,
+  },
+  {
+    id: "materials-and-methods",
+    title: "材料与方法",
+    pattern: /^材料[与和]方法$/u,
+  },
+  {
+    id: "experimental",
+    title: "Experimental",
+    pattern: /^experimental(?:\s+(?:section|procedures?|details|methods?))?$/i,
+  },
+  {
+    id: "experimental",
+    title: "实验部分",
+    pattern: /^(?:实验部分|实验|实验方法)$/u,
+  },
+  {
+    id: "methods",
+    title: "Methods",
+    pattern: /^(?:methods?|methodology|computational\s+methods?)$/i,
+  },
+  {
+    id: "methods",
+    title: "方法",
+    pattern: /^(?:方法|研究方法|计算方法)$/u,
+  },
+  {
+    id: "results-and-discussion",
+    title: "Results and Discussion",
+    pattern: /^results?\s+(?:and|&)\s+discussions?$/i,
+  },
+  {
+    id: "results-and-discussion",
+    title: "结果与讨论",
+    pattern: /^结果[与和]讨论$/u,
+  },
+  { id: "results", title: "Results", pattern: /^results?$/i },
+  { id: "results", title: "结果", pattern: /^(?:结果|实验结果)$/u },
+  { id: "discussion", title: "Discussion", pattern: /^discussions?$/i },
+  { id: "discussion", title: "讨论", pattern: /^讨论$/u },
+  {
+    id: "conclusion",
+    title: "Conclusions",
+    pattern: /^conclusions(?:\s+(?:and|&)\s+(?:outlook|perspectives?))?$/i,
+  },
+  {
+    id: "conclusion",
+    title: "Conclusion",
+    pattern: /^conclusion(?:\s+(?:and|&)\s+(?:outlook|perspectives?))?$/i,
+  },
+  {
+    id: "conclusion",
+    title: "结论",
+    pattern: /^(?:结论|结论与展望|小结)$/u,
+  },
+  {
+    id: "supporting-information",
+    title: "Supporting Information",
+    pattern:
+      /^(?:supporting\s+information|supplementary\s+(?:information|materials?|data)|associated\s+content)$/i,
+  },
+  {
+    id: "supporting-information",
+    title: "支持信息",
+    pattern: /^(?:支持信息|补充材料|支撑信息)$/u,
+  },
+  {
+    id: "acknowledgments",
+    title: "Acknowledgments",
+    pattern: /^acknowledg(?:e)?ments?$/i,
+  },
+  { id: "acknowledgments", title: "致谢", pattern: /^致谢$/u },
+  {
+    id: "references",
+    title: "References",
+    pattern: /^(?:references?(?:\s+and\s+notes)?|bibliography|literature\s+cited)$/i,
+  },
+  { id: "references", title: "参考文献", pattern: /^参考文献$/u },
+];
+
+const INLINE_ZH_ABSTRACT_PREFIX = /^(?:【\s*摘\s*要\s*】|摘\s*要\s*[：:—\-])\s*\S/u;
+const INLINE_EN_ABSTRACT_PREFIX = /^abstract\s*[:.—\-–]\s*\S/i;
+
+const LEADING_SECTION_NUMBER_PATTERN =
+  /^(?:[Ss][Ee][Cc][Tt][Ii][Oo][Nn]\s+\d+(?:\.\d+)?[:.\s]+|(?:[IVXivx]{1,5}\.|[IVX]{1,5})\s+|\d+(?:\.\d+)*\.?\s+|[一二三四五六七八九十]+[、.．\s]\s*|[（(][一二三四五六七八九十\d]+[)）]\s*|第[一二三四五六七八九十\d]+[章节部分]\s*)/u;
+
+const collapseHanSpacing = (value: string): string =>
+  value.replace(/(\p{Script=Han})\s+(?=\p{Script=Han})/gu, "$1");
+
+const matchCanonicalSectionLine = (
+  rawLine: string,
+): { id: string; title: string } | null => {
+  const trimmed = rawLine.normalize("NFKC").trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (INLINE_ZH_ABSTRACT_PREFIX.test(trimmed)) {
+    return { id: "abstract", title: "摘要" };
+  }
+  if (INLINE_EN_ABSTRACT_PREFIX.test(trimmed)) {
+    return { id: "abstract", title: "Abstract" };
+  }
+
+  if (trimmed.length > 84 || /[.?!;,。？！；，]$/u.test(trimmed)) {
+    return null;
+  }
+
+  const withoutPrefix = trimmed
+    .replace(LEADING_SECTION_NUMBER_PATTERN, "")
+    .replace(/\s*[:：]\s*$/u, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (!withoutPrefix) {
+    return null;
+  }
+
+  const candidate = collapseHanSpacing(withoutPrefix);
+  for (const rule of CANONICAL_SECTION_RULES) {
+    if (rule.pattern.test(candidate)) {
+      return { id: rule.id, title: rule.title };
+    }
+  }
+
+  return null;
+};
+
+export const detectAcademicSectionsFromPages = (
+  pagesText: ReadonlyArray<{ pageNumber: number; text: string }>,
+): Array<{ id: string; title: string; pageNumber: number }> => {
+  const detected: PdfDetectedAcademicSection[] = [];
+  const seenIds = new Set<string>();
+
+  for (const page of pagesText) {
+    if (!Number.isFinite(page.pageNumber) || page.pageNumber < 1 || !page.text) {
+      continue;
+    }
+    const safePageNumber = Math.trunc(page.pageNumber);
+    const lines = page.text.split(/\r?\n+/u);
+    for (const line of lines) {
+      const matched = matchCanonicalSectionLine(line);
+      if (matched && !seenIds.has(matched.id)) {
+        seenIds.add(matched.id);
+        detected.push({
+          id: matched.id,
+          title: matched.title,
+          pageNumber: safePageNumber,
+        });
+      }
+    }
+  }
+
+  return detected;
+};
+
+const SNIPPET_CONTEXT_RADIUS = 42;
+
+export const buildSearchMatchSnippets = (
+  pagesText: ReadonlyArray<{ pageNumber: number; text: string }>,
+  query: string,
+  maxSnippets = 50,
+): Array<{ pageNumber: number; matchIndexOnPage: number; snippet: string }> => {
+  const normalizedQuery = normalizePdfSearchText(query);
+  const safeMax = Math.trunc(asFiniteNumber(maxSnippets, 50));
+  if (!normalizedQuery || safeMax <= 0) {
+    return [];
+  }
+
+  const snippets: PdfSearchMatchSnippet[] = [];
+
+  for (const page of pagesText) {
+    if (snippets.length >= safeMax) {
+      break;
+    }
+    if (!Number.isFinite(page.pageNumber) || page.pageNumber < 1 || !page.text) {
+      continue;
+    }
+
+    const safePageNumber = Math.trunc(page.pageNumber);
+    const compactDisplay = page.text.normalize("NFKC").replace(/\s+/gu, " ").trim();
+    if (!compactDisplay) {
+      continue;
+    }
+
+    const lowerChars: string[] = [];
+    const lowerToDisplayStart: number[] = [];
+    const lowerToDisplayEnd: number[] = [];
+    for (const part of graphemeSegmenter.segment(compactDisplay)) {
+      const lowered = part.segment.toLowerCase();
+      for (let index = 0; index < lowered.length; index += 1) {
+        lowerChars.push(lowered[index]);
+        lowerToDisplayStart.push(part.index);
+        lowerToDisplayEnd.push(part.index + part.segment.length);
+      }
+    }
+    const compactLower = lowerChars.join("");
+
+    let searchFrom = 0;
+    let matchIndexOnPage = 0;
+    while (
+      snippets.length < safeMax &&
+      searchFrom <= compactLower.length - normalizedQuery.length
+    ) {
+      const start = compactLower.indexOf(normalizedQuery, searchFrom);
+      if (start === -1) {
+        break;
+      }
+
+      const displayStart = lowerToDisplayStart[start] ?? start;
+      const displayEnd =
+        lowerToDisplayEnd[start + normalizedQuery.length - 1] ??
+        displayStart + normalizedQuery.length;
+      const sliceStart = Math.max(0, displayStart - SNIPPET_CONTEXT_RADIUS);
+      const sliceEnd = Math.min(
+        compactDisplay.length,
+        displayEnd + SNIPPET_CONTEXT_RADIUS,
+      );
+      const prefix = sliceStart > 0 ? "…" : "";
+      const suffix = sliceEnd < compactDisplay.length ? "…" : "";
+
+      snippets.push({
+        pageNumber: safePageNumber,
+        matchIndexOnPage,
+        snippet: `${prefix}${compactDisplay.slice(sliceStart, sliceEnd).trim()}${suffix}`,
+      });
+
+      matchIndexOnPage += 1;
+      searchFrom = start + Math.max(1, normalizedQuery.length);
+    }
+  }
+
+  return snippets;
+};
+
+const BRACKETED_PAGE_CITATION_GROUP =
+  /(\[\s*(?:pp?\.\s*\d+(?:\s*[-–—~～]\s*\d+)?(?:\s*[,;，；]\s*(?:pp?\.\s*)?\d+(?:\s*[-–—~～]\s*\d+)?)*)\s*\]|\(\s*(?:pp?\.\s*\d+(?:\s*[-–—~～]\s*\d+)?(?:\s*[,;，；]\s*(?:pp?\.\s*)?\d+(?:\s*[-–—~～]\s*\d+)?)*)\s*\)|（\s*(?:pp?\.\s*\d+(?:\s*[-–—~～]\s*\d+)?(?:\s*[,;，；]\s*(?:pp?\.\s*)?\d+(?:\s*[-–—~～]\s*\d+)?)*)\s*）)/giu;
+
+const INDIVIDUAL_PAGE_SPEC = /(?:pp?\.\s*)?(\d+)(?:\s*[-–—~～]\s*(\d+))?/giu;
+
+export const parsePageCitationsInText = (
+  text: string,
+): Array<{ start: number; end: number; raw: string; pageNumber: number }> => {
+  if (!text) {
+    return [];
+  }
+
+  const results: PdfPageCitationMatch[] = [];
+  BRACKETED_PAGE_CITATION_GROUP.lastIndex = 0;
+  let groupMatch: RegExpExecArray | null;
+
+  while ((groupMatch = BRACKETED_PAGE_CITATION_GROUP.exec(text)) !== null) {
+    const groupRaw = groupMatch[0];
+    const groupStart = groupMatch.index;
+    const groupEnd = groupStart + groupRaw.length;
+
+    // Skip Markdown links such as `[p.2](https://example.com)`.
+    if (groupRaw.startsWith("[") && /^\(https?:\/\//i.test(text.slice(groupEnd))) {
+      continue;
+    }
+
+    const innerText = groupRaw.slice(1, -1);
+    const innerOffset = groupStart + 1;
+    const specs: Array<{ start: number; end: number; pageNumber: number }> = [];
+
+    INDIVIDUAL_PAGE_SPEC.lastIndex = 0;
+    let specMatch: RegExpExecArray | null;
+    while ((specMatch = INDIVIDUAL_PAGE_SPEC.exec(innerText)) !== null) {
+      const parsedPage = Number.parseInt(specMatch[1], 10);
+      if (!Number.isSafeInteger(parsedPage) || parsedPage < 1) {
+        specs.length = 0;
+        break;
+      }
+      specs.push({
+        start: innerOffset + specMatch.index,
+        end: innerOffset + specMatch.index + specMatch[0].length,
+        pageNumber: parsedPage,
+      });
+    }
+
+    if (specs.length === 0) {
+      continue;
+    }
+
+    if (specs.length === 1) {
+      results.push({
+        start: groupStart,
+        end: groupEnd,
+        raw: groupRaw,
+        pageNumber: specs[0].pageNumber,
+      });
+    } else {
+      specs.forEach((spec, index) => {
+        const start = index === 0 ? groupStart : spec.start;
+        const end = index === specs.length - 1 ? groupEnd : spec.end;
+        results.push({
+          start,
+          end,
+          raw: text.slice(start, end),
+          pageNumber: spec.pageNumber,
+        });
+      });
+    }
+  }
+
+  return results;
+};
+
+export interface QueuedPdfSelectionAction {
+  readonly id: number;
+  readonly createdAt: number;
+  readonly paperId: string;
+  readonly pageNumber: number;
+  readonly text: string;
+  readonly action: "quote-to-note" | "ask-explain" | "ask-translate";
+}
+
+let nextQueuedActionId = 1;
+let pendingSelectionAction: QueuedPdfSelectionAction | null = null;
+const PENDING_ACTION_TTL_MS = 4_000;
+
+export const enqueuePendingPdfSelectionAction = (
+  detail: Omit<QueuedPdfSelectionAction, "id" | "createdAt">,
+): number => {
+  const id = nextQueuedActionId;
+  nextQueuedActionId += 1;
+  pendingSelectionAction = {
+    ...detail,
+    id,
+    createdAt: Date.now(),
+  };
+  return id;
+};
+
+export const consumePendingPdfSelectionAction = (
+  paperId: string | undefined,
+): QueuedPdfSelectionAction | null => {
+  if (!paperId || !pendingSelectionAction) {
+    return null;
+  }
+  if (Date.now() - pendingSelectionAction.createdAt > PENDING_ACTION_TTL_MS) {
+    pendingSelectionAction = null;
+    return null;
+  }
+  if (pendingSelectionAction.paperId !== paperId) {
+    return null;
+  }
+  const consumed = pendingSelectionAction;
+  pendingSelectionAction = null;
+  return consumed;
+};

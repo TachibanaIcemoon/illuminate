@@ -33,6 +33,7 @@
     "test:workspace:desktop": "npm run build && node scripts/agent-dialog-smoke.mjs --workspace",
     "test:attachments:desktop": "npm run build && node scripts/agent-dialog-smoke.mjs --large",
     "test:skills:desktop": "npm run build && node scripts/unified-skills-smoke.mjs",
+    "test:lookup:desktop": "npm run build && node scripts/paper-lookup-smoke.mjs",
     "test:literature:desktop": "npm run build && node scripts/literature-preview-smoke.mjs",
     "test:reaction": "vitest run src/shared/reaction src/renderer/reaction electron/reaction-store.test.ts",
     "test:reaction:desktop": "npm run build && node scripts/reaction-smoke.mjs",

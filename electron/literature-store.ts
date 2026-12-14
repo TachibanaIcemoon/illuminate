@@ -6,6 +6,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import {
   cleanDisplayDoi,
   computeRecordIdentityKey,
+  extractDoiQuery,
   mergeLiteratureRecords,
   normalizeDoi,
   normalizeRawPaperSearchRecord,
@@ -24,6 +25,7 @@ import type {
   LiteratureJournalMetricsRequest,
   LiteratureJournalMetricsResponse,
   LiteratureSearchHistoryEntry,
+  LiteratureSearchMode,
   LiteratureSearchRequest,
   LiteratureSearchResponse,
   LiteratureSnippetRequest,
@@ -43,6 +45,11 @@ import type {
   OpenInPreviewResult,
   PaperSearchEnvironmentStatus,
   PaperSearchKeyTestResult,
+  PublicAcademicSourceID,
+  PublicPaperFetchPdfRequest,
+  PublicPaperFetchPdfResult,
+  PublicPaperLookupRequest,
+  PublicPaperLookupResponse,
   SchoolSetupRequest,
   SchoolSetupResult,
   UnifiedLiteratureRecord,
@@ -50,7 +57,20 @@ import type {
 import type { Paper } from "../src/shared/models.js";
 import { atomicWriteJson } from "./atomic-file.js";
 import type { LibraryStore } from "./library-store.js";
-import { PaperSearchAdapter } from "./paper-search-adapter.js";
+import {
+  PaperSearchAdapter,
+  resolvePaperSearchRuntime,
+} from "./paper-search-adapter.js";
+import {
+  fetchPublicPaperPdf,
+  lookupCitationsViaPublicApis,
+  normalizeArxivIdValue,
+  normalizePmcidValue,
+  publicItemToUnifiedRecord,
+  runPublicPaperLookup,
+  searchSnippetsViaPublicApis,
+  verifyDoisViaPublicApis,
+} from "./public-paper-lookup.js";
 import { resolveWithinRoot } from "./validation.js";
 
 const MAX_SEARCH_HISTORY = 50;
@@ -203,6 +223,7 @@ export class LiteratureStore {
     readonly dataRoot: string,
     private readonly libraryStore: LibraryStore,
     readonly adapter: PaperSearchAdapter = new PaperSearchAdapter(),
+    private readonly fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
   ) {
     this.literatureDirectory = resolveWithinRoot(dataRoot, "Literature");
     this.statePath = resolveWithinRoot(this.literatureDirectory, "literature-hub.v1.json");
@@ -475,9 +496,319 @@ export class LiteratureStore {
     });
   }
 
+  private mapSourcesToPublicApiIds(
+    sources?: readonly string[],
+    platform?: string,
+  ): PublicAcademicSourceID[] {
+    const raw =
+      platform && platform.trim() && platform !== "all" && platform !== "no-key"
+        ? [platform.trim()]
+        : sources && sources.length > 0
+          ? sources
+          : [];
+    const mapped: PublicAcademicSourceID[] = [];
+    const push = (id: PublicAcademicSourceID) => {
+      if (!mapped.includes(id)) mapped.push(id);
+    };
+    for (const entry of raw) {
+      const lower = entry.trim().toLowerCase();
+      if (lower === "openalex") push("openalex");
+      else if (lower === "crossref") push("crossref");
+      else if (lower === "europepmc" || lower === "pubmed" || lower === "pmc") push("europepmc");
+      else if (lower === "arxiv") push("arxiv");
+      else if (
+        lower === "semanticscholar" ||
+        lower === "semantic_scholar" ||
+        lower === "s2"
+      ) {
+        push("semanticscholar");
+      }
+    }
+    return mapped.length > 0
+      ? mapped
+      : ["openalex", "crossref", "europepmc", "arxiv", "semanticscholar"];
+  }
+
+  private async searchViaPublicFallback(
+    request: LiteratureSearchRequest,
+  ): Promise<LiteratureSearchResponse> {
+    const searchedAt = new Date().toISOString();
+    const rawQuery = request.query.trim();
+    if (!rawQuery) {
+      throw new Error("请输入检索词或 DOI。");
+    }
+
+    const extractedDoi = extractDoiQuery(rawQuery);
+    const effectiveMode: LiteratureSearchMode =
+      request.mode ?? (extractedDoi ? "doi" : "keyword");
+
+    if (effectiveMode === "cnki") {
+      const cnkiNotice =
+        "中国知网（CNKI）检索需安装并启用 PaperSearch 桌面扩展（请在 Literature Settings → 学校机构认证 中安装并开启）。国际公开学术论文可直接使用默认公开接口检索。";
+      return {
+        query: rawQuery,
+        effectiveQuery: rawQuery,
+        mode: "cnki",
+        sourcesRequested: ["cnki"],
+        sourcesUsed: ["cnki"],
+        sourceCounts: { cnki: 0 },
+        failedSources: ["cnki"],
+        errors: { cnki: cnkiNotice },
+        warnings: [cnkiNotice],
+        rawTotal: 0,
+        deduplicatedTotal: 0,
+        records: [],
+        diagnosticSummary: cnkiNotice,
+        searchedAt,
+      };
+    }
+
+    let yearFrom = request.yearFrom;
+    let yearTo = request.yearTo;
+    if (yearFrom === undefined && yearTo === undefined && request.year?.trim()) {
+      const rangeMatch = /^(\d{4})\s*-\s*(\d{4})?$/.exec(request.year.trim());
+      if (rangeMatch) {
+        yearFrom = Number(rangeMatch[1]);
+        if (rangeMatch[2]) yearTo = Number(rangeMatch[2]);
+      } else if (/^\d{4}$/.test(request.year.trim())) {
+        yearFrom = Number(request.year.trim());
+        yearTo = yearFrom;
+      }
+    }
+
+    const publicSources =
+      effectiveMode === "doi" || extractedDoi
+        ? (["openalex", "crossref", "europepmc", "arxiv", "semanticscholar"] as PublicAcademicSourceID[])
+        : this.mapSourcesToPublicApiIds(request.sources, request.platform);
+
+    const lookup = await runPublicPaperLookup(
+      {
+        query: extractedDoi ? cleanDisplayDoi(extractedDoi) : rawQuery,
+        sources: publicSources,
+        limit: Math.min(Math.max(request.maxResults ?? 20, 1), 60),
+        ...(yearFrom !== undefined ? { yearFrom } : {}),
+        ...(yearTo !== undefined ? { yearTo } : {}),
+        includeFullTextSnippets: false,
+      },
+      { fetchImpl: this.fetchImpl },
+    );
+
+    const sourceCounts: Record<string, number> = {};
+    const failedSources: string[] = [];
+    const errors: Record<string, string> = {};
+    const warnings: string[] = [];
+
+    for (const trace of lookup.traces) {
+      sourceCounts[trace.source] = (sourceCounts[trace.source] ?? 0) + trace.count;
+      if (trace.status !== "ok") {
+        if (!failedSources.includes(trace.source)) {
+          failedSources.push(trace.source);
+        }
+        if (trace.message) {
+          errors[trace.source] = trace.message;
+        }
+      }
+    }
+
+    let records = lookup.items.map((item) => publicItemToUnifiedRecord(item, searchedAt));
+    if (request.author?.trim()) {
+      const needle = request.author.trim().toLowerCase();
+      records = records.filter((r) =>
+        r.authors.some((a) => a.toLowerCase().includes(needle)),
+      );
+    }
+    if (request.journal?.trim()) {
+      const needle = request.journal.trim().toLowerCase();
+      records = records.filter((r) => r.journal.toLowerCase().includes(needle));
+    }
+    if (request.sortBy === "citations") {
+      const dir = request.sortOrder === "asc" ? 1 : -1;
+      records.sort((a, b) => ((a.citationCount ?? 0) - (b.citationCount ?? 0)) * dir);
+    } else if (request.sortBy === "date") {
+      const dir = request.sortOrder === "asc" ? 1 : -1;
+      records.sort((a, b) => ((a.year ?? 0) - (b.year ?? 0)) * dir);
+    }
+
+    return {
+      query: rawQuery,
+      effectiveQuery: extractedDoi ? cleanDisplayDoi(extractedDoi) : rawQuery,
+      mode: effectiveMode,
+      sourcesRequested: [...publicSources],
+      sourcesUsed: lookup.sourcesQueried,
+      sourceCounts,
+      failedSources,
+      errors,
+      warnings,
+      rawTotal: lookup.totalRawHits,
+      deduplicatedTotal: records.length,
+      records,
+      diagnosticSummary: "已通过内置公开学术接口（OpenAlex / Crossref / Europe PMC / arXiv / Semantic Scholar）完成免密钥检索。",
+      searchedAt,
+    };
+  }
+
+  async publicLookup(
+    request: PublicPaperLookupRequest,
+  ): Promise<PublicPaperLookupResponse> {
+    const [localRecords, library] = await Promise.all([
+      this.listRecords(),
+      this.libraryStore.load().catch(() => undefined),
+    ]);
+    return runPublicPaperLookup(request, {
+      fetchImpl: this.fetchImpl,
+      localRecords,
+      library,
+      resolveLibraryPdfPath: (paperId) => this.libraryStore.pdfPath(paperId),
+    });
+  }
+
+  async publicFetchPdf(
+    request: PublicPaperFetchPdfRequest,
+  ): Promise<PublicPaperFetchPdfResult> {
+    const settings = await this.getSettings();
+    const cleanDoi = cleanDisplayDoi(request.doi);
+    const normDoi = normalizeDoi(cleanDoi);
+    const normArxiv = normalizeArxivIdValue(request.arxivId);
+    const normPmcid = normalizePmcidValue(request.pmcid);
+
+    // Check if already downloaded on disk in LiteratureStore
+    const existingRecords = await this.listRecords();
+    const cachedRecord = existingRecords.find((rec) => {
+      if (!rec.pdfPath || extname(rec.pdfPath).toLowerCase() !== ".pdf" || !existsSync(rec.pdfPath)) {
+        return false;
+      }
+      if (normDoi && normalizeDoi(rec.doi) === normDoi) return true;
+      if (normArxiv && rec.arxivId && normalizeArxivIdValue(rec.arxivId)?.replace(/v\d+$/i, "") === normArxiv.replace(/v\d+$/i, "")) {
+        return true;
+      }
+      if (normPmcid && rec.pmcid && normalizePmcidValue(rec.pmcid) === normPmcid) return true;
+      return false;
+    });
+
+    if (cachedRecord && cachedRecord.pdfPath) {
+      if (request.importToPreview !== false) {
+        const openRes = await this.openInPreview({
+          recordId: cachedRecord.id,
+          target: "main",
+          folderId: request.folderId,
+        });
+        return {
+          ok: true,
+          source: cachedRecord.downloadSource ?? "local-cache",
+          detail: "已复用本地已下载的公开全文 PDF",
+          pdfPath: cachedRecord.pdfPath,
+          previewPaperId: openRes.paperId,
+          recordId: openRes.record.id,
+          alreadyInPreview: openRes.alreadyInPreview,
+        };
+      }
+      return {
+        ok: true,
+        source: cachedRecord.downloadSource ?? "local-cache",
+        detail: "已复用本地已下载的公开全文 PDF",
+        pdfPath: cachedRecord.pdfPath,
+        recordId: cachedRecord.id,
+        ...(cachedRecord.previewPaperId
+          ? { previewPaperId: cachedRecord.previewPaperId, alreadyInPreview: true }
+          : {}),
+      };
+    }
+
+    return fetchPublicPaperPdf(request, {
+      saveRoot: settings.downloadDirectory,
+      fetchImpl: this.fetchImpl,
+      onSavedPdf: async (saved) => {
+        const now = new Date().toISOString();
+        const effectiveDoi =
+          cleanDoi ||
+          (normArxiv ? `10.48550/arxiv.${normArxiv.replace(/v\d+$/i, "")}` : "");
+        const incoming = normalizeRawPaperSearchRecord(
+          {
+            doi: effectiveDoi,
+            arxivId: normArxiv,
+            pmcid: normPmcid,
+            paperId: effectiveDoi || normArxiv || normPmcid || request.title,
+            title: request.title?.trim() || effectiveDoi || normArxiv || "公开全文文献",
+            authors: request.authors ? [...request.authors] : [],
+            journal: request.journal ?? "",
+            year: request.year,
+            sources: [saved.source],
+            isPreprint: saved.isPreprint,
+          },
+          saved.source,
+        );
+        const enrichedIncoming: UnifiedLiteratureRecord = {
+          ...incoming,
+          pdfPath: saved.pdfPath,
+          pdfSha256: saved.pdfSha256,
+          supplements: saved.supplements,
+          downloadStatus: "downloaded",
+          downloadSource: saved.source,
+          ...(saved.isPreprint ? { isPreprint: true } : {}),
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        const upserted = await this.mutate(async () => {
+          const state = await this.ensureStateLoadedUnlocked();
+          const idx = this.findMatchingRecordIndex(state.records, enrichedIncoming);
+          if (idx >= 0) {
+            const merged = mergeLiteratureRecords(state.records[idx], enrichedIncoming, now);
+            const withPdf: UnifiedLiteratureRecord = {
+              ...merged,
+              pdfPath: saved.pdfPath,
+              pdfSha256: saved.pdfSha256,
+              downloadStatus: "downloaded",
+              downloadSource: saved.source,
+            };
+            state.records[idx] = withPdf;
+            await this.persistStateUnlocked();
+            return withPdf;
+          }
+          state.records.unshift(enrichedIncoming);
+          await this.persistStateUnlocked();
+          return enrichedIncoming;
+        });
+
+        if (request.importToPreview !== false) {
+          const openRes = await this.openInPreview({
+            recordId: upserted.id,
+            target: "main",
+            folderId: request.folderId,
+          });
+          return {
+            recordId: openRes.record.id,
+            previewPaperId: openRes.paperId,
+            alreadyInPreview: openRes.alreadyInPreview,
+          };
+        }
+
+        return {
+          recordId: upserted.id,
+        };
+      },
+    });
+  }
+
+  private shouldAttemptCliAdapter(settings: LiteratureAdapterSettings): boolean {
+    if (!(this.adapter instanceof PaperSearchAdapter)) {
+      return true;
+    }
+    return resolvePaperSearchRuntime(settings.customCliPath).installed;
+  }
+
   async search(request: LiteratureSearchRequest): Promise<LiteratureSearchResponse> {
     const settings = await this.getSettings();
-    const response = await this.adapter.search(settings, request);
+    let response: LiteratureSearchResponse;
+    if (this.shouldAttemptCliAdapter(settings)) {
+      try {
+        response = await this.adapter.search(settings, request);
+      } catch {
+        response = await this.searchViaPublicFallback(request);
+      }
+    } else {
+      response = await this.searchViaPublicFallback(request);
+    }
     const library = await this.libraryStore.load().catch(() => undefined);
 
     const previewByDoi = new Map<string, string>();
@@ -552,7 +883,16 @@ export class LiteratureStore {
 
   async verifyDois(dois: string[]): Promise<LiteratureDoiVerifyResponse> {
     const settings = await this.getSettings();
-    const result = await this.adapter.verifyDois(settings, dois);
+    let result: LiteratureDoiVerifyResponse;
+    if (this.shouldAttemptCliAdapter(settings)) {
+      try {
+        result = await this.adapter.verifyDois(settings, dois);
+      } catch {
+        result = await verifyDoisViaPublicApis(dois, this.fetchImpl);
+      }
+    } else {
+      result = await verifyDoisViaPublicApis(dois, this.fetchImpl);
+    }
 
     const mergedFound = await this.mutate(async () => {
       const state = await this.ensureStateLoadedUnlocked();
@@ -600,9 +940,30 @@ export class LiteratureStore {
     };
   }
 
+  async searchSnippets(request: LiteratureSnippetRequest): Promise<LiteratureSnippetResponse> {
+    return this.snippets(request);
+  }
+
   async snippets(request: LiteratureSnippetRequest): Promise<LiteratureSnippetResponse> {
     const settings = await this.getSettings();
-    const response = await this.adapter.snippets(settings, request);
+    let response: LiteratureSnippetResponse;
+    if (this.shouldAttemptCliAdapter(settings)) {
+      try {
+        response = await this.adapter.snippets(settings, request);
+        if (!response.configured && response.items.length === 0) {
+          const publicFallback = await searchSnippetsViaPublicApis(request, this.fetchImpl).catch(
+            () => undefined,
+          );
+          if (publicFallback) {
+            response = publicFallback;
+          }
+        }
+      } catch {
+        response = await searchSnippetsViaPublicApis(request, this.fetchImpl);
+      }
+    } else {
+      response = await searchSnippetsViaPublicApis(request, this.fetchImpl);
+    }
     if (response.items.length === 0) return response;
 
     const [records, library] = await Promise.all([
@@ -706,11 +1067,26 @@ export class LiteratureStore {
     return response;
   }
 
+  async lookupCitations(
+    request: LiteratureCitationLookupRequest,
+  ): Promise<LiteratureCitationResponse> {
+    return this.citations(request);
+  }
+
   async citations(
     request: LiteratureCitationLookupRequest,
   ): Promise<LiteratureCitationResponse> {
     const settings = await this.getSettings();
-    const response = await this.adapter.citations(settings, request);
+    let response: LiteratureCitationResponse;
+    if (this.shouldAttemptCliAdapter(settings)) {
+      try {
+        response = await this.adapter.citations(settings, request);
+      } catch {
+        response = await lookupCitationsViaPublicApis(request, this.fetchImpl);
+      }
+    } else {
+      response = await lookupCitationsViaPublicApis(request, this.fetchImpl);
+    }
     if (response.targetTitle) return response;
 
     const normTarget = normalizeDoi(request.doi ?? response.targetDoi);

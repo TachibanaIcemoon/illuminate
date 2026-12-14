@@ -31,7 +31,8 @@ export interface ActiveSkillNavigationMatch {
  */
 export function resolvePreviewSubpageToWorkspace(
   subpageId?: string,
-): "library" | "favorites" | "concepts" {
+): "library" | "paper-lookup" | "favorites" | "concepts" {
+  if (subpageId === "lookup") return "paper-lookup";
   if (subpageId === "favorites") return "favorites";
   if (subpageId === "knowledge-network") return "concepts";
   return "library";
@@ -87,15 +88,18 @@ export function resolveActiveNavigationForWorkspace(
     };
   }
 
-  // Preview (library, folders, favorites, concepts/knowledge-network)
+  // Preview (library, paper-lookup, folders, favorites, concepts/knowledge-network)
   if (
     workspace === "library" ||
+    workspace === "paper-lookup" ||
     workspace === "favorites" ||
     workspace === "concepts"
   ) {
     const skill = skillRegistry.get("preview");
     let subpageId: string | undefined;
-    if (workspace === "favorites") {
+    if (workspace === "paper-lookup") {
+      subpageId = "lookup";
+    } else if (workspace === "favorites") {
       subpageId = "favorites";
     } else if (workspace === "concepts") {
       subpageId = "knowledge-network";

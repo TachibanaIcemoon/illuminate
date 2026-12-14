@@ -144,13 +144,47 @@ export function resolveLegacyRouteRedirect(input: {
     };
   }
 
-  // 4. Preview workspace normalization ("preview" -> "library")
-  if (lowerWorkspace === "preview") {
+  // 4. Preview workspace normalization ("preview" -> "library", "/lookup" -> "paper-lookup")
+  if (
+    lowerWorkspace === "lookup" ||
+    lowerSkillId === "lookup" ||
+    lowerRoute === "/lookup" ||
+    lowerRoute === "lookup"
+  ) {
     return {
-      workspace: "library",
+      workspace: "paper-lookup",
       skillId: "preview",
-      subpageId: rawSubpage ?? "reader",
-      canonicalRoute: "/preview/reader",
+      subpageId: "lookup",
+      canonicalRoute: "/preview/lookup",
+      isRedirected: true,
+    };
+  }
+
+  if (lowerWorkspace === "paper-lookup") {
+    return {
+      workspace: "paper-lookup",
+      skillId: "preview",
+      subpageId: "lookup",
+      canonicalRoute: "/preview/lookup",
+      isRedirected: false,
+    };
+  }
+
+  if (lowerWorkspace === "preview") {
+    const targetSub = rawSubpage ?? "reader";
+    const targetWs =
+      targetSub === "lookup"
+        ? "paper-lookup"
+        : targetSub === "favorites"
+          ? "favorites"
+          : targetSub === "knowledge-network"
+            ? "concepts"
+            : "library";
+    return {
+      workspace: targetWs,
+      skillId: "preview",
+      subpageId: targetSub,
+      canonicalRoute: `/preview/${targetSub}`,
       isRedirected: true,
     };
   }
@@ -183,7 +217,8 @@ export function resolveLegacyRouteRedirect(input: {
       let targetWorkspace = resolved.workspace;
       if (resolved.skillId === "preview") {
         const sub = rawSubpage ?? resolved.subpageId;
-        if (sub === "favorites") targetWorkspace = "favorites";
+        if (sub === "lookup") targetWorkspace = "paper-lookup";
+        else if (sub === "favorites") targetWorkspace = "favorites";
         else if (sub === "knowledge-network") targetWorkspace = "concepts";
         else targetWorkspace = "library";
       }

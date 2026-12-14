@@ -30,6 +30,27 @@ import {
   isProjectFolderToolName,
   isUnifiedExperimentToolName,
 } from "./openSkillCatalog";
+import {
+  CITATION_STYLE_LABELS,
+  formatAcademicCitation,
+  type CitationStyle,
+} from "../../shared/literature/citationFormatter";
+import type {
+  PublicAcademicSourceID,
+  PublicPaperLookupResponse,
+} from "../../shared/literature/publicLookupTypes";
+import type { UnifiedLiteratureRecord } from "../../shared/literature/types";
+import {
+  findMatchingLocalPaperForLookupItem,
+  getPaperLookupIndexStats,
+  indexPapersBatch,
+  planDeterministicLookupQueries,
+  publicLookupItemToCitationInput,
+  resolvePaperMetadata,
+  searchAcrossPapers,
+  type PublicLiteratureCapableAPI,
+  type ResolvedPaperMetadata,
+} from "../lookup/paperLookupEngine";
 import { dispatchSkillRouteNavigate } from "../../core/routing";
 import { executeTerminalTool, isTerminalToolName } from "./terminalTools";
 import { contextKey, type ResearchConversation, type ResearchToolCall } from "./types";
@@ -226,6 +247,348 @@ export function createResearchToolRunner({
           api,
           signal,
         );
+      case "public_paper_lookup": {
+        knownKeys(call.arguments, [
+          "query",
+          "expandedQueries",
+          "openAccessOnly",
+          "limit",
+          "citationStyle",
+          "yearFrom",
+          "yearTo",
+          "sources",
+        ]);
+        const query = argumentString(call, "query", 500);
+        const rawExpanded = call.arguments.expandedQueries;
+        const expandedQueries = Array.isArray(rawExpanded)
+          ? rawExpanded
+              .filter((q): q is string => typeof q === "string" && q.trim().length > 0)
+              .map((q) => q.trim().slice(0, 160))
+              .slice(0, 3)
+          : planDeterministicLookupQueries(query).queries;
+
+        const openAccessOnly =
+          typeof call.arguments.openAccessOnly === "boolean"
+            ? call.arguments.openAccessOnly
+            : false;
+        const rawLimit = call.arguments.limit;
+        const limit =
+          typeof rawLimit === "number" && Number.isFinite(rawLimit)
+            ? Math.min(40, Math.max(1, Math.floor(rawLimit)))
+            : 12;
+        const yearFrom =
+          typeof call.arguments.yearFrom === "number" &&
+          Number.isInteger(call.arguments.yearFrom)
+            ? call.arguments.yearFrom
+            : undefined;
+        const yearTo =
+          typeof call.arguments.yearTo === "number" &&
+          Number.isInteger(call.arguments.yearTo)
+            ? call.arguments.yearTo
+            : undefined;
+        const validSources: readonly PublicAcademicSourceID[] = [
+          "openalex",
+          "crossref",
+          "europepmc",
+          "arxiv",
+          "semanticscholar",
+        ];
+        const sources = Array.isArray(call.arguments.sources)
+          ? call.arguments.sources.filter(
+              (s): s is PublicAcademicSourceID =>
+                typeof s === "string" &&
+                validSources.includes(s as PublicAcademicSourceID),
+            )
+          : undefined;
+
+        const rawStyle =
+          call.arguments.citationStyle !== undefined
+            ? argumentString(call, "citationStyle", 20).toLowerCase()
+            : "gbt7714";
+        const validStyles: readonly CitationStyle[] = [
+          "gbt7714",
+          "acs",
+          "apa",
+          "bibtex",
+          "ris",
+        ];
+        if (!validStyles.includes(rawStyle as CitationStyle)) {
+          throw new Error(
+            "citationStyle 仅支持 gbt7714、acs、apa、bibtex 或 ris。",
+          );
+        }
+        const citationStyle = rawStyle as CitationStyle;
+
+        const litApi = api?.literature as PublicLiteratureCapableAPI | undefined;
+        let lookupResponse: PublicPaperLookupResponse;
+        let offlineFallback = false;
+
+        if (typeof litApi?.publicLookup === "function") {
+          lookupResponse = await litApi.publicLookup({
+            query,
+            expandedQueries,
+            openAccessOnly,
+            limit,
+            includeFullTextSnippets: true,
+            ...(yearFrom !== undefined ? { yearFrom } : {}),
+            ...(yearTo !== undefined ? { yearTo } : {}),
+            ...(sources && sources.length > 0 ? { sources } : {}),
+          });
+        } else {
+          offlineFallback = true;
+          lookupResponse = {
+            query,
+            executedQueries: expandedQueries.length > 0 ? expandedQueries : [query],
+            sourcesQueried: sources && sources.length > 0 ? [...sources] : [...validSources],
+            items: [],
+            traces: [],
+            totalRawHits: 0,
+            deduplicatedCount: 0,
+            openAccessCount: 0,
+            durationMs: 0,
+          };
+        }
+        signal.throwIfAborted();
+
+        const enrichedItems = lookupResponse.items.slice(0, limit).map((item, idx) => {
+          const matchedLocal = findMatchingLocalPaperForLookupItem(
+            item,
+            currentOptions.papers,
+          );
+          const localPreviewPaperId =
+            item.localPreviewPaperId ?? matchedLocal?.id;
+          const formattedCitation = formatAcademicCitation(
+            publicLookupItemToCitationInput(item),
+            citationStyle,
+            idx + 1,
+          );
+
+          const citationEntry: ResearchPaperSearchResult = {
+            title: item.title,
+            ...(item.abstract ? { abstract: item.abstract } : {}),
+            ...(item.year !== undefined ? { year: item.year } : {}),
+            url:
+              item.url ??
+              (item.doi ? `https://doi.org/${item.doi}` : undefined),
+            paperId: item.doi ?? item.arxivId ?? item.pmcid ?? item.id,
+          };
+          if (
+            !citations.some(
+              (prior) =>
+                (prior.paperId ?? prior.url ?? prior.title) ===
+                (citationEntry.paperId ?? citationEntry.url ?? citationEntry.title),
+            )
+          ) {
+            citations.push(citationEntry);
+          }
+
+          return {
+            index: idx + 1,
+            id: item.id,
+            title: item.title,
+            authors: item.authors,
+            year: item.year,
+            journal: item.journal,
+            doi: item.doi,
+            pmcid: item.pmcid,
+            arxivId: item.arxivId,
+            citationCount: item.citationCount,
+            isOpenAccess: item.isOpenAccess,
+            isPreprint: item.isPreprint,
+            hasOpenAccessPdf: Boolean(
+              item.isOpenAccess || item.openAccessPdfUrl || item.arxivId || item.pmcid,
+            ),
+            localPreviewPaperId,
+            matchedSources: item.matchedSources,
+            abstract: item.abstract,
+            fullTextSnippets: item.fullTextSnippets,
+            citation: formattedCitation,
+          };
+        });
+
+        return boundedJSON({
+          query: lookupResponse.query,
+          executedQueries: lookupResponse.executedQueries,
+          sourcesQueried: lookupResponse.sourcesQueried,
+          citationStyle,
+          citationStyleLabel: CITATION_STYLE_LABELS[citationStyle],
+          totalRawHits: lookupResponse.totalRawHits,
+          deduplicatedCount: lookupResponse.deduplicatedCount,
+          openAccessCount: lookupResponse.openAccessCount,
+          durationMs: lookupResponse.durationMs,
+          ...(offlineFallback
+            ? {
+                offlineFallback: true,
+                message:
+                  "当前环境未注入公开学术接口网络通道，未编造任何外部文献结果。",
+              }
+            : {}),
+          traces: lookupResponse.traces,
+          papers: enrichedItems,
+          citations: enrichedItems.map((it) => ({
+            index: it.index,
+            doi: it.doi,
+            title: it.title,
+            citation: it.citation,
+          })),
+        });
+      }
+      case "lookup_paper_passages": {
+        knownKeys(call.arguments, [
+          "query",
+          "folderId",
+          "paperId",
+          "limit",
+          "citationStyle",
+        ]);
+        const query = argumentString(call, "query", 400);
+        const rawFolder =
+          call.arguments.folderId !== undefined
+            ? argumentString(call, "folderId", 120)
+            : undefined;
+        const paperId =
+          call.arguments.paperId !== undefined
+            ? argumentString(call, "paperId", 120)
+            : undefined;
+        const rawLimit = call.arguments.limit;
+        const limit =
+          typeof rawLimit === "number" && Number.isFinite(rawLimit)
+            ? Math.min(40, Math.max(1, Math.floor(rawLimit)))
+            : 12;
+        const rawStyle =
+          call.arguments.citationStyle !== undefined
+            ? argumentString(call, "citationStyle", 20).toLowerCase()
+            : "gbt7714";
+        const validStyles: readonly CitationStyle[] = [
+          "gbt7714",
+          "acs",
+          "apa",
+          "bibtex",
+          "ris",
+        ];
+        if (!validStyles.includes(rawStyle as CitationStyle)) {
+          throw new Error(
+            "citationStyle 仅支持 gbt7714、acs、apa、bibtex 或 ris。",
+          );
+        }
+        const citationStyle = rawStyle as CitationStyle;
+
+        let resolvedFolderId: string | undefined;
+        if (rawFolder) {
+          const folders = currentOptions.folders ?? [];
+          const matchedFolder =
+            folders.find((f) => f.id === rawFolder) ??
+            folders.find(
+              (f) => f.name.toLocaleLowerCase() === rawFolder.toLocaleLowerCase(),
+            );
+          resolvedFolderId = matchedFolder ? matchedFolder.id : rawFolder;
+        }
+
+        const candidatePapers = currentOptions.papers.filter((p) => {
+          if (paperId && p.id !== paperId) return false;
+          if (resolvedFolderId && p.folderID !== resolvedFolderId) return false;
+          return true;
+        });
+
+        if (
+          candidatePapers.length > 0 &&
+          typeof api?.pdf?.read === "function"
+        ) {
+          await indexPapersBatch(
+            candidatePapers,
+            (id) => api.pdf.read(id),
+            { maxPapers: 20, signal },
+          );
+        }
+        signal.throwIfAborted();
+
+        let literatureRecords: UnifiedLiteratureRecord[] = [];
+        if (typeof api?.literature?.listRecords === "function") {
+          try {
+            const loaded = await api.literature.listRecords();
+            if (Array.isArray(loaded)) literatureRecords = loaded;
+          } catch {
+            // Ignore optional LiteratureStore lookup failures in unit tests / offline mode
+          }
+        }
+        signal.throwIfAborted();
+
+        const hits = searchAcrossPapers(
+          currentOptions.papers,
+          query,
+          {
+            folderID: resolvedFolderId,
+            paperIds: paperId ? [paperId] : undefined,
+            includeLiteratureRecords: !paperId && !resolvedFolderId,
+            limit,
+          },
+          literatureRecords,
+        );
+
+        const matchedPaperIds = [...new Set(hits.map((h) => h.paperId))];
+        const formattedCitations = matchedPaperIds.map((id, idx) => {
+          if (id.startsWith("lit:")) {
+            const recId = id.slice(4);
+            const rec = literatureRecords.find((r) => r.id === recId);
+            const citation = formatAcademicCitation(
+              {
+                id,
+                title: rec?.title ?? id,
+                authors: rec?.authors,
+                journal: rec?.journal,
+                year: rec?.year,
+                doi: rec?.doi,
+                url: rec?.url,
+                volume: rec?.volume,
+                issue: rec?.issue,
+                pages: rec?.pages,
+              },
+              citationStyle,
+              idx + 1,
+            );
+            return { paperId: id, title: rec?.title ?? id, citation };
+          }
+          const paper = currentOptions.papers.find((p) => p.id === id);
+          const meta: ResolvedPaperMetadata = paper
+            ? resolvePaperMetadata(paper, literatureRecords)
+            : { id, paperId: id, title: id, authors: [] };
+          return {
+            paperId: id,
+            title: meta.title,
+            doi: meta.doi,
+            year: meta.year,
+            journal: meta.journal,
+            citation: formatAcademicCitation(meta, citationStyle, idx + 1),
+          };
+        });
+
+        const indexStats = getPaperLookupIndexStats(candidatePapers);
+
+        return boundedJSON({
+          query,
+          citationStyle,
+          citationStyleLabel: CITATION_STYLE_LABELS[citationStyle],
+          candidatePaperCount: candidatePapers.length,
+          indexedPdfCount: indexStats.indexedPdfCount,
+          totalIndexedPages: indexStats.totalIndexedPages,
+          totalHits: hits.length,
+          passages: hits.map((hit) => ({
+            paperId: hit.paperId,
+            paperTitle: hit.paperTitle,
+            sourceKind: hit.sourceKind,
+            pageNumber: hit.pageNumber,
+            pageTag:
+              hit.pageNumber !== undefined ? `[p.${hit.pageNumber}]` : undefined,
+            doi: hit.doi,
+            year: hit.year,
+            journal: hit.journal,
+            passage: `${hit.snippetBefore}${hit.matchedText}${hit.snippetAfter}`,
+            matchedText: hit.matchedText,
+            score: hit.score,
+          })),
+          citations: formattedCitations,
+        });
+      }
       case "read_knowledge":
         return inspectBoundContext(
           { ...conversation, context: { kind: "knowledge", sourceID: "library", title: "知识网络" } },
@@ -384,6 +747,22 @@ export function createResearchToolRunner({
           );
           return `已向spectroscopy工作区（${subpageId}）提交导航请求；加载结果以工作区实际状态为准。没有运行新的科学分析。`;
         }
+        if (
+          requestedWorkspace === "lookup" ||
+          requestedWorkspace === "paper-lookup"
+        ) {
+          dispatchSkillRouteNavigate({
+            skillId: "preview",
+            subpageId: "lookup",
+          });
+          currentOptions.onNavigate(
+            "paper-lookup",
+            undefined,
+            undefined,
+            conversation.projectID,
+          );
+          return "已向paper-lookup工作区（论文查阅）提交导航请求；加载结果以工作区实际状态为准。没有运行新的科学分析。";
+        }
         const normalizedCall =
           requestedWorkspace === "preview"
             ? {
@@ -396,6 +775,7 @@ export function createResearchToolRunner({
         );
         const needsProjectAssets = ![
           "library",
+          "paper-lookup",
           "favorites",
           "terminal",
           "research-runs",

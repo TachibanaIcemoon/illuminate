@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import type { LiteratureDownloadTask, UnifiedLiteratureRecord } from "../../shared/literature/types";
 import { articleProvider, articleSources, researchSquareVersion } from "../../shared/literature/articleProvider";
+import {
+  CITATION_STYLE_LABELS,
+  formatAcademicCitationBatch,
+  type CitationStyle,
+} from "../../shared/literature/citationFormatter";
 import { downloadIssue } from "../../shared/literature/downloadIssue";
 import { Icon } from "../components/Icon";
 import { normalizeLiteratureDoi } from "../literature/deepseekPlanner";
@@ -20,6 +25,14 @@ const statusName = {
   queued: "排队中", running: "正在获取", failed: "下载失败", partial: "部分完成", succeeded: "下载完成", cancelled: "已取消",
 };
 const relevance = {direct:"直接相关",related:"相近体系",background:"背景资料"};
+const citationOptions: ReadonlyArray<{ value: CitationStyle; label: string }> = [
+  { value: "gbt7714", label: "GB/T 7714" },
+  { value: "acs", label: "ACS" },
+  { value: "apa", label: "APA" },
+  { value: "bibtex", label: "BibTeX" },
+  { value: "ris", label: "RIS" },
+];
+const preprintProviders = new Set(["techrxiv", "biorxiv", "osf", "chemrxiv"]);
 
 export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownloads, onDraft }: PaperActions) {
   const { query, sources } = study;
@@ -31,8 +44,15 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
   const [open, setOpen] = useState(expanded ?? study.kind === "search");
   const [tasks, setTasks] = useState<LiteratureDownloadTask[]>([]);
   const [records,setRecords] = useState<UnifiedLiteratureRecord[]>([]);
+  const [citationStyle, setCitationStyle] = useState<CitationStyle>("gbt7714");
+  const [copiedNotice, setCopiedNotice] = useState("");
   const api = window.illuminate?.literature;
   const canDownload = !!api && writable && !study.localOnly;
+  useEffect(() => {
+    if (!copiedNotice) return;
+    const timer = window.setTimeout(() => setCopiedNotice(""), 2400);
+    return () => window.clearTimeout(timer);
+  }, [copiedNotice]);
   useEffect(() => {
     if (!open || !api || !sources.length) return;
     let active = true;
@@ -110,6 +130,48 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
     const failure=job?.status==="failed" && !available ? downloadIssue(job) : undefined;
     return {job,record,available,failure};
   });
+
+  async function copyCitations() {
+    if (!sources.length) return;
+    const indices = selected.length > 0
+      ? [...selected].sort((a, b) => a - b).filter((idx) => idx >= 0 && idx < sources.length)
+      : sources.map((_, idx) => idx);
+    if (!indices.length) return;
+    const formatted = formatAcademicCitationBatch(
+      indices.map((idx) => {
+        const s = sources[idx];
+        const rec = rows[idx]?.record;
+        return {
+          id: s.recordId ?? rec?.id ?? s.doi,
+          title: s.title || rec?.title || "Untitled",
+          authors: rec?.authors,
+          journal: s.journal || rec?.journal || undefined,
+          year: s.year ?? rec?.year,
+          doi: s.doi || rec?.doi || undefined,
+          url: s.url || rec?.url || undefined,
+          volume: rec?.volume,
+          issue: rec?.issue,
+          pages: rec?.pages,
+        };
+      }),
+      citationStyle,
+    );
+    try {
+      await navigator.clipboard.writeText(formatted);
+      setCopiedNotice(`已复制 ${indices.length} 条引文`);
+    } catch (error) {
+      setIssue(error instanceof Error ? error.message : "无法复制引文到剪贴板。");
+    }
+  }
+
+  function openPaperLookup() {
+    window.dispatchEvent(
+      new CustomEvent("illuminate:skill-route-navigate", {
+        detail: { skillId: "preview", subpageId: "lookup" },
+      }),
+    );
+  }
+
   const obtained=rows.filter(r=>r.available);
   const uniqueFiles=new Set(obtained.map(r=>r.available)).size;
   const pending=rows.filter(r=>r.job?.status==="queued" || r.job?.status==="running").length;
@@ -138,6 +200,45 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
         onClick={()=>onDraft("基于上面第 "+selected.map(i=>i+1).join("、")+" 篇论文拟定首轮方案，仅使用所选文献。")}>用所选文献拟方案</button>}
       {onDownloads && <button type="button" className="paper-open" onClick={()=>onDownloads()}>下载列表</button>}
     </div>}
+    {!!sources.length && <div className="paper-citation-bar" style={{
+      display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 10px",
+      marginBlock: "5px", fontSize: "12px", color: "var(--graphite)",
+    }}>
+      <select
+        aria-label="引文格式"
+        title={CITATION_STYLE_LABELS[citationStyle]}
+        value={citationStyle}
+        onChange={e => { setCitationStyle(e.currentTarget.value as CitationStyle); setCopiedNotice(""); }}
+        style={{
+          height: "26px", padding: "0 8px", borderRadius: "7px",
+          border: "1px solid var(--line-strong)", background: "var(--surface)",
+          color: "var(--ink)", fontSize: "12px",
+        }}
+      >
+        {citationOptions.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+      </select>
+      <button
+        type="button"
+        className="button secondary-button compact-button"
+        onClick={() => void copyCitations()}
+        style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}
+      >
+        <Icon name="copy" size={13} />{selected.length ? `复制引文 (${selected.length})` : "复制引文"}
+      </button>
+      {copiedNotice && <span className="paper-citation-copied" style={{ color: "var(--system-blue-strong)", fontWeight: 550 }}>{copiedNotice}</span>}
+      <button
+        type="button"
+        className="paper-open"
+        onClick={openPaperLookup}
+        style={{
+          background: "none", border: 0, padding: 0, color: "var(--system-blue-strong)",
+          font: "inherit", fontWeight: 550, cursor: "pointer",
+          display: "inline-flex", alignItems: "center", gap: "4px",
+        }}
+      >
+        <Icon name="search" size={13} />打开论文查阅台
+      </button>
+    </div>}
     {summary && <div className="paper-download-summary" role="status">
       <strong>{summary}</strong>
       {canDownload && retryable.length>1 && <button type="button" disabled={busy}
@@ -154,7 +255,8 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
       const address = s.url && /^https?:\/\//i.test(s.url) ? s.url : undefined;
       const shared=available ? rows.findIndex(r=>r.available===available) : -1;
       const rsVersion=researchSquareVersion(s.doi??"")?.split("/")[1];
-      const related=articleProvider(s.doi??"")==="tmu" && s.doi?.match(/^(.*)\.v(\d+)$/);
+      const provider=articleProvider(s.doi??"");
+      const related=provider==="tmu" && s.doi?.match(/^(.*)\.v(\d+)$/);
       const parent=related ? sources.findIndex(p=>p.doi===related[1]) : -1;
       const from=job?.attempts?.find(a=>a.status==="ok")?.stage;
       const waiting = job?.status === "queued" || job?.status === "running";
@@ -169,7 +271,7 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
             address ? <a href={address} rel="noopener noreferrer" target="_blank">{s.title} ↗</a> : <strong>{s.title}</strong>}
           <small>{[s.year, s.journal || record?.journal, s.via, s.doi, s.doi && (verified ? "DOI 已核验" : "DOI 待核验"),
             rsVersion ? "Research Square 预印本 "+rsVersion :
-              (job?.isPreprint || record?.isPreprint || s.isPreprint || articleProvider(s.doi??"")==="techrxiv") && "预印本",
+              (job?.isPreprint || record?.isPreprint || s.isPreprint || (provider !== undefined && preprintProviders.has(provider))) && "预印本",
             related && parent>=0 && ("第 "+(parent+1)+" 条的版本 v"+related[2]),
             s.pdfHint && !job && !available && "有 PDF 线索"].filter(Boolean).join(" · ")}</small>
           {(s.reason || s.matched?.length) && <p className="paper-reason">

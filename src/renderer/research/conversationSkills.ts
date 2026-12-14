@@ -12,6 +12,7 @@ export type ConversationSkillID =
   | "optimization"
   | "research"
   | "project"
+  | "lookup"
   | "literature"
   | "preview"
   | "docx"
@@ -59,6 +60,8 @@ export const OPEN_SKILL_TOOLS: readonly string[] = [
   "save_note",
   ...LITERATURE_AGENT_TOOL_NAMES,
   "search_literature",
+  "public_paper_lookup",
+  "lookup_paper_passages",
   "read_paper",
   "read_docx",
   "ocr_scan",
@@ -117,6 +120,7 @@ const OPEN_ASSET_NAMESPACES = new Set<string>([
 const VALID_WORKSPACES = new Set<string>([
   ...WORKSPACE_IDS,
   "preview",
+  "lookup",
   "spectrum",
   "design",
   "separate",
@@ -261,6 +265,25 @@ export const conversationSkills: readonly ConversationSkill[] = [
     aliases: ["projects", "workspace", "files", "项目", "资料", "笔记", "文件夹", "工作区"],
   },
   {
+    id: "lookup",
+    command: "/lookup",
+    title: "论文查阅",
+    icon: "search",
+    description:
+      "优先通过 OpenAlex、Crossref、Europe PMC、arXiv 等公开学术接口自主多路检索论文、提取开放全文片段、一键拉取公开 PDF 精读并生成多篇对比表与引文。",
+    example: "查阅 HMF 选择性氧化制备 DFF 的催化剂体系与反应机理最新进展",
+    workspace: "paper-lookup",
+    defaultSubpage: "lookup",
+    tools: [
+      "public_paper_lookup",
+      "lookup_paper_passages",
+      "read_paper",
+      "paper_open_in_preview",
+      "open_workspace",
+    ],
+    aliases: ["paper-lookup", "论文查阅", "论文查阅台", "文献查阅", "全网查论文"],
+  },
+  {
     id: "literature",
     command: "/literature",
     title: "Literature",
@@ -298,9 +321,11 @@ export const conversationSkills: readonly ConversationSkill[] = [
       "精读本地 PDF 与补充材料（SI）、管理文献文件夹与项目关联、识别扫描件，并探索多文献知识网络与引用脉络。",
     example: "总结当前论文的方法并标注页码",
     workspace: "library",
-    workspaces: ["library", "favorites", "concepts"],
+    workspaces: ["library", "paper-lookup", "favorites", "concepts"],
     tools: [
       "read_paper",
+      "public_paper_lookup",
+      "lookup_paper_passages",
       "list_literature_folders",
       "create_literature_folder",
       "assign_folder_to_project",
@@ -313,7 +338,13 @@ export const conversationSkills: readonly ConversationSkill[] = [
       "read_citation_network",
       "open_workspace",
     ],
-    aliases: ["pdf", "reader", "阅读", "预览", "文献阅读"],
+    aliases: [
+      "pdf",
+      "reader",
+      "阅读",
+      "预览",
+      "文献阅读",
+    ],
   },
   {
     id: "docx",
@@ -552,6 +583,10 @@ export function parseConversationSkill(text: string) {
     const target:ConversationSkill={...base,title:"知识网络",workspace:"concepts",defaultSubpage:"knowledge-network"};
     return {skill:target,topic:""};
   }
+  if (/^(?:\/(?:preview|lookup)\s+(?:打开)?|(?:请|帮我|请帮我)?(?:打开|进入|切换到))(?:论文查阅台|论文查阅|文献查阅台|文献查阅|全网查论文)[。！!]?$/u.test(text.trim())) {
+    const target = findConversationSkill("lookup")!;
+    return { skill: target, topic: "" };
+  }
   const match = text.trim().match(/^\/([^\s/]+)(?:\s+([\s\S]+))?$/);
   const skill = match && findConversationSkill(match[1].toLowerCase());
   return skill && match ? { skill, topic: match[2]?.trim() ?? "" } : undefined;
@@ -649,11 +684,12 @@ export function skillSourceMatches(
       source.kind === "paper"
     );
   }
-  if (skill.id === "literature") {
+  if (skill.id === "lookup" || skill.id === "literature") {
     return (
       source.kind === "paper" ||
       sourceKind === "folder" ||
-      sourceKind === "knowledge"
+      sourceKind === "knowledge" ||
+      (skill.id === "lookup" && source.kind === "file" && source.namespace === "files")
     );
   }
   if (skill.id === "preview" || skill.id === "ocr") {

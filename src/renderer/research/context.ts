@@ -537,7 +537,7 @@ export function researchToolSpecification(allowed?: readonly string[]): string {
 }
 
 export const RESEARCH_TOOL_SPECIFICATION = researchToolSpecification() +
-  "\n可导航工作区：molecules、drawing、modeling、analysis、spectroscopy、wavefunction、projects、concepts、library、favorites、reaction、hplc、terminal、research-runs。";
+  "\n可导航工作区：molecules、drawing、modeling、analysis、spectroscopy、wavefunction、projects、concepts、library、paper-lookup、favorites、reaction、hplc、terminal、research-runs。";
 
 export { parseToolCall } from "../ai/researchToolCalls";
 
@@ -567,7 +567,13 @@ export function resolveOpenWorkspaceTarget(
   context?: ConversationContext;
 } {
   const rawWorkspace = argumentString(call, "workspace");
-  const workspace = (rawWorkspace === "preview" ? "library" : rawWorkspace) as WorkspaceID;
+  const workspace = (
+    rawWorkspace === "preview"
+      ? "library"
+      : rawWorkspace === "lookup"
+        ? "paper-lookup"
+        : rawWorkspace
+  ) as WorkspaceID;
   const moduleNamespaces: Partial<Record<WorkspaceID, string>> = {
     molecules: "molecules",
     drawing: "drawing",
@@ -582,6 +588,7 @@ export function resolveOpenWorkspaceTarget(
       "projects",
       "concepts",
       "library",
+      "paper-lookup",
       "literature",
       "favorites",
       "reaction",
@@ -626,7 +633,12 @@ export function resolveOpenWorkspaceTarget(
       context: { kind: "terminal", sourceID: id, title: "终端", namespace: "terminal" },
     };
   }
-  if (workspace === "favorites" || workspace === "research-runs" || workspace === "literature") {
+  if (
+    workspace === "favorites" ||
+    workspace === "paper-lookup" ||
+    workspace === "research-runs" ||
+    workspace === "literature"
+  ) {
     if (workspace !== "literature" && (id || namespace)) throw new Error("此工作区接收导航请求。");
     return { workspace };
   }
@@ -724,6 +736,8 @@ export const researchToolTitle = (tool: string): string =>
     list_project_assets: "读取项目资源",
     inspect_asset: "读取项目资料",
     read_paper: "读取论文文本",
+    public_paper_lookup: "公开学术接口多源查阅论文与开放全文",
+    lookup_paper_passages: "跨论文检索原文与页码引文",
     analyze_data: "计算完整数据统计",
     analyze_spectrum: "处理完整数值谱",
     read_knowledge: "读取知识网络",

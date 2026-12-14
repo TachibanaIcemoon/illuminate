@@ -157,6 +157,7 @@ export type SpectrumSubpageID = (typeof SPECTRUM_SUBPAGE_IDS)[number];
 
 export const PREVIEW_SUBPAGE_IDS = [
   "reader",
+  "lookup",
   "favorites",
   "knowledge-network",
 ] as const;

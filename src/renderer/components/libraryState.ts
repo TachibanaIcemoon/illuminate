@@ -9,6 +9,7 @@ export type WorkspaceID =
   | "research-runs"
   | "literature"
   | "library"
+  | "paper-lookup"
   | "favorites"
   | "concepts"
   | "research"
@@ -29,6 +30,7 @@ export const WORKSPACE_TITLES: Record<WorkspaceID, string> = {
   "research-runs": "Research",
   literature: "Literature",
   library: "Preview",
+  "paper-lookup": "论文查阅台",
   favorites: "收藏",
   concepts: "知识网络",
   research: "对话",
@@ -50,6 +52,7 @@ export const WORKSPACE_IDS: readonly WorkspaceID[] = [
   "research-runs",
   "literature",
   "library",
+  "paper-lookup",
   "favorites",
   "concepts",
   "research",
@@ -69,6 +72,7 @@ export function normalizeWorkspaceID(
   if (!value) return fallback;
   const trimmed = value.trim();
   if (trimmed === "preview") return "library";
+  if (trimmed === "lookup") return "paper-lookup";
   // Hidden redirect of legacy `/hplc` workspace to unified Spectrum (`spectroscopy`).
   if (trimmed === "hplc") return "spectroscopy";
   return (WORKSPACE_IDS as readonly string[]).includes(trimmed)

@@ -22,6 +22,7 @@ describe("toolbox and quick search", () => {
     expect(currentTool("research")).toBeUndefined();
     expect(currentTool("spectroscopy", "calibration")).toBe("spectrum");
     expect(currentTool("experiment", "agents")).toBe("experiment");
+    expect(currentTool("paper-lookup", "lookup")).toBe("lookup");
     expect(currentTool("favorites")).toBe("preview");
   });
 });

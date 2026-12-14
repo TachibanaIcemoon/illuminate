@@ -7,6 +7,14 @@
 export const PAPERSEARCH_TESTED_VERSION = "0.9.1";
 export const PAPERSEARCH_TESTED_COMMIT = "9f51ddc439790b7e1d074da55a1602d4b28c77de";
 
+export * from "./publicLookupTypes.js";
+import type {
+  PublicPaperFetchPdfRequest,
+  PublicPaperFetchPdfResult,
+  PublicPaperLookupRequest,
+  PublicPaperLookupResponse,
+} from "./publicLookupTypes.js";
+
 export type LiteratureTabID =
   | "search"
   | "fulltext"
@@ -683,6 +691,8 @@ export const literatureChannels = {
   searchHistory: "literature:search-history",
   clearSearchHistory: "literature:clear-search-history",
   search: "literature:search",
+  publicLookup: "literature:public-lookup",
+  publicFetchPdf: "literature:public-fetch-pdf",
   verifyDois: "literature:verify-dois",
   snippets: "literature:snippets",
   metrics: "literature:metrics",
@@ -731,6 +741,8 @@ export interface LiteratureAPI {
   searchHistory(): Promise<LiteratureSearchHistoryEntry[]>;
   clearSearchHistory(): Promise<void>;
   search(request: LiteratureSearchRequest): Promise<LiteratureSearchResponse>;
+  publicLookup(request: PublicPaperLookupRequest): Promise<PublicPaperLookupResponse>;
+  publicFetchPdf(request: PublicPaperFetchPdfRequest): Promise<PublicPaperFetchPdfResult>;
   verifyDois(dois: string[]): Promise<LiteratureDoiVerifyResponse>;
   snippets(request: LiteratureSnippetRequest): Promise<LiteratureSnippetResponse>;
   metrics(request: LiteratureJournalMetricsRequest): Promise<LiteratureJournalMetricsResponse>;

@@ -395,6 +395,28 @@ const FAVORITES_META: WorkspaceModuleMeta = {
   quickPrompts: PREVIEW_READER_MODULE.quickPrompts,
 };
 
+const PAPER_LOOKUP_META: WorkspaceModuleMeta = {
+  id: "paper-lookup",
+  category: "data",
+  categoryLabel: CATEGORY_LABELS.data,
+  title: "论文查阅台",
+  label: "论文查阅台",
+  badge: "论文查阅台",
+  description:
+    "跨论文 PDF 全文检索、原文定量指标与实验条件横向对比矩阵及标准引文题录核查。",
+  workspace: "paper-lookup",
+  icon: "search",
+  isSkill: true,
+  skillID: "preview",
+  command: "/preview",
+  quickPrompts: [
+    "在所有本地论文中跨篇检索产率（yield）、选择性与反应温度时间条件并标注页码",
+    "对比当前项目多篇文献的核心实验方法、催化剂体系与定量指标差异",
+    "汇总本地文献中提及的反应机理中间体与自由基证据片段 [p.X]",
+    "按 GB/T 7714 或 ACS 格式整理已选论文的标准参考文献题录",
+  ],
+};
+
 // /research is reachable from chat and the toolbox, but is not a second
 // Experiment entry in the main sidebar.
 export const RESEARCH_RUNS_MODULE: SkillModuleDefinition = {
@@ -519,6 +541,7 @@ export function categoryForWorkspace(
   }
   if (
     workspace === "library" ||
+    workspace === "paper-lookup" ||
     workspace === "favorites" ||
     workspace === "concepts" ||
     workspace === "analysis" ||
@@ -545,6 +568,7 @@ export function moduleMetaForWorkspace(
   );
   if (skillModule) return toWorkspaceMeta(skillModule);
   if (workspace === "favorites") return FAVORITES_META;
+  if (workspace === "paper-lookup") return PAPER_LOOKUP_META;
   if (workspace === "research-runs") return toWorkspaceMeta(RESEARCH_RUNS_MODULE);
   if (workspace === "reaction") return REACTION_META;
   if (workspace === "hplc") return LEGACY_HPLC_REDIRECT_META;

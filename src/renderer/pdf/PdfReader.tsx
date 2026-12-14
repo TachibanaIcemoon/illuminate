@@ -20,12 +20,20 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { PDFHighlight } from "../../shared/ipc";
+import {
+  ILLUMINATE_PDF_JUMP_EVENT,
+  dispatchPdfSelectionAction,
+  type PdfJumpToPageDetail,
+} from "../../shared/literature/pdfEvents";
 import type { Paper } from "../../shared/models";
 import {
+  buildSearchMatchSnippets,
   calculateFitWidthScale,
   clampPageNumber,
   convertClientRectsToPdfRects,
   convertPdfQuadPointsToViewportRects,
+  detectAcademicSectionsFromPages,
+  enqueuePendingPdfSelectionAction,
   findPdfTextItemMatches,
   findPdfTextMatches,
   normalizeBookmarkPageIndexes,
@@ -315,6 +323,11 @@ export function PdfReader({
   const textLayerSnapshotRef = useRef<TextLayerSnapshot | null>(null);
   const pageViewportSnapshotRef = useRef<PageViewportSnapshot | null>(null);
   const pendingReloadRef = useRef<{ paperID: string; pageNumber: number } | null>(null);
+  const pendingExternalJumpRef = useRef<{
+    paperId: string;
+    pageNumber: number;
+    searchQuery?: string;
+  } | null>(null);
   const selectionFrameRef = useRef(0);
   const lastReportedPageRef = useRef<string | null>(null);
 
@@ -322,6 +335,28 @@ export function PdfReader({
   const searchMatches = useMemo(
     () => findPdfTextMatches(pageTexts, searchQuery),
     [pageTexts, searchQuery],
+  );
+  const indexedPagesWithNumbers = useMemo(
+    () =>
+      pageTexts.map((text, index) => ({
+        pageNumber: index + 1,
+        text,
+      })),
+    [pageTexts],
+  );
+  const detectedSections = useMemo(
+    () =>
+      indexStatus === "ready"
+        ? detectAcademicSectionsFromPages(indexedPagesWithNumbers)
+        : [],
+    [indexStatus, indexedPagesWithNumbers],
+  );
+  const searchSnippets = useMemo(
+    () =>
+      indexStatus === "ready" && searchQuery.trim()
+        ? buildSearchMatchSnippets(indexedPagesWithNumbers, searchQuery, 40)
+        : [],
+    [indexStatus, indexedPagesWithNumbers, searchQuery],
   );
   const normalizedBookmarks = useMemo(
     () =>
@@ -342,6 +377,56 @@ export function PdfReader({
     },
     [pdfDocument],
   );
+
+  const jumpFromNavigation = useCallback(
+    (targetPage: number) => {
+      changePage(targetPage);
+      setNavigationOpen(false);
+    },
+    [changePage],
+  );
+
+  useEffect(() => {
+    const handleExternalJump = (event: Event) => {
+      const detail = (event as CustomEvent<PdfJumpToPageDetail>).detail;
+      if (!detail || (detail.paperId && detail.paperId !== paper.id)) {
+        return;
+      }
+      if (!Number.isFinite(detail.pageNumber)) {
+        return;
+      }
+
+      const incomingQuery = detail.searchQuery?.trim() ?? "";
+      if (!pdfDocument) {
+        pendingExternalJumpRef.current = {
+          paperId: paper.id,
+          pageNumber: detail.pageNumber,
+          searchQuery: incomingQuery || undefined,
+        };
+        if (incomingQuery) {
+          setSearchQuery(incomingQuery);
+        }
+        setNavigationOpen(false);
+        return;
+      }
+
+      const clampedPage = clampPageNumber(detail.pageNumber, pageCount);
+      if (incomingQuery) {
+        pendingExternalJumpRef.current = {
+          paperId: paper.id,
+          pageNumber: clampedPage,
+          searchQuery: incomingQuery,
+        };
+        setSearchQuery(incomingQuery);
+      }
+      jumpFromNavigation(clampedPage);
+    };
+
+    window.addEventListener(ILLUMINATE_PDF_JUMP_EVENT, handleExternalJump);
+    return () => {
+      window.removeEventListener(ILLUMINATE_PDF_JUMP_EVENT, handleExternalJump);
+    };
+  }, [jumpFromNavigation, pageCount, paper.id, pdfDocument]);
 
   useEffect(() => {
     let disposed = false;
@@ -364,10 +449,18 @@ export function PdfReader({
     setLoadError("");
     setPageRenderStatus("idle");
     setPageRenderError("");
+    const preservedExternalJump =
+      pendingExternalJumpRef.current?.paperId === paper.id
+        ? pendingExternalJumpRef.current
+        : null;
+    if (!preservedExternalJump) {
+      pendingExternalJumpRef.current = null;
+    }
+
     setPageTexts([]);
     setIndexStatus("idle");
     setIndexedPages(0);
-    setSearchQuery("");
+    setSearchQuery(preservedExternalJump?.searchQuery ?? "");
     setCurrentMatchIndex(-1);
     setTextLayerRevision((value) => value + 1);
     setOutlineEntries([]);
@@ -400,10 +493,19 @@ export function PdfReader({
         }
 
         activeDocument = loadedDocument;
+        const activeExternalJump =
+          pendingExternalJumpRef.current?.paperId === paper.id
+            ? pendingExternalJumpRef.current
+            : null;
         const restoredPage = clampPageNumber(
-          reloadRequest?.pageNumber ?? paper.lastPage + 1,
+          activeExternalJump?.pageNumber ??
+            reloadRequest?.pageNumber ??
+            paper.lastPage + 1,
           loadedDocument.numPages,
         );
+        if (activeExternalJump && !activeExternalJump.searchQuery) {
+          pendingExternalJumpRef.current = null;
+        }
         lastReportedPageRef.current = `${paper.id}:${restoredPage}`;
         setPageNumber(restoredPage);
         setPageInput(String(restoredPage));
@@ -772,9 +874,10 @@ export function PdfReader({
     const surfaceWidth = surfaceRect.right - surfaceRect.left;
     const surfaceHeight = surfaceRect.bottom - surfaceRect.top;
     const preferredLeft = (selectionLeft + selectionRight) / 2 - surfaceRect.left;
+    const halfToolbar = Math.min(196, Math.max(74, Math.floor(surfaceWidth / 2) - 8));
     const left = Math.min(
-      Math.max(74, preferredLeft),
-      Math.max(74, surfaceWidth - 74),
+      Math.max(halfToolbar, preferredLeft),
+      Math.max(halfToolbar, surfaceWidth - halfToolbar),
     );
     const relativeTop = selectionTop - surfaceRect.top;
     const relativeBottom = selectionBottom - surfaceRect.top;
@@ -923,9 +1026,26 @@ export function PdfReader({
       return;
     }
 
+    const externalJump = pendingExternalJumpRef.current;
+    if (
+      externalJump &&
+      externalJump.paperId === paper.id &&
+      externalJump.searchQuery &&
+      externalJump.searchQuery === searchQuery.trim()
+    ) {
+      pendingExternalJumpRef.current = null;
+      const targetPage = clampPageNumber(externalJump.pageNumber, pageCount);
+      const matchOnTargetPage = searchMatches.findIndex(
+        (match) => match.pageNumber === targetPage,
+      );
+      setCurrentMatchIndex(matchOnTargetPage >= 0 ? matchOnTargetPage : 0);
+      changePage(targetPage);
+      return;
+    }
+
     setCurrentMatchIndex(0);
     changePage(searchMatches[0].pageNumber);
-  }, [changePage, indexStatus, searchMatches, searchQuery]);
+  }, [changePage, indexStatus, pageCount, paper.id, searchMatches, searchQuery]);
 
   const moveSearchMatch = useCallback(
     (direction: -1 | 1) => {
@@ -979,9 +1099,74 @@ export function PdfReader({
     setFitWidth(false);
   };
 
-  const jumpFromNavigation = (targetPage: number) => {
-    changePage(targetPage);
-    setNavigationOpen(false);
+  const jumpToSearchSnippet = (targetPage: number, matchIndexOnPage: number) => {
+    let seenOnPage = 0;
+    let globalIndex = -1;
+    for (let index = 0; index < searchMatches.length; index += 1) {
+      if (searchMatches[index].pageNumber === targetPage) {
+        if (seenOnPage === matchIndexOnPage) {
+          globalIndex = index;
+          break;
+        }
+        seenOnPage += 1;
+      }
+    }
+    if (globalIndex >= 0) {
+      setCurrentMatchIndex(globalIndex);
+    }
+    jumpFromNavigation(targetPage);
+  };
+
+  const quoteSelectionToNotes = () => {
+    if (!pendingHighlight) {
+      return;
+    }
+    const targetPage = pendingHighlight.pageIndex + 1;
+    const detail = {
+      paperId: paper.id,
+      pageNumber: targetPage,
+      text: pendingHighlight.text,
+      action: "quote-to-note" as const,
+    };
+    enqueuePendingPdfSelectionAction(detail);
+    dispatchPdfSelectionAction(detail);
+    setAnnotationNotice("已将第 " + targetPage + " 页摘录追加入研究笔记。");
+    setPendingHighlight(null);
+    window.getSelection()?.removeAllRanges();
+  };
+
+  const explainSelectionInChat = () => {
+    if (!pendingHighlight) {
+      return;
+    }
+    const targetPage = pendingHighlight.pageIndex + 1;
+    const detail = {
+      paperId: paper.id,
+      pageNumber: targetPage,
+      text: pendingHighlight.text,
+      action: "ask-explain" as const,
+    };
+    enqueuePendingPdfSelectionAction(detail);
+    dispatchPdfSelectionAction(detail);
+    setAnnotationNotice("已发送选中段落至研究助手对话。");
+    setPendingHighlight(null);
+    window.getSelection()?.removeAllRanges();
+  };
+
+  const copySelectionCitation = async () => {
+    if (!pendingHighlight) {
+      return;
+    }
+    const targetPage = pendingHighlight.pageIndex + 1;
+    const citationText = `“${pendingHighlight.text.trim()}” (${paper.title || paper.filename}, [p.${targetPage}])`;
+    setPendingHighlight(null);
+    window.getSelection()?.removeAllRanges();
+    try {
+      await navigator.clipboard.writeText(citationText);
+      setAnnotationNotice("已复制带页码原文引用。");
+    } catch {
+      setAnnotationNotice("无法访问剪贴板，请重试。");
+    }
   };
 
   const reloadPdfAtPage = (targetPage: number) => {
@@ -1342,6 +1527,76 @@ export function PdfReader({
             )}
           </section>
 
+          {searchQuery.trim() && searchMatches.length > 0 && searchSnippets.length > 0 && (
+            <section
+              className="pdf-reader__navigation-section"
+              aria-labelledby={`pdf-search-preview-title-${paper.id}`}
+            >
+              <div className="pdf-reader__navigation-section-head">
+                <h2 id={`pdf-search-preview-title-${paper.id}`}>搜索命中预览</h2>
+                <span className="pdf-reader__nav-pill">{searchMatches.length} 处</span>
+              </div>
+              <ul className="pdf-reader__navigation-list pdf-reader__snippet-list">
+                {searchSnippets.map((item) => (
+                  <li key={`${item.pageNumber}-${item.matchIndexOnPage}`}>
+                    <button
+                      className="pdf-reader__snippet-button"
+                      type="button"
+                      aria-current={item.pageNumber === pageNumber ? "location" : undefined}
+                      onClick={() =>
+                        jumpToSearchSnippet(item.pageNumber, item.matchIndexOnPage)
+                      }
+                    >
+                      <span className="pdf-reader__snippet-meta">
+                        <span className="pdf-reader__section-page-badge">
+                          第 {item.pageNumber} 页
+                        </span>
+                        <span className="pdf-reader__snippet-order">
+                          #{item.matchIndexOnPage + 1}
+                        </span>
+                      </span>
+                      <span className="pdf-reader__snippet-text">{item.snippet}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {indexStatus === "ready" && detectedSections.length > 0 && (
+            <section
+              className="pdf-reader__navigation-section"
+              aria-labelledby={`pdf-smart-sections-title-${paper.id}`}
+            >
+              <div className="pdf-reader__navigation-section-head">
+                <h2 id={`pdf-smart-sections-title-${paper.id}`}>智能章节速览</h2>
+                {outlineEntries.length === 0 && (
+                  <span className="pdf-reader__nav-pill">自动识别</span>
+                )}
+              </div>
+              <ul className="pdf-reader__navigation-list pdf-reader__smart-sections-list">
+                {detectedSections.map((section) => (
+                  <li key={section.id}>
+                    <button
+                      className="pdf-reader__navigation-link"
+                      type="button"
+                      title={`${section.title}（第 ${section.pageNumber} 页）`}
+                      aria-current={
+                        section.pageNumber === pageNumber ? "location" : undefined
+                      }
+                      onClick={() => jumpFromNavigation(section.pageNumber)}
+                    >
+                      <span className="pdf-reader__outline-title">{section.title}</span>
+                      <span className="pdf-reader__section-page-badge">
+                        第 {section.pageNumber} 页
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section
             className="pdf-reader__navigation-section"
             aria-labelledby={`pdf-outline-title-${paper.id}`}
@@ -1451,6 +1706,34 @@ export function PdfReader({
                       disabled={annotationAction !== null}
                     />
                   ))}
+                  <span className="pdf-reader__selection-divider" aria-hidden="true" />
+                  <button
+                    className="pdf-reader__selection-action"
+                    type="button"
+                    title="将选中段落带页码追加到研究笔记"
+                    onClick={quoteSelectionToNotes}
+                    disabled={annotationAction !== null}
+                  >
+                    摘录笔记
+                  </button>
+                  <button
+                    className="pdf-reader__selection-action"
+                    type="button"
+                    title="发送选中段落到研究助手进行解读与中译"
+                    onClick={explainSelectionInChat}
+                    disabled={annotationAction !== null}
+                  >
+                    解读/中译
+                  </button>
+                  <button
+                    className="pdf-reader__selection-action"
+                    type="button"
+                    title="复制带论文标题与页码的原文引用"
+                    onClick={() => void copySelectionCitation()}
+                    disabled={annotationAction !== null}
+                  >
+                    复制引用
+                  </button>
                   <button
                     className="pdf-reader__selection-close"
                     type="button"
