@@ -1065,3 +1065,45 @@
   flex-direction: column;
   gap: 6px;
 }
+
+.paper-lookup-ref-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  margin-top: 4px;
+  border-top: 1px dashed color-mix(in srgb, var(--system-blue) 22%, var(--line));
+}
+
+.paper-lookup-results-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.paper-lookup-inline-filter {
+  height: 28px;
+  min-width: 220px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.paper-lookup-inline-filter:focus {
+  outline: none;
+  border-color: var(--system-blue);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--system-blue) 18%, transparent);
+}
+
+.paper-lookup-sort-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}

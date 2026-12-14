@@ -1691,11 +1691,29 @@ function stripConversationalLookupFiller(raw: string): string {
     .trim();
 }
 
+function dedupeQueryWords(phrase: string, maxWords?: number): string {
+  const words = phrase
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const w of words) {
+    const key = w.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(w);
+    if (maxWords !== undefined && out.length >= maxWords) break;
+  }
+  return out.join(" ");
+}
+
 function dedupeQueries(candidates: readonly string[], maxCount = 3): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of candidates) {
-    const cleaned = raw.replace(/\s+/g, " ").trim();
+    const cleaned = dedupeQueryWords(raw);
     if (cleaned.length < 2) continue;
     const bounded = cleaned.length > 160 ? cleaned.slice(0, 160).trim() : cleaned;
     const key = bounded.toLowerCase();
@@ -1705,6 +1723,30 @@ function dedupeQueries(candidates: readonly string[], maxCount = 3): string[] {
     if (out.length >= maxCount) break;
   }
   return out;
+}
+
+/**
+ * Checks whether the active AI provider has a usable credential (or is local `ollama`)
+ * without triggering an unhandled `ai:generate` IPC error in main process when unconfigured.
+ */
+export async function hasConfiguredAiProvider(
+  provider?: string,
+): Promise<boolean> {
+  if (typeof window === "undefined") return true;
+  const credApi = window.illuminate?.credentials;
+  if (!credApi || typeof credApi.read !== "function") {
+    return true;
+  }
+  const activeProvider = (provider ?? "deepseek") as Parameters<
+    typeof credApi.read
+  >[0];
+  if (activeProvider === "ollama") return true;
+  try {
+    const savedKey = await credApi.read(activeProvider);
+    return typeof savedKey === "string" && savedKey.trim().length > 0;
+  } catch {
+    return false;
+  }
 }
 
 export function planDeterministicLookupQueries(goal: string): {
@@ -1777,11 +1819,13 @@ export function planDeterministicLookupQueries(goal: string): {
   }
 
   // Bilingual Chinese + English scientific query decomposition
-  const coreEn = uniqueEnParts
-    .filter((p) => p !== "recent advances review")
-    .slice(0, 6)
-    .join(" ")
-    .trim();
+  const coreEn = dedupeQueryWords(
+    uniqueEnParts
+      .filter((p) => p !== "recent advances review")
+      .slice(0, 6)
+      .join(" "),
+    7,
+  );
 
   const compactZh = cleanedGoal
     .replace(/[的与及和在中学术最新进展研究制备体系方面问题]/gu, " ")
@@ -1793,18 +1837,21 @@ export function planDeterministicLookupQueries(goal: string): {
     candidates.push(coreEn);
     const hasMechInCore = /\b(?:mechanism|kinetics|dft)\b/i.test(coreEn);
     candidates.push(
-      hasMechInCore
-        ? `${coreEn} yield selectivity experimental`
-        : `${coreEn} reaction mechanism catalyst selectivity`,
+      dedupeQueryWords(
+        hasMechInCore
+          ? `${coreEn} yield selectivity experimental`
+          : `${coreEn} reaction mechanism catalyst selectivity`,
+        8,
+      ),
     );
-    candidates.push(`${coreEn} review recent advances`);
+    candidates.push(dedupeQueryWords(`${coreEn} review recent advances`, 8));
   }
   if (compactZh) {
     candidates.push(compactZh);
   }
   if (candidates.length < 2) {
     candidates.push(cleanedGoal);
-    candidates.push(`${cleanedGoal} reaction mechanism review`);
+    candidates.push(dedupeQueryWords(`${cleanedGoal} reaction mechanism review`, 8));
   }
 
   return {
@@ -1824,6 +1871,7 @@ export function planDeterministicLookupQueries(goal: string): {
 export async function planAutonomousLookupQueries(
   goal: string,
   ai?: Pick<IlluminateAPI["ai"], "generate">,
+  provider?: string,
 ): Promise<{
   queries: string[];
   strategyNote: string;
@@ -1834,7 +1882,8 @@ export async function planAutonomousLookupQueries(
     fallback.queries.length === 0 ||
     extractStandaloneDoi(goal) ||
     !ai ||
-    typeof ai.generate !== "function"
+    typeof ai.generate !== "function" ||
+    !(await hasConfiguredAiProvider(provider))
   ) {
     return fallback;
   }
@@ -2603,7 +2652,18 @@ async function querySinglePublicSourceBrowser(
     }
 
     if (source === "arxiv") {
-      const url = `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(`all:${query}`)}&start=0&max_results=${perSourceLimit}`;
+      const asciiTerms = (query.match(/[A-Za-z][A-Za-z0-9+-]{1,30}/g) ?? [])
+        .map((t) => t.replace(/^[+-]+|[+-]+$/g, ""))
+        .filter((t) => t.length >= 2 && !DOMAIN_STOPWORDS.has(t.toLowerCase()));
+      const uniqueAscii = [...new Set(asciiTerms.map((t) => t.toLowerCase()))];
+      if (uniqueAscii.length === 0) {
+        return {
+          items: [],
+          trace: { source, query, status: "ok", count: 0, durationMs: 0, message: "已由英文检索式覆盖" },
+        };
+      }
+      const luceneExpr = uniqueAscii.slice(0, 4).map((t) => `all:${t}`).join(" AND ");
+      const url = `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(luceneExpr)}&start=0&max_results=${perSourceLimit}`;
       const res = await fetchWithTimeout(fetchFn, url);
       if (!res.ok) {
         return {

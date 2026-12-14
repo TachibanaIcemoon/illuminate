@@ -19,7 +19,10 @@ import {
   formatAcademicCitationBatch,
   type CitationStyle,
 } from "../../shared/literature/citationFormatter";
-import { dispatchOpenPaperAtPage } from "../../shared/literature/pdfEvents";
+import {
+  dispatchOpenPaperAtPage,
+  type PaperLookupNavigateDetail,
+} from "../../shared/literature/pdfEvents";
 import {
   PUBLIC_ACADEMIC_SOURCES,
   type PublicAcademicSourceID,
@@ -37,7 +40,6 @@ import {
   type PaperFolder,
   type Preferences,
 } from "../../shared/models";
-import { buildAcademicSystemPrompt } from "../ai/paperAI";
 import { Icon } from "../components/Icon";
 import { MarkdownText } from "../components/MarkdownText";
 import {
@@ -56,6 +58,7 @@ import {
   exportComparisonMatrixMarkdown,
   findMatchingLocalPaperForLookupItem,
   getPaperLookupIndexStats,
+  hasConfiguredAiProvider,
   indexPapersBatch,
   planAutonomousLookupQueries,
   publicLookupItemToCitationInput,
@@ -87,6 +90,8 @@ export interface PaperLookupWorkspaceProps extends WorkspaceModuleChromeProps {
   readonly initialTab?: PaperLookupTabID;
   readonly initialWebQuery?: string;
   readonly initialWebResponse?: PublicPaperLookupResponse;
+  readonly navigationRequest?: PaperLookupNavigateDetail;
+  readonly onOpenSettings?: () => void;
   readonly onSaveNotes?: (paperID: string, notes: string) => void;
   readonly onOpenPaper?: (paperID: string) => void;
   readonly onOpenInLiterature?: (doiOrTitle: string) => void;
@@ -210,6 +215,8 @@ export function PaperLookupWorkspace({
   initialTab = "web-lookup",
   initialWebQuery = "",
   initialWebResponse,
+  navigationRequest,
+  onOpenSettings,
   onSaveNotes,
   onOpenPaper,
   onOpenInLiterature,
@@ -272,6 +279,14 @@ export function PaperLookupWorkspace({
   const [fetchErrorMap, setFetchErrorMap] = useState<Record<string, string>>(
     {},
   );
+  const [webSortBy, setWebSortBy] = useState<
+    "relevance" | "citations" | "year" | "oa"
+  >("relevance");
+  const [webFilterText, setWebFilterText] = useState<string>("");
+  const [showSettingsActionInBanner, setShowSettingsActionInBanner] =
+    useState<boolean>(false);
+  const webLookupTokenRef = useRef<number>(0);
+  const handledNavTokenRef = useRef<number>(0);
   const [pinnedPublicItems, setPinnedPublicItems] = useState<
     Record<string, PublicLookupPaperItem>
   >(() => {
@@ -443,10 +458,14 @@ export function PaperLookupWorkspace({
   }, []);
 
   useEffect(() => {
-    if (!feedbackBanner) return;
+    if (!feedbackBanner) {
+      setShowSettingsActionInBanner(false);
+      return;
+    }
     const timer = window.setTimeout(() => {
       setFeedbackBanner("");
-    }, 4500);
+      setShowSettingsActionInBanner(false);
+    }, 5500);
     return () => window.clearTimeout(timer);
   }, [feedbackBanner]);
 
@@ -496,6 +515,13 @@ export function PaperLookupWorkspace({
     });
   }, []);
 
+  const handleCancelPublicWebLookup = useCallback(() => {
+    webLookupTokenRef.current += 1;
+    setWebSearching(false);
+    setWebStageLabel("");
+    setFeedbackBanner("已停止本次公开学术接口查阅请求。");
+  }, []);
+
   const handleRunPublicWebLookup = useCallback(
     async (overrideGoal?: string) => {
       const targetGoal = (overrideGoal ?? webQuery).trim();
@@ -507,16 +533,23 @@ export function PaperLookupWorkspace({
         setWebQuery(overrideGoal);
       }
 
+      const token = ++webLookupTokenRef.current;
       const aiClient =
         ai ?? (typeof window !== "undefined" ? window.illuminate?.ai : undefined);
 
       setWebSearching(true);
       setWebSynthesisUsedAI(false);
+      setWebFilterText("");
       setFetchErrorMap({});
       setWebStageLabel("步骤 1/4：正在拆解多角度互补学术检索式…");
 
       try {
-        const plan = await planAutonomousLookupQueries(targetGoal, aiClient);
+        const plan = await planAutonomousLookupQueries(
+          targetGoal,
+          aiClient,
+          preferences?.provider,
+        );
+        if (token !== webLookupTokenRef.current) return;
         setWebPlannedQueries(plan.queries);
         setWebStrategyNote(plan.strategyNote);
         setWebPlannerUsedAI(plan.usedAI);
@@ -542,6 +575,7 @@ export function PaperLookupWorkspace({
             literatureRecords,
           },
         );
+        if (token !== webLookupTokenRef.current) return;
 
         setWebResponse(response);
         if (response.items.length > 0) {
@@ -562,6 +596,7 @@ export function PaperLookupWorkspace({
         setWebSynthesisMarkdown(deterministicBrief);
         setWebStageLabel("");
       } catch (cause) {
+        if (token !== webLookupTokenRef.current) return;
         setWebStageLabel("");
         setFeedbackBanner(
           cause instanceof Error
@@ -569,7 +604,9 @@ export function PaperLookupWorkspace({
             : "公开接口查阅未完成，请检查网络连接。",
         );
       } finally {
-        setWebSearching(false);
+        if (token === webLookupTokenRef.current) {
+          setWebSearching(false);
+        }
       }
     },
     [
@@ -580,13 +617,44 @@ export function PaperLookupWorkspace({
       papers,
       parsedWebYearFrom,
       parsedWebYearTo,
+      preferences?.provider,
       webOpenAccessOnly,
       webQuery,
     ],
   );
 
+  // Consume cross-module navigation payloads (from Chat `/lookup`, `open_workspace`, or `StudyPapers`)
+  useEffect(() => {
+    if (!navigationRequest) return;
+    const reqToken = navigationRequest.requestToken ?? 1;
+    if (handledNavTokenRef.current === reqToken) return;
+    handledNavTokenRef.current = reqToken;
+
+    const nextTab = navigationRequest.tab ?? "web-lookup";
+    setActiveTab(nextTab);
+    if (navigationRequest.query?.trim()) {
+      const q = navigationRequest.query.trim();
+      if (nextTab === "lookup") {
+        setQuery(q);
+      } else {
+        setWebQuery(q);
+        if (navigationRequest.autoRun !== false) {
+          void handleRunPublicWebLookup(q);
+        }
+      }
+    }
+  }, [navigationRequest, handleRunPublicWebLookup]);
+
   const handleRunAiWebSynthesis = useCallback(async () => {
     if (!webResponse || webResponse.items.length === 0) return;
+    const aiConfigured = await hasConfiguredAiProvider(preferences?.provider);
+    if (!aiConfigured) {
+      setShowSettingsActionInBanner(true);
+      setFeedbackBanner(
+        "当前尚未保存 AI 模型 API Key，已为您展示零幻觉离线结构化综述；配置模型后可启用 AI 深度综述。",
+      );
+      return;
+    }
     const aiClient =
       ai ?? (typeof window !== "undefined" ? window.illuminate?.ai : undefined);
     setWebSynthesizingAI(true);
@@ -599,8 +667,9 @@ export function PaperLookupWorkspace({
       setWebSynthesisMarkdown(result.markdown);
       setWebSynthesisUsedAI(result.usedAI);
       if (!result.usedAI) {
+        setShowSettingsActionInBanner(true);
         setFeedbackBanner(
-          "当前未配置在线大模型密钥，已为您展示零幻觉离线结构化查阅综述。",
+          "AI 深度综述未返回结果，已保留零幻觉离线结构化查阅综述。",
         );
       } else {
         setFeedbackBanner("已完成 AI 深度查阅综述（全部引文通过真实 DOI 守卫校验）。");
@@ -608,7 +677,7 @@ export function PaperLookupWorkspace({
     } finally {
       setWebSynthesizingAI(false);
     }
-  }, [ai, webResponse]);
+  }, [ai, preferences?.provider, webResponse]);
 
   const handleExportWebLookupReport = useCallback(() => {
     if (!webResponse) return;
@@ -847,6 +916,53 @@ export function PaperLookupWorkspace({
     ].slice(0, 12);
   }, [webQuery, webResponse]);
 
+  const displayedWebItems = useMemo<
+    ReadonlyArray<{ item: PublicLookupPaperItem; originalRank: number }>
+  >(() => {
+    if (!webResponse) return [];
+    const filterNorm = webFilterText.trim().toLowerCase();
+    const indexed = webResponse.items.map((item, idx) => ({
+      item,
+      originalRank: idx + 1,
+    }));
+    const filtered = filterNorm
+      ? indexed.filter(({ item }) => {
+          const hay = [
+            item.title,
+            item.authors.join(" "),
+            item.journal ?? "",
+            item.doi ?? "",
+            item.year ? String(item.year) : "",
+            item.abstract ?? "",
+          ]
+            .join(" ")
+            .toLowerCase();
+          return hay.includes(filterNorm);
+        })
+      : indexed;
+
+    if (webSortBy === "relevance") return filtered;
+    return [...filtered].sort((a, b) => {
+      if (webSortBy === "citations") {
+        return (
+          (b.item.citationCount ?? -1) - (a.item.citationCount ?? -1) ||
+          a.originalRank - b.originalRank
+        );
+      }
+      if (webSortBy === "year") {
+        return (
+          (b.item.year ?? 0) - (a.item.year ?? 0) ||
+          a.originalRank - b.originalRank
+        );
+      }
+      // "oa"
+      return (
+        Number(b.item.isOpenAccess) - Number(a.item.isOpenAccess) ||
+        a.originalRank - b.originalRank
+      );
+    });
+  }, [webFilterText, webResponse, webSortBy]);
+
   const allKnownPublicItems = useMemo<readonly PublicLookupPaperItem[]>(() => {
     const map = new Map<string, PublicLookupPaperItem>();
     for (const item of Object.values(pinnedPublicItems)) {
@@ -1012,10 +1128,20 @@ export function PaperLookupWorkspace({
       setAiSynthesisText(deterministicCrossSynthesis);
       return;
     }
+    const aiConfigured = await hasConfiguredAiProvider(preferences?.provider);
+    if (!aiConfigured) {
+      setAiSynthesisText(deterministicCrossSynthesis);
+      setShowSettingsActionInBanner(true);
+      setFeedbackBanner(
+        "当前尚未保存 AI 模型 API Key，已展示确定性跨篇证据概览；配置模型后可启用 AI 深度归纳对比。",
+      );
+      return;
+    }
 
     setAiSynthesizing(true);
     setAiSynthesisText("");
     try {
+      const { buildAcademicSystemPrompt } = await import("../ai/paperAI");
       const evidencePayload = matrixRows
         .map((row, idx) => {
           const metrics =
@@ -1246,14 +1372,29 @@ export function PaperLookupWorkspace({
         {feedbackBanner && (
           <div className="paper-lookup-banner" role="status">
             <span>{feedbackBanner}</span>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="关闭提示"
-              onClick={() => setFeedbackBanner("")}
-            >
-              <Icon name="close" size={13} />
-            </button>
+            <div className="paper-lookup-matrix-actions">
+              {showSettingsActionInBanner && onOpenSettings && (
+                <button
+                  type="button"
+                  className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                  onClick={onOpenSettings}
+                >
+                  <Icon name="settings" size={12} />
+                  <span>打开 AI 模型设置</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="关闭提示"
+                onClick={() => {
+                  setFeedbackBanner("");
+                  setShowSettingsActionInBanner(false);
+                }}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1306,6 +1447,16 @@ export function PaperLookupWorkspace({
                       {webSearching ? "正在全网查阅…" : "自主全网查阅"}
                     </span>
                   </button>
+                  {webSearching && (
+                    <button
+                      type="button"
+                      className="paper-lookup-action-btn"
+                      onClick={handleCancelPublicWebLookup}
+                    >
+                      <Icon name="close" size={13} />
+                      <span>停止查阅</span>
+                    </button>
+                  )}
                 </form>
 
                 <div className="paper-lookup-sources-toolbar">
@@ -1460,7 +1611,9 @@ export function PaperLookupWorkspace({
                               <span>
                                 {src.status === "idle"
                                   ? "请求中…"
-                                  : `${src.totalHits} 条 · ${src.maxDurationMs}ms`}
+                                  : src.totalHits === 0 && src.status !== "ok"
+                                    ? `${TRACE_STATUS_LABELS[src.status]} · ${src.maxDurationMs}ms`
+                                    : `${src.totalHits} 条 · ${src.maxDurationMs}ms`}
                               </span>
                             </span>
                           ))}
@@ -1594,6 +1747,37 @@ export function PaperLookupWorkspace({
                     </div>
 
                     <MarkdownText text={scrub(webSynthesisMarkdown)} />
+
+                    {webResponse.items.length > 0 && (
+                      <div className="paper-lookup-ref-jumps">
+                        <span className="paper-lookup-chip-label">
+                          定位代表性文献卡片：
+                        </span>
+                        {webResponse.items.slice(0, 8).map((it, rIdx) => (
+                          <button
+                            key={it.id}
+                            type="button"
+                            className="paper-lookup-page-jump"
+                            title={scrub(it.title)}
+                            onClick={() => {
+                              setWebFilterText("");
+                              requestAnimationFrame(() => {
+                                document
+                                  .getElementById(
+                                    `paper-lookup-web-card-${rIdx + 1}`,
+                                  )
+                                  ?.scrollIntoView({
+                                    behavior: "smooth",
+                                    block: "center",
+                                  });
+                              });
+                            }}
+                          >
+                            [#{rIdx + 1}]
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </section>
 
                   {webResponse.items.length === 0 ? (
@@ -1609,8 +1793,10 @@ export function PaperLookupWorkspace({
                       <div className="paper-lookup-results-header">
                         <span>
                           共融合去重{" "}
-                          <strong>{webResponse.items.length}</strong>{" "}
-                          篇高相关文献（其中开放获取全文 OA{" "}
+                          <strong>{webResponse.deduplicatedCount}</strong>{" "}
+                          篇文献，当前展示{" "}
+                          <strong>{displayedWebItems.length}</strong> /{" "}
+                          {webResponse.items.length} 篇（开放获取全文 OA{" "}
                           <strong>
                             {
                               webResponse.items.filter((it) => it.isOpenAccess)
@@ -1619,11 +1805,49 @@ export function PaperLookupWorkspace({
                           </strong>{" "}
                           篇）
                         </span>
+
+                        <div className="paper-lookup-results-controls">
+                          <input
+                            type="search"
+                            className="paper-lookup-inline-filter"
+                            aria-label="在当前检索结果中快速筛选"
+                            placeholder="结果内筛选（标题 / 作者 / 期刊 / DOI）…"
+                            value={webFilterText}
+                            onChange={(e) => setWebFilterText(e.target.value)}
+                          />
+                          <div
+                            className="paper-lookup-sort-group"
+                            role="group"
+                            aria-label="检索结果排序"
+                          >
+                            {(
+                              [
+                                ["relevance", "综合相关度"],
+                                ["citations", "被引频次 ↓"],
+                                ["year", "最新发表 ↓"],
+                                ["oa", "开放全文优先"],
+                              ] as const
+                            ).map(([mode, label]) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                className="paper-lookup-query-chip"
+                                data-active={
+                                  webSortBy === mode ? "true" : undefined
+                                }
+                                aria-pressed={webSortBy === mode}
+                                onClick={() => setWebSortBy(mode)}
+                              >
+                                <span>{label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       </div>
 
                       <div className="paper-lookup-hit-list">
-                        {webResponse.items.map((item, idx) => {
-                          const rankNum = idx + 1;
+                        {displayedWebItems.map(({ item, originalRank }) => {
+                          const rankNum = originalRank;
                           const matchedLocalPaper =
                             findMatchingLocalPaperForLookupItem(
                               item,
@@ -1663,6 +1887,7 @@ export function PaperLookupWorkspace({
                           return (
                             <article
                               key={item.id}
+                              id={`paper-lookup-web-card-${rankNum}`}
                               className="paper-lookup-hit-card paper-lookup-web-card"
                             >
                               <div className="paper-lookup-hit-top">

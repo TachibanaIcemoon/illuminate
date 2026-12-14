@@ -8,6 +8,8 @@ import { LiteratureStore } from "./literature-store.js";
 import { PaperSearchAdapter } from "./paper-search-adapter.js";
 import {
   PUBLIC_LOOKUP_USER_AGENT,
+  buildArxivQueryUrl,
+  buildEuropePmcQueryString,
   deduplicateAndFusePublicItems,
   extractEuropePmcJatsSnippets,
   fetchPublicPaperPdf,
@@ -338,6 +340,34 @@ describe("public-paper-lookup zero-key academic API parsers and fusion engine", 
       journal: "J. Am. Chem. Soc. 2024, 146, 1200-1212",
       openAccessPdfUrl: "https://arxiv.org/pdf/2311.00999v1",
     });
+
+    // Verifies Lucene AND clause formatting (preventing arXiv's default space-is-OR noise) & pure-CJK skip
+    const andUrl = buildArxivQueryUrl(
+      "HMF DFF selective oxidation catalyst reaction mechanism",
+      undefined,
+      8,
+    );
+    expect(andUrl).toBeDefined();
+    expect(decodeURIComponent(andUrl!)).toContain("all:HMF AND all:DFF AND all:oxidation AND all:catalyst");
+    expect(buildArxivQueryUrl("查阅钙钛矿太阳能电池界面钝化", undefined, 8)).toBeUndefined();
+    expect(buildArxivQueryUrl("10.48550/arxiv.2405.12345v2", "10.48550/arxiv.2405.12345v2", 8)).toBe(
+      "https://export.arxiv.org/api/query?id_list=2405.12345v2",
+    );
+
+    // Verifies Europe PMC DOI formatting, CJK sibling deduplication, and 6-term cap
+    expect(buildEuropePmcQueryString("10.1038/s41467-024-54457-x", "10.1038/s41467-024-54457-x", true)).toBe(
+      'DOI:"10.1038/s41467-024-54457-x"',
+    );
+    expect(
+      buildEuropePmcQueryString("查阅 HMF 选择性氧化制备 DFF 的催化剂体系", undefined, true),
+    ).toBeUndefined();
+    expect(
+      buildEuropePmcQueryString(
+        "HMF DFF selective oxidation catalyst selectivity yield mechanism experimental",
+        undefined,
+        true,
+      ),
+    ).toBe("HMF DFF selective oxidation catalyst selectivity");
   });
 
   it("fuses multi-source hits by normalized DOI and secondary NFKC title while degrading gracefully on Semantic Scholar HTTP 429", async () => {
@@ -508,8 +538,9 @@ describe("public-paper-lookup zero-key academic API parsers and fusion engine", 
     ]);
 
     const s2Traces = lookupRes.traces.filter((t) => t.source === "semanticscholar");
-    expect(s2Traces).toHaveLength(2);
-    expect(s2Traces.every((t) => t.status === "rate_limited")).toBe(true);
+    // Coalesces multi-query fan-out into a single Semantic Scholar request to respect public 1 RPS limit
+    expect(s2Traces).toHaveLength(1);
+    expect(s2Traces[0].status).toBe("rate_limited");
 
     expect(lookupRes.items).toHaveLength(2);
     expect(lookupRes.deduplicatedCount).toBe(2);

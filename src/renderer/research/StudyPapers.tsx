@@ -6,6 +6,7 @@ import {
   formatAcademicCitationBatch,
   type CitationStyle,
 } from "../../shared/literature/citationFormatter";
+import { dispatchPaperLookupNavigate } from "../../shared/literature/pdfEvents";
 import { downloadIssue } from "../../shared/literature/downloadIssue";
 import { Icon } from "../components/Icon";
 import { normalizeLiteratureDoi } from "../literature/deepseekPlanner";
@@ -165,11 +166,19 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
   }
 
   function openPaperLookup() {
+    const seedQuery = (query || study.goal || "").trim();
     window.dispatchEvent(
       new CustomEvent("illuminate:skill-route-navigate", {
         detail: { skillId: "preview", subpageId: "lookup" },
       }),
     );
+    if (seedQuery) {
+      dispatchPaperLookupNavigate({
+        tab: "web-lookup",
+        query: seedQuery,
+        autoRun: true,
+      });
+    }
   }
 
   const obtained=rows.filter(r=>r.available);

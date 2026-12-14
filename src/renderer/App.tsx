@@ -7,9 +7,11 @@ import {
 } from "../shared/literature/types";
 import {
   ILLUMINATE_OPEN_PAPER_AT_PAGE_EVENT,
+  ILLUMINATE_PAPER_LOOKUP_NAV_EVENT,
   ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
   dispatchPdfJumpToPage,
   type OpenPaperAtPageDetail,
+  type PaperLookupNavigateDetail,
   type PdfSelectionActionDetail,
 } from "../shared/literature/pdfEvents";
 import { nowAsSwiftReferenceDate, type PaperFolder } from "../shared/models";
@@ -218,6 +220,8 @@ export default function App({ slots }: AppProps) {
     searchQuery?: string;
     token: number;
   }>();
+  const [paperLookupNavigation, setPaperLookupNavigation] =
+    useState<PaperLookupNavigateDetail>();
   const openDocumentToken = useRef(0);
   const activeResearchSource = useRef<ConversationContext | undefined>(
     undefined,
@@ -874,6 +878,33 @@ export default function App({ slots }: AppProps) {
       window.removeEventListener(
         LITERATURE_NAV_EVENT,
         handleLiteratureNavigate,
+      );
+  }, []);
+
+  useEffect(() => {
+    const handlePaperLookupNavigate = (event: Event) => {
+      const detail = (
+        event as CustomEvent<PaperLookupNavigateDetail | undefined>
+      ).detail;
+      if (detail) {
+        setPaperLookupNavigation({
+          ...detail,
+          requestToken: detail.requestToken ?? Date.now(),
+        });
+      }
+      setActiveSkillSubpages((prev) => ({ ...prev, preview: "lookup" }));
+      setWorkspace("paper-lookup");
+      setActiveFolderID(undefined);
+      setOpenDocument(undefined);
+    };
+    window.addEventListener(
+      ILLUMINATE_PAPER_LOOKUP_NAV_EVENT,
+      handlePaperLookupNavigate,
+    );
+    return () =>
+      window.removeEventListener(
+        ILLUMINATE_PAPER_LOOKUP_NAV_EVENT,
+        handlePaperLookupNavigate,
       );
   }, []);
 
@@ -1728,6 +1759,7 @@ export default function App({ slots }: AppProps) {
               openDocument?.namespace === "hplc" ? openDocument.id : undefined
             }
             openDocument={openDocument}
+            paperLookupNavigation={paperLookupNavigation}
             generatingConcepts={task?.kind === "concepts"}
             conceptGenerationProgress={conceptGenerationProgress}
             onReturnToChat={() => navigate("research")}

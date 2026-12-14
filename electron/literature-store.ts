@@ -62,6 +62,7 @@ import {
   resolvePaperSearchRuntime,
 } from "./paper-search-adapter.js";
 import {
+  createDesktopPublicFetch,
   fetchPublicPaperPdf,
   lookupCitationsViaPublicApis,
   normalizeArxivIdValue,
@@ -223,7 +224,7 @@ export class LiteratureStore {
     readonly dataRoot: string,
     private readonly libraryStore: LibraryStore,
     readonly adapter: PaperSearchAdapter = new PaperSearchAdapter(),
-    private readonly fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
+    private readonly fetchImpl: typeof fetch = createDesktopPublicFetch(),
   ) {
     this.literatureDirectory = resolveWithinRoot(dataRoot, "Literature");
     this.statePath = resolveWithinRoot(this.literatureDirectory, "literature-hub.v1.json");

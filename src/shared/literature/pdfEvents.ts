@@ -3,6 +3,8 @@ export const ILLUMINATE_PDF_SELECTION_ACTION_EVENT =
   "illuminate:pdf-selection-action" as const;
 export const ILLUMINATE_OPEN_PAPER_AT_PAGE_EVENT =
   "illuminate:open-paper-at-page" as const;
+export const ILLUMINATE_PAPER_LOOKUP_NAV_EVENT =
+  "illuminate:paper-lookup-navigate" as const;
 
 export interface PdfJumpToPageDetail {
   readonly paperId?: string;
@@ -33,6 +35,13 @@ export interface OpenPaperAtPageDetail {
   readonly folderId?: string;
 }
 
+export interface PaperLookupNavigateDetail {
+  readonly tab?: "web-lookup" | "lookup" | "matrix" | "citations";
+  readonly query?: string;
+  readonly autoRun?: boolean;
+  readonly requestToken?: number;
+}
+
 export function dispatchPdfJumpToPage(detail: PdfJumpToPageDetail): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
@@ -58,6 +67,23 @@ export function dispatchOpenPaperAtPage(detail: OpenPaperAtPageDetail): void {
     new CustomEvent<OpenPaperAtPageDetail>(
       ILLUMINATE_OPEN_PAPER_AT_PAGE_EVENT,
       { detail },
+    ),
+  );
+}
+
+export function dispatchPaperLookupNavigate(
+  detail: PaperLookupNavigateDetail,
+): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<PaperLookupNavigateDetail>(
+      ILLUMINATE_PAPER_LOOKUP_NAV_EVENT,
+      {
+        detail: {
+          ...detail,
+          requestToken: detail.requestToken ?? Date.now(),
+        },
+      },
     ),
   );
 }

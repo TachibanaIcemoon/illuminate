@@ -39,8 +39,48 @@ import { openArticle, openIndexedArticle, openRepositoryArticle } from "./open-a
 export const PUBLIC_LOOKUP_USER_AGENT =
   "illuminate-academic-lookup/0.12 (mailto:opensource@illuminate.local)";
 
+/**
+ * Node's built-in `fetch` ignores the Windows system proxy configuration.
+ * On desktop Electron main process (`process.type === "browser"`), route public HTTPS
+ * academic lookups & OA PDF downloads through an isolated memory-only Chromium session
+ * (`cache: false`, `credentials: "omit"`, `cache: "no-store"`) so campus/system proxies
+ * work out-of-the-box without sharing any browser cookies or persistent cache.
+ */
+export function createDesktopPublicFetch(overrideFetch?: typeof fetch): typeof fetch {
+  if (overrideFetch) return overrideFetch;
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const href =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    const parsed = new URL(href);
+    const isLoopback = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(
+      parsed.hostname.toLowerCase(),
+    );
+    const request: RequestInit = {
+      ...init,
+      credentials: "omit",
+      cache: "no-store",
+    };
+    if (!isLoopback && process.versions?.electron && process.type === "browser") {
+      const { session } = await import("electron");
+      const network = session.fromPartition("illuminate-public-lookup", {
+        cache: false,
+      });
+      return network.fetch(parsed.href, {
+        ...request,
+        bypassCustomProtocolHandlers: true,
+      });
+    }
+    return globalThis.fetch(parsed.href, request);
+  };
+}
+
 const SOURCE_TIMEOUT_MS = 10_000;
-const FULLTEXT_XML_TIMEOUT_MS = 6_000;
+const EUROPE_PMC_TIMEOUT_MS = 6_500;
+const FULLTEXT_XML_TIMEOUT_MS = 4_500;
 const MAX_API_PAYLOAD_BYTES = 4 * 1024 * 1024;
 const MAX_FULLTEXT_XML_BYTES = 3 * 1024 * 1024;
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -1197,12 +1237,112 @@ export function parseSemanticScholarSearchPayload(
   return items;
 }
 
+const ARXIV_SECONDARY_MODIFIERS = new Set([
+  "selective",
+  "experimental",
+  "conditions",
+  "condition",
+  "yield",
+  "selectivity",
+  "conversion",
+  "mechanism",
+  "reaction",
+  "benchmark",
+  "comparison",
+  "novel",
+  "efficient",
+  "enhanced",
+]);
+
+/**
+ * Formats an arXiv Atom API URL using `id_list` for exact arXiv IDs/DOIs or explicit Lucene
+ * `AND` clauses across core ASCII scientific terms (avoiding arXiv's default space-is-OR trap
+ * and skipping pure-CJK queries that carry zero ASCII tokens).
+ */
+export function buildArxivQueryUrl(
+  query: string,
+  displayDoiQuery: string | undefined,
+  perSourceLimit: number,
+): string | undefined {
+  const exactId = arxivIdFromDoi(displayDoiQuery) ?? normalizeArxivIdValue(query);
+  if (exactId) {
+    return `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(exactId)}`;
+  }
+
+  const rawTokens = query.match(/[A-Za-z][A-Za-z0-9+-]{1,30}/g) ?? [];
+  const seen = new Set<string>();
+  const uniqueTokens: string[] = [];
+  for (const tok of rawTokens) {
+    const cleaned = tok.replace(/^[+-]+|[+-]+$/g, "");
+    const lower = cleaned.toLowerCase();
+    if (cleaned.length < 2 || STOPWORDS.has(lower) || seen.has(lower)) continue;
+    seen.add(lower);
+    uniqueTokens.push(cleaned);
+  }
+
+  if (uniqueTokens.length === 0) {
+    return undefined;
+  }
+
+  const primarySubjectTokens = uniqueTokens.filter(
+    (t) => !ARXIV_SECONDARY_MODIFIERS.has(t.toLowerCase()),
+  );
+  const chosen =
+    primarySubjectTokens.length >= 2
+      ? [
+          ...primarySubjectTokens.slice(0, 4),
+          ...uniqueTokens
+            .filter((t) => !primarySubjectTokens.includes(t))
+            .slice(0, Math.max(0, 4 - primarySubjectTokens.length)),
+        ].slice(0, 4)
+      : uniqueTokens.slice(0, 4);
+
+  const luceneQuery = chosen.map((tok) => `all:${tok}`).join(" AND ");
+  return `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(luceneQuery)}&start=0&max_results=${perSourceLimit}`;
+}
+
+/**
+ * Formats a concise, fast Europe PMC REST query: uses `DOI:"..."` for exact DOIs, skips redundant
+ * CJK queries when an English sibling query is already scheduled, and deduplicates/caps tokens to
+ * <= 6 scientific terms so `resultType=core` never triggers a 10-second full-index scan timeout.
+ */
+export function buildEuropePmcQueryString(
+  query: string,
+  displayDoiQuery: string | undefined,
+  hasEnglishSibling = false,
+): string | undefined {
+  if (displayDoiQuery) {
+    return `DOI:"${displayDoiQuery}"`;
+  }
+  const hasCjk = /[\u4e00-\u9fff]/u.test(query);
+  if (hasCjk && hasEnglishSibling) {
+    return undefined;
+  }
+  const parts = query
+    .normalize("NFKC")
+    .split(/[\s,，;；]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (STOPWORDS.has(lower) || seen.has(lower)) continue;
+    seen.add(lower);
+    deduped.push(part);
+    if (deduped.length >= 6) break;
+  }
+  if (deduped.length === 0) return query.trim() || undefined;
+  return deduped.join(" ");
+}
+
 async function querySinglePublicSource(
   source: PublicAcademicSourceID,
   query: string,
   perSourceLimit: number,
   fetchImpl: typeof fetch,
   callerSignal?: AbortSignal,
+  options?: { hasEnglishSibling?: boolean },
 ): Promise<{ items: PublicLookupPaperItem[]; trace: PublicSourceTraceEntry }> {
   const startedAt = Date.now();
   const q = query.trim();
@@ -1266,10 +1406,28 @@ async function querySinglePublicSource(
     }
 
     if (source === "europepmc") {
-      const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(q)}&resultType=core&format=json&pageSize=${perSourceLimit}`;
+      const epmcQuery = buildEuropePmcQueryString(
+        q,
+        displayDoiQuery,
+        Boolean(options?.hasEnglishSibling),
+      );
+      if (!epmcQuery) {
+        return {
+          items: [],
+          trace: {
+            source,
+            query: q,
+            status: "ok",
+            count: 0,
+            durationMs: 0,
+            message: "已由英文学术检索式合并覆盖",
+          },
+        };
+      }
+      const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(epmcQuery)}&resultType=core&format=json&pageSize=${perSourceLimit}`;
       const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, url, {
         accept: "application/json",
-        timeoutMs: SOURCE_TIMEOUT_MS,
+        timeoutMs: EUROPE_PMC_TIMEOUT_MS,
         maxBytes: MAX_API_PAYLOAD_BYTES,
         callerSignal,
         allowedRedirectHosts: ["www.ebi.ac.uk"],
@@ -1291,9 +1449,20 @@ async function querySinglePublicSource(
     }
 
     if (source === "arxiv") {
-      const arxivDoiId = arxivIdFromDoi(displayDoiQuery);
-      const effectiveQ = arxivDoiId ?? q;
-      const url = `https://export.arxiv.org/api/query?search_query=${encodeURIComponent("all:" + effectiveQ)}&start=0&max_results=${perSourceLimit}`;
+      const url = buildArxivQueryUrl(q, displayDoiQuery, perSourceLimit);
+      if (!url) {
+        return {
+          items: [],
+          trace: {
+            source,
+            query: q,
+            status: "ok",
+            count: 0,
+            durationMs: 0,
+            message: "已由英文学术检索式合并覆盖",
+          },
+        };
+      }
       const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, url, {
         accept: "application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.1",
         timeoutMs: SOURCE_TIMEOUT_MS,
@@ -1314,8 +1483,15 @@ async function querySinglePublicSource(
       };
     }
 
-    // semanticscholar
-    const s2Url = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(q)}&limit=${perSourceLimit}&fields=title,abstract,year,venue,authors,citationCount,isOpenAccess,openAccessPdf,externalIds`;
+    // semanticscholar (supports direct DOI endpoint or concise keyword query)
+    const s2Fields =
+      "title,abstract,year,venue,authors,citationCount,isOpenAccess,openAccessPdf,externalIds";
+    const s2CompactQuery =
+      buildEuropePmcQueryString(q, undefined, false) ?? q;
+    const s2Url =
+      displayDoiQuery && !isArxivCanonicalDoi(displayDoiQuery)
+        ? `https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(displayDoiQuery)}?fields=${s2Fields}`
+        : `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(s2CompactQuery)}&limit=${perSourceLimit}&fields=${s2Fields}`;
     const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, s2Url, {
       accept: "application/json",
       timeoutMs: SOURCE_TIMEOUT_MS,
@@ -1761,7 +1937,7 @@ export async function runPublicPaperLookup(
   context: PublicPaperLookupContext = {},
 ): Promise<PublicPaperLookupResponse> {
   const startedAt = Date.now();
-  const fetchImpl = context.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const fetchImpl = createDesktopPublicFetch(context.fetchImpl);
   const primaryQuery = typeof request.query === "string" ? request.query.trim() : "";
 
   const sourcesQueried: PublicAcademicSourceID[] = [];
@@ -1811,10 +1987,19 @@ export async function runPublicPaperLookup(
     15,
   );
 
-  // Fan out concurrently across all (query, source) pairs via Promise.allSettled
+  const hasEnglishQuery = executedQueries.some((q) => !/[\u4e00-\u9fff]/u.test(q));
+  const preferredS2Query =
+    executedQueries.find((q) => !/[\u4e00-\u9fff]/u.test(q)) ?? executedQueries[0]!;
+
+  // Fan out concurrently across (query, source) pairs via Promise.allSettled.
+  // Note: Semantic Scholar's unauthenticated public API enforces 1 RPS per IP, so we send
+  // only the single highest-signal query to `semanticscholar` instead of self-triggering HTTP 429.
   const callSpecs: Array<{ query: string; source: PublicAcademicSourceID }> = [];
   for (const q of executedQueries) {
     for (const src of sourcesQueried) {
+      if (src === "semanticscholar" && q !== preferredS2Query) {
+        continue;
+      }
       callSpecs.push({ query: q, source: src });
     }
   }
@@ -1824,9 +2009,10 @@ export async function runPublicPaperLookup(
       querySinglePublicSource(
         spec.source,
         spec.query,
-        perSourceLimit,
+        spec.source === "semanticscholar" ? Math.min(Math.max(limit, 10), 20) : perSourceLimit,
         fetchImpl,
         context.signal,
+        { hasEnglishSibling: hasEnglishQuery },
       ),
     ),
   );
@@ -1866,6 +2052,22 @@ export async function runPublicPaperLookup(
     fused = fused.filter((item) => item.isOpenAccess);
   }
 
+  // Filter zero-overlap off-topic items on multi-keyword topic searches
+  const isExactIdLookup =
+    Boolean(extractDoiQuery(primaryQuery)) || Boolean(normalizeArxivIdValue(primaryQuery));
+  const topicKeywords = tokenizeQueryKeywords(executedQueries);
+  if (!isExactIdLookup && topicKeywords.length >= 2 && fused.length > 3) {
+    const overlapping = fused.filter((item) => {
+      const hay = `${item.title} ${item.abstract ?? ""}`.normalize("NFKC").toLowerCase();
+      return topicKeywords.some((kw) => hay.includes(kw));
+    });
+    if (overlapping.length > 0) {
+      fused = overlapping;
+    }
+  }
+
+  const totalDeduplicatedPool = fused.length;
+
   // Preliminary scoring to pick top 4 Open-Access PMCID candidates for Europe PMC JATS fullTextXML extraction
   fused = fused
     .map((item) => ({
@@ -1879,7 +2081,14 @@ export async function runPublicPaperLookup(
         (b.year ?? 0) - (a.year ?? 0),
     );
 
-  if (request.includeFullTextSnippets !== false) {
+  const epmcNetworkTraces = traces.filter(
+    (t) => t.source === "europepmc" && !t.message?.includes("合并覆盖"),
+  );
+  const epmcReachable =
+    epmcNetworkTraces.length === 0 ||
+    epmcNetworkTraces.some((t) => t.status === "ok");
+
+  if (request.includeFullTextSnippets !== false && epmcReachable) {
     const snippetTargets: Array<{ index: number; pmcid: string }> = [];
     for (let i = 0; i < fused.length && snippetTargets.length < 4; i += 1) {
       const candidate = fused[i];
@@ -1933,7 +2142,7 @@ export async function runPublicPaperLookup(
     .slice(0, limit);
 
   const items = attachLocalLibraryLinks(scoredAndSorted, context);
-  const deduplicatedCount = items.length;
+  const deduplicatedCount = Math.max(items.length, totalDeduplicatedPool);
   const openAccessCount = items.filter((item) => item.isOpenAccess).length;
 
   return {
@@ -2100,7 +2309,7 @@ export async function fetchPublicPaperPdf(
   request: PublicPaperFetchPdfRequest,
   options: FetchPublicPaperPdfOptions,
 ): Promise<PublicPaperFetchPdfResult> {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const fetchImpl = createDesktopPublicFetch(options.fetchImpl);
   const cleanDoi = cleanDisplayDoi(request.doi) || undefined;
   const normDoi = normalizeDoi(cleanDoi);
   const hinted = deriveVerifiedIdsFromTrustedHintUrl(request.openAccessPdfUrl);

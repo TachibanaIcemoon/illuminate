@@ -411,6 +411,9 @@ async function runElectronChild() {
       const doiCount = cards.filter((c) => /DOI:\\s*10\\./i.test(c.innerText)).length;
       const oaCount = cards.filter((c) => c.innerText.includes("公开全文 OA")).length;
       const synthesisLen = document.querySelector('[aria-label="查阅综述与核心发现"]')?.innerText?.length ?? 0;
+      const refJumpCount = document.querySelectorAll(".paper-lookup-ref-jumps button").length;
+      const sortBtnCount = document.querySelectorAll('[aria-label="检索结果排序"] button').length;
+      const traceMeta = document.querySelector(".paper-lookup-trace-meta")?.innerText ?? "";
       return {
         executedPills,
         sourceChips,
@@ -418,6 +421,9 @@ async function runElectronChild() {
         doiCount,
         oaCount,
         synthesisLen,
+        refJumpCount,
+        sortBtnCount,
+        traceMeta,
       };
     })()`,
   );
@@ -426,6 +432,8 @@ async function runElectronChild() {
   assert(webLookupSummary.cardCount >= 3, "Expected >= 3 real deduplicated papers from public APIs.");
   assert(webLookupSummary.doiCount >= 2, "Expected verified real DOIs on public lookup results.");
   assert(webLookupSummary.synthesisLen > 120, "Expected non-empty grounded Lookup Synthesis Report.");
+  assert(webLookupSummary.refJumpCount >= 3, "Expected [#1]..[#N] reference jump pills in synthesis card.");
+  assert.equal(webLookupSummary.sortBtnCount, 4, "Expected 4 result sort mode buttons.");
 
   const shot1 = join(evidenceDir, "paper-lookup-1-public-web-lookup.png");
   await captureFullWindow(window, shot1);
@@ -993,6 +1001,61 @@ async function runElectronChild() {
 
   const shot5 = join(evidenceDir, "paper-lookup-5-pdf-deep-reader.png");
   await captureFullWindow(window, shot5);
+
+  // =========================================================================
+  // STEP 7: Zero-Key `/lookup` Execution Directly in Main Chat (`新对话`)
+  // =========================================================================
+  logStep("verify-zero-key-chat-slash-lookup");
+  await runJs(
+    window,
+    `(() => {
+      const newChatBtn = document.querySelector(".sidebar-new-conversation button:enabled");
+      if (!newChatBtn) throw new Error("New conversation button missing.");
+      newChatBtn.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Main chat composer visible",
+    `Boolean(document.querySelector(".conversation-composer textarea"))`,
+    10_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      const ta = document.querySelector(".conversation-composer textarea");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(
+        ta,
+        "/lookup 仅本地 94.2% yield"
+      );
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    })()`,
+  );
+  await delay(100);
+  await runJs(
+    window,
+    `(() => {
+      const sendBtn = document.querySelector(".conversation-composer form button[type=submit]:enabled");
+      if (!sendBtn) throw new Error("Chat submit button disabled.");
+      sendBtn.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Zero-key /lookup in Main Chat completed with [p.2] passage hit",
+    `(() => {
+      const msgs = [...document.querySelectorAll(".conversation-message")];
+      return (
+        msgs.length >= 2 &&
+        !document.querySelector(".research-response-status") &&
+        msgs.some((m) => m.innerText.includes("Selective Aerobic Oxidation of HMF") && m.innerText.includes("[p.2]"))
+      );
+    })()`,
+    15_000,
+  );
 
   const fatalErrors = rendererDiagnostics.filter(
     (d) =>

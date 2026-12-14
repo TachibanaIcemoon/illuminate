@@ -35,21 +35,18 @@ import {
   formatAcademicCitation,
   type CitationStyle,
 } from "../../shared/literature/citationFormatter";
+import {
+  dispatchPaperLookupNavigate,
+  type PaperLookupNavigateDetail,
+} from "../../shared/literature/pdfEvents";
 import type {
   PublicAcademicSourceID,
   PublicPaperLookupResponse,
 } from "../../shared/literature/publicLookupTypes";
 import type { UnifiedLiteratureRecord } from "../../shared/literature/types";
-import {
-  findMatchingLocalPaperForLookupItem,
-  getPaperLookupIndexStats,
-  indexPapersBatch,
-  planDeterministicLookupQueries,
-  publicLookupItemToCitationInput,
-  resolvePaperMetadata,
-  searchAcrossPapers,
-  type PublicLiteratureCapableAPI,
-  type ResolvedPaperMetadata,
+import type {
+  PublicLiteratureCapableAPI,
+  ResolvedPaperMetadata,
 } from "../lookup/paperLookupEngine";
 import { dispatchSkillRouteNavigate } from "../../core/routing";
 import { executeTerminalTool, isTerminalToolName } from "./terminalTools";
@@ -259,6 +256,12 @@ export function createResearchToolRunner({
           "sources",
         ]);
         const query = argumentString(call, "query", 500);
+        const {
+          findMatchingLocalPaperForLookupItem,
+          planDeterministicLookupQueries,
+          publicLookupItemToCitationInput,
+        } = await import("../lookup/paperLookupEngine");
+        signal.throwIfAborted();
         const rawExpanded = call.arguments.expandedQueries;
         const expandedQueries = Array.isArray(rawExpanded)
           ? rawExpanded
@@ -442,6 +445,13 @@ export function createResearchToolRunner({
           "citationStyle",
         ]);
         const query = argumentString(call, "query", 400);
+        const {
+          getPaperLookupIndexStats,
+          indexPapersBatch,
+          resolvePaperMetadata,
+          searchAcrossPapers,
+        } = await import("../lookup/paperLookupEngine");
+        signal.throwIfAborted();
         const rawFolder =
           call.arguments.folderId !== undefined
             ? argumentString(call, "folderId", 120)
@@ -751,10 +761,35 @@ export function createResearchToolRunner({
           requestedWorkspace === "lookup" ||
           requestedWorkspace === "paper-lookup"
         ) {
+          const rawTab =
+            typeof call.arguments.tab === "string"
+              ? call.arguments.tab.trim()
+              : typeof call.arguments.subpage === "string"
+                ? call.arguments.subpage.trim()
+                : undefined;
+          const validTab: PaperLookupNavigateDetail["tab"] =
+            rawTab === "web-lookup" ||
+            rawTab === "lookup" ||
+            rawTab === "matrix" ||
+            rawTab === "citations"
+              ? rawTab
+              : undefined;
+          const lookupQuery =
+            typeof call.arguments.query === "string" &&
+            call.arguments.query.trim()
+              ? call.arguments.query.trim()
+              : undefined;
           dispatchSkillRouteNavigate({
             skillId: "preview",
             subpageId: "lookup",
           });
+          if (validTab || lookupQuery) {
+            dispatchPaperLookupNavigate({
+              tab: validTab ?? "web-lookup",
+              query: lookupQuery,
+              autoRun: Boolean(lookupQuery),
+            });
+          }
           currentOptions.onNavigate(
             "paper-lookup",
             undefined,

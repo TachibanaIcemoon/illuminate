@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { IlluminateAPI } from "../../shared/ipc";
+import type { PaperLookupNavigateDetail } from "../../shared/literature/pdfEvents";
 import type { LiteratureAPI, LiteratureTabID } from "../../shared/literature/types";
 import type { Paper, PaperFolder, Preferences } from "../../shared/models";
 import type {
@@ -23,7 +24,6 @@ import {
   PreviewKnowledgeNetworkWorkspace,
   PreviewReaderWorkspace,
 } from "../modules/preview";
-import { PaperLookupWorkspace } from "../lookup";
 import type { WorkspaceModuleChromeProps } from "../modules/shared/WorkspaceProjectBar";
 import { TerminalConsoleModuleWorkspace } from "../modules/terminal";
 import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
@@ -80,6 +80,7 @@ export interface WorkspaceProps {
     projectID: string;
     token: number;
   };
+  paperLookupNavigation?: PaperLookupNavigateDetail;
   slots?: WorkspaceSlots;
   generatingConcepts?: boolean;
   conceptGenerationProgress?: string;
@@ -125,6 +126,7 @@ export function Workspace({
   literatureHeaderSlot,
   requestedBatchID,
   openDocument,
+  paperLookupNavigation,
   slots,
   generatingConcepts,
   conceptGenerationProgress,
@@ -305,7 +307,7 @@ export function Workspace({
                 slots?.paperLookup ? (
                   slots.paperLookup()
                 ) : (
-                  <PaperLookupWorkspace
+                  <LazyPaperLookupWorkspace
                     papers={papers}
                     folders={folders}
                     selectedPaper={selectedPaper}
@@ -314,6 +316,8 @@ export function Workspace({
                     literature={literature}
                     ai={workspaceAI}
                     preferences={preferences}
+                    navigationRequest={paperLookupNavigation}
+                    onOpenSettings={onOpenSettings}
                     onSaveNotes={onSaveNotes}
                     onOpenPaper={onOpenPaper}
                     onOpenInLiterature={onOpenInLiterature}
@@ -458,6 +462,12 @@ export function Workspace({
 const LazyExperimentWorkspace = lazy(() =>
   import("../../skills/explore/experiment").then((mod) => ({
     default: mod.ExperimentWorkspace,
+  })),
+);
+
+const LazyPaperLookupWorkspace = lazy(() =>
+  import("../lookup/PaperLookupWorkspace").then((mod) => ({
+    default: mod.PaperLookupWorkspace,
   })),
 );
 

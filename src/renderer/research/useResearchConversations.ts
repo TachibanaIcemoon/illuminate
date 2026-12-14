@@ -624,6 +624,97 @@ export function useResearchConversations(options: ResearchOptions) {
         }
         const localOnly = /不联网|离线|只用本地|仅本地|不调用(?:模型|AI)/i.test(topic) ||
           !!latestStudy(conversation.messages)?.localOnly && !/允许联网|重新联网|现在联网/.test(topic);
+        if (!hasUploads && !directSkill && !research && skill?.id === "lookup") {
+          const {
+            buildDeterministicPublicLookupBrief,
+            hasConfiguredAiProvider,
+            indexPapersBatch,
+            planDeterministicLookupQueries,
+            runPublicPaperLookupClient,
+            searchAcrossPapers,
+          } = await import("../lookup/paperLookupEngine");
+          const aiReady =
+            !localOnly &&
+            (await hasConfiguredAiProvider(currentOptions.preferences.provider));
+          if (!aiReady) {
+            if (localOnly) {
+              const localQuery =
+                topic
+                  .replace(
+                    /(?:^|\s+)(?:--local|仅用本地|只用本地|仅本地|离线|不联网|不调用(?:模型|AI))(?=\s+|$)/giu,
+                    " ",
+                  )
+                  .trim() || topic;
+              setStatus("正在跨本地 PDF 原文逐页检索…");
+              if (api.pdf?.read && currentOptions.papers.length > 0) {
+                await indexPapersBatch(
+                  currentOptions.papers,
+                  (id) => api.pdf.read(id),
+                  { maxPapers: 25, signal },
+                );
+              }
+              signal.throwIfAborted();
+              const hits = searchAcrossPapers(
+                currentOptions.papers,
+                localQuery,
+                {
+                  limit: 12,
+                  maxHitsPerPaper: 3,
+                },
+              );
+              const localMd = hits.length
+                ? [
+                    `### 本地 PDF 跨篇原文检索：\`${localQuery}\`（共命中 ${hits.length} 处）`,
+                    "",
+                    ...hits.map(
+                      (h, idx) =>
+                        `${idx + 1}. **${h.paperTitle}**${
+                          h.pageNumber ? ` \`[p.${h.pageNumber}]\`` : ""
+                        }：${h.snippetBefore}**${h.matchedText}**${h.snippetAfter}`,
+                    ),
+                  ].join("\n")
+                : `当前本地资料库中暂未命中与 \`${localQuery}\` 匹配的原文段落。`;
+              await updateMessage(conversationID, response.id, (m) => ({
+                ...m,
+                model: undefined,
+                skillID: "lookup",
+                state: "complete",
+                content: localMd,
+                duration: (Date.now() - operation.startedAt) / 1000,
+              }));
+              return;
+            }
+            setStatus("正在并发查阅五大免密钥公开学术接口…");
+            const plan = planDeterministicLookupQueries(topic);
+            const lookupResult = await runPublicPaperLookupClient(
+              {
+                query: topic,
+                expandedQueries: plan.queries,
+                limit: 12,
+                includeFullTextSnippets: true,
+              },
+              {
+                literature: api.literature,
+                localPapers: currentOptions.papers,
+              },
+            );
+            signal.throwIfAborted();
+            const brief = buildDeterministicPublicLookupBrief(
+              topic,
+              lookupResult.items,
+            );
+            const footer = `\n\n> 已通过五大免密钥公开学术接口完成检索（去重 **${lookupResult.deduplicatedCount}** 篇，开放全文 **${lookupResult.openAccessCount}** 篇，总耗时 ${lookupResult.durationMs} ms）。可在侧栏「**工具箱 → 论文查阅**」或发送空命令 \`/lookup\` 打开论文查阅台进一步排序筛选、一键拉取公开 PDF 精读或导出对比矩阵与标准引文。`;
+            await updateMessage(conversationID, response.id, (m) => ({
+              ...m,
+              model: undefined,
+              skillID: "lookup",
+              state: "complete",
+              content: brief + footer,
+              duration: (Date.now() - operation.startedAt) / 1000,
+            }));
+            return;
+          }
+        }
         const publishOutputs = async (outputs: ScientificOutput[], failures:string[]=[], override?:ResearchMessage["skillID"]) => {
           const latest = get(conversationID) ?? next;
           const bound = outputs[0]?.context;
