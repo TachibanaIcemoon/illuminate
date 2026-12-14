@@ -4,6 +4,13 @@ export type IconName =
   | "home"
   | "flask"
   | "library"
+  | "book"
+  | "copy"
+  | "paperclip"
+  | "send"
+  | "grid"
+  | "compose"
+  | "expand"
   | "star"
   | "network"
   | "search"
@@ -17,6 +24,12 @@ export type IconName =
   | "note"
   | "close"
   | "chevron"
+  | "first-frame"
+  | "previous-frame"
+  | "play"
+  | "pause"
+  | "next-frame"
+  | "last-frame"
   | "warning"
   | "check"
   | "refresh"
@@ -60,6 +73,15 @@ export function Icon({ name, size = 18, filled = false, ...props }: IconProps) {
 }
 
 const paths: Record<IconName, React.ReactNode> = {
+  send: <path d="M12 19V5M5 12l7-7 7 7" strokeWidth={2.1}/>,
+  grid: <><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></>,
+  compose: <><path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6"/><path d="m14.5 5.5 4 4M9 15l1-4L18 3a2.83 2.83 0 0 1 4 4l-8 8-5 1z"/></>,
+  paperclip: <path d="m20.4 11-8.9 8.9a5.7 5.7 0 0 1-8.1-8.1l9.7-9.2a3.9 3.9 0 0 1 5.5 5.5l-9.5 9.4a2 2 0 0 1-2.8-2.8l8.6-8.5" />,
+  copy: <><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1" /></>,
+  expand: <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" />,
+  book: (
+    <path d="M12 6C9.5 4.3 5 4 2.5 5v14c2.5-1 7-.7 9.5 1 2.5-1.7 7-2 9.5-1V5c-2.5-1-7-.7-9.5 1Zm0 0v14" />
+  ),
   home: <path d="M3.5 10.5 12 3l8.5 7.5v9h-6v-6h-5v6h-6z" />,
   flask: <path d="M9 3h6M10 3v7l-5.5 8.5A1.6 1.6 0 0 0 6 21h12a1.6 1.6 0 0 0 1.5-2.5L14 10V3M8 15h8" />,
   library: (
@@ -133,6 +155,12 @@ const paths: Record<IconName, React.ReactNode> = {
   ),
   close: <path d="m6 6 12 12M18 6 6 18" />,
   chevron: <path d="m9 5 7 7-7 7" />,
+  "first-frame": <path d="M5 5v14m13-13-7 6 7 6" strokeWidth={2.1} />,
+  "previous-frame": <path d="m15 5-7 7 7 7" strokeWidth={2.2} />,
+  play: <path d="M7 5.3a1.2 1.2 0 0 1 1.8-1l11 6.7a1.18 1.18 0 0 1 0 2l-11 6.7A1.2 1.2 0 0 1 7 18.7Z" fill="currentColor" stroke="none" />,
+  pause: <path d="M8.3 5.5v13m7.4-13v13" strokeWidth={4} />,
+  "next-frame": <path d="m9 5 7 7-7 7" strokeWidth={2.2} />,
+  "last-frame": <path d="M19 5v14M6 6l7 6-7 6" strokeWidth={2.1} />,
   warning: (
     <>
       <path d="M12 3 2.8 20h18.4z" />

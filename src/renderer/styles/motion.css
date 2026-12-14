@@ -1,0 +1,193 @@
+/* One motion scale for input feedback, transient UI and navigation. */
+:root {
+  --motion-press: 100ms;
+  --motion-quick: 160ms;
+  --motion-panel: 220ms;
+  --ease-settle: cubic-bezier(.22, 1, .36, 1);
+  --ease-move: cubic-bezier(.2, .75, .25, 1);
+}
+
+/* The active cue remains visible with reduced motion. */
+:is(.experiment-subnav-tab, .spec-subpage-tab, .lit-tab-btn, .hplc-navigation > .hplc-tabs > button) {
+  position: relative;
+}
+
+:is(.experiment-subnav-tab, .spec-subpage-tab, .lit-tab-btn, .hplc-navigation > .hplc-tabs > button):is([data-active="true"], [aria-current="page"])::before {
+  content: "";
+  position: absolute;
+  bottom: 1px;
+  left: calc(50% - 10px);
+  width: 20px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--system-blue);
+  pointer-events: none;
+}
+
+.sidebar-sub-item:not(.sidebar-level2-button)[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px -7px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--system-blue);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Keep pointer feedback short and independent of existing icon transforms. */
+  .app-root :is(
+    .button, .icon-button, .window-menu-button, .blind-review-toolbar-pill,
+    .sidebar-nav-item, .composer-action, .research-model-button, .conversation-skill-list button,
+    .settings-tabs button, .assistant-tabs button, .workspace-ai-dock-mini-btn,
+    .workspace-ai-dock-prompt-chip, .workspace-ai-dock-mode-switch button,
+    .workspace-project-bar-btn, .hplc-tabs button, .rx-tabs button, .lit-tab-btn,
+    .experiment-subnav-tab, .spec-subpage-tab, .research-stage-row
+  ) {
+    transition:
+      background-color var(--motion-quick) ease, border-color var(--motion-quick) ease,
+      color var(--motion-quick) ease, box-shadow var(--motion-quick) ease,
+      scale var(--motion-press) var(--ease-settle);
+  }
+
+  .app-root :is(
+    button.button, .icon-button, .window-menu-button, .blind-review-toolbar-pill,
+    .sidebar-nav-item, .composer-action, .research-model-button, .settings-tabs button,
+    .workspace-ai-dock-prompt-chip, .workspace-project-bar-btn
+  ):active:not(:disabled) {
+    scale: .975;
+  }
+
+  .sidebar-chevron,
+  .sidebar-l2-chevron,
+  .research-stage-chevron {
+    transition: transform var(--motion-quick) var(--ease-settle);
+  }
+
+  .illuminate-shell {
+    transition: grid-template-columns var(--motion-panel) var(--ease-move);
+  }
+
+  .sidebar-navigation { overflow-x: hidden; }
+  .sidebar > :is(.sidebar-navigation, .sidebar-new-conversation, .sidebar-footer) {
+    width: calc(var(--navigation-width) - 2px);
+  }
+
+  .sidebar .sidebar-subnav {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+    transition:
+      height var(--motion-panel) var(--ease-move), margin-block var(--motion-panel) var(--ease-move),
+      opacity var(--motion-quick) ease, display var(--motion-panel) allow-discrete;
+  }
+
+  @starting-style {
+    .sidebar .sidebar-subnav:not([inert]) {
+      height: 0;
+      margin-block: 0;
+      opacity: 0;
+    }
+  }
+
+  .workspace-ai-dock:not([data-resizing]) {
+    transition: width var(--motion-panel) var(--ease-move);
+  }
+
+  .workspace-ai-dock-rail,
+  .workspace-ai-dock-header,
+  .workspace-ai-dock-session-bar,
+  .workspace-ai-dock-messages,
+  .workspace-ai-dock-paper-slot,
+  .workspace-ai-dock-composer {
+    transition: opacity var(--motion-quick) ease, translate var(--motion-panel) var(--ease-settle);
+
+    @starting-style {
+      opacity: 0;
+      translate: 12px 0;
+    }
+  }
+
+  @keyframes move-selection {
+    from { transform: var(--selection-origin, scale(.45)); opacity: .5; }
+    to { transform: none; opacity: 1; }
+  }
+
+  .sidebar :is(.sidebar-level3-button, .sidebar-sub-item:not(.sidebar-level2-button))[data-active="true"]::before,
+  :is(.experiment-subnav-tab, .spec-subpage-tab, .lit-tab-btn, .hplc-navigation > .hplc-tabs > button):is([data-active="true"], [aria-current="page"])::before {
+    animation: move-selection var(--motion-panel) var(--ease-settle);
+  }
+
+  /* The error boundary uses display: contents. Animate the visible panel inside it. */
+  .workspace-surface > .workspace-boundary-content > :not(dialog, [hidden]),
+  .workspace-terminal-host:not([hidden]),
+  .settings-content > .settings-section,
+  .conversation-start,
+  .research-stage-details {
+    transition: opacity var(--motion-quick) ease-out, translate var(--motion-panel) var(--ease-settle);
+
+    @starting-style {
+      translate: 0 5px;
+      opacity: .55;
+    }
+  }
+
+  :is(.experiment-body, .spec-unified-body, .lit-body, .hplc-content, .assistant-content) > :first-child,
+  .spec-embedded-full {
+    transition: opacity var(--motion-quick) ease-out;
+    @starting-style { opacity: .6; }
+  }
+
+  .conversation-composer form,
+  .workspace-ai-dock-composer-form {
+    transition: box-shadow var(--motion-quick) ease, border-color var(--motion-quick) ease;
+  }
+
+  .workspace-ai-dock-composer-form:focus-within {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus) 7%, transparent);
+  }
+
+  .research-stage-status, .exp-status-badge, .spec-status-pill, .exp-step-card {
+    transition: background-color var(--motion-quick) ease, border-color var(--motion-quick) ease,
+      color var(--motion-quick) ease;
+  }
+
+  /* Only the new exchange enters. Streaming tokens and old rows stay still. */
+  :is(.conversation-message, .workspace-ai-dock-message):nth-last-child(-n + 2),
+  .workspace-ai-dock-attachment, .conversation-context-controls:not([hidden]),
+  .research-response-status, .status-region, .active-operation,
+  .hplc-banner, .rx-status, .workspace-ai-dock-context-banner, .terminal-workspace-notice,
+  .exp-inline-notice, .spec-notice-bar, .reactio-attached-file, .conversation-header {
+    transition: opacity var(--motion-quick) ease-out, translate var(--motion-panel) var(--ease-settle);
+
+    @starting-style {
+      opacity: 0;
+      translate: 0 6px;
+    }
+  }
+
+  .conversation-skill-picker {
+    transform-origin: bottom left;
+    transition: opacity var(--motion-press) ease-out, transform var(--motion-quick) var(--ease-settle);
+  }
+
+  .settings-dialog, .library-dialog::backdrop, .lit-modal-backdrop, .lit-drawer-backdrop {
+    transition: opacity var(--motion-quick) ease;
+  }
+
+  .settings-window, .library-dialog[open], .lit-modal, .lit-drawer {
+    transition: opacity var(--motion-quick) ease, transform var(--motion-panel) var(--ease-settle);
+  }
+
+  @starting-style {
+    .conversation-skill-picker { opacity: 0; transform: translateY(6px) scale(.985); }
+    .settings-dialog, .library-dialog::backdrop, .lit-modal-backdrop, .lit-drawer-backdrop { opacity: 0; }
+    .settings-window, .library-dialog[open], .lit-modal { transform: translateY(8px) scale(.98); }
+    .lit-drawer { transform: translateX(24px); opacity: 0; }
+  }
+
+  .settings-dialog[inert] { opacity: 0; transition-duration: var(--motion-press); }
+  .settings-dialog[inert] .settings-window {
+    transform: translateY(4px) scale(.99);
+    transition: transform var(--motion-press) ease-in;
+  }
+}

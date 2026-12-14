@@ -1,12 +1,10 @@
 import { lazy, Suspense } from "react";
-import { Icon } from "../../../components/Icon";
 import type { ResearchConversation } from "../../../research/types";
-import { EXPLORE_MODULES } from "../../registry";
+import { RESEARCH_RUNS_MODULE } from "../../registry";
 import {
   WorkspaceModuleShell,
   type WorkspaceModuleChromeProps,
 } from "../../shared/WorkspaceProjectBar";
-import type { SkillModuleDefinition } from "../../types";
 
 const LazyResearchActivityWorkspace = lazy(() =>
   import("../../../research/ResearchActivityWorkspace").then((mod) => ({
@@ -14,8 +12,7 @@ const LazyResearchActivityWorkspace = lazy(() =>
   })),
 );
 
-export const moduleDefinition: SkillModuleDefinition =
-  EXPLORE_MODULES.find((item) => item.id === "research")!;
+export const moduleDefinition = RESEARCH_RUNS_MODULE;
 
 export interface ResearchModuleWorkspaceProps
   extends WorkspaceModuleChromeProps {
@@ -42,30 +39,13 @@ export function ResearchModuleWorkspace({
   onStop,
   ...chrome
 }: ResearchModuleWorkspaceProps) {
-  const composedChrome: WorkspaceModuleChromeProps = {
-    ...chrome,
-    projectBarActions: (
-      <>
-        <button
-          type="button"
-          className="workspace-project-bar-btn"
-          onClick={onReactionProjects}
-        >
-          <Icon name="flask" size={13} />
-          反应优化 (/reaction)
-        </button>
-        {chrome.projectBarActions}
-      </>
-    ),
-  };
-
   return (
     <WorkspaceModuleShell
       title={moduleDefinition.title}
       command={moduleDefinition.command}
       icon={moduleDefinition.icon}
       categoryLabel="探索"
-      chrome={composedChrome}
+      chrome={chrome}
     >
       <Suspense
         fallback={

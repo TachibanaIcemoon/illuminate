@@ -87,6 +87,8 @@ interface PdfJsHighlightAnnotation {
 
 export interface PdfReaderProps {
   paper: Paper;
+  /** Project attachments use their original Blob, with library-only write actions hidden. */
+  attachment?: Blob;
   className?: string;
   /** Zero-based page indexes. Defaults to paper.bookmarks when omitted. */
   bookmarks?: readonly number[];
@@ -264,6 +266,7 @@ const annotationErrorMessage = (error: unknown, fallback: string): string =>
 
 export function PdfReader({
   paper,
+  attachment,
   className,
   bookmarks,
   onToggleBookmark,
@@ -279,6 +282,7 @@ export function PdfReader({
   const [renderedScale, setRenderedScale] = useState(1);
   const [fitWidth, setFitWidth] = useState(true);
   const [containerWidth, setContainerWidth] = useState(0);
+  const fitContainerWidth = fitWidth ? containerWidth : null;
   const [pageRenderStatus, setPageRenderStatus] =
     useState<PageRenderStatus>("idle");
   const [pageRenderError, setPageRenderError] = useState("");
@@ -379,7 +383,7 @@ export function PdfReader({
 
     const loadPdf = async () => {
       try {
-        const sourceBytes = await window.illuminate.pdf.read(paper.id);
+        const sourceBytes = attachment ? new Uint8Array(await attachment.arrayBuffer()) : await window.illuminate.pdf.read(paper.id);
         if (disposed) {
           return;
         }
@@ -471,7 +475,7 @@ export function PdfReader({
         void loadingTask.destroy();
       }
     };
-  }, [documentRevision, paper.id]);
+  }, [documentRevision, paper.id, attachment]);
 
   useEffect(() => {
     setPageInput(String(pageNumber));
@@ -512,25 +516,31 @@ export function PdfReader({
       return;
     }
 
-    let animationFrame = 0;
-    const updateWidth = (width: number) => {
-      cancelAnimationFrame(animationFrame);
-      animationFrame = requestAnimationFrame(() => {
-        setContainerWidth(Math.max(0, width));
-      });
-    };
+    let lastWidth = 0;
+    let resizeFrame = 0;
+    let resizeTimer: number | undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = Math.floor(entry.contentRect.width);
+      if (width <= 0 || width === lastWidth) return;
 
-    updateWidth(workspace.clientWidth);
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (entry) {
-        updateWidth(entry.contentRect.width);
+      cancelAnimationFrame(resizeFrame);
+      window.clearTimeout(resizeTimer);
+      if (lastWidth === 0) {
+        setContainerWidth(width);
+      } else {
+        // Start the quiet period on the next frame. A busy renderer can drop
+        // frames during a panel transition without the panel actually stopping.
+        resizeFrame = requestAnimationFrame(() => {
+          resizeTimer = window.setTimeout(() => setContainerWidth(width), 90);
+        });
       }
+      lastWidth = width;
     });
     observer.observe(workspace);
 
     return () => {
-      cancelAnimationFrame(animationFrame);
+      cancelAnimationFrame(resizeFrame);
+      window.clearTimeout(resizeTimer);
       observer.disconnect();
     };
   }, []);
@@ -543,7 +553,7 @@ export function PdfReader({
       !annotationHighlightsRef.current ||
       !textLayerContainerRef.current ||
       !searchHighlightsRef.current ||
-      (fitWidth && containerWidth <= 0)
+      fitContainerWidth === 0
     ) {
       return;
     }
@@ -576,9 +586,9 @@ export function PdfReader({
           scale: 1,
           rotation: normalizedRotation,
         });
-        const scale = fitWidth
-          ? calculateFitWidthScale(containerWidth, baseViewport.width)
-          : manualZoom;
+        const scale = fitContainerWidth === null
+          ? manualZoom
+          : calculateFitWidthScale(fitContainerWidth, baseViewport.width);
         const viewport = page.getViewport({
           scale,
           rotation: normalizedRotation,
@@ -699,7 +709,7 @@ export function PdfReader({
         textLayerRef.current = null;
       }
     };
-  }, [containerWidth, fitWidth, manualZoom, pageNumber, pdfDocument, rotation]);
+  }, [fitContainerWidth, manualZoom, pageNumber, pdfDocument, rotation]);
 
   const captureTextSelection = useCallback(() => {
     const selection = window.getSelection();
@@ -1195,7 +1205,7 @@ export function PdfReader({
 
         <div className="pdf-reader__separator" aria-hidden="true" />
 
-        <div className="pdf-reader__tool-group" aria-label="PDF 批注与文件">
+        {!attachment && <div className="pdf-reader__tool-group" aria-label="PDF 批注与文件">
           <button
             className="pdf-reader__button"
             type="button"
@@ -1222,7 +1232,7 @@ export function PdfReader({
           >
             外部打开
           </button>
-        </div>
+        </div>}
 
         <div className="pdf-reader__separator pdf-reader__separator--search" aria-hidden="true" />
 
@@ -1412,7 +1422,7 @@ export function PdfReader({
                 className="pdf-reader__text-layer"
                 aria-label={`第 ${pageNumber} 页可选择文本`}
               />
-              {pendingHighlight?.pageIndex === pageNumber - 1 && (
+              {!attachment && pendingHighlight?.pageIndex === pageNumber - 1 && (
                 <div
                   ref={selectionToolbarRef}
                   className="pdf-reader__selection-toolbar"

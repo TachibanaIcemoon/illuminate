@@ -300,11 +300,12 @@ export function registerLiteratureHandlers({
     return getLiteratureStore().cancelDownload(taskId.trim());
   });
 
-  handle(literatureChannels.retryDownload, (_event, taskId: string) => {
+  handle(literatureChannels.retryDownload, (_event, taskId: string, useEntitledAccess?:boolean) => {
     if (typeof taskId !== "string" || !taskId.trim()) {
       throw new Error("下载任务 ID 无效。");
     }
-    return getLiteratureStore().retryDownload(taskId.trim());
+    if (useEntitledAccess!==undefined && typeof useEntitledAccess!=="boolean") throw Error("机构访问选项无效。");
+    return getLiteratureStore().retryDownload(taskId.trim(),useEntitledAccess);
   });
 
   handle(literatureChannels.listDownloads, () => getLiteratureStore().listDownloads());

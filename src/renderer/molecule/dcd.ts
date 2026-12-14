@@ -1,11 +1,7 @@
+import { FrameSample, yieldToUI, type TrajectorySource } from "./trajectoryStream";
 import {
-  MAX_ABSOLUTE_COORDINATE,
-  MAX_ATOMS,
-  MAX_COORDINATES,
-  MAX_FRAMES,
-  MoleculeParseError,
-  type MoleculeFrame,
-  type Vector3Tuple,
+  MAX_ABSOLUTE_COORDINATE, MAX_ATOMS, MoleculeParseError,
+  type MoleculeFrame, type Vector3Tuple,
 } from "./types";
 
 export interface DcdReadControl {
@@ -13,222 +9,176 @@ export interface DcdReadControl {
   onProgress?: (message: string) => void;
 }
 
-interface RecordRange {
-  start: number;
-  length: number;
-}
+const PAGE = 4 * 1024 * 1024;
+type RecordKind = "header" | "title" | "count" | "indices" | "cell" | "x" | "y" | "z" | "fourth";
 
-class DcdRecords {
-  readonly view: DataView;
-  readonly littleEndian: boolean;
-  offset = 0;
+/** Incremental 32-bit Fortran record decoder. A record may cross any page
+ * boundary. Keep the first frame of each file for fixed atom coordinates. */
+class DcdDecoder {
+  private little?: boolean;
+  private tail = new Uint8Array(0);
+  private kind: RecordKind = "header";
+  private declared = 0;
+  private frameIndex = 0;
+  private start = 0;
+  private interval = 0;
+  private fixed = 0;
+  private free: number[] = [];
+  private cell = false;
+  private fourth = false;
+  private initial?: Vector3Tuple[];
+  private positions: [number, number, number][] = [];
 
-  constructor(buffer: ArrayBuffer) {
-    this.view = new DataView(buffer);
-    if (this.view.byteLength < 12) {
-      throw new MoleculeParseError("INCOMPLETE_RECORD", "DCD 文件过短。");
-    }
-    if (this.view.getInt32(0, true) === 84) this.littleEndian = true;
-    else if (this.view.getInt32(0, false) === 84) this.littleEndian = false;
-    else {
-      throw new MoleculeParseError(
-        "UNSUPPORTED_FORMAT",
-        "此 DCD 不是受支持的 32 位 Fortran 记录格式。",
-      );
-    }
+  constructor(
+    private readonly atoms: number,
+    private readonly emit: (frame:MoleculeFrame) => void,
+    private readonly control: DcdReadControl,
+  ) {
+    if (!Number.isSafeInteger(atoms) || atoms < 1 || atoms > MAX_ATOMS)
+      throw new MoleculeParseError("INVALID_ATOM", "DCD 需要有效的拓扑原子数量。");
   }
 
-  int32(offset: number): number {
-    if (offset < 0 || offset + 4 > this.view.byteLength) {
-      throw new MoleculeParseError("INCOMPLETE_RECORD", "DCD 文件被截断。");
+  push(chunk:Uint8Array) {
+    this.control.signal?.throwIfAborted();
+    let buffer = chunk;
+    if (this.tail.length) {
+      buffer = new Uint8Array(this.tail.length + chunk.length);
+      buffer.set(this.tail);
+      buffer.set(chunk, this.tail.length);
     }
-    return this.view.getInt32(offset, this.littleEndian);
-  }
-
-  uint32(offset: number): number {
-    if (offset < 0 || offset + 4 > this.view.byteLength) {
-      throw new MoleculeParseError("INCOMPLETE_RECORD", "DCD 文件被截断。");
-    }
-    return this.view.getUint32(offset, this.littleEndian);
-  }
-
-  record(): RecordRange {
-    const length = this.int32(this.offset);
-    if (length < 0 || this.offset + length + 8 > this.view.byteLength) {
-      throw new MoleculeParseError(
-        "INCOMPLETE_RECORD",
-        "DCD 记录长度无效或文件被截断。",
-      );
-    }
-    const start = this.offset + 4;
-    const end = start + length;
-    if (this.int32(end) !== length) {
-      throw new MoleculeParseError("INCOMPLETE_RECORD", "DCD 记录结束标记不匹配。");
-    }
-    this.offset = end + 4;
-    return { start, length };
-  }
-
-  floats(range: RecordRange, count: number): number[] {
-    if (range.length !== count * 4) {
-      throw new MoleculeParseError(
-        "INCONSISTENT_FRAMES",
-        "DCD 坐标数量与拓扑不一致。",
-      );
-    }
-    const result = new Array<number>(count);
-    for (let index = 0; index < count; index += 1) {
-      const value = this.view.getFloat32(range.start + index * 4, this.littleEndian);
-      if (!Number.isFinite(value) || Math.abs(value) >= MAX_ABSOLUTE_COORDINATE) {
-        throw new MoleculeParseError("INVALID_COORDINATE", "DCD 含无效或超范围坐标。");
+    const page = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    let offset = 0;
+    while (offset + 4 <= page.byteLength) {
+      this.control.signal?.throwIfAborted();
+      if (this.little === undefined) {
+        if (page.getInt32(0, true) === 84) this.little = true;
+        else if (page.getInt32(0, false) === 84) this.little = false;
+        else throw new MoleculeParseError("UNSUPPORTED_FORMAT", "此 DCD 不是受支持的 32 位 Fortran 记录格式。");
       }
-      result[index] = value;
+      const length = page.getInt32(offset, this.little);
+      // One coordinate record is at most MAX_ATOMS float32s. Reject corrupt
+      // lengths before buffering an entire file as one unfinished record.
+      if (length < 0 || length > Math.max(4 * MAX_ATOMS, PAGE))
+        throw new MoleculeParseError("INCOMPLETE_RECORD", "DCD 记录长度无效。");
+      const end = offset + 4 + length;
+      if (end + 4 > page.byteLength) break;
+      if (page.getInt32(end, this.little) !== length)
+        throw new MoleculeParseError("INCOMPLETE_RECORD", "DCD 记录结束标记不匹配。");
+      this.consume(new DataView(buffer.buffer, buffer.byteOffset + offset + 4, length), this.little);
+      offset = end + 4;
     }
-    return result;
-  }
-}
-
-function ascii(view: DataView, start: number, length: number): string {
-  let result = "";
-  for (let index = 0; index < length; index += 1) {
-    result += String.fromCharCode(view.getUint8(start + index));
-  }
-  return result;
-}
-
-/**
- * Parse standard 32-bit-record coordinate DCD data written by CHARMM, NAMD or
- * X-PLOR. Cell and optional fourth-dimension records are consumed; coordinates
- * remain exactly as stored.
- */
-export function parseDcd(
-  buffer: ArrayBuffer,
-  atomCount: number,
-  control: DcdReadControl = {},
-): MoleculeFrame[] {
-  if (!Number.isSafeInteger(atomCount) || atomCount < 1 || atomCount > MAX_ATOMS) {
-    throw new MoleculeParseError("INVALID_ATOM", "DCD 需要有效的拓扑原子数量。");
-  }
-  control.signal?.throwIfAborted();
-  const records = new DcdRecords(buffer);
-  const header = records.record();
-  if (header.length < 84 || ascii(records.view, header.start, 4) !== "CORD") {
-    throw new MoleculeParseError(
-      "UNSUPPORTED_FORMAT",
-      "请选择坐标 DCD（CORD）；本版不读取速度轨迹。",
-    );
+    this.tail = new Uint8Array(buffer.subarray(offset));
   }
 
-  const values = new Array<number>(20);
-  for (let index = 0; index < 20; index += 1) {
-    values[index] = records.int32(header.start + 4 + index * 4);
-  }
-  const declaredFrames = values[0];
-  const startingStep = values[1];
-  const stepInterval = values[2];
-  const fixedAtomCount = values[8];
-  const charmm = values[19] !== 0;
-  const hasCell = charmm && values[10] !== 0;
-  const hasFourthDimension = charmm && values[11] !== 0;
-  if (fixedAtomCount < 0 || fixedAtomCount > atomCount) {
-    throw new MoleculeParseError("INVALID_ATOM", "DCD 固定原子数量无效。");
-  }
-
-  records.record(); // title block
-  const countRecord = records.record();
-  if (countRecord.length !== 4 || records.uint32(countRecord.start) !== atomCount) {
-    throw new MoleculeParseError("INCONSISTENT_FRAMES", "DCD 与结构的原子数量不一致。");
-  }
-
-  const freeAtomIndices: number[] = [];
-  if (fixedAtomCount > 0) {
-    const indexRecord = records.record();
-    const freeCount = atomCount - fixedAtomCount;
-    if (indexRecord.length !== freeCount * 4) {
-      throw new MoleculeParseError("INVALID_ATOM", "DCD 自由原子索引记录无效。");
-    }
-    const unique = new Set<number>();
-    for (let index = 0; index < freeCount; index += 1) {
-      const atomIndex = records.uint32(indexRecord.start + index * 4) - 1;
-      if (atomIndex < 0 || atomIndex >= atomCount || unique.has(atomIndex)) {
-        throw new MoleculeParseError("INVALID_ATOM", "DCD 自由原子索引无效或重复。");
+  private consume(record: DataView, little: boolean) {
+    const length = record.byteLength;
+    const nextFrame = this.cell ? "cell" : "x";
+    switch (this.kind) {
+      case "header": {
+        if (length !== 84 || record.getUint32(0, false) !== 0x434f5244)
+          throw new MoleculeParseError("UNSUPPORTED_FORMAT", "请选择坐标 DCD（CORD）；本版不读取速度轨迹。");
+        const field = (i:number) => record.getInt32(4 + 4*i, little);
+        this.declared = field(0);
+        this.start = field(1);
+        this.interval = field(2);
+        this.fixed = field(8);
+        if (this.fixed < 0 || this.fixed > this.atoms)
+          throw new MoleculeParseError("INVALID_ATOM", "DCD 固定原子数量无效。");
+        this.cell = field(19) !== 0 && field(10) !== 0;
+        this.fourth = field(19) !== 0 && field(11) !== 0;
+        this.kind = "title";
+        return;
       }
-      unique.add(atomIndex);
-      freeAtomIndices.push(atomIndex);
-    }
-  }
-
-  const capacity = Math.min(MAX_FRAMES, Math.floor(MAX_COORDINATES / atomCount));
-  const frames: MoleculeFrame[] = [];
-  while (records.offset < records.view.byteLength) {
-    control.signal?.throwIfAborted();
-    if (frames.length >= capacity) {
-      throw new MoleculeParseError(
-        "CAPACITY_EXCEEDED",
-        "DCD 轨迹超过项目载入上限，请截取较短轨迹。",
-      );
-    }
-    if (hasCell) {
-      const cellRecord = records.record();
-      if (cellRecord.length !== 48 && cellRecord.length !== 56) {
-        throw new MoleculeParseError("INVALID_CELL", "DCD 晶胞记录格式不受支持。");
+      case "title": this.kind = "count"; return;
+      case "count":
+        if (length !== 4 || record.getUint32(0,little) !== this.atoms)
+          throw new MoleculeParseError("INCONSISTENT_FRAMES", "DCD 与结构的原子数量不一致。");
+        this.kind = this.fixed ? "indices" : nextFrame;
+        return;
+      case "indices": {
+        if (length !== 4 * (this.atoms-this.fixed))
+          throw new MoleculeParseError("INVALID_ATOM", "DCD 自由原子索引记录无效。");
+        const seen = new Set<number>();
+        for (let i=0; i<length; i+=4) {
+          const index = record.getUint32(i,little) - 1;
+          if (index<0 || index>=this.atoms || seen.has(index))
+            throw new MoleculeParseError("INVALID_ATOM", "DCD 自由原子索引无效或重复。");
+          this.free.push(index);
+          seen.add(index);
+        }
+        this.kind = nextFrame;
+        return;
+      }
+      case "cell":
+        if (length !== 48 && length !== 56)
+          throw new MoleculeParseError("INVALID_CELL", "DCD 晶胞记录格式不受支持。");
+        this.kind = "x";
+        return;
+      case "fourth": break;
+      default: {
+        const axis = this.kind === "x" ? 0 : this.kind === "y" ? 1 : 2;
+        const subset = this.fixed > 0 && this.frameIndex > 0;
+        const count = subset ? this.free.length : this.atoms;
+        if (length !== count*4) throw new MoleculeParseError("INCONSISTENT_FRAMES", "DCD 坐标数量与拓扑不一致。");
+        if (axis===0) this.positions = subset
+          ? this.initial!.map(p=>[p[0],p[1],p[2]])
+          : Array.from({length:this.atoms},()=>[0,0,0]);
+        for(let i=0;i<count;i++){
+          const value=record.getFloat32(i*4,little);
+          if (!Number.isFinite(value) || Math.abs(value)>=MAX_ABSOLUTE_COORDINATE)
+            throw new MoleculeParseError("INVALID_COORDINATE", "DCD 含无效或超范围坐标。");
+          this.positions[subset?this.free[i]:i][axis]=value;
+        }
+        if (axis<2) {this.kind=axis===0?"y":"z"; return;}
+        if (this.fourth) {this.kind="fourth";return;}
       }
     }
-    const coordinateCount =
-      fixedAtomCount > 0 && frames.length > 0
-        ? freeAtomIndices.length
-        : atomCount;
-    const xs = records.floats(records.record(), coordinateCount);
-    const ys = records.floats(records.record(), coordinateCount);
-    const zs = records.floats(records.record(), coordinateCount);
-    if (hasFourthDimension) records.record();
-
-    const positions: Vector3Tuple[] =
-      fixedAtomCount > 0 && frames.length > 0
-        ? frames[0].positions.map((point) => [point[0], point[1], point[2]])
-        : Array.from({ length: atomCount }, () => [0, 0, 0] as Vector3Tuple);
-    for (let index = 0; index < coordinateCount; index += 1) {
-      const atomIndex =
-        fixedAtomCount > 0 && frames.length > 0 ? freeAtomIndices[index] : index;
-      positions[atomIndex] = [xs[index], ys[index], zs[index]];
-    }
-    const frameIndex = frames.length;
-    const timestep =
-      Number.isSafeInteger(startingStep) &&
-      Number.isSafeInteger(stepInterval) &&
-      Number.isSafeInteger(startingStep + frameIndex * stepInterval)
-        ? startingStep + frameIndex * stepInterval
-        : undefined;
-    frames.push({
-      label: "Frame " + (frameIndex + 1),
-      positions,
-      timestep,
-    });
-    if (frameIndex % 250 === 0) {
-      control.onProgress?.("正在读取 DCD：已验证 " + (frameIndex + 1) + " 帧");
-    }
+    if (!this.frameIndex && this.fixed) this.initial = this.positions;
+    const timestep=this.start+this.frameIndex*this.interval;
+    this.frameIndex++;
+    this.emit({label:"Frame "+this.frameIndex,positions:this.positions,
+      timestep:Number.isSafeInteger(timestep)?timestep:undefined});
+    this.positions=[];
+    this.kind=nextFrame;
   }
 
-  if (!frames.length) {
-    throw new MoleculeParseError("INCOMPLETE_RECORD", "DCD 中没有坐标帧。");
+  finish() {
+    if (this.tail.length || this.kind !== (this.cell?"cell":"x"))
+      throw new MoleculeParseError("INCOMPLETE_RECORD","DCD 文件在记录中间被截断。");
+    if (!this.frameIndex) throw new MoleculeParseError("INCOMPLETE_RECORD", "DCD 中没有坐标帧。");
+    if (this.declared>0 && this.frameIndex<this.declared)
+      throw new MoleculeParseError("INCOMPLETE_RECORD", "DCD 轨迹不完整：声明 "+this.declared+" 帧，实际只有 "+this.frameIndex+" 帧。");
   }
-  if (declaredFrames > 0 && frames.length < declaredFrames) {
-    throw new MoleculeParseError(
-      "INCOMPLETE_RECORD",
-      "DCD 轨迹不完整：声明 " + declaredFrames + " 帧，实际只有 " + frames.length + " 帧。",
-    );
-  }
-  return frames;
 }
 
-export async function readDcd(
-  blob: Blob,
-  atomCount: number,
-  control: DcdReadControl = {},
-): Promise<MoleculeFrame[]> {
-  control.signal?.throwIfAborted();
-  control.onProgress?.("正在读取 DCD 二进制数据…");
-  const buffer = await blob.arrayBuffer();
-  control.signal?.throwIfAborted();
-  return parseDcd(buffer, atomCount, control);
+export function parseDcd(buffer: ArrayBuffer, atomCount:number, control:DcdReadControl={}): MoleculeFrame[] {
+  const sample = new FrameSample(atomCount,false);
+  const decoder = new DcdDecoder(atomCount,frame=>sample.add(frame),control);
+  decoder.push(new Uint8Array(buffer));
+  decoder.finish();
+  return sample.finish().frames;
+}
+
+export async function readDcdFiles(files:readonly TrajectorySource[], atomCount:number, control:DcdReadControl={}) {
+  const sample=new FrameSample(atomCount);
+  for(const {blob,name} of files){
+    const decoder=new DcdDecoder(atomCount,frame=>{
+      if (files.length>1) frame.label=name+" · "+frame.label;
+      sample.add(frame);
+    },control);
+    for(let offset=0;offset<blob.size;offset+=PAGE){
+      control.signal?.throwIfAborted();
+      const end=Math.min(offset+PAGE,blob.size);
+      const bytes=await blob.slice(offset,end).arrayBuffer();
+      decoder.push(new Uint8Array(bytes));
+      control.onProgress?.("正在读取 DCD "+name+" · "+(end/blob.size*100).toFixed(1)+"%");
+      if(end<blob.size)await yieldToUI(control.signal);
+    }
+    decoder.finish();
+  }
+  return sample.finish();
+}
+
+export async function readDcd(blob:Blob,atomCount:number,control:DcdReadControl={}) {
+  return (await readDcdFiles([{blob,name:"DCD"}],atomCount,control)).frames;
 }

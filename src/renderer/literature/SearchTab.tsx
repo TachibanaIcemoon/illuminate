@@ -62,13 +62,13 @@ const SEARCH_MODES: ReadonlyArray<{
 }> = [
   {
     id: "keyword",
-    label: "综合关键词",
-    placeholder: "输入英文或中文学术关键词，例如：photocatalytic C-H functionalization Bayesian optimization",
+    label: "关键词",
+    placeholder: "输入中英文关键词，例如 HMF selective oxidation",
   },
   {
     id: "natural",
-    label: "DeepSeek 自然语言检索",
-    placeholder: "用自然语言描述需求，例如：找 2022 年以来用大语言模型或贝叶斯优化做自动化有机合成的高被引论文",
+    label: "AI 检索",
+    placeholder: "描述想找的论文，DeepSeek 将为你规划检索式",
   },
   {
     id: "title",
@@ -82,12 +82,12 @@ const SEARCH_MODES: ReadonlyArray<{
   },
   {
     id: "doi",
-    label: "DOI 精确检索/核验",
+    label: "DOI 核验",
     placeholder: "输入单个或多个 DOI（支持逗号/换行分隔，例如 10.1038/s41586-023-06792-0）…",
   },
   {
     id: "cnki",
-    label: "中国知网 CNKI",
+    label: "中国知网",
     placeholder: "输入中文检索主题或关键词（单用户合规串行检索）…",
   },
 ];
@@ -126,6 +126,7 @@ export function SearchTab({
       : [...DEFAULT_OPEN_SOURCES],
   );
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   // CNKI specific controls
   const [cnkiType, setCnkiType] = useState<"journal" | "thesis" | "conference" | "newspaper">("journal");
@@ -201,7 +202,7 @@ export function SearchTab({
           setSearching(false);
         }
       }
-      setErrorMessage("当前处于浏览器界面预览模式，真实多源文献检索需在 Illuminate 桌面版（Electron）中连接 PaperSearch CLI 执行。");
+      setErrorMessage("当前处于浏览器界面预览模式，真实多源文献检索需在 illuminate 桌面版（Electron）中连接 PaperSearch CLI 执行。");
       return;
     }
 
@@ -467,28 +468,31 @@ export function SearchTab({
   const currentModeConfig =
     SEARCH_MODES.find((item) => item.id === mode) ?? SEARCH_MODES[0];
 
+  const hasFilters = Boolean(yearFilter.trim() || journalFilter.trim() || verifiedOnly || hasPdfOnly || sortBy !== "relevance");
+  const idle = !lastResponse && !lastVerifyResult && !searching && !errorMessage && !baseResults.length;
   return (
     <>
-      <section className="lit-card" aria-label="多源文献检索与核验">
+      <section className="lit-card lit-search-card" data-idle={idle} aria-label="多源文献检索与核验">
         <div className="lit-section-head">
-          <div>
-            <h2 className="lit-section-title">
-              <Icon name="search" size={16} />
-              多源学术检索与 DOI 真伪核验
-            </h2>
-            <p className="lit-section-sub">
-              聚合 Crossref、OpenAlex、PubMed、Europe PMC、arXiv、Semantic Scholar、CNKI 等 20+ 数据源，自动按 DOI 去重并校验元数据一致性
-            </p>
-          </div>
+          <h2 className="lit-section-title">检索文献</h2>
           <div className="lit-chip-row">
+            <button className="lit-btn lit-btn-sm lit-sources-toggle" type="button"
+              aria-expanded={filtersOpen} onClick={() => setFiltersOpen((shown) => !shown)}>
+              {hasFilters ? "已筛选" : "筛选与排序"}
+              <Icon name="chevron" size={12} />
+            </button>
+          {mode !== "cnki" && (
             <button
               type="button"
-              className="lit-btn lit-btn-sm"
+              className="lit-btn lit-btn-sm lit-sources-toggle" data-sources="true"
+              aria-expanded={sourcesExpanded}
               onClick={() => setSourcesExpanded((v) => !v)}
             >
-              <Icon name="library" size={13} />
-              检索源 ({mode === "cnki" ? "CNKI 专库" : `${selectedSources.length} 个已启用`})
+              <Icon name="library" size={14} />
+              检索源 · {selectedSources.length || "默认"}
+              <Icon name="chevron" size={12} />
             </button>
+          )}
           </div>
         </div>
 
@@ -502,6 +506,7 @@ export function SearchTab({
               aria-selected={mode === item.id}
               data-active={mode === item.id}
               className="lit-mode-pill"
+              title={item.placeholder}
               onClick={() => setMode(item.id)}
             >
               {item.id === "natural" && <Icon name="spark" size={13} />}
@@ -612,14 +617,14 @@ export function SearchTab({
         </form>
 
         {/* Multi-Database Source Selector Pills */}
-        {(sourcesExpanded || mode !== "cnki") && mode !== "cnki" && (
+        {sourcesExpanded && mode !== "cnki" && (
           <div className="lit-card-subtle">
             <div
               className="lit-section-head"
-              style={{ marginBottom: sourcesExpanded ? 8 : 4 }}
+              style={{ marginBottom: 8 }}
             >
               <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--graphite)" }}>
-                多数据库检索源选择（点击切换）：
+                选择数据库
               </span>
               <div className="lit-chip-row">
                 <button
@@ -651,23 +656,11 @@ export function SearchTab({
                 >
                   预印本库
                 </button>
-                <button
-                  type="button"
-                  className="lit-btn lit-btn-sm"
-                  onClick={() => setSourcesExpanded((v) => !v)}
-                >
-                  {sourcesExpanded ? "收起扩展源" : "展开全部 21 源"}
-                </button>
               </div>
             </div>
             <div className="lit-chip-row">
               {LITERATURE_SOURCE_CATALOG.filter(
-                (src) =>
-                  src.id !== "cnki" &&
-                  (sourcesExpanded ||
-                    DEFAULT_OPEN_SOURCES.includes(src.id) ||
-                    selectedSources.includes(src.id) ||
-                    src.requiresApiKey),
+                (src) => src.id !== "cnki",
               ).map((src) => {
                 const isSelected = selectedSources.includes(src.id);
                 const keyReady = isSourceKeyReady(src.id, src.apiKeyName);
@@ -677,6 +670,7 @@ export function SearchTab({
                     type="button"
                     className="lit-source-chip"
                     data-selected={isSelected}
+                    aria-pressed={isSelected}
                     title={src.description}
                     onClick={() => toggleSource(src.id)}
                   >
@@ -693,12 +687,69 @@ export function SearchTab({
           </div>
         )}
 
+        {filtersOpen && <div className="lit-filter-group lit-search-options">
+          <input
+            type="text"
+            className="lit-input"
+            style={{ width: 112, padding: "4px 8px", fontSize: 12 }}
+            placeholder="年份 如 2022-"
+            value={yearFilter}
+            onChange={(e) => setYearFilter(e.target.value)}
+            aria-label="按年份过滤"
+          />
+          <input
+            type="text"
+            className="lit-input"
+            style={{ width: 145, padding: "4px 8px", fontSize: 12 }}
+            placeholder="过滤期刊名称…"
+            value={journalFilter}
+            onChange={(e) => setJournalFilter(e.target.value)}
+            aria-label="按期刊过滤"
+          />
+
+          <label className="lit-check-label">
+            <input
+              type="checkbox"
+              checked={verifiedOnly}
+              onChange={(e) => setVerifiedOnly(e.target.checked)}
+            />
+            <span>仅已核验 DOI</span>
+          </label>
+
+          <label className="lit-check-label">
+            <input
+              type="checkbox"
+              checked={hasPdfOnly}
+              onChange={(e) => setHasPdfOnly(e.target.checked)}
+            />
+            <span>仅含 PDF</span>
+          </label>
+
+          <select
+            className="lit-select"
+            style={{ padding: "4px 8px", fontSize: 12 }}
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            aria-label="排序方式"
+          >
+            <option value="relevance">排序：综合相关度</option>
+            <option value="date">排序：发表年份最新</option>
+            <option value="citations">排序：被引频次最高</option>
+          </select>
+          {hasFilters && <button type="button" className="lit-btn lit-btn-sm" onClick={() => {
+            setYearFilter("");
+            setJournalFilter("");
+            setVerifiedOnly(false);
+            setHasPdfOnly(false);
+            setSortBy("relevance");
+          }}>清除筛选</button>}
+        </div>}
+
         {/* Search History Bar */}
         {history.length > 0 && (
-          <div className="lit-chip-row" aria-label="检索历史">
-            <span style={{ fontSize: 11.5, color: "var(--muted)", fontWeight: 600 }}>
-              最近检索：
-            </span>
+          <details className="focus-details lit-history">
+            <summary>最近检索</summary>
+            <div className="lit-chip-row" aria-label="检索历史">
             {history.slice(0, 8).map((entry) => (
               <button
                 key={entry.id}
@@ -733,7 +784,8 @@ export function SearchTab({
                 清空历史
               </button>
             )}
-          </div>
+            </div>
+          </details>
         )}
       </section>
 
@@ -825,8 +877,8 @@ export function SearchTab({
         </div>
       )}
 
-      {/* Filter & Sort + Batch Operations Toolbar */}
-      <div className="lit-filter-bar">
+      {/* Batch operations apply to the filtered result set. */}
+      {displayedRecords.length > 0 && <div className="lit-filter-bar">
         <div className="lit-filter-group">
           <label className="lit-check-label">
             <input
@@ -848,54 +900,6 @@ export function SearchTab({
             </span>
           </label>
 
-          <input
-            type="text"
-            className="lit-input"
-            style={{ width: 112, padding: "4px 8px", fontSize: 12 }}
-            placeholder="年份 如 2022-"
-            value={yearFilter}
-            onChange={(e) => setYearFilter(e.target.value)}
-            aria-label="按年份过滤"
-          />
-          <input
-            type="text"
-            className="lit-input"
-            style={{ width: 145, padding: "4px 8px", fontSize: 12 }}
-            placeholder="过滤期刊名称…"
-            value={journalFilter}
-            onChange={(e) => setJournalFilter(e.target.value)}
-            aria-label="按期刊过滤"
-          />
-
-          <label className="lit-check-label">
-            <input
-              type="checkbox"
-              checked={verifiedOnly}
-              onChange={(e) => setVerifiedOnly(e.target.checked)}
-            />
-            <span>仅已核验 DOI</span>
-          </label>
-
-          <label className="lit-check-label">
-            <input
-              type="checkbox"
-              checked={hasPdfOnly}
-              onChange={(e) => setHasPdfOnly(e.target.checked)}
-            />
-            <span>仅含 PDF</span>
-          </label>
-
-          <select
-            className="lit-select"
-            style={{ padding: "4px 8px", fontSize: 12 }}
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            aria-label="排序方式"
-          >
-            <option value="relevance">排序：综合相关度</option>
-            <option value="date">排序：发表年份最新</option>
-            <option value="citations">排序：被引频次最高</option>
-          </select>
         </div>
 
         <div className="lit-filter-group">
@@ -938,7 +942,7 @@ export function SearchTab({
             {synthesizing ? "正在归纳真实文献…" : "DeepSeek 零幻觉归纳"}
           </button>
         </div>
-      </div>
+      </div>}
 
       {/* Zero-Hallucination Real Records Synthesis Result */}
       {synthesis && (
@@ -990,17 +994,17 @@ export function SearchTab({
       )}
 
       {/* Result Cards List */}
-      {displayedRecords.length === 0 ? (
+      {displayedRecords.length === 0 ? (idle || errorMessage ? null : (
         <div className="lit-empty">
           <Icon name="search" size={28} />
           <strong>
             {searching ? "正在跨数据库并行检索与去重核验…" : "尚无匹配的文献结果"}
           </strong>
           <p>
-            支持输入英文学术关键词、用中文自然语言让 DeepSeek 拆解检索式，或直接粘贴多个 DOI 进行真实性交叉核验。
+            {!searching && (baseResults.length ? "试试放宽筛选条件。" : "试试其他关键词或更换检索源。")}
           </p>
         </div>
-      ) : (
+      )) : (
         <div className="lit-record-list">
           {displayedRecords.map((rec) => {
             const linkedPreviewPaper = findLinkedPreviewPaper(rec);

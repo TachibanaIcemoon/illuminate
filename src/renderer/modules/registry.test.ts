@@ -11,6 +11,7 @@ import {
   parseConversationSkill,
 } from "../research/conversationSkills";
 import type { ResearchToolCall } from "../research/types";
+import { moduleDefinition as researchRuns } from "./explore/research";
 import {
   analyzeSelectedPaperConcepts,
   knowledgeNetworkModuleDefinition,
@@ -328,6 +329,14 @@ describe("3-level Registry-driven navigation & Unified Skills module registry", 
         "assign_folder_to_project",
       ]),
     );
+  });
+
+  it("keeps the six-stage research view available outside the sidebar categories", () => {
+    const route = { workspace: "research-runs", command: "/research", title: "Research" };
+    expect(researchRuns).toMatchObject(route);
+    expect(moduleMetaForWorkspace("research-runs")).toMatchObject(route);
+    expect(findConversationSkill("research")).toMatchObject(route);
+    expect(EXPLORE_MODULES).not.toContain(researchRuns);
   });
 
   it("9. resolves categoryForWorkspace accurately into the 4 Level-1 categories (projects, explore, data, terminal)", () => {

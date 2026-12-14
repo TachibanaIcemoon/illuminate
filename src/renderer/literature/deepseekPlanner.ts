@@ -567,7 +567,7 @@ function sanitizePlannedQueryAgainstHallucinatedDois(
     .trim();
 }
 
-const QUERY_PLANNER_SYSTEM_PROMPT = `你是 Illuminate 文献平台的零幻觉检索式规划器（Powered by DeepSeek）。
+const QUERY_PLANNER_SYSTEM_PROMPT = `你是 illuminate 文献平台的零幻觉检索式规划器（Powered by DeepSeek）。
 你的唯一职责是把用户的中文或英文自然语言科研需求，转换为用于学术数据库（Crossref / OpenAlex / PubMed / Europe PMC / arXiv / Semantic Scholar / CNKI）的结构化 JSON 检索计划。
 
 严格约束（违反任何一条即失败）：
@@ -689,7 +689,7 @@ export async function planLiteratureQueryWithDeepSeek(
   }
 }
 
-const LITERATURE_SYNTHESIS_SYSTEM_PROMPT = `你是 Illuminate 文献平台的零幻觉科研证据归纳助手（Powered by DeepSeek）。
+const LITERATURE_SYNTHESIS_SYSTEM_PROMPT = `你是 illuminate 文献平台的零幻觉科研证据归纳助手（Powered by DeepSeek）。
 你将收到用户的科研问题，以及由 PaperSearch 真实检出并去重核验的文献列表 JSON（严格编号为 [1]..[N]）。
 
 铁律（绝对零幻觉）：

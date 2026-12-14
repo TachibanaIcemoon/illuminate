@@ -173,7 +173,7 @@ export function WorkspaceLibrary<T extends SourceRecord>({
           ))}
       </div>
       <footer>
-        <p>{busy ? "正在导入文件…" : "按项目保存原文件副本。单文件≤64 MB。"}</p>
+        <p>{busy ? "正在导入文件…" : "按项目保存原文件。大型 CSV 和 TSV 分段读取。"}</p>
       </footer>
     </aside>
   );

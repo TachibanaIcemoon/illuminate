@@ -105,6 +105,7 @@ async function resolveDefaultCwd(
 
 export interface TerminalToolExecutionOptions {
   projectID: string;
+  workspaceRoot?: string;
   projectLocalFolder?: string;
   mode: ResearchAgentMode;
   terminal?: Partial<TerminalAPI>;
@@ -295,7 +296,7 @@ export async function executeTerminalTool(
       throw new Error("当前桌面终端不支持打开新会话。");
     }
     const shell = parseShellArg(call.arguments.shell) ?? "powershell";
-    const cwd = await resolveDefaultCwd(
+    const cwd = options.workspaceRoot ?? await resolveDefaultCwd(
       call.arguments.cwd,
       projectID,
       projectFiles,
@@ -344,7 +345,7 @@ export async function executeTerminalTool(
       }
       timeoutMs = Math.max(1_000, Math.min(60_000, Math.floor(timeoutRaw)));
     }
-    const cwd = await resolveDefaultCwd(
+    const cwd = options.workspaceRoot ?? await resolveDefaultCwd(
       call.arguments.cwd,
       projectID,
       projectFiles,
@@ -353,7 +354,7 @@ export async function executeTerminalTool(
     signal.throwIfAborted();
 
     let targetID = explicitID;
-    if (!targetID) {
+    if (!targetID && !options.workspaceRoot) {
       const focusedID = getFocusedTerminalSessionID();
       if (focusedID && terminalAPI.listSessions) {
         try {

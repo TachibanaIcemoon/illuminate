@@ -19,11 +19,13 @@ export const moduleDefinition: SkillModuleDefinition =
 
 export interface ModelModuleWorkspaceProps extends WorkspaceModuleChromeProps {
   className?: string;
+  documentRequest?: {id:string;projectID:string;token:number};
   ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
 }
 
 export function ModelModuleWorkspace({
   className = "workspace-modeling",
+  documentRequest,
   ai,
   ...chrome
 }: ModelModuleWorkspaceProps) {
@@ -48,6 +50,7 @@ export function ModelModuleWorkspace({
         <LazyModelingWorkspace
           key={effectiveProjectID}
           projectID={effectiveProjectID}
+          documentRequest={documentRequest}
           className={className}
           ai={ai}
         />

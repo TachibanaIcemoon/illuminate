@@ -11,7 +11,8 @@ import { parseScientificText } from "./parsers";
 import type { NumericTable } from "./types";
 import { gzipSync, deflateRawSync } from "node:zlib";
 import { crc32, readZip } from "./archive";
-import { readScientificFile } from "./parsers";
+import { readDelimitedFile, readScientificFile } from "./parsers";
+import { readSpectralFile } from "../spectroscopy/parsers";
 
 const table = (
   rows: (number | null)[][],
@@ -26,6 +27,24 @@ const table = (
 });
 
 describe("scientific import parity with supplied Swift cases", () => {
+  it("streams tables with quoted newlines, escaped quotes and multibyte text on page boundaries", async () => {
+    const page = 512 * 1024;
+    const title = '"x","y"\r\n';
+    const text = title + '1,"' + "a".repeat(page - title.length - 4) + '好\r\n""ok"""\r\n2,43%\n3,0';
+    const [first] = await readDelimitedFile(new Blob([text]),"data.csv",undefined,true) ?? [];
+    expect(first.columns).toEqual(["x","y"]);
+    expect(first.rows).toEqual([[1,null],[2,43],[3,0]]);
+    await expect(readDelimitedFile(new Blob([text+'"']),"data.csv")).rejects.toThrow(/引号/);
+  });
+
+  it("streams spectral tables and respects abort before the first page", async () => {
+    const source = new Blob(["Wavenumber,Absorbance\r\n",("110,0.5"+" ".repeat(8192)+"\r\n").repeat(1025)]);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(readScientificFile(source,"record.csv",controller.signal)).rejects.toMatchObject({name:"AbortError"});
+    const spectral = await readSpectralFile(source,"record.csv");
+    expect(spectral[0].points).toHaveLength(1025);
+  });
   it.each(["content.xml", "xl/_rels/workbook.xml.rels"])(
     "decodes gzip/UTF16 input and preserves verified ZIP member %s",
     async (memberName) => {

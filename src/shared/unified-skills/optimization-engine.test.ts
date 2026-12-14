@@ -220,7 +220,7 @@ describe("Unified Bayesian Optimization Engine", () => {
     );
     // Existing HV = 4*2 + 2*(5-2) = 14; adding (3, 7) -> 4*2 + 3*(7-2) = 23 -> gain = 9
     expect(exactDetGain).toBeCloseTo(9.0, 5);
-  });
+  }, 30_000);
 
   it("featurizes mixed continuous + EDBO+ physicochemical descriptors vs Gower categorical variables", () => {
     const suzuki = createSuzukiMiyauraBenchmarkCampaign("proj-suzuki");

@@ -7,6 +7,9 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/workbench.css";
 import "./styles/illuminate.css";
+import "./styles/motion.css";
+import "./styles/focus.css";
+import "./styles/agent.css";
 
 const root = document.getElementById("root");
 

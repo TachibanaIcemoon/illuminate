@@ -22,7 +22,7 @@ async function renameWithRetry(source: string, destination: string): Promise<voi
 export async function atomicWriteFile(
   destination: string,
   contents: string | Uint8Array,
-  options: { replace?: boolean } = {},
+  options: { replace?: boolean; beforeCommit?: () => Promise<void> } = {},
 ): Promise<void> {
   const directory = dirname(destination);
   await mkdir(directory, { recursive: true });
@@ -37,6 +37,7 @@ export async function atomicWriteFile(
     await handle.sync();
     await handle.close();
     handle = undefined;
+    await options.beforeCommit?.();
     if (options.replace === false) await copyFile(temporary, destination, constants.COPYFILE_EXCL);
     else await renameWithRetry(temporary, destination);
   } finally {

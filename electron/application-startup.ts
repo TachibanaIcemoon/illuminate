@@ -125,6 +125,7 @@ export async function initializeApplicationServices({
   const unifiedExperiments = new UnifiedExperimentStore(dataRoot, {
     reactionStore: reaction,
     hplcStore: hplc,
+    resourcesDirectory: resourcesRoot,
   });
   return {
     store,

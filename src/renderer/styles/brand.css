@@ -1,0 +1,105 @@
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: calc(var(--mark-size) * .29);
+  color: var(--ink);
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.brand-mark .illuminate-logo {
+  display: block;
+  flex: none;
+  width: var(--mark-size);
+  height: var(--mark-size);
+  transform-origin: center;
+}
+
+.brand-wordmark {
+  font-family: "Century Gothic", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-size: calc(var(--mark-size, 34px) * .625);
+  font-weight: 700;
+  letter-spacing: -.045em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.brand-mark[data-variant="appicon"] {
+  flex: none;
+  width: var(--mark-size);
+  height: var(--mark-size);
+  border-radius: 23%;
+  background: light-dark(#fff, #08101e);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.brand-mark[data-variant="appicon"] .illuminate-logo {
+  width: 74%;
+  height: 74%;
+}
+
+.brand-mark[data-variant="status-pill"] {
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.brand-mark[data-variant="status-pill"] .illuminate-logo {
+  margin-right: 3px;
+}
+
+.brand-mark[data-variant="status-pill"] .brand-wordmark {
+  font-size: inherit;
+  font-weight: 500;
+  letter-spacing: -.025em;
+}
+
+.brand-message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand-symbol {
+    transform-box: view-box;
+    transform-origin: center;
+  }
+
+  .brand-mark[data-variant="lockup"] .brand-symbol,
+  .brand-lockup .brand-symbol {
+    transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .brand-mark[data-variant="lockup"]:hover .brand-symbol,
+  .brand-lockup:hover .brand-symbol {
+    transform: rotate(90deg);
+  }
+
+  .brand-mark[data-variant="status-pill"] .brand-symbol {
+    animation: brand-working 6s linear infinite;
+  }
+
+  .brand-mark[data-variant="status-pill"] .illuminate-logo {
+    animation: brand-breathe 6s linear infinite;
+  }
+}
+
+@keyframes brand-working {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes brand-breathe {
+  0%, 100% { transform: scale(.96); }
+  50% { transform: scale(1.06); }
+}

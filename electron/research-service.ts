@@ -88,6 +88,7 @@ async function searchCrossref(
 ): Promise<ResearchPaperSearchResult[]> {
   const endpoint = new URL("https://api.crossref.org/works");
   endpoint.searchParams.set("query.bibliographic", topic);
+  endpoint.searchParams.set("filter", "type:journal-article");
   endpoint.searchParams.set("rows", "8");
   endpoint.searchParams.set("select", "DOI,title,abstract,issued,URL");
   const response = await fetchWithTimeout(

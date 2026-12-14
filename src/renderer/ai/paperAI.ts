@@ -57,13 +57,20 @@ export async function extractPaperText(
   range?: { from: number; to: number },
 ): Promise<ExtractedPaperText> {
   signal?.throwIfAborted();
+  return extractPdfBytes(await api.pdf.read(paper.id), limit, signal, range);
+}
+
+export async function extractPdfBytes(
+  sourceBytes: Uint8Array, limit: number, signal?: AbortSignal,
+  range?: { from: number; to: number }, maxPages?: number,
+): Promise<ExtractedPaperText> {
+  signal?.throwIfAborted();
   const { GlobalWorkerOptions, getDocument } = await import("pdfjs-dist");
   GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
   if (!Number.isInteger(limit) || limit < 200) {
     throw new Error("论文文本长度限制无效。");
   }
 
-  const sourceBytes = await api.pdf.read(paper.id);
   const bytes = sourceBytes instanceof Uint8Array
     ? sourceBytes.slice()
     : new Uint8Array(sourceBytes);
@@ -72,11 +79,11 @@ export async function extractPaperText(
   try {
     loadingTask = getDocument({ data: bytes });
     const document = await loadingTask.promise;
-    const from = range?.from ?? 1, to = range?.to ?? document.numPages;
+    const from = range?.from ?? 1, to = range?.to ?? Math.min(maxPages ?? document.numPages, document.numPages);
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || from > to || to > document.numPages)
       throw new Error("所选 PDF 页码超出范围。");
     let text = "";
-    let truncated = false;
+    let truncated = maxPages !== undefined && to < document.numPages;
 
     for (let pageIndex = from; pageIndex <= to; pageIndex += 1) {
       signal?.throwIfAborted();
@@ -102,7 +109,7 @@ export async function extractPaperText(
       text += section;
     }
 
-    if (text.replace(/\[p\.\d+\]/g, "").trim().length <= (range ? 0 : 80)) {
+    if (text.replace(/\[p\.\d+\]/g, "").trim().length <= (range || maxPages ? 0 : 80)) {
       throw new PdfTextUnavailableError();
     }
 

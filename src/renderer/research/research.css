@@ -43,29 +43,20 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(10px, 1.6vw, 17px);
-  margin: 4px 0 9px;
+  margin: 4px 0 14px;
 }
-.conversation-start img {
-  display: block;
-  width: clamp(43px, 7vmin, 64px);
+
+.conversation-start .brand-mark {
+  gap: clamp(12px, 1.5vw, 19px);
+}
+
+.conversation-start .illuminate-logo {
+  width: clamp(46px, 7.2vmin, 68px);
   height: auto;
-  /* Follow the outline of the original four-point mark. */
-  clip-path: shape(
-    from 50.82% 7.57%,
-    curve to 94.57% 50.16% with 55.03% 17.53% / 65.69% 48.84%,
-    curve to 50% 95.72% with 84.93% 66.52% / 48.34% 66.52%,
-    curve to 5.92% 55.1% with 35.74% 81.83% / 41.76% 55.14%,
-    curve to 50.82% 7.57% with 14.4% 38.37% / 53.72% 38.37%,
-    close
-  );
 }
-.conversation-start span {
-  color: var(--ink);
-  font-size: clamp(27px, 4vmin, 39px);
-  font-weight: 700;
-  letter-spacing: -.045em;
-  line-height: 1;
+
+.conversation-start .brand-wordmark {
+  font-size: clamp(28px, 4.4vmin, 42px);
 }
 
 .conversation-message {
@@ -114,7 +105,10 @@
   box-shadow: var(--content-shadow);
   backdrop-filter: none;
 }
-.conversation-composer form:focus-within { border-color: color-mix(in srgb, var(--system-blue) 42%, var(--content-edge)); }
+.conversation-composer form:focus-within {
+  border-color: color-mix(in srgb, var(--system-blue) 44%, var(--line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--system-blue) 7%, transparent), var(--content-shadow);
+}
 .conversation-composer textarea {
   display: block;
   width: 100%;
@@ -130,6 +124,7 @@
   font-size: 14px;
   line-height: 1.6;
 }
+.conversation-composer textarea::placeholder { color: var(--muted); }
 .conversation-composer textarea:focus-visible { outline: 0; }
 .conversation-composer form:has(textarea:focus-visible) { outline: 1px solid var(--focus); }
 

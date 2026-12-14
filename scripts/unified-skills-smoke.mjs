@@ -1,3 +1,4 @@
+import { revealToolbox } from "./toolbox-smoke-helpers.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -185,53 +186,19 @@ async function runElectronChild() {
   // SUITE 1: 3-Level Sidebar Navigation, Overflow Check, Refresh & /hplc Alias
   // =========================================================================
 
-  // 1.1 Verify L1 categories order
-  const l1Categories = await window.webContents.executeJavaScript(
-    `[...document.querySelectorAll(".illuminate-main-nav [data-category]")].map((el) => el.getAttribute("data-category"))`,
-    true,
+  await revealToolbox(window);
+  const toolboxGroups = await window.webContents.executeJavaScript(
+    '[...document.querySelectorAll(".toolbox-group h2")].map(el => el.textContent)', true,
   );
-  assert.deepEqual(
-    l1Categories,
-    ["projects", "explore", "data", "terminal"],
-    `Expected L1 categories ["projects","explore","data","terminal"], got ${JSON.stringify(l1Categories)}`,
+  assert.deepEqual(toolboxGroups, ["研究与实验", "文献与资料", "分析与建模", "其他工具"]);
+  const entries = await window.webContents.executeJavaScript(
+    '[...document.querySelectorAll(".sidebar-tools [data-skill-id]")].map(el => el.dataset.skillId)', true,
   );
+  assert.deepEqual(entries, ["experiment", "literature", "preview", "data", "spectrum", "draw", "model", "structure", "wavefunction"]);
+  assert(!entries.includes("hplc"), "HPLC is a Spectrum shortcut, not a separate workspace");
 
-  // 1.2 Expand both Explore & Data L1 groups and verify exact L2 skill lists (zero standalone HPLC, zero duplicate subskills!)
-  await window.webContents.executeJavaScript(
-    `(() => {
-      for (const id of ["explore", "data"]) {
-        const cat = document.querySelector('[data-category="' + id + '"]');
-        if (cat && cat.getAttribute("data-open") !== "true") {
-          cat.querySelector('[data-category-toggle="' + id + '"]')?.click();
-        }
-      }
-      return true;
-    })()`,
-    true,
-  );
-  await delay(180);
-
-  const l2Audit = await window.webContents.executeJavaScript(
-    `({
-      exploreSkills: [...document.querySelectorAll('[data-category="explore"] [data-skill-id]')].map((el) => el.getAttribute("data-skill-id")),
-      dataSkills: [...document.querySelectorAll('[data-category="data"] [data-skill-id]')].map((el) => el.getAttribute("data-skill-id")),
-      anyHplcButton: Boolean(document.querySelector('[data-skill-id="hplc"], [data-skill-button="hplc"]')),
-    })`,
-    true,
-  );
-  assert.deepEqual(
-    l2Audit.exploreSkills,
-    ["experiment", "literature", "draw", "model"],
-    `Explore L2 skills mismatch: ${JSON.stringify(l2Audit.exploreSkills)}`,
-  );
-  assert.deepEqual(
-    l2Audit.dataSkills,
-    ["preview", "data", "spectrum", "structure", "wavefunction"],
-    `Data L2 skills mismatch: ${JSON.stringify(l2Audit.dataSkills)}`,
-  );
-  assert.equal(l2Audit.anyHplcButton, false, "Standalone HPLC L2 navigation item must be completely removed.");
-
-  // 1.3 Expand Experiment (7 L3 items) and Spectrum (8 L3 items) and check zero text overflow outside .sidebar
+  // Exercise the independent page disclosures, then verify labels fit in the sidebar.
+  await revealToolbox(window, "experiment");
   await window.webContents.executeJavaScript(
     `(() => {
       document.querySelector('[data-skill-button="experiment"]')?.click();
@@ -245,20 +212,8 @@ async function runElectronChild() {
     `Boolean(document.querySelector(".experiment-workspace"))`,
     15_000,
   );
-  await window.webContents.executeJavaScript(
-    `(() => {
-      const dataCat = document.querySelector('[data-category="data"]');
-      if (dataCat?.getAttribute("data-open") !== "true") {
-        dataCat?.querySelector('[data-category-toggle="data"]')?.click();
-      }
-      const specGroup = document.querySelector('[data-skill-id="spectrum"]');
-      if (specGroup && specGroup.getAttribute("data-open") !== "true") {
-        document.querySelector('[data-skill-button="spectrum"]')?.click();
-      }
-      return true;
-    })()`,
-    true,
-  );
+  await revealToolbox(window, "spectrum");
+  await window.webContents.executeJavaScript(`document.querySelector('[data-skill-button="spectrum"]').click()`, true);
   await waitForRenderer(
     window,
     "Spectrum workspace mounted",
@@ -322,11 +277,11 @@ async function runElectronChild() {
     10_000,
   );
 
-  // Collapse Spectrum L3 and Data L1, verify workspace stays on Peak Integration
+  // Closing the child pages and toolbox must not change the active page.
   await window.webContents.executeJavaScript(
     `(() => {
-      document.querySelector('[data-skill-button="spectrum"]')?.click();
-      document.querySelector('[data-category-toggle="data"]')?.click();
+      document.querySelector('[data-skill-toggle="spectrum"]').click();
+      document.querySelector('.toolbox-trigger').click();
       return true;
     })()`,
     true,
@@ -340,6 +295,7 @@ async function runElectronChild() {
 
   // Reload the BrowserWindow and verify route + active L2/L3 highlight restoration!
   await reloadAndWait(window);
+  await revealToolbox(window, "spectrum");
   const restoredAfterReload = await window.webContents.executeJavaScript(
     `({
       specSkillActive: document.querySelector('[data-skill-button="spectrum"]')?.getAttribute("data-active"),
@@ -365,7 +321,7 @@ async function runElectronChild() {
   await waitForRenderer(
     window,
     "Legacy ?workspace=hplc redirected to Spectrum -> HPLC Analysis",
-    `document.querySelector('[data-skill-button="spectrum"]')?.getAttribute("data-active") === "true" &&
+    `document.querySelector('[data-tool="hplc"]')?.getAttribute("data-active") === "true" &&
      document.querySelector('[data-skill-id="spectrum"] [data-subpage-id="hplc-analysis"]')?.getAttribute("data-active") === "true" &&
      Boolean(document.querySelector(".spec-embedded-full"))`,
     15_000,
@@ -374,6 +330,18 @@ async function runElectronChild() {
   // =========================================================================
   // SUITE 2: HPLC Zero-Loss Merger + 11-Stage Spectrum Pipeline (MOCCA2 & OpenReadout)
   // =========================================================================
+
+  await waitForRenderer(
+    window,
+    "HPLC import is available without a batch",
+    'Boolean(document.querySelector(".hplc-drop button:not(:disabled)"))',
+    15_000,
+  );
+  const initialLayout = await window.webContents.executeJavaScript(
+    '({ dock: !!document.querySelector(".workspace-ai-dock"), tabs: document.querySelectorAll(".hplc-tabs button").length, projects: document.querySelectorAll(".workspace-project-bar").length })',
+    true,
+  );
+  assert.deepEqual(initialLayout, { dock: false, tabs: 2, projects: 1 });
 
   // 2.1 Import batch CSV inside embedded HPLC Analysis, verify peak table, curve, CSV & Excel export
   await clickButtonByText(window, "选择文件");
@@ -384,6 +352,9 @@ async function runElectronChild() {
     20_000,
   );
 
+  assert.equal(await window.webContents.executeJavaScript(
+    'document.querySelectorAll(".hplc-navigation .hplc-tabs button").length', true,
+  ), 8, "All HPLC steps are available after import");
   const [exportedCsvPath, exportedXlsxPath, hplcBatchId] = await window.webContents.executeJavaScript(
     `(async () => {
       const batches = await window.illuminate.hplc.list();
@@ -427,6 +398,7 @@ async function runElectronChild() {
   const shot1SpectrumHplc = join(evidenceDir, "unified-skills-1-spectrum-hplc.png");
   await captureScreenshot(window, shot1SpectrumHplc);
 
+  await revealToolbox(window, "spectrum");
   // 2.2 Exercise Spectrum -> Peak Integration (OpenReadout + MOCCA2 AsLS baseline, DAD peak purity, deconvolution) & push to Unified Store
   await window.webContents.executeJavaScript(
     `document.querySelector('[data-skill-id="spectrum"] [data-subpage-id="peak-integration"]')?.click()`,
@@ -440,7 +412,7 @@ async function runElectronChild() {
     15_000,
   );
 
-  await clickButtonByText(window, "推送定量结果至 Optimization");
+  await clickButtonByText(window, "同步至优化");
   await waitForRenderer(
     window,
     "Spectrum quantification payload synced to Unified Store",
@@ -455,22 +427,7 @@ async function runElectronChild() {
   // SUITE 3: Specialist Subskills (Design, Separate, Optimization) & Scientific Math
   // =========================================================================
 
-  // Expand Explore -> Experiment so the 7 L3 items under Experiment are clearly visible
-  await window.webContents.executeJavaScript(
-    `(() => {
-      const expCat = document.querySelector('[data-category="explore"]');
-      if (expCat?.getAttribute("data-open") !== "true") {
-        expCat?.querySelector('[data-category-toggle="explore"]')?.click();
-      }
-      const expSkill = document.querySelector('[data-skill-id="experiment"]');
-      if (expSkill?.getAttribute("data-open") !== "true") {
-        document.querySelector('[data-skill-button="experiment"]')?.click();
-      }
-      return true;
-    })()`,
-    true,
-  );
-  await delay(150);
+  await revealToolbox(window, "experiment");
 
   // 3.1 Design (/design) — Round-1 DoE matrix, stoichiometry dispensing & SOP
   await window.webContents.executeJavaScript(
@@ -483,7 +440,7 @@ async function runElectronChild() {
     `Boolean(document.querySelector('[data-testid="design-workspace"]')) && document.querySelectorAll('[data-testid="design-workspace"] table tbody tr').length >= 4`,
     15_000,
   );
-  await clickButtonByText(window, "保存至项目并推送为 Experiment / Optimization 初始实验");
+  await clickButtonByText(window, "保存并推送至优化");
   await waitForRenderer(
     window,
     "Design plan saved to Unified Project Store",
@@ -507,7 +464,7 @@ async function runElectronChild() {
      document.body.innerText.includes("Rf")`,
     15_000,
   );
-  await clickButtonByText(window, "保存分离纯化方案至项目统一库");
+  await clickButtonByText(window, "保存纯化方案");
   await waitForRenderer(
     window,
     "Separation plan saved to Unified Project Store",
@@ -542,14 +499,16 @@ async function runElectronChild() {
   );
 
   // Import upstream Design matrix & Spectrum quantification results directly from shared project store (verifying zero file re-upload!)
-  await clickButtonContaining(window, "一键导入 Design 矩阵");
+  await clickButtonContaining(window, "导入实验矩阵");
   await delay(300);
-  await clickButtonContaining(window, "一键导入 Spectrum 定量");
+  await clickButtonContaining(window, "导入定量结果");
   await delay(400);
 
   // Load multi-objective q-EHVI benchmark & switch engine to EDBO+ Adapter (`edboplus`) to verify real isolated Python 3.13 SciPy ARD-GP Pareto + Hypervolume > 0!
+  await window.webContents.executeJavaScript("document.querySelector('.opt-examples > summary').click()", true);
   await clickButtonContaining(window, "合成基准: 光还原 (q-EHVI)");
   await delay(450);
+  await window.webContents.executeJavaScript("document.querySelector('.opt-config > summary').click()", true);
 
   await window.webContents.executeJavaScript(
     `(() => {
@@ -628,7 +587,7 @@ async function runElectronChild() {
     true,
   );
   await delay(150);
-  await clickButtonContaining(window, "智能拆解并启动多智能体研究流程");
+  await clickButtonContaining(window, "开始研究");
 
   // Wait for workflow to reach HITL Waiting for Approval gate (or Completed)
   await waitForRenderer(
@@ -756,10 +715,9 @@ async function runElectronChild() {
 
   const summary = {
     ok: true,
-    l1Categories,
-    exploreSkills: l2Audit.exploreSkills,
-    dataSkills: l2Audit.dataSkills,
-    standaloneHplcRemoved: !l2Audit.anyHplcButton,
+    toolboxGroups,
+    toolsWithManifests: entries,
+    standaloneHplcRemoved: !entries.includes("hplc"),
     experimentL3Count: l3AndOverflowAudit.expL3.length,
     spectrumL3Count: l3AndOverflowAudit.specL3.length,
     sidebarOverflowCount: l3AndOverflowAudit.overflowingButtons.length,

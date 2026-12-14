@@ -12,6 +12,7 @@ export function WindowToolbar({
   onShowMenu,
   blindReviewMode,
   onToggleBlindReview,
+  project,
   actions,
 }: {
   compact: boolean;
@@ -23,12 +24,13 @@ export function WindowToolbar({
   onShowMenu?: (request: WindowMenuRequest) => void;
   blindReviewMode?: boolean;
   onToggleBlindReview?: () => void;
+  project?: ReactNode;
   actions?: ReactNode;
 }) {
   const navigationLabel = compact ? "展开侧栏" : "收起侧栏";
   const blindActive = Boolean(blindReviewMode);
   return (
-    <header className="window-toolbar" aria-label="窗口工具栏">
+    <header className="window-toolbar" data-compact={compact} aria-label="窗口工具栏">
       <div className="window-toolbar-controls">
         <button
           type="button"
@@ -64,48 +66,29 @@ export function WindowToolbar({
           ))}
         </nav>
       )}
+      {project}
       {(onToggleBlindReview || actions) && (
         <div className="window-toolbar-actions" role="group" aria-label="当前工作区操作">
           {onToggleBlindReview && (
             <button
               type="button"
               className="blind-review-toolbar-pill"
+              aria-label={blindActive ? "盲审脱敏已开启" : "盲审脱敏"}
               data-active={blindActive}
               aria-pressed={blindActive}
               title={
                 blindActive
-                  ? "竞赛盲审脱敏模式已开启：已自动隐藏本地系统用户名路径与敏感单位/姓名词条（点击可切换）"
-                  : "一键开启竞赛盲审脱敏模式（用于竞赛录屏与论文截图）"
+                  ? "关闭盲审脱敏。当前在支持的界面隐藏用户名、部分高校名称与自定义词条。"
+                  : "盲审脱敏 · 截图或录屏时，在支持的界面隐藏用户名、部分高校名称与自定义词条。"
               }
               onClick={onToggleBlindReview}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "5px",
-                height: "26px",
-                padding: "0 10px",
-                borderRadius: "999px",
-                border: blindActive
-                  ? "1px solid color-mix(in srgb, var(--signal-green) 48%, var(--line))"
-                  : "1px solid var(--line-strong)",
-                background: blindActive
-                  ? "var(--signal-green-soft)"
-                  : "color-mix(in srgb, var(--surface) 75%, transparent)",
-                color: blindActive ? "var(--signal-green)" : "var(--graphite)",
-                font: "inherit",
-                fontSize: "11.5px",
-                fontWeight: blindActive ? 650 : 540,
-                lineHeight: 1,
-                whiteSpace: "nowrap",
-                cursor: "pointer",
-              }}
             >
               <svg
                 aria-hidden="true"
                 focusable="false"
                 viewBox="0 0 24 24"
-                width={13}
-                height={13}
+                width={16}
+                height={16}
                 fill={blindActive ? "currentColor" : "none"}
                 stroke="currentColor"
                 strokeWidth={1.9}
@@ -122,7 +105,7 @@ export function WindowToolbar({
                   />
                 )}
               </svg>
-              <span>{blindActive ? "盲审脱敏已开启" : "盲审脱敏"}</span>
+              {blindActive && <span>盲审脱敏已开启</span>}
             </button>
           )}
           {actions}

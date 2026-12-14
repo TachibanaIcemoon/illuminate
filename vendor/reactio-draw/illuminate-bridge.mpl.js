@@ -14,7 +14,8 @@
       }
       if (operation === 'illuminate-preview') {
         if (!mol.atoms.length && !mol.arrows.length && !mol.texts.length) return null;
-        const image = await ReactioAPI.run('picture', { scale: 0.85 });
+        const scale = mol.atoms.length <= 24 && !mol.arrows.length ? 3 : 0.85;
+        const image = await ReactioAPI.run('picture', { scale });
         return 'data:image/png;base64,' + image.png;
       }
       if (operation === 'illuminate-smiles') {

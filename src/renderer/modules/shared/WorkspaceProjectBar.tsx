@@ -435,24 +435,18 @@ export function WorkspaceProjectBar({
     : !onSelectProject;
 
   return (
-    <header
+    <div role="group"
       className={`workspace-project-bar${className ? ` ${className}` : ""}`}
       aria-label={`${title} 工作区项目栏`}
     >
-      <div className="workspace-project-bar-skill">
-        {icon && <Icon name={icon} size={14} />}
-        {categoryLabel && (
-          <span className="workspace-project-bar-category">{categoryLabel} /</span>
-        )}
+      <div className="workspace-project-bar-skill" title={[categoryLabel, title, command].filter(Boolean).join(" · ")}>
+        {icon && <Icon name={icon} size={15} />}
         <span>{title}</span>
-        {command && <code className="workspace-project-bar-command">{command}</code>}
       </div>
-
-      <span className="workspace-project-bar-divider" aria-hidden="true" />
 
       <div className="workspace-project-bar-selector">
         <label className="workspace-project-bar-label" htmlFor={selectId}>
-          工作区所属项目
+          项目
         </label>
         <select
           id={selectId}
@@ -495,20 +489,24 @@ export function WorkspaceProjectBar({
         <button
           type="button"
           className="workspace-project-bar-btn"
+          aria-label="新建项目"
+          title="新建项目"
           onClick={handleCreateProject}
         >
-          ＋ 新建项目
+          <span aria-hidden="true" style={{ fontSize: 18 }}>＋</span>
         </button>
         <button
           type="button"
           className="workspace-project-bar-link"
+          aria-label="进入项目工作区"
+          title="进入项目工作区"
           onClick={handleOpenProjectWorkspace}
         >
-          进入项目工作区
+          <Icon name="folder" size={15} />
         </button>
         {actions}
       </div>
-    </header>
+    </div>
   );
 }
 

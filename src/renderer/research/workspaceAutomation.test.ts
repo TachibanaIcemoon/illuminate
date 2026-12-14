@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { IlluminateAPI } from "../../shared/ipc";
 import { executeExtendedResearchTool } from "./workspaceAutomation";
 import type { ResearchToolCall } from "./types";
-import { localReactioRequest } from "./reactioDrawingTool";
+import { localReactioRequest, planStructureRequest, refersToPreviousDrawing } from "./reactioDrawingTool";
 import { savedDrawing } from "./researchDrawing";
 
 const create = vi.hoisted(() => vi.fn());
@@ -18,6 +18,25 @@ beforeEach(() => {
 });
 
 describe("persistent research drawing", () => {
+  it("uses one verified structure for 2D, 3D and the combined request",()=>{
+    const plain=planStructureRequest("帮我画一个苯炔");
+    expect(plain?.draw?.arguments.smiles).toBe("C1#CC=CC=C1");
+    expect(plain?.model).toBeUndefined();
+    expect(planStructureRequest("画一下苯炔")?.draw).toEqual(plain?.draw);
+    for(const topic of ["帮我画一个苯炔，并生成对应的·3D结构给我看看","画一个邻苯炔并生成三维模型","画苯炔，生成3D结构","画一个苯炔的二维结构和三维模型"]){
+      const plan=planStructureRequest(topic);
+      expect(plan?.draw?.arguments.smiles,topic).toBe("C1#CC=CC=C1");
+      expect(plan?.model?.arguments).toMatchObject({tool:"build_model",arguments:{parameters:{smiles:plan?.draw?.arguments.smiles}}});
+    }
+    expect(planStructureRequest("benzyne","model")?.model?.tool).toBe("modeling_tool");
+    expect(planStructureRequest("苯炔","draw")?.draw?.tool).toBe("reactio_draw");
+    expect(planStructureRequest("帮我生成苯炔的3D结构")?.model?.tool).toBe("modeling_tool");
+    expect(planStructureRequest("帮我画一个苯炔衍生物")).toBeUndefined();
+    expect(planStructureRequest("请解释苯炔")).toBeUndefined();
+    expect(planStructureRequest("帮我画一个苯环")?.draw?.arguments.smiles).toBe("c1ccccc1");
+    expect(refersToPreviousDrawing("再生成对应的3D结构")).toBe(true);
+    expect(refersToPreviousDrawing("生成另一个分子的3D结构")).toBe(false);
+  });
   it("sends ordinary drawing requests to the same Reactio tool as /draw", async () => {
     const request = localReactioRequest("帮我画一个苯环分子", false)!;
     expect(request).toEqual(localReactioRequest("苯环"));

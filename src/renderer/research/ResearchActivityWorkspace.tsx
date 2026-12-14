@@ -41,8 +41,19 @@ export function ResearchActivityWorkspace({
 
   return (
     <section className="research-activity" aria-label="研究运行工作台">
-      <header className="research-activity-toolbar glass-surface" aria-label="研究工作台工具栏">
-        <div className="research-skill-tag"><Icon name="flask" size={17} /><code>{researchSkill.command}</code></div>
+      <header className="research-activity-toolbar" aria-label="研究工作台工具栏">
+        <div className="research-skill-tag">
+          <Icon name="flask" size={17} />
+          <code>{researchSkill.command}</code>
+          {entry && entries.length > 1 && (
+            <select className="research-history-switch" aria-label="切换调研记录"
+              value={entry.message.id} title={entry.run.topic} onChange={event => onSelect(event.currentTarget.value)}>
+              {entries.map(({ message, run: item }) => (
+                <option key={message.id} value={message.id}>{item.topic} · {dateLabel(item.startedAt)}</option>
+              ))}
+            </select>
+          )}
+        </div>
         <div className="research-activity-actions">
           <button className="button secondary-button" type="button" onClick={onReactionProjects}>反应项目</button>
           <button className="button primary-button" type="button" disabled={!canStart} onClick={onStart}>在对话中发起调研</button>
@@ -64,8 +75,8 @@ export function ResearchActivityWorkspace({
           </div>
         </div>
       ) : (
-        <div className="research-activity-layout">
-          <nav className="research-activity-history" aria-label="调研运行记录">
+        <div className="research-activity-layout" data-history={entries.length > 1}>
+          {entries.length > 1 && <nav className="research-activity-history" aria-label="调研运行记录">
             <h2>调研记录</h2>
             {entries.map(({ message, run: item }) => (
               <button key={message.id} type="button" aria-current={message.id === entry.message.id ? "true" : undefined}
@@ -74,13 +85,10 @@ export function ResearchActivityWorkspace({
                 <span>{researchRunLabels[item.state]} · {dateLabel(item.startedAt)}</span>
               </button>
             ))}
-          </nav>
+          </nav>}
           <div className="research-activity-detail" key={entry.message.id}>
             <header className="research-activity-heading">
               <div>
-                <div className="research-activity-identity">
-                  <code>{run.skill}</code><Status state={run.state} label={researchRunLabels[run.state]} />
-                </div>
                 <h2 title={run.topic}>{run.topic}</h2>
                 <p>{run.source?.title ?? "自由对话"} · {entry.message.model ?? "模型运行"} · {dateLabel(run.startedAt)}
                   {run.finishedAt !== undefined ? " · " + duration(run.startedAt, run.finishedAt) : ""}</p>
@@ -93,6 +101,7 @@ export function ResearchActivityWorkspace({
               </div>
             </header>
             <div className="research-run-progress">
+              <Status state={run.state} label={researchRunLabels[run.state]} />
               <progress aria-label="研究阶段进度" max={run.stages.length} value={settled} />
               <span aria-live="polite">{done}/{run.stages.length} 个阶段已完成</span>
             </div>

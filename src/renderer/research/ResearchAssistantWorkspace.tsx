@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CITATION_NAMESPACE } from "../../shared/citations";
-import { APP_NAME, BRAND_ASSET } from "../../shared/brand";
-import type { HplcAPI, HplcUpload } from "../../shared/hplc/ipc";
+import { APP_NAME } from "../../shared/brand";
+import { BrandMark } from "../components/BrandMark";
+import type { HplcAPI } from "../../shared/hplc/ipc";
 import type { HplcBatchSummary } from "../../shared/hplc/types";
 import { configurationFor, type Paper, type Preferences, type ResearchReport } from "../../shared/models";
 import type { ReactionAPI } from "../../shared/reaction/ipc";
@@ -10,12 +11,9 @@ import { Icon } from "../components/Icon";
 import { MarkdownText } from "../components/MarkdownText";
 import { ResearchWorkspace as LegacyResearchWorkspace } from "../components/ResearchWorkspace";
 import type { WorkspaceID } from "../components/libraryState";
-import {
-  filesToHplcUploads,
-  isHplcCandidateFileName,
-  readDroppedHplcFiles,
-} from "../hplc/dropFiles";
-import { namespaceTitle, type ProjectAssetSummary } from "../projects/types";
+import { useChatFiles } from "./ChatAttachments";
+import type { ConversationFiles } from "./chatFiles";
+import { DEFAULT_PROJECT_ID, namespaceTitle, type ProjectAssetSummary } from "../projects/types";
 import type { ProjectController } from "../projects/useProjects";
 import { downloadText } from "../utils/download";
 import { listProjectAssets } from "../workbench/persistence";
@@ -24,9 +22,15 @@ import {
   skillDraft, type ConversationSkill,
 } from "./conversationSkills";
 import { HplcConversationCard } from "./HplcConversationCard";
+import { StudyCard } from "./StudyCard";
+import { OutputCards } from "./OutputCards";
+import { previewWorkspacePath, WorkspaceFolder } from "./WorkspaceFolder";
+import { planStructureRequest } from "./reactioDrawingTool";
+import { isToolMarkup } from "../ai/researchToolCalls";
+import { isLocalWrite } from "./localFiles";
+import { anonymizeText } from "../../shared/anonymize";
 import { resolveHplcClient } from "./hplcTools";
 import { researchRunLabels } from "./researchSkill";
-import { ReactioDrawingCard } from "./ReactioDrawingCard";
 import { parseTerminalCommandReceipt } from "./terminalTools";
 import {
   conversationMarkdown, contextKey, contextKindTitle, workspaceForContext,
@@ -63,12 +67,6 @@ const assetKinds: Record<string, ConversationContext["kind"]> = {
   wavefunction: "wavefunction", molecules: "molecule", hplc: "hplc", files: "file", notes: "file",
 };
 
-function formatUploadBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
-  if (bytes >= 1024) return Math.max(1, Math.round(bytes / 1024)) + " KB";
-  return bytes + " B";
-}
-
 export function ResearchAssistantWorkspace({
   controller, projects, papers, preferences, reports, reactionAPI, hplcAPI, externalBusy,
   desktopAvailable, newDraft, onNewDraft, onResearch, onOpenResearchRun, onRemoveReport, onNavigate,
@@ -91,19 +89,11 @@ export function ResearchAssistantWorkspace({
   const wasNearBottom = useRef(true);
   const prevScrollMeta = useRef<{ id?: string; count: number }>({ id: undefined, count: 0 });
   const composer = useRef<HTMLTextAreaElement>(null);
+  const firstSend = useRef<{ id: string; top: number } | null>(null);
   const skillListRef = useRef<HTMLDivElement>(null);
-  const drawingPicker = useRef<HTMLInputElement>(null);
-  const hplcPicker = useRef<HTMLInputElement>(null);
-  const [drawingAttachment, setDrawingAttachment] = useState<{ projectID: string; conversationID?: string; file: File }>();
-  const [hplcAttachment, setHplcAttachment] = useState<{
-    projectID: string;
-    conversationID?: string;
-    uploads: HplcUpload[];
-    label: string;
-    totalBytes: number;
-  }>();
   const sending = useRef(false);
   const selected = controller.selected;
+  const hasMessages = Boolean(selected?.messages.length);
   const context = selected ? selected.context : newSource;
   const draft = selected?.draft ?? newDraft;
   const mode = selected?.mode ?? newMode;
@@ -112,24 +102,12 @@ export function ResearchAssistantWorkspace({
   const projectUnavailable = !selectedProject || !!selectedProject.archivedAt;
   const busyHere = !!selected && controller.busyConversationID === selected.id;
   const draftInvocation = parseConversationSkill(draft);
-  const drawingFile = (!draftInvocation || draftInvocation.skill.id === "draw") && drawingAttachment?.projectID === projectID &&
-    drawingAttachment.conversationID === selected?.id ? drawingAttachment.file : undefined;
-  const activeHplcAttachment =
-    hplcAttachment?.projectID === projectID &&
-    hplcAttachment.conversationID === selected?.id &&
-    (!draftInvocation || draftInvocation.skill.id === "spectrum" || draftInvocation.skill.id === "hplc")
-      ? hplcAttachment
-      : undefined;
-  const hplcClientAvailable = Boolean(resolveHplcClient(hplcAPI));
-  const direct = !!draftInvocation && !drawingFile && !activeHplcAttachment && isLocalSkillInvocation(draftInvocation);
-  const canSend =
-    (!!draft.trim() || !!activeHplcAttachment) &&
-    controller.ready &&
-    !projectUnavailable &&
-    (direct ||
-      ((desktopAvailable || (!!activeHplcAttachment && hplcClientAvailable)) &&
-        !controller.busy &&
-        !externalBusy));
+  const attachments=useChatFiles(projectID+":"+(selected?.id??"new"),setIssue,
+    controller.busy || externalBusy || projectUnavailable || !controller.ready);
+  const direct = !!draftInvocation && !attachments.pending && isLocalSkillInvocation(draftInvocation);
+  const canSubmit = controller.ready && !projectUnavailable && !controller.busy && !externalBusy;
+  const canSend = !attachments.reading && (!!draft.trim() || !!attachments.pending) &&
+    (direct || (canSubmit && (desktopAvailable || (!!attachments.pending && !!resolveHplcClient(hplcAPI)))));
   const slash = /^\/[^\s]*$/.test(draft) && !dismissedSlash;
   const pickerOpen = showSkills || slash;
   const skillOptions = searchConversationSkills(slash ? draft : "");
@@ -211,13 +189,28 @@ export function ResearchAssistantWorkspace({
     activeButton?.scrollIntoView?.({ block: "nearest" });
   }, [pickerOpen, safeSkillIndex]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = composer.current;
     if (!el) return;
     el.style.height = "auto";
     // Auto-grow up to ~7 rows (175px)
-    el.style.height = `${Math.min(175, Math.max(75, el.scrollHeight))}px`;
-  }, [draft, selected?.id]);
+    el.style.height = `${Math.min(175, Math.max(hasMessages ? 50 : 78, el.scrollHeight))}px`;
+  }, [draft, selected?.id, hasMessages]);
+
+  // Move the existing composer once on first send, never on history loads or token updates.
+  useLayoutEffect(() => {
+    const from = firstSend.current;
+    if (!hasMessages || !from) return;
+    firstSend.current = null;
+    const form = composer.current?.form;
+    if (!form || from.id !== selected?.id || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const offset = from.top - form.getBoundingClientRect().top;
+    const animation = form.animate(
+      [{ translate: `0 ${offset}px` }, { translate: "none" }],
+      { duration: 220, easing: "cubic-bezier(.22, 1, .36, 1)" },
+    );
+    return () => animation.cancel();
+  }, [hasMessages, selected?.id]);
 
   useEffect(() => {
     const el = scroll.current;
@@ -231,7 +224,11 @@ export function ResearchAssistantWorkspace({
       wasNearBottom.current ||
       el.scrollHeight - el.scrollTop - el.clientHeight < 90;
     if (switchedOrAdded || nearBottom) {
-      el.scrollTop = el.scrollHeight;
+      const last = selected?.messages.at(-1);
+      const article = el.querySelector<HTMLElement>(".conversation-message:last-child");
+      if (last?.study && article && article.offsetHeight > el.clientHeight) {
+        el.scrollTop += article.getBoundingClientRect().top - el.getBoundingClientRect().top - 10;
+      } else el.scrollTop = el.scrollHeight;
       wasNearBottom.current = true;
     }
   }, [
@@ -280,6 +277,21 @@ export function ResearchAssistantWorkspace({
     else onNewDraft(value);
   };
 
+  const offerPrompt = (prompt: string) => {
+    if (draft.trim()) return;
+    setShowSkills(false);
+    setShowContext(false);
+    updateDraft(prompt);
+    requestAnimationFrame(() => {
+      const input = composer.current;
+      if (!input) return;
+      input.focus();
+      const blank=prompt.indexOf(" %");
+      const cursor=blank<0?prompt.length:blank+1;
+      input.setSelectionRange(cursor, cursor);
+    });
+  };
+
   const insertSkill = (skill: ConversationSkill) => {
     updateDraft(skillDraft(skill, draft));
     setShowSkills(false);
@@ -287,58 +299,10 @@ export function ResearchAssistantWorkspace({
     composer.current?.focus();
   };
 
-  const stageHplcUploads = (uploads: HplcUpload[]) => {
-    const matched = uploads.filter((item) => isHplcCandidateFileName(item.path));
-    if (!matched.length) {
-      throw new Error(
-        "未识别到支持的 HPLC 数据文件（支持 .rar、.zip、.7z、.pdf、.xlsx、.xls、.csv、.png）。",
-      );
-    }
-    const totalBytes = matched.reduce((sum, item) => sum + item.bytes.byteLength, 0);
-    const firstName = matched[0].path.split(/[/\\]/).pop() || matched[0].path;
-    const label =
-      matched.length === 1
-        ? firstName
-        : `${firstName} 等 ${matched.length} 个 HPLC 文件`;
-    setHplcAttachment({
-      projectID,
-      conversationID: selected?.id,
-      uploads: matched,
-      label,
-      totalBytes,
-    });
-    composer.current?.focus();
-  };
-
-  const handleDrop = (event: DragEvent<HTMLElement>) => {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    setDragOver(false);
-    if (busyHere || projectUnavailable) return;
-    const looseFiles = [...(event.dataTransfer.files ?? [])];
-    if (
-      looseFiles.length === 1 &&
-      /\.(?:cdx|cdxml)$/i.test(looseFiles[0].name)
-    ) {
-      setDrawingAttachment({
-        projectID,
-        conversationID: selected?.id,
-        file: looseFiles[0],
-      });
-      composer.current?.focus();
-      return;
-    }
-    const droppedPromise = readDroppedHplcFiles(event.dataTransfer);
-    void run(async () => {
-      const uploads = await droppedPromise;
-      stageHplcUploads(uploads);
-    });
-  };
-
-  const send = () => {
-    if (!canSend || sending.current) return;
+  const send = (automatic?: ConversationFiles) => {
+    if ((automatic ? !canSubmit : !canSend) || sending.current) return;
     sending.current = true;
-    const hplcUploads = activeHplcAttachment?.uploads;
+    const files = automatic ?? attachments.pending;
     void run(async () => {
       try {
         setShowSkills(false);
@@ -355,10 +319,11 @@ export function ResearchAssistantWorkspace({
           setNewSource(undefined);
           if (newMode !== "workspace") await controller.setMode(id, newMode);
         }
-        const question = drawingFile ? draft.trim() + " 导入 " + drawingFile.name : draft;
-        await controller.send(id, question, drawingFile, hplcUploads);
-        if (drawingFile) setDrawingAttachment(undefined);
-        if (hplcUploads) setHplcAttachment(undefined);
+        if (!direct && !hasMessages && composer.current?.form) {
+          firstSend.current = { id, top: composer.current.form.getBoundingClientRect().top };
+        }
+        await controller.send(id, draft, files);
+        attachments.clear();
       } finally {
         sending.current = false;
       }
@@ -384,7 +349,10 @@ export function ResearchAssistantWorkspace({
           setDragOver(false);
         }
       }}
-      onDrop={handleDrop}
+      onDrop={event=>{
+        setDragOver(false);
+        attachments.drop(event,!draft.trim() && mode==="workspace" && canSubmit && desktopAvailable ? send : undefined);
+      }}
     >
       {(selected?.messages.length || reports.length) ? (
         <header className="conversation-header">
@@ -428,7 +396,7 @@ export function ResearchAssistantWorkspace({
           onResearch={(topic) => { setShowReports(false); return onResearch(topic); }}
           onRemove={onRemoveReport} />
       ) : (
-        <div className="conversation-main" data-empty={!selected?.messages.length}>
+        <div className="conversation-main" data-empty={!hasMessages}>
           {!!selected?.originContexts?.length && (
             <div className="conversation-origins">
               此前来源：
@@ -449,31 +417,40 @@ export function ResearchAssistantWorkspace({
                 el.scrollHeight - el.scrollTop - el.clientHeight < 90;
             }}
           >
-            {selected?.messages.length ? selected.messages.map((message) => (
+            {selected?.messages.length ? selected.messages.map((message,index) => (
               <ConversationEntry key={message.id} message={message} status={controller.status} onOpenResearchRun={onOpenResearchRun}
+                retryDrawing={message.state==="failed" && !message.tools?.length && !message.drawing &&
+                  selected.messages[index-1]?.role==="user" && planStructureRequest(selected.messages[index-1].content) &&
+                  mode==="workspace" && canSubmit && !draft && !attachments.pending
+                  ? ()=>void run(()=>controller.send(selected.id,selected.messages[index-1].content)) : undefined}
                 projectID={projectID}
                 hplcAPI={hplcAPI}
+                studyCard={<><OutputCards message={message} projectID={projectID} onNavigate={onNavigate}/>
+                  {message.study && <StudyCard message={message}
+                  onDetail={()=>onNavigate("research-runs",message.id,"study",projectID)}
+                  onDownloads={tab=>onNavigate("literature",undefined,tab??"downloads",projectID)}
+                  onSave={mode === "workspace" && !projectUnavailable ? () => controller.saveStudy(selected.id, message.id) : undefined}
+                  onContinue={selected.messages.at(-1) === message && !draft.trim() && !controller.busy ? offerPrompt : undefined}
+                  onAttach={selected.messages.at(-1) === message && mode === "workspace" && !controller.busy && !draftInvocation
+                    ? () => attachments.open("hplc") : undefined}
+                  onOpenPaper={(id) => onNavigate("library", id, undefined, projectID)}
+                />}</>}
                 onOpenCitation={(id) => onNavigate("concepts", id, CITATION_NAMESPACE, projectID)}
                 onOpenDrawing={(id, namespace) => onNavigate("drawing", id, namespace ?? "drawing", projectID)}
-                onOpenHplcBatch={(batchID) => onNavigate("hplc", batchID, "hplc", projectID)} />
+                onOpenHplcBatch={(batchID,chart) => onNavigate("hplc", batchID,chart?"curve:"+message.id:"hplc", projectID)} />
             )) : (
               <div className="conversation-start">
-                <img src={BRAND_ASSET} alt="" width="64" height="64" />
-                <span>{APP_NAME}</span>
+                <BrandMark variant="lockup" size={64} />
               </div>
             )}
           </div>
 
           <div className="conversation-composer">
-            {projectUnavailable && <p className="research-message-issue">请选择可用项目。</p>}
+            {projects.ready && projectUnavailable && <p className="research-message-issue">请选择可用项目。</p>}
             <form className="glass-surface" onSubmit={(event) => { event.preventDefault(); send(); }}>
               <textarea
-                ref={composer} rows={3} maxLength={30_000} value={draft} aria-label="研究消息"
-                placeholder={
-                  activeHplcAttachment
-                    ? "可输入曲线或统计需求（如：生成二苯甲醇的产率随着各个pdf编号的曲线），或直接按 Enter 解析汇总"
-                    : "直接用自然语言调用任意技能（项目/文献/知识网络/绘图/建模/数据/谱图/结构/HPLC/终端命令），或输入 / 选择技能"
-                }
+                ref={composer} rows={1} maxLength={30_000} value={draft} aria-label="研究消息"
+                placeholder={attachments.pending ? "补充要求（可选）" : hasMessages ? "继续提问…" : "输入消息或拖入文件…"}
                 onChange={(event) => {
                   setDismissedSlash(false);
                   updateDraft(event.target.value);
@@ -544,114 +521,32 @@ export function ResearchAssistantWorkspace({
                 </section>
               )}
               <div className="research-composer-toolbar">
+                {attachments.button}
                 <button type="button" className="composer-action" aria-expanded={pickerOpen} aria-label="选择技能"
                   onClick={() => {
                     setDismissedSlash(true);
                     setShowContext(false);
                     setShowSkills(!pickerOpen);
                   }}><Icon name="spark" size={15} />{draftInvocation?.skill.command ?? "技能"}</button>
-                {(!draftInvocation || draftInvocation.skill.id === "spectrum" || draftInvocation.skill.id === "hplc") && (
-                  <>
-                    <button
-                      type="button"
-                      className="composer-action"
-                      disabled={busyHere || projectUnavailable}
-                      onClick={() => hplcPicker.current?.click()}
-                      title="附加 HPLC .rar/.zip/.7z/.pdf/.xlsx 数据包并在对话中解析生图"
-                    >
-                      <Icon name="import" size={15} />
-                      <span>导入 HPLC 包</span>
-                    </button>
-                    <input
-                      ref={hplcPicker}
-                      type="file"
-                      multiple
-                      hidden
-                      accept=".rar,.zip,.7z,.pdf,.xlsx,.xls,.csv,.png"
-                      aria-label="添加 HPLC 数据包或报告文件"
-                      onChange={(event) => {
-                        const picked = [...(event.currentTarget.files ?? [])];
-                        event.currentTarget.value = "";
-                        if (!picked.length) return;
-                        void run(async () => {
-                          const uploads = await filesToHplcUploads(picked);
-                          stageHplcUploads(uploads);
-                        });
-                      }}
-                    />
-                  </>
-                )}
-                {draftInvocation?.skill.id === "draw" && <>
-                  <button type="button" className="composer-action" disabled={busyHere || projectUnavailable} onClick={() => drawingPicker.current?.click()}>
-                    <Icon name="import" size={15} />导入 CDX/CDXML
-                  </button>
-                  <input ref={drawingPicker} type="file" accept=".cdx,.cdxml" hidden aria-label="添加 ChemDraw 图稿" onChange={(event) => {
-                    const file = event.currentTarget.files?.[0];
-                    if (file) setDrawingAttachment({ projectID, conversationID: selected?.id, file });
-                    event.currentTarget.value = "";
-                  }} />
-                </>}
                 <button type="button" className="composer-action" aria-expanded={showContext} aria-label="项目与资料"
-                  title={context?.title ?? selectedProject?.name} onClick={() => {
+                  title={anonymizeText(context?.title ?? selectedProject?.name ?? "项目与资料")} onClick={() => {
                     setShowSkills(false);
                     setDismissedSlash(true);
                     setShowContext(!showContext);
-                  }}><Icon name="folder" size={15} /><span>{context?.title ?? "资料"}</span></button>
+                  }}><Icon name="library" size={15} /><span>{anonymizeText(context?.title ??
+                    (selectedProject?.id===DEFAULT_PROJECT_ID ? "资料" : selectedProject?.name) ?? "资料")}</span></button>
+                <span />
                 <button type="button" className="research-model-button" onClick={onOpenSettings} title="配置模型">
                   {configurationFor(preferences).model}
+                  <Icon name="chevron" size={13} />
                 </button>
-                <span />
                 {busyHere ? (
                   <button type="button" className="button danger-button" onClick={() => void controller.stop()}>停止回复</button>
                 ) : (
-                  <button type="submit" className="button primary-button" disabled={!canSend} title="发送（Enter）">发送</button>
+                  <button type="submit" className="button primary-button chat-send" disabled={!canSend} title="发送（Enter）" aria-label="发送"><Icon name="send" size={19}/></button>
                 )}
               </div>
-              {drawingFile && <div className="reactio-attached-file">
-                <span>{drawingFile.name}</span>
-                <button type="button" aria-label="移除 ChemDraw 附件" onClick={() => setDrawingAttachment(undefined)}>×</button>
-              </div>}
-              {activeHplcAttachment && (
-                <div
-                  role="status"
-                  aria-label="已附加 HPLC 数据文件"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    margin: "0 10px 8px",
-                    padding: "6px 10px",
-                    borderRadius: 9,
-                    border: "1px solid var(--line)",
-                    background: "var(--paper)",
-                    fontSize: 12,
-                  }}
-                >
-                  <Icon name="chart" size={14} />
-                  <strong style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {activeHplcAttachment.label}
-                  </strong>
-                  <span style={{ color: "var(--graphite)", whiteSpace: "nowrap" }}>
-                    {activeHplcAttachment.uploads.length} 项 · {formatUploadBytes(activeHplcAttachment.totalBytes)}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="移除 HPLC 附件"
-                    style={{
-                      marginLeft: "auto",
-                      border: 0,
-                      background: "transparent",
-                      color: "var(--graphite)",
-                      cursor: "pointer",
-                      padding: "0 4px",
-                      fontSize: 14,
-                    }}
-                    onClick={() => setHplcAttachment(undefined)}
-                  >
-                    ×
-                  </button>
-                </div>
-              )}
+              {attachments.preview}
               <div className="conversation-context-controls" hidden={!showContext}>
                 <label>项目
                   <select aria-label="对话绑定项目" value={projectID} disabled={busyHere} onChange={(event) => {
@@ -674,19 +569,33 @@ export function ResearchAssistantWorkspace({
                     {sources.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
                   </select>
                 </label>
-                <label>权限
-                  <select aria-label="研究助手权限模式" value={mode} disabled={busyHere} onChange={(event) => {
-                    const next = event.target.value as ResearchAgentMode;
-                    if (selected) void run(() => controller.setMode(selected.id, next));
-                    else setNewMode(next);
-                  }}>
-                    <option value="readOnly">只读</option><option value="workspace">工作区内修改</option>
-                  </select>
-                </label>
                 {context && <button type="button" className="button secondary-button" onClick={() =>
                   openContextSource(context, projectID, onNavigate)}>打开来源</button>}
               </div>
             </form>
+            <div className="composer-workspace">
+              {desktopAvailable && <WorkspaceFolder
+                key={projectID}
+                projectID={projectID} projects={projects} disabled={!canSubmit || attachments.reading}
+                canAttach={mode==="workspace" && !attachments.pending}
+                onError={setIssue} onAttach={path=>attachments.addLocal(projectID,path)}
+                onReference={path=>{
+                  updateDraft((draft ? draft.trimEnd()+" " : "")+'@"'+path+'" ');
+                  requestAnimationFrame(()=>composer.current?.focus());
+                }}
+              />}
+              <label className="local-permission" title={mode==="readOnly"?"禁止修改项目和本地文件":"本地文件变更需你确认"}>
+                <Icon name={mode==="readOnly"?"document":"compose"} size={14}/>
+                <select aria-label="研究助手权限模式" value={mode} disabled={busyHere} onChange={event=>{
+                  const next=event.currentTarget.value as ResearchAgentMode;
+                  if (selected) void run(()=>controller.setMode(selected.id,next));
+                  else setNewMode(next);
+                }}>
+                  <option value="workspace">可读写</option><option value="readOnly">只读</option>
+                </select>
+                <Icon name="chevron" size={12}/>
+              </label>
+            </div>
             {!desktopAvailable && <p className="research-composer-note">桌面版可配置模型并运行研究技能。</p>}
           </div>
         </div>
@@ -708,7 +617,7 @@ export function ResearchAssistantWorkspace({
             pointerEvents: "none",
           }}
         >
-          松开以将 HPLC 压缩包 (.rar / .zip / .7z) 或报告文件 (.pdf / .xlsx) 附加到对话
+          松开以识别文件 · 数据将自动分析，文档发送后再解读
         </div>
       )}
       {editor && <ConversationEditor request={editor} controller={controller} onClose={() => setEditor(undefined)} />}
@@ -717,22 +626,26 @@ export function ResearchAssistantWorkspace({
 }
 
 function ConversationEntry({
-  message, status, projectID, hplcAPI, onOpenResearchRun, onOpenDrawing, onOpenCitation, onOpenHplcBatch,
+  retryDrawing,
+  message, status, projectID, hplcAPI, onOpenResearchRun, onOpenDrawing, onOpenCitation, onOpenHplcBatch, studyCard,
 }: {
+  retryDrawing?:()=>void;
   message: ResearchMessage; status: string; onOpenResearchRun(id: string): void;
+  studyCard?: React.ReactNode;
   projectID: string;
   hplcAPI?: HplcAPI;
   onOpenDrawing(id: string, namespace?: string): void;
   onOpenCitation(id: string): void;
-  onOpenHplcBatch(batchID: string): void;
+  onOpenHplcBatch(batchID: string,chart?:boolean): void;
 }) {
   const skill = message.skillID ? findConversationSkill(message.skillID) : undefined;
   const drawing = message.drawing;
   return (
     <article className="conversation-message" data-role={message.role}>
       <header>
+        {message.role==="assistant" && <BrandMark size={19} variant="icon"/>}
         <strong>{message.role === "user" ? "你" : APP_NAME}</strong>
-        {skill && <code>{skill.command}</code>}
+        {skill && <code title={skill.command}>{skill.title}</code>}
         {message.model && <span>{message.model}</span>}
         {message.duration !== undefined && <span>{message.duration.toFixed(1)} 秒</span>}
         <time dateTime={new Date(message.createdAt).toISOString()}>
@@ -742,7 +655,7 @@ function ConversationEntry({
       {!!message.tools?.length && (
         <div className="research-tools">
           {message.tools.map((tool) => (
-            <ToolActivityView key={tool.id} tool={tool} />
+            <ToolActivityView key={tool.id} tool={tool} projectID={projectID} />
           ))}
         </div>
       )}
@@ -751,7 +664,8 @@ function ConversationEntry({
           <summary>模型返回的思考摘要</summary><MarkdownText text={message.reasoning} />
         </details>
       )}
-      {message.content && <MarkdownText text={message.content} />}
+      {message.content && !(message.state==="failed" && isToolMarkup(message.content)) && <MarkdownText text={message.content} />}
+      {studyCard}
       {message.hplcBatchResult && (
         <HplcConversationCard
           result={message.hplcBatchResult}
@@ -764,8 +678,7 @@ function ConversationEntry({
         <button className="button secondary-button" type="button"
           onClick={() => onOpenCitation(message.citationNetwork!.id)}>打开引用网络</button>
       </div>}
-      {drawing?.namespace === "reactio-draw" ? <ReactioDrawingCard projectID={projectID} id={drawing.id} title={drawing.title}
-        onOpen={() => onOpenDrawing(drawing.id, drawing.namespace)} /> : drawing && (
+      {drawing && drawing.namespace !== "reactio-draw" && (
         <div className="research-run-link">
           <span>{drawing.title}</span>
           <button className="button secondary-button" type="button" onClick={() => onOpenDrawing(drawing.id)}>打开二维结构</button>
@@ -779,14 +692,41 @@ function ConversationEntry({
         </div>
       )}
       {message.state === "running" && (
-        <p className="research-response-status" role="status"><span className="operation-spinner" />{status || "正在生成回复…"}</p>
+        <p className="research-response-status" role="status">
+          <BrandMark variant="status-pill" message={status || "正在生成回复…"} />
+        </p>
       )}
-      {message.issue && <p className="research-message-issue" role={message.state === "failed" ? "alert" : "note"}>{message.issue}</p>}
+      {message.issue && <p className="research-message-issue" role={message.state === "failed" ? "alert" : "note"}>
+        {retryDrawing && message.issue.includes("工具调用格式") ? "上次的绘图指令格式有误，未执行。" : message.issue}
+      </p>}
+      {retryDrawing && <button type="button" className="button secondary-button compact-button" onClick={retryDrawing}>重新绘制</button>}
     </article>
   );
 }
 
-export function ToolActivityView({ tool }: { tool: ResearchToolActivity }) {
+function FileActivity({tool,projectID}:{tool:ResearchToolActivity;projectID?:string}) {
+  let path="", cancelled=false;
+  try {
+    path=String(JSON.parse(tool.arguments).path ?? "");
+    if (tool.state==="complete") cancelled=JSON.parse(tool.result).cancelled===true;
+  } catch { /* Keep the stored status visible for older records. */ }
+  const label=cancelled?"已取消":{running:"待确认",failed:"未写入",interrupted:"已停止",complete:"已保存"}[tool.state];
+  return <div className="local-receipt" data-state={cancelled?"cancelled":tool.state}>
+    <Icon name={tool.tool==="create_project_directory"?"folder":"document"} size={15}/>
+    {projectID && tool.state==="complete" && !cancelled && path ?
+      <button type="button" title="在当前工作文件夹中查看"
+        onClick={()=>previewWorkspacePath(projectID,path,tool.tool==="create_project_directory")}>
+        {anonymizeText(path)}
+      </button> : <span>{anonymizeText(path)}</span>}
+    <small>{label}</small>
+    {tool.state==="failed" && <p>{anonymizeText(tool.result.replace(/^Error invoking remote method '[^']+': (?:Error: )?/,""))}</p>}
+  </div>;
+}
+
+export function ToolActivityView({ tool,projectID }: { tool: ResearchToolActivity; projectID?:string }) {
+  if (isLocalWrite(tool.tool)) return <FileActivity tool={tool} projectID={projectID}/>;
+  if (tool.tool==="terminal_run_command" && tool.result==='{"cancelled":true}')
+    return <div className="local-receipt"><Icon name="terminal" size={15}/>终端命令<small>已取消</small></div>;
   const terminalReceipt =
     tool.state === "complete"
       ? parseTerminalCommandReceipt(tool.tool, tool.result)

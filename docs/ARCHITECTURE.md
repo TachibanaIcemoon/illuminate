@@ -2,6 +2,15 @@
 
 沿用 Electron 主进程、受限 preload 和 React 工作区。对话（`新对话`）是默认入口，左侧导航与技能代码全面升级为 **`SkillRegistry` + `SkillRuntime` 驱动的三级统一 Skill 架构**（`src/core/skills/` + `src/skills/{explore,data,experiment-subskills}/`），包含 **项目**、可折叠一级分组 **探索**（`Experiment`、`Literature`、`Draw`、`Model`）、可折叠一级分组 **数据**（`Preview`、`Data`、`Spectrum`、`Structure`、`Wavefunction`）及直达工具 **终端**；所有非主对话工作区右侧统一挂载可收折、可拖动调整宽度的 AI 助手侧栏（`<WorkspaceAIDock />`）。默认独立应用 profile 为 `%APPDATA%/illuminate`，项目级统一科学数据图谱持久化于 `%APPDATA%/illuminate/UnifiedExperiments/<projectId>.v2.json`（参见 [统一 Skill 架构指南](UNIFIED_SKILLS_AND_WINDOWS_GUIDE.md) 与 [开发日志](../DEVELOPMENT_LOG.md)）。
 
+## 对话和结果工作区
+
+- 主对话与右侧助手共用 `useResearchConversations`。明确的消息命令和输入类型先交给对应处理器。未明确指定的任务由 `planConversation` 调用已配置模型选择注册技能。路由建议本身不授予写入权限。
+- `useChatFiles` 负责拖入、附件选择和临时状态。识别器结合扩展名、表头和用户意图区分普通数据与 HPLC 峰表。数据、原始附件和生成的图稿进入原有项目存储，消息记录保存文档标识和结果摘要。
+- `openChatResult` 传递项目、会话和文档标识。打开专业界面后自动打开原会话，编辑器通过 `liveAnalysis` 复用现有处理接口。等待模型时文件或参数已变更的请求不能写回另一个编辑器。
+- `studySearch` 检索、合并 DOI 与题录并按研究问题排序。模型只能评估已检索条目，摘要与结论按来源关联。下载由用户选择触发，接入已有 Literature 队列。
+- `studyRounds` 保留样品编号、指标、复测值与候选表。实测值经校验才进入本地优化器，模型按计算回执解释结果。单独的可行性小试、推测值及空白对照不进入条件寻优。
+- 用 `npm run test:dialog:desktop` 检查拖入、改图、选择论文、跨轮回填、光谱处理、HPLC 图表和重启恢复。模型、文献和下载接口在该回归测试内替换为固定响应。
+
 ## 二级模块化工作区与开放技能架构
 
 前端模块按 `src/renderer/modules/registry.ts` 组织为六个一级目录与对应的二级子模块：
@@ -68,4 +77,4 @@ HPLC 的领域逻辑放在 `src/shared/hplc/`，不依赖 Electron 或 React，�
 
 Windows 顶栏通过 Electron Window Controls Overlay 保留原生窗口按钮。顶栏的应用菜单复用已有菜单，应用拖动区域和操作按钮分别布局。[Electron 窗口顶栏](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar)
 
-应用界面和窗口使用 `public/brand/illuminate.png`。运行 `pwsh -File scripts/build-icons.ps1` 可从 `assets/branding/logo.png` 重建标志和 Windows 图标。脚本裁出上方图案并为角部加透明蒙版。Windows 打包从生成的 `build/illuminate.ico` 取图标，包括程序与安装包。
+界面中的 `BrandMark` 和 Windows 图标共用 `src/renderer/components/brandArtwork.ts` 的四翼矢量路径与渐变色。安装依赖后，运行 `pwsh -File scripts/build-icons.ps1` 生成窗口及网页使用的 `public/brand/illuminate.png` 和程序、安装包使用的 `build/illuminate.ico`。启动动效可在「设置 → 资料库与关于」重播。

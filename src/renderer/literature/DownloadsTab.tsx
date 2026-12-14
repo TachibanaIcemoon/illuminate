@@ -15,6 +15,7 @@ import type {
 import type { Paper } from "../../shared/models";
 import { Icon } from "../components/Icon";
 import { normalizeLiteratureDoi } from "./deepseekPlanner";
+import { downloadIssue } from "../../shared/literature/downloadIssue";
 
 export interface DownloadsTabProps {
   api?: LiteratureAPI;
@@ -46,7 +47,7 @@ const FAILURE_CLASS_LABELS: Record<
   NonNullable<LiteratureDownloadTask["failureClass"]>,
   string
 > = {
-  no_access: "无开放获取或学校订阅权限（建议检查出版社 Token 或学校 CARSI 登录状态）",
+  no_access: "暂无可用全文，可到出版方查看原文，或启用已获授权的机构访问后重试。",
   needs_user: "需用户在外部浏览器完成机构认证或人工确认（系统严禁自动绕过访问控制/验证码）",
   external: "上游数据源或网络临时超时，可稍后点击重试",
   unsupported: "该文献类型或出版商暂不支持自动全文拉取，可手动关联本地 PDF / SI",
@@ -466,6 +467,7 @@ export function DownloadsTab({
         ) : (
           <div className="lit-record-list">
             {filteredTasks.map((task) => {
+              const failure=task.status==="failed" ? downloadIssue(task) : undefined;
               const linkedRecord =
                 recordsById.get(task.recordId) ??
                 (task.doi
@@ -488,7 +490,9 @@ export function DownloadsTab({
                       <div className="lit-record-meta" style={{ marginTop: 2 }}>
                         {task.doi && <span className="lit-mono">DOI: {task.doi}</span>}
                         {task.journal && <span>{scrubText(task.journal)}</span>}
-                        <span>阶段：{scrubText(task.stageLabel)}</span>
+                        <span>阶段：{scrubText(failure?.title ?? task.stageLabel)}</span>
+                        {failure?.institutionUnavailable && <button className="lit-btn lit-btn-sm" type="button"
+                          onClick={()=>onJumpToSettings("school")}>机构服务未就绪 · 检查设置</button>}
                       </div>
                     </div>
 
@@ -527,7 +531,8 @@ export function DownloadsTab({
                             type="button"
                             className="lit-btn lit-btn-sm"
                             onClick={() => {
-                              void api.retryDownload(task.taskId).then(() => onTasksUpdated());
+                              void api.retryDownload(task.taskId,useEntitledAccess).then(() => onTasksUpdated())
+                                .catch(err=>setErrorMessage(err instanceof Error?err.message:"无法重新下载。"));
                             }}
                           >
                             <Icon name="refresh" size={12} />
@@ -608,13 +613,14 @@ export function DownloadsTab({
                       style={{ marginTop: 8, padding: "7px 10px" }}
                     >
                       <div>
-                        {task.failureClass && (
+                        {failure ? <div>{scrubText(failure.details.join("")+failure.next)}</div> : task.failureClass && (
                           <div>
                             <strong>故障分类诊断 ({task.failureClass})：</strong>
                             {FAILURE_CLASS_LABELS[task.failureClass]}
                           </div>
                         )}
-                        {task.error && <div>详情：{scrubText(task.error)}</div>}
+                        {task.error && !/^Download with fallback error\.?$/i.test(task.error) && failure?.kind!=="no_access" &&
+                          <div>详情：{scrubText(task.error)}</div>}
                       </div>
                     </div>
                   )}

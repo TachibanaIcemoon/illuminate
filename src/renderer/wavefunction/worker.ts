@@ -13,6 +13,12 @@ import {
 import { makeSurfaces } from "./geometry";
 export type WorkerRequest =
   | {
+      action: "parse-file";
+      source: Blob;
+      filename: string;
+      options: CubeOptions;
+    }
+  | {
       action: "parse";
       bytes: Uint8Array;
       filename: string;
@@ -83,23 +89,31 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     const r = event.data;
     let result: unknown;
-    if (r.action === "parse") {
-      const bytes = await decoded(r.bytes);
+    if (r.action === "parse" || r.action === "parse-file") {
+      if (r.action === "parse-file" && r.source.size > MAX_BYTES)
+        throw new Error("波函数文件超过解析器的 512 MiB 上限。");
+      const original = r.action === "parse-file" ? new Uint8Array(await r.source.arrayBuffer()) : r.bytes;
+      const bytes = await decoded(original);
       const parsed = parseElectronic(
         new TextDecoder("utf-8", { fatal: true }).decode(bytes),
         r.filename.replace(/\.gz$/i, ""),
         await sha(bytes),
         r.options,
       );
-      if (r.bytes[0] === 31 && r.bytes[1] === 139) {
+      if (original[0] === 31 && original[1] === 139) {
         const source =
           parsed.type === "volume"
             ? parsed.volume.source
             : parsed.checkpoint.source;
-        source.compressedSHA256 = await sha(r.bytes);
+        source.compressedSHA256 = await sha(original);
         source.transformations.unshift(
           "gzip解压；source SHA256针对解压文本，compressedSHA256针对保留的压缩原件。",
         );
+      }
+      if (r.action === "parse-file") {
+        // Hand the original back to the project store without cloning a second large buffer.
+        self.postMessage({ ok:true, result:{ parsed, bytes:original } }, { transfer:[original.buffer as ArrayBuffer] });
+        return;
       }
       result = parsed;
     } else if (r.action === "surface")

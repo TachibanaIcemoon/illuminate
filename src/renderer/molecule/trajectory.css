@@ -1,0 +1,847 @@
+/* Toolbar and editing controls stay available both in chat results and in the standalone module. */
+.molecule-workspace__content[data-library="false"] {
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+.molecule-workspace__content[data-library="false"] .molecule-projects {
+  display: none;
+}
+.molecule-workspace .molecule-workspace__heading > span {
+  display: block;
+  max-width: 32ch;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.molecule-workspace__header {
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  min-height: 43px;
+  padding: 6px 14px;
+}
+.molecule-workspace__import {
+  flex: 0 1 auto;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.molecule-workspace__import .button {
+  font-size: 12px;
+  padding: 5px 9px;
+  min-height: 30px;
+}
+.molecule-workspace .trajectory-studio {
+  container: trajectory / inline-size;
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--paper);
+}
+.trajectory-studio [hidden] {
+  display: none !important;
+}
+.traj-top,
+.traj-tabs,
+.traj-utilities,
+.traj-axes,
+.traj-row,
+.traj-input-row,
+.traj-panel-head,
+.traj-filter,
+.traj-track,
+.traj-pair,
+.traj-rule,
+.traj-number {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.traj-top {
+  flex: none;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.traj-tabs {
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.traj-top button,
+.traj-axes button,
+.traj-floats button,
+.traj-panel-head button {
+  background: none;
+  color: var(--graphite);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 11px;
+  border: none;
+  cursor: pointer;
+  border-radius: 9px;
+  line-height: 18px;
+}
+.traj-top button b {
+  margin-left: 5px;
+  color: var(--system-blue-strong);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.traj-top button:hover,
+.traj-axes button:hover,
+.traj-panel-head button:hover,
+.traj-floats button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.traj-top button[aria-pressed="true"] {
+  color: var(--system-blue-strong);
+  background: var(--system-blue-soft);
+  font-weight: 600;
+}
+.traj-utilities,
+.traj-axes {
+  flex: none;
+  gap: 2px;
+}
+.traj-utilities button,
+.traj-panel-head button {
+  display: grid;
+  place-items: center;
+  height: 29px;
+  width: 29px;
+  padding: 0;
+}
+.traj-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.trajectory-studio .molecule-workspace__stage {
+  flex: 1;
+  grid-template-rows: 40px minmax(0, 1fr) auto 28px;
+  grid-template-columns: minmax(0, 1fr);
+  container: trajectory-stage / inline-size;
+}
+.traj-filter {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.traj-filter select,
+.traj-filter input,
+.trajectory-controls :is(input:not([type="checkbox"], [type="range"], [type="color"]), select) {
+  min-width: 0;
+  height: 30px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 4px 7px;
+  font: inherit;
+  font-size: 12px;
+}
+.traj-filter input {
+  flex: 1;
+}
+.traj-filter select {
+  flex: 0 1 95px;
+}
+.traj-axes button {
+  min-width: 24px;
+  padding: 3px 5px;
+  font-size: 12px;
+}
+.traj-axes button:nth-child(-n + 3) {
+  font-weight: 600;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.trajectory-studio .molecule-workspace__canvas {
+  grid-area: 2 / 1;
+  background: var(--molecule-stage);
+}
+.trajectory-studio .molecule-workspace__canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+.trajectory-annotations {
+  pointer-events: none;
+}
+.trajectory-hover {
+  position: absolute;
+  pointer-events: none;
+  max-width: 95%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid var(--line);
+  background: var(--sheet, var(--surface));
+  color: var(--ink);
+  font-size: 12px;
+  border-radius: 8px;
+  padding: 6px 9px;
+  box-shadow: 0 3px 14px rgb(20 39 68 / 0.1);
+}
+.traj-floats {
+  grid-area: 2 / 1;
+  position: relative;
+  pointer-events: none;
+  place-self: start center;
+  padding: 9px 8px;
+  display: flex;
+  gap: 5px;
+  justify-content: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+.traj-picked,
+.traj-floats .traj-pin,
+.traj-warning {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  pointer-events: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 16px rgb(8 38 81 / 9%);
+  background: var(--sheet, var(--surface));
+}
+.traj-warning {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--warning);
+}
+.traj-picked button {
+  color: var(--system-blue-strong);
+  white-space: nowrap;
+  font-size: 12px;
+  padding-inline: 9px;
+}
+.traj-picked button:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  color: var(--ink);
+}
+.traj-floats .traj-pin {
+  color: var(--system-blue-strong);
+  font-size: 12px;
+}
+.molecule-workspace__transport {
+  grid-row: 3;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px 8px 9px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.traj-playback-buttons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.traj-playback-buttons button {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  padding: 0;
+  color: var(--graphite);
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: color 140ms, background-color 140ms, transform 140ms;
+}
+.traj-playback-buttons button:hover:not(:disabled) {
+  color: var(--system-blue-strong);
+  background: var(--hover);
+}
+.traj-playback-buttons .molecule-workspace__play {
+  width: 34px;
+  height: 34px;
+  margin-inline: 3px;
+  color: white;
+  background: var(--system-blue);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--system-blue) 16%, transparent);
+}
+.traj-playback-buttons .molecule-workspace__play:hover:not(:disabled) {
+  color: white;
+  background: color-mix(in srgb, var(--system-blue) 90%, black);
+}
+.traj-playback-buttons button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .traj-playback-buttons button:active:not(:disabled) {
+    transform: scale(0.91);
+  }
+}
+.molecule-workspace__transport input[type="range"] {
+  appearance: none;
+  cursor: pointer;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  height: 24px;
+  border: 0;
+  background-color: transparent;
+  background-position: left center;
+  background-repeat: no-repeat;
+  background-image: linear-gradient(var(--system-blue), var(--system-blue)), linear-gradient(var(--line), var(--line));
+}
+.molecule-workspace__transport input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  background: var(--system-blue);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--system-blue) 25%, transparent);
+}
+.molecule-workspace__transport input[type="range"]:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.molecule-frame-number {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--graphite);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.molecule-frame-number input,
+.molecule-workspace__transport .molecule-play-speed {
+  height: 28px;
+  padding: 2px 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.molecule-frame-number input {
+  width: 50px;
+  min-width: 0;
+  text-align: center;
+}
+.molecule-frame-number input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.molecule-workspace__transport :is(button, select, input):focus-visible {
+  outline: 2px solid var(--system-blue);
+  outline-offset: 2px;
+}
+.trajectory-studio .molecule-workspace__frame-status {
+  grid-row: 4;
+  font-variant-numeric: tabular-nums;
+  gap: 7px;
+}
+.trajectory-studio .molecule-workspace__frame-status span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.trajectory-studio .molecule-workspace__inspector {
+  container: molecule / inline-size;
+  flex: 0 0 clamp(264px, 29cqw, 308px);
+  width: clamp(264px, 29cqw, 308px);
+  padding: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  border-top: 0;
+  border-left: 1px solid var(--line);
+  overscroll-behavior: contain;
+  scrollbar-color: color-mix(in srgb, var(--graphite) 36%, transparent) transparent;
+}
+.traj-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  justify-content: space-between;
+  min-height: 40px;
+  padding: 5px 10px 5px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.traj-panel-inner {
+  padding: 10px 14px 18px;
+}
+.trajectory-studio .molecule-analysis__section { padding: 12px 0; overflow: visible; }
+.trajectory-studio .molecule-analysis__subtabs { padding: 0; }
+.trajectory-studio .molecule-analysis__section-heading { gap: 9px; margin-bottom: 12px; }
+.trajectory-studio .molecule-analysis__section-heading button { white-space: nowrap; width: 100%; }
+.trajectory-studio .molecule-analysis__plot { padding: 6px; }
+.trajectory-studio .molecule-analysis__exports { flex-wrap: wrap; }
+.trajectory-studio .molecule-analysis__exports button { flex: 1; white-space: nowrap; }
+.trajectory-studio .molecule-analysis__current-values span { width:100%; display:flex; justify-content:space-between; }
+.trajectory-studio .molecule-assistant__composer { margin: 12px 0; }
+.trajectory-studio .molecule-assistant__composer > div { flex-wrap: wrap; }
+.trajectory-studio .molecule-assistant__composer button { white-space: nowrap; }
+.trajectory-controls {
+  min-width: 0;
+  line-height: 1.5;
+  color: var(--graphite);
+  font-size: 12px;
+}
+.trajectory-controls h4 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 16px 0 8px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.trajectory-controls h4:first-child {
+  margin-top: 3px;
+}
+.trajectory-controls small {
+  color: var(--graphite);
+  font-size: 11px;
+  font-weight: 400;
+}
+.trajectory-controls label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 9px;
+  min-height: 27px;
+}
+.trajectory-controls select {
+  max-width: 65%;
+}
+.trajectory-controls :is(input[type="checkbox"], input[type="range"]) {
+  accent-color: var(--system-blue);
+  margin: 0;
+  cursor: pointer;
+}
+.trajectory-controls input[type="color"] {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 2px;
+  width: 32px;
+  height: 25px;
+  cursor: pointer;
+}
+.trajectory-controls input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.trajectory-controls input[type="color"]::-webkit-color-swatch {
+  border: none;
+  border-radius: 4px;
+}
+.trajectory-controls button {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--surface);
+  padding: 5px 8px;
+  min-height: 29px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.trajectory-controls button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.trajectory-controls button:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+.trajectory-controls button[aria-pressed="true"] {
+  color: var(--system-blue-strong);
+  background: var(--system-blue-soft);
+  border-color: transparent;
+}
+.trajectory-controls button.traj-cta {
+  background: var(--system-blue);
+  border-color: transparent;
+  color: white;
+}
+.trajectory-controls button.traj-cta:hover:not(:disabled) {
+  background: var(--system-blue-strong);
+}
+.trajectory-controls .traj-link {
+  background: none;
+  color: var(--system-blue-strong);
+  border-color: transparent;
+  padding-inline: 0;
+  text-align: left;
+}
+.traj-number {
+  margin: 0 0 10px;
+}
+.traj-number span {
+  flex: none;
+}
+.traj-number input[type="range"] {
+  flex: 1;
+  min-width: 28px;
+}
+.trajectory-controls .traj-number input[type="number"] {
+  width: 62px;
+  padding-inline: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.trajectory-controls input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+}
+.trajectory-controls input[aria-invalid="true"] {
+  border-color: var(--warning);
+}
+.traj-input-row,
+.traj-pair,
+.trajectory-controls > .traj-row {
+  margin: 8px 0 12px;
+}
+.traj-input-row input,
+.traj-pair select,
+.trajectory-controls > .traj-row button {
+  flex: 1;
+}
+.traj-note,
+.traj-callout,
+.traj-stat {
+  color: var(--graphite);
+  line-height: 1.65;
+  font-size: 12px;
+  margin: 2px 0 10px;
+  overflow-wrap: anywhere;
+}
+.traj-callout,
+.traj-stat {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--paper);
+}
+.traj-stat strong {
+  font-size: 16px;
+  color: var(--system-blue-strong);
+}
+.trajectory-controls [role="alert"] {
+  color: var(--warning);
+}
+.traj-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 2px 0 14px;
+}
+.traj-repeat {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.trajectory-controls .traj-repeat label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+}
+.traj-repeat label span {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  white-space: nowrap;
+}
+.traj-repeat b {
+  color: var(--ink);
+  font-size: 13px;
+}
+.traj-repeat select {
+  max-width: none;
+  width: 100%;
+}
+.traj-repeat select:disabled {
+  background: var(--paper);
+  border-color: var(--line);
+  color: var(--muted);
+}
+.traj-presets {
+  flex-wrap: wrap;
+}
+.trajectory-controls .traj-presets button {
+  padding-inline: 4px;
+  font-size: 11px;
+}
+.traj-vector {
+  display: grid;
+  grid-template-columns: 16px repeat(3, 1fr);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.traj-vector b {
+  text-align: left;
+}
+.traj-track,
+.traj-rule {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 0;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.traj-track > button:first-child,
+.traj-rule > button:first-child {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+}
+.traj-rule > button:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.traj-rule strong {
+  color: var(--system-blue-strong);
+  font-variant-numeric: tabular-nums;
+}
+.traj-track small {
+  display: block;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.traj-track > button {
+  padding-inline: 5px;
+  font-size: 11px;
+}
+.traj-categories {
+  max-height: 225px;
+  overflow-y: auto;
+  margin: 0 0 13px;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+.traj-category {
+  display: grid;
+  grid-template-columns: 27px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 3px 8px;
+  min-height: 32px;
+}
+.traj-category + .traj-category {
+  margin-top: 4px;
+}
+.traj-category input[type="color"] {
+  width: 27px;
+  height: 27px;
+  border-radius: 9px;
+}
+.traj-category input[type="color"]::-webkit-color-swatch {
+  border-radius: 6px;
+}
+.traj-type-field {
+  position: relative;
+  min-width: 0;
+}
+.trajectory-controls .traj-type-field input[type="text"] {
+  width: 100%;
+  height: 29px;
+  border-color: var(--line);
+  background: var(--paper);
+  font-size: 13px;
+  font-weight: 500;
+  padding-inline: 9px;
+}
+.traj-type-field input::placeholder {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--graphite);
+}
+.trajectory-controls .traj-type-field input:hover { border-color: var(--line-strong); }
+.trajectory-controls .traj-type-field input:focus {
+  background: var(--surface);
+  outline: none;
+  border-color: var(--system-blue);
+  box-shadow: 0 0 0 2px var(--system-blue-soft);
+}
+.trajectory-controls .traj-type-field input[aria-invalid="true"] { border-color: var(--warning); }
+.traj-type-field span {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  color: var(--muted);
+  max-width: 39%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.trajectory-controls .traj-type-field input:not(:placeholder-shown) {
+  padding-right: 46%;
+  text-overflow: ellipsis;
+}
+.traj-category [role="alert"] {
+  grid-column: 2/-1;
+  grid-row: 2;
+  font-size: 11px;
+}
+.traj-category small {
+  min-width: 35px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.traj-map-hint {
+  color: var(--graphite);
+  margin: -6px 2px 14px;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.traj-categories .traj-link {
+  padding: 3px;
+  min-height: 24px;
+  font-size: 11px;
+}
+.traj-category > span {
+  color: var(--ink);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.traj-curve {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  padding: 7px 9px;
+  margin: 10px 0 13px;
+}
+.traj-curve > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.traj-curve button {
+  min-height: 22px;
+  padding: 1px 6px;
+  font-size: 11px;
+  border: 0;
+}
+.traj-curve b {
+  font-size: 12px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.traj-curve small {
+  font-size: 10px;
+  color: var(--muted);
+}
+.traj-curve svg {
+  display: block;
+  width: 100%;
+  height: 64px;
+  margin: 5px 0;
+  color: var(--system-blue);
+  cursor: crosshair;
+}
+.traj-export {
+  padding-block: 6px;
+}
+.trajectory-studio .molecule-workspace__selection {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.trajectory-studio .molecule-workspace__distance {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.trajectory-studio .molecule-workspace__distance strong {
+  white-space: nowrap;
+  font-size: 13px;
+}
+@container trajectory (max-width:760px) {
+  .traj-top {
+    padding: 6px 7px;
+  }
+  .traj-tabs button {
+    font-size: 12px;
+    padding: 5px 7px;
+  }
+  .trajectory-studio .molecule-workspace__inspector {
+    flex-basis: 249px;
+    width: 249px;
+  }
+  .traj-panel-inner {
+    padding-inline: 11px;
+  }
+}
+@container trajectory (max-width:580px) {
+  .traj-main {
+    flex-direction: column;
+  }
+  .trajectory-studio .molecule-workspace__inspector {
+    flex: 0 0 43%;
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .traj-tabs {
+    gap: 1px;
+  }
+  .traj-tabs button {
+    padding: 4px 6px;
+  }
+}
+@container trajectory-stage (max-width:480px) {
+  .molecule-workspace__transport {
+    grid-template-columns: 1fr auto auto;
+    gap: 0 9px;
+    padding: 0 10px 6px;
+  }
+  .molecule-workspace__transport input[type="range"] {
+    grid-row: 1;
+    grid-column: 1/-1;
+  }
+  .traj-axes button {
+    min-width: 20px;
+    padding-inline: 3px;
+  }
+}
+@container trajectory-stage (max-width:380px) {
+  .traj-axes {
+    display: none;
+  }
+  .traj-playback-buttons { gap: 0; }
+  .traj-playback-buttons button { width: 24px; height: 26px; }
+  .traj-playback-buttons .molecule-workspace__play { width: 29px; height: 29px; }
+  .molecule-frame-number input { width: 43px; padding-inline: 2px; }
+  .molecule-workspace__transport { padding-inline: 6px; gap: 0 6px; }
+}
+@container trajectory-stage (max-width:330px) {
+  .molecule-workspace__transport {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 5px 8px;
+    row-gap: 4px;
+  }
+  .molecule-workspace__transport input[type="range"] { grid-column: 1; }
+  .molecule-workspace__transport .molecule-play-speed { grid-area: 1/2; }
+  .molecule-frame-number { justify-self: end; }
+}

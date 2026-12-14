@@ -1,9 +1,11 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { ConversationCurve } from "./ConversationCurve";
 import type { HplcAPI, HplcProgress } from "../../shared/hplc/ipc";
 import type { HplcBatch, HplcBatchSummary } from "../../shared/hplc/types";
 import type { IlluminateAPI } from "../../shared/ipc";
 import { configurationFor, type Preferences } from "../../shared/models";
 import { Icon } from "../components/Icon";
+import { useSelectionMotion } from "../app/useSelectionMotion";
 import { useWorkspaceResearchSource } from "../research/workspaceSource";
 import { readDroppedHplcFiles } from "./dropFiles";
 import { HplcCalibration } from "./HplcCalibration";
@@ -38,6 +40,9 @@ export interface HplcWorkspaceProps {
   onOpenSettings?: () => void;
   requestedBatchID?: string;
   projectID?: string;
+  onBatchChange?: (batch: HplcBatch, batches: HplcBatchSummary[]) => void;
+  onSyncBatch?: (batch: HplcBatch) => void;
+  syncing?: boolean;
 }
 
 export function HplcWorkspace({
@@ -47,10 +52,14 @@ export function HplcWorkspace({
   onOpenSettings,
   requestedBatchID,
   projectID,
+  onBatchChange,
+  onSyncBatch,
+  syncing,
 }: HplcWorkspaceProps) {
   const [batch, setBatch] = useState<HplcBatch>();
   const [batches, setBatches] = useState<HplcBatchSummary[]>([]);
   const [tab, setTab] = useState<Tab>("import");
+  const selectionRef = useSelectionMotion("x");
   const [inspectedFileID, setInspectedFileID] = useState<string>();
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const [busy, setBusy] = useState(false);
@@ -62,9 +71,20 @@ export function HplcWorkspace({
   const content = useRef<HTMLDivElement>(null);
   const initialRequestedRef = useRef(requestedBatchID);
   const handledRequestedRef = useRef<string | undefined>(undefined);
+  const requestedCurve=useContext(ConversationCurve);
+  const curve=requestedCurve?.batchID===batch?.id ? requestedCurve : undefined;
+  useEffect(()=>{
+    if (!curve) return;
+    setWorkbookSelected(false);
+    setTab("curves");
+  },[curve?.messageID]);
   const modelLabel = preferences ? configurationFor(preferences, preferences.provider).model : undefined;
 
   useWorkspaceResearchSource("hplc", api ? batch?.id : undefined, api ? batch?.name : undefined, "hplc");
+
+  useEffect(() => {
+    if (batch) onBatchChange?.(batch, batches);
+  }, [batch, batches, onBatchChange]);
 
   useLayoutEffect(() => {
     content.current?.scrollTo(0, 0);
@@ -161,10 +181,11 @@ export function HplcWorkspace({
     }} onDragLeave={(event) => {
       if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragOver(false);
     }}>
-    <div className="hplc-navigation glass-surface">
+    <div className="hplc-navigation glass-surface" data-empty={!batch}>
       <nav aria-label="HPLC 分析步骤" className="hplc-tabs">
-        {(Object.keys(tabs) as Tab[]).map((id) => <button type="button" key={id}
-          aria-current={tab === id ? "page" : undefined} disabled={loading || (!batch && id !== "import" && id !== "table")} onClick={() => {
+        {(Object.keys(tabs) as Tab[]).filter((id) => batch || id === "import" || id === "table").map((id) => <button type="button" key={id} data-view={id}
+          ref={tab === id ? selectionRef : undefined}
+          aria-current={tab === id ? "page" : undefined} disabled={loading} onClick={() => {
             setTab(id);
             if (!notice?.error) setNotice(undefined);
           }}>
@@ -172,7 +193,7 @@ export function HplcWorkspace({
         </button>)}
       </nav>
       <div className="hplc-actions hplc-nav-tools">
-        {!showWorkbook && <label className="hplc-batch-picker"><Icon name="folder" size={15} />
+        {!showWorkbook && batches.length > 0 && <label className="hplc-batch-picker"><Icon name="folder" size={15} />
           <select aria-label="HPLC 当前批次" disabled={busy || loading || !batches.length} value={batch?.id ?? ""}
             onChange={(event) => {
               const id = event.target.value;
@@ -181,10 +202,16 @@ export function HplcWorkspace({
                 void operate(() => api.get(id));
               }
             }}>
-            {!batches.length && <option value="">尚无批次</option>}
+            {!batch && <option value="">选择批次</option>}
             {batches.map((item) => <option key={item.id} value={item.id}>{item.name} · {new Date(item.createdAt).toLocaleString("zh-CN")}</option>)}
           </select>
         </label>}
+        {batch && onSyncBatch && !showWorkbook && (
+          <button type="button" className="button hplc-small" disabled={busy || loading || syncing}
+            title={"同步至优化工作台 · " + batch.name} onClick={() => onSyncBatch(batch)}>
+            {syncing ? "正在同步…" : "同步当前批次至优化"}
+          </button>
+        )}
         {batch && <button type="button" className="button hplc-small hplc-ask-chat" disabled={busy || loading}
           onClick={() => {
             window.dispatchEvent(new CustomEvent("illuminate:research-context", {
@@ -235,7 +262,7 @@ export function HplcWorkspace({
           onOriginal={(file) => void saveFile(() => api.original(batch.id, file))}
           onOpenQuantitation={() => setTab("quantitation")} />}
         {batch && tab === "curves" && <HplcTrends key={batch.id} batch={batch} api={api}
-          ai={ai} modelLabel={modelLabel} onOpenSettings={onOpenSettings} />}
+          initialCurveSpec={curve?.spec} ai={ai} modelLabel={modelLabel} onOpenSettings={onOpenSettings} />}
         {batch && !showWorkbook && (tab === "table" || tab === "statistics") && <HplcStatistics key={batch.id} batch={batch}
           batches={batches} api={api} view={tab === "table" ? "table" : "charts"} saveFile={saveFile}
           busy={busy} onQuantitation={() => setTab("quantitation")}

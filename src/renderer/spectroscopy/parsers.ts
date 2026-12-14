@@ -1,5 +1,5 @@
 import { decodeText, decompress } from "../scientific/archive";
-import { numeric, parseScientificText } from "../scientific/parsers";
+import { numeric, parseScientificText, readDelimitedFile, TABLE_STREAM_THRESHOLD } from "../scientific/parsers";
 import { numericColumns } from "../scientific/math";
 import { makeID, type NumericTable, type PlotPoint } from "../scientific/types";
 import { parseJCAMP } from "./jcamp";
@@ -266,9 +266,14 @@ export async function readSpectralBytes(
 export async function readSpectralFile(
   source: Blob,
   filename: string,
+  signal?: AbortSignal,
 ): Promise<Spectrum[]> {
+  if (source.size > TABLE_STREAM_THRESHOLD) {
+    const tables = await readDelimitedFile(source, filename, signal);
+    if (tables) return validateSpectra(fromTables(tables, filename));
+  }
   if (source.size > 64 * 1024 * 1024)
-    throw new Error("单个谱图文件上限为64 MB。");
+    throw new Error("此谱图格式须整份读取，最多支持 64 MiB。大型数值谱图可另存为 CSV 或 TSV。");
   return readSpectralBytes(
     new Uint8Array(await source.arrayBuffer()),
     filename,

@@ -1,4 +1,8 @@
 import { spawn } from "node:child_process";
+import { openArticle, openIndexedArticle, openRepositoryArticle, readArchiveSupplement, sizeArchiveSupplements } from "./open-article.js";
+import { articleProvider } from "../src/shared/literature/articleProvider.js";
+import { ArticleSourceError } from "./article-sources.js";
+import { classifyDownloadFailure, downloadIssue } from "../src/shared/literature/downloadIssue.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -1125,6 +1129,7 @@ function sanitizeFilename(rawName: string): string {
 export interface SinglePaperDownloadArgs {
   source?: string;
   paperId?: string;
+  pmcid?: string;
   cnkiId?: string;
   doi?: string;
   title?: string;
@@ -3083,6 +3088,45 @@ export class PaperSearchAdapter {
       };
     }
 
+    const publicAttempts: LiteratureDownloadAttempt[]=[];
+    const publicFailure=(stage:string,error:unknown):LiteratureDownloadAttempt=>{
+      options?.signal?.throwIfAborted();
+      const network=classifyDownloadFailure([],String(error))==="external";
+      const storage=/EACCES|ENOSPC|EPERM|EEXIST|下载目录/.test(String(error));
+      const code=error instanceof ArticleSourceError ? error.code :
+        network ? "source_busy" : storage ? "file_error" : "invalid_pdf";
+      const message=error instanceof ArticleSourceError ? error.message :
+        network ? "公开存档连接失败或请求超时。" : storage ? "请检查保存位置与剩余空间。" : "公开存档未返回可校验的 PDF。";
+      return {stage,status:"error",code,message};
+    };
+    const provider=articleProvider(cleanDoi.toLowerCase());
+    if (provider && args.savePath && !args.folderName) {
+      try {
+        const open=await openRepositoryArticle(this.fetchImpl,cleanDoi,args.savePath,options?.signal);
+        if (open) return {ok:true,pdfPath:open.path,supplements:[],isPreprint:open.isPreprint,
+          attempts:[{stage:open.source,status:"ok",message:open.detail}]};
+      } catch (error) {
+        publicAttempts.push(publicFailure(provider,error));
+      }
+    }
+    const arxivDoi=/^10\.48550\/arxiv\.\d{4}\.\d{4,5}(?:v\d+)?$/i.test(cleanDoi);
+    if (cleanDoi && args.savePath && !args.folderName && (args.useEntitledAccess === false || arxivDoi) &&
+        (args.pmcid || arxivDoi || /^10\.21105\/joss\./i.test(cleanDoi))) {
+      try {
+        const open = await openArticle(this.fetchImpl, cleanDoi, args.pmcid, args.savePath, options?.signal);
+        if (args.includeSupplements && open?.supplements.length) {
+          await sizeArchiveSupplements(open.supplements,this.fetchImpl,options?.signal);
+        }
+        if (open) return {
+          ok: true, pdfPath: open.path, supplements: args.includeSupplements ? open.supplements : [],
+          ...(open.source==="arxiv" ? {isPreprint:true} : {}),
+          attempts: [{stage:open.source, status:"ok", message:open.detail}],
+        };
+      } catch (error) {
+        publicAttempts.push(publicFailure(arxivDoi ? "arxiv" : args.pmcid ? "pmc-open-access" : "joss",error));
+        // A network error on a public mirror does not disable other configured sources.
+      }
+    }
     const out = await this.runTool(
       settings,
       "download_with_fallback",
@@ -3098,7 +3142,12 @@ export class PaperSearchAdapter {
         ...(args.batch ? { batch: args.batch } : {}),
       },
       { timeoutMs, signal: options?.signal },
-    );
+    ).catch((error:unknown)=>{
+      options?.signal?.throwIfAborted();
+      if (!cleanDoi || !args.savePath || args.folderName) throw error;
+      const message=error instanceof Error && /timeout|超时/i.test(error.message) ? "PaperSearch 请求超时。" : "PaperSearch 下载服务不可用。";
+      return {message,data:{attempts:[{stage:"paper-search",status:"error",message}]}};
+    });
 
     const dataObj =
       out.data && typeof out.data === "object" && !Array.isArray(out.data)
@@ -3158,7 +3207,22 @@ export class PaperSearchAdapter {
     const reviewNote =
       reviewObj && typeof reviewObj.reason === "string" ? reviewObj.reason : undefined;
 
-    const failureClass = ok ? undefined : this.classifyDownloadFailure(attempts, out.message);
+    attempts.unshift(...publicAttempts);
+    if (!ok && cleanDoi && args.savePath && !args.folderName && !reviewNote) {
+      try {
+        const open=await openIndexedArticle(this.fetchImpl,cleanDoi,args.savePath,options?.signal);
+        if (open) {
+          attempts.push({stage:open.source,status:"ok",message:open.detail});
+          return {ok:true,pdfPath:open.path,attempts,supplements,isPreprint:open.isPreprint,
+            ...(typeof dataObj.runLog==="string"?{runLogDir:dataObj.runLog}:{})};
+        }
+        attempts.push({stage:"openalex-oa",status:"skipped",message:"没有匹配的可自动下载的开放全文。"});
+      } catch (error) {
+        attempts.push(publicFailure("openalex-oa",error));
+      }
+    }
+    const failureClass = ok ? undefined : classifyDownloadFailure(attempts, out.message);
+    const diagnosis=downloadIssue({attempts,failureClass,error:out.message,useEntitledAccess:args.useEntitledAccess!==false});
 
     return {
       ok,
@@ -3173,32 +3237,13 @@ export class PaperSearchAdapter {
         ? {
             error:
               reviewNote ||
-              attempts.filter((a) => a.status === "error").at(-1)?.message ||
+              (failureClass==="no_access" ? diagnosis.title+"。"+diagnosis.details.join("") : "") ||
+              attempts.find((a) => a.status === "error")?.message ||
               out.message ||
               "未找到可用的开放获取或已授权全文 PDF。",
           }
         : {}),
     };
-  }
-
-  private classifyDownloadFailure(
-    attempts: readonly LiteratureDownloadAttempt[],
-    fallbackMessage: string,
-  ): "no_access" | "needs_user" | "external" | "unsupported" | "unknown" {
-    const joined = `${attempts.map((a) => `${a.code ?? ""} ${a.message}`).join(" ")} ${fallbackMessage}`.toLowerCase();
-    if (/login|auth|verify|timeout_waiting_user|needs_user/.test(joined)) {
-      return "needs_user";
-    }
-    if (/no_access|paywall|forbidden|403|not entitled|no open/.test(joined)) {
-      return "no_access";
-    }
-    if (/rate_limit|429|5\d\d|network|timeout|econn/.test(joined)) {
-      return "external";
-    }
-    if (/unsupported/.test(joined)) {
-      return "unsupported";
-    }
-    return "unknown";
   }
 
   /**
@@ -3345,6 +3390,13 @@ export class PaperSearchAdapter {
     await mkdir(supplementsDir, { recursive: true });
     const safeName = sanitizeFilename(item.filename || basename(new URL(item.remoteUrl).pathname));
     const destination = join(supplementsDir, safeName);
+    const archived=await readArchiveSupplement(item,this.fetchImpl,signal);
+    if (archived) {
+      signal?.throwIfAborted();
+      if(!existsSync(destination)) await atomicWriteFile(destination,archived,{replace:false});
+      else if(!readFileSync(destination).equals(archived))throw Error("该目录已有同名的其他文件。");
+      return {...item,filename:safeName,path:destination,status:"saved",size:archived.length,mimeType:"application/pdf"};
+    }
 
     const response = await this.fetchImpl(item.remoteUrl, {
       method: "GET",

@@ -14,6 +14,7 @@ import {
   type SkillRouteDetail,
 } from "../../../core/navigation";
 import { Icon, type IconName } from "../../../renderer/components/Icon";
+import { useSelectionMotion } from "../../../renderer/app/useSelectionMotion";
 import { HplcWorkspace } from "../../../renderer/hplc/HplcWorkspace";
 import { DEFAULT_PROJECT_ID } from "../../../renderer/projects/types";
 import { SpectroscopyWorkspace } from "../../../renderer/spectroscopy/SpectroscopyWorkspace";
@@ -147,6 +148,7 @@ export interface SpectrumUnifiedWorkspaceProps {
   onOpenSettings?: () => void;
   onOpenReaction?: () => void;
   requestedBatchID?: string;
+  requestedSpectrumID?: string;
   className?: string;
 }
 
@@ -167,6 +169,7 @@ export function SpectrumUnifiedWorkspace({
   onOpenSettings,
   onOpenReaction,
   requestedBatchID,
+  requestedSpectrumID,
   className = "",
 }: SpectrumUnifiedWorkspaceProps) {
   const effectiveProjectId = projectId ?? projectID ?? DEFAULT_PROJECT_ID;
@@ -186,6 +189,7 @@ export function SpectrumUnifiedWorkspace({
     () => controlledSubpage ?? normalizeSpectrumSubpageAlias(initialSubpage) ?? "overview",
   );
   const currentSubpage = controlledSubpage ?? internalSubpage;
+  const selectionRef = useSelectionMotion("x");
   const dispatchingSelfRef = useRef(false);
 
   const selectSubpage = useCallback(
@@ -304,14 +308,16 @@ export function SpectrumUnifiedWorkspace({
   const [batchSourceMode, setBatchSourceMode] = useState<"pipeline" | "hplc-batch">("pipeline");
 
   // Data Import Sub-mode & Paste / Converter State
-  const [importSubMode, setImportSubMode] = useState<"openreadout" | "spectroscopy">("openreadout");
+  const [importSubMode, setImportSubMode] = useState<"openreadout" | "spectroscopy">(requestedSpectrumID?"spectroscopy":"openreadout");
+  useEffect(()=>{ if(requestedSpectrumID) setImportSubMode("spectroscopy"); },[requestedSpectrumID]);
   const [pasteFileName, setPasteFileName] = useState<string>("instrument_paste.txt");
   const [pasteContent, setPasteContent] = useState<string>("");
   const [converterPreview, setConverterPreview] = useState<string>("");
 
   // Saved Electron HPLC Batches Bridge
   const [hplcBatches, setHplcBatches] = useState<HplcBatchSummary[]>([]);
-  const [selectedHplcBatchId, setSelectedHplcBatchId] = useState<string>("");
+  // The embedded workbench owns the selection. Sync exactly the visible batch.
+  const embeddedHplc = currentSubpage === "hplc-analysis";
   const [loadedHplcBatch, setLoadedHplcBatch] = useState<HplcBatch | undefined>(undefined);
 
   // UI Feedback Banner
@@ -321,7 +327,7 @@ export function SpectrumUnifiedWorkspace({
 
   // Load saved Electron HPLC batches when available
   useEffect(() => {
-    if (!effectiveHplcApi) return;
+    if (!effectiveHplcApi || embeddedHplc || loadedHplcBatch) return;
     let active = true;
     void effectiveHplcApi
       .list()
@@ -330,7 +336,6 @@ export function SpectrumUnifiedWorkspace({
         setHplcBatches(items);
         const targetId = requestedBatchID ?? items[0]?.id;
         if (targetId) {
-          setSelectedHplcBatchId(targetId);
           const full = await effectiveHplcApi.get(targetId);
           if (active && full) setLoadedHplcBatch(full);
         }
@@ -341,21 +346,12 @@ export function SpectrumUnifiedWorkspace({
     return () => {
       active = false;
     };
-  }, [effectiveHplcApi, requestedBatchID]);
+  }, [effectiveHplcApi, requestedBatchID, embeddedHplc, loadedHplcBatch]);
 
-  const handleSelectHplcBatchId = async (batchId: string) => {
-    setSelectedHplcBatchId(batchId);
-    if (!batchId || !effectiveHplcApi) return;
-    try {
-      const full = await effectiveHplcApi.get(batchId);
-      setLoadedHplcBatch(full);
-    } catch (err) {
-      setNotice({
-        text: `读取 HPLC 批次失败：${err instanceof Error ? err.message : String(err)}`,
-        error: true,
-      });
-    }
-  };
+  const updateHplcSelection = useCallback((batch: HplcBatch, batches: HplcBatchSummary[]) => {
+    setLoadedHplcBatch(batch);
+    setHplcBatches(batches);
+  }, []);
 
   // Prepare files with optional DAD wavelength slice override
   const effectiveFiles = useMemo(
@@ -680,16 +676,17 @@ export function SpectrumUnifiedWorkspace({
     }
   };
 
-  const handlePushToUnifiedStore = async (sourceOverride?: "pipeline" | "hplc-batch") => {
-    const mode = sourceOverride ?? batchSourceMode;
+  const handlePushToUnifiedStore = async (selectedBatch?: HplcBatch) => {
+    const mode = selectedBatch ? "hplc-batch" : batchSourceMode;
     let payloadToSave: SpectrumQuantPayload | undefined;
     if (mode === "hplc-batch") {
-      if (!loadedHplcBatch) {
+      const batch = selectedBatch ?? loadedHplcBatch;
+      if (!batch) {
         setNotice({ text: "当前尚无已加载的 HPLC 批次可供同步。", error: true });
         return;
       }
       payloadToSave = convertHplcBatchToSpectrumPayload(
-        loadedHplcBatch,
+        batch,
         effectiveProjectId,
         effectiveExperimentId,
       );
@@ -706,7 +703,7 @@ export function SpectrumUnifiedWorkspace({
     try {
       await unifiedData.saveSpectrumResult(payloadToSave);
       setNotice({
-        text: `已同步结构化定量结果「${payloadToSave.title}」（ID: ${payloadToSave.spectrumResultId}，${payloadToSave.batchSummary.sampleCount} 个样品）至项目统一数据层，Optimization 与 Experiment 可直接读取！`,
+        text: `已同步「${payloadToSave.title}」的 ${payloadToSave.batchSummary.sampleCount} 个样品。`,
       });
     } catch (err) {
       setNotice({
@@ -739,6 +736,9 @@ export function SpectrumUnifiedWorkspace({
   }, [activePayload]);
 
   const syncedCount = unifiedData.snapshot.spectrumResults.length;
+  const includesExamples = batchSourceMode === "pipeline" && files.some((file) =>
+    benchmarks.some((example) => example.files.some((item) => item.content === file.content)),
+  );
 
   return (
     <section
@@ -747,6 +747,7 @@ export function SpectrumUnifiedWorkspace({
     >
       {/* Level-3 Subpage Liquid Glass Navigation Bar */}
       <header className="spec-unified-header glass-surface">
+        <h1 className="focus-page-name">{SUBPAGE_META.find((item) => item.id === currentSubpage)?.zhLabel}</h1>
         <nav className="spec-subpage-tabs" aria-label="Spectrum 三级功能导航">
           {SUBPAGE_META.map((item) => {
             const isActive = currentSubpage === item.id;
@@ -755,6 +756,7 @@ export function SpectrumUnifiedWorkspace({
                 key={item.id}
                 type="button"
                 className="spec-subpage-tab"
+                ref={isActive ? selectionRef : undefined}
                 data-active={isActive}
                 aria-current={isActive ? "page" : undefined}
                 onClick={() => selectSubpage(item.id)}
@@ -767,25 +769,31 @@ export function SpectrumUnifiedWorkspace({
         </nav>
 
         <div className="spec-header-tools">
-          <span
+          {includesExamples && !embeddedHplc && (
+            <span className="focus-example-flag" title="当前谱图批次包括内置示例，结果仅用于演示">含示例数据</span>
+          )}
+          {syncedCount > 0 && <span
             className="spec-status-pill"
             data-synced={syncedCount > 0}
             title="当前项目统一数据层已保存的 Spectrum/HPLC 定量结果集数量"
           >
             <Icon name={syncedCount > 0 ? "check" : "spectrum"} size={13} />
             <span>
-              项目已同步定量集: {syncedCount}
+              已同步 {syncedCount} 组
             </span>
-          </span>
-          <button
+          </span>}
+          {embeddedHplc && onOpenReaction && (
+            <button type="button" className="spec-btn" onClick={onOpenReaction}>打开优化工作台</button>
+          )}
+          {!embeddedHplc && currentSubpage !== "batch-analysis" && <button
             type="button"
-            className="spec-btn spec-btn-primary"
+            className="spec-btn"
             disabled={syncing || !activePayload}
             onClick={() => void handlePushToUnifiedStore()}
           >
             <Icon name="spark" size={13} />
-            <span>{syncing ? "正在同步…" : "推送定量结果至 Optimization"}</span>
-          </button>
+            <span>{syncing ? "正在同步…" : "同步至优化"}</span>
+          </button>}
         </div>
       </header>
 
@@ -809,53 +817,6 @@ export function SpectrumUnifiedWorkspace({
       {/* Subpage 2: Full Embedded HPLC Workspace (100% Zero Feature Loss) */}
       {currentSubpage === "hplc-analysis" ? (
         <div className="spec-embedded-full">
-          <div className="spec-embedded-toolbar">
-            <div className="spec-btn-row">
-              <span className="spec-badge spec-badge-blue">
-                HPLC 全功能工作台 (/hplc → /spectrum/hplc)
-              </span>
-              <span>
-                完整保留 RAR/ZIP/PDF/Excel 批量解析、2024/2025 光还原核验预设、多表头统计表、单 PDF 统计与 AI 趋势绘图
-              </span>
-            </div>
-            <div className="spec-btn-row">
-              {hplcBatches.length > 0 && (
-                <select
-                  aria-label="选择需要同步至统一存储的 HPLC 批次"
-                  className="spec-select"
-                  value={selectedHplcBatchId}
-                  onChange={(e) => void handleSelectHplcBatchId(e.target.value)}
-                >
-                  {hplcBatches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ({b.samples} 样品)
-                    </option>
-                  ))}
-                </select>
-              )}
-              {loadedHplcBatch && (
-                <button
-                  type="button"
-                  className="spec-btn spec-btn-soft"
-                  disabled={syncing}
-                  onClick={() => void handlePushToUnifiedStore("hplc-batch")}
-                >
-                  <Icon name="check" size={13} />
-                  <span>同步该 HPLC 批次至 Optimization</span>
-                </button>
-              )}
-              {onOpenReaction && (
-                <button
-                  type="button"
-                  className="spec-btn"
-                  onClick={onOpenReaction}
-                >
-                  <Icon name="flask" size={13} />
-                  <span>打开优化工作台</span>
-                </button>
-              )}
-            </div>
-          </div>
           <div className="spec-embedded-stage">
             <HplcWorkspace
               api={effectiveHplcApi}
@@ -863,6 +824,9 @@ export function SpectrumUnifiedWorkspace({
               preferences={preferences}
               onOpenSettings={onOpenSettings}
               requestedBatchID={requestedBatchID}
+              onBatchChange={updateHplcSelection}
+              onSyncBatch={(batch) => void handlePushToUnifiedStore(batch)}
+              syncing={syncing}
               projectID={effectiveProjectId}
             />
           </div>
@@ -904,44 +868,30 @@ export function SpectrumUnifiedWorkspace({
         <div className="spec-unified-body">
           {/* Subpage 1: OVERVIEW */}
           {currentSubpage === "overview" && (
-            <div className="spec-stack">
-              <div className="spec-card">
-                <div className="spec-card-header">
-                  <div>
-                    <h2 className="spec-card-title">
-                      <Icon name="spectrum" size={17} />
-                      <span>Spectrum 11 阶段统一谱图与色谱定量流水线</span>
-                    </h2>
-                    <p className="spec-card-subtitle">
-                      统一整合 OpenReadout 多品牌仪器解析、MOCCA2 基线/峰纯度/重叠峰解卷积、全功能 HPLC 批量定量与 UV/IR/Raman/NMR 光谱分析
-                    </p>
-                  </div>
-                  <div className="spec-btn-row">
-                    <button
-                      type="button"
-                      className="spec-btn spec-btn-primary"
-                      disabled={syncing || !activePayload}
-                      onClick={() => void handlePushToUnifiedStore()}
-                    >
-                      <Icon name="spark" size={14} />
-                      <span>推送定量结果至 Optimization / Experiment</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="spec-btn spec-btn-soft"
-                      onClick={() =>
-                        dispatchSkillRouteNavigate({
-                          skillId: "experiment",
-                          subpageId: "optimization",
-                        })
-                      }
-                    >
-                      <Icon name="flask" size={14} />
-                      <span>前往 Experiment → Optimization</span>
-                    </button>
-                  </div>
-                </div>
-
+            <div className="spec-stack focus-spectrum">
+              <h2>要分析哪类数据？</h2>
+              <div className="spec-jump-grid">
+                <button type="button" className="spec-jump-card" onClick={() => selectSubpage("hplc-analysis")}>
+                  <div className="spec-jump-card-head"><Icon name="chart" />HPLC 批量定量</div>
+                  <p className="spec-jump-card-desc">导入 PDF、压缩包或 Excel，查看标准曲线和样品统计。</p>
+                </button>
+                <button type="button" className="spec-jump-card" onClick={() => {
+                  setImportSubMode("openreadout");
+                  selectSubpage("data-import");
+                }}>
+                  <div className="spec-jump-card-head"><Icon name="import" />色谱原始数据</div>
+                  <p className="spec-jump-card-desc">导入仪器文件，校正基线、积分并检查峰纯度。</p>
+                </button>
+                <button type="button" className="spec-jump-card" onClick={() => {
+                  setImportSubMode("spectroscopy");
+                  selectSubpage("data-import");
+                }}>
+                  <div className="spec-jump-card-head"><Icon name="wave" />光谱与质谱</div>
+                  <p className="spec-jump-card-desc">处理 UV-Vis、IR、Raman、NMR 或 MS 数据。</p>
+                </button>
+              </div>
+              <details className="focus-details spec-summary">
+                <summary>处理进度与定量结果{includesExamples && " · 含示例数据"}</summary>
                 <div className="spec-pipeline-strip" aria-label="11 阶段谱图处理流水线状态">
                   {SPECTRUM_PIPELINE_STAGES.map((stage) => {
                     const done =
@@ -958,7 +908,6 @@ export function SpectrumUnifiedWorkspace({
                     );
                   })}
                 </div>
-              </div>
 
               <div className="spec-kpi-grid">
                 <div className="spec-kpi-card">
@@ -1017,98 +966,15 @@ export function SpectrumUnifiedWorkspace({
                   </div>
                 </div>
               </div>
-
-              <div className="spec-jump-grid">
-                <button
-                  type="button"
-                  className="spec-jump-card"
-                  onClick={() => selectSubpage("hplc-analysis")}
-                >
-                  <div className="spec-jump-card-head">
-                    <Icon name="chart" size={16} />
-                    <span>HPLC 批量定量工作台 (100% 完整功能)</span>
-                  </div>
-                  <p className="spec-jump-card-desc">
-                    支持 RAR/ZIP/7z/PDF/Excel 批量解析、2024/2025 二苯甲酮光还原核验标准曲线、多表头样品统计表、单 PDF 统计、DeepSeek 自然语言趋势图与 Excel 导出。
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  className="spec-jump-card"
-                  onClick={() => {
-                    setImportSubMode("openreadout");
-                    selectSubpage("data-import");
-                  }}
-                >
-                  <div className="spec-jump-card-head">
-                    <Icon name="import" size={16} />
-                    <span>OpenReadout 多厂商导入与格式转换</span>
-                  </div>
-                  <p className="spec-jump-card-desc">
-                    自动识别 Agilent ChemStation、Waters Empower (.arw)、Shimadzu (.lcd TXT)、Thermo Chromeleon、JCAMP-DX、ANDI/NetCDF 与二维 DAD 矩阵，一键导出标准 CSV/JSON。
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  className="spec-jump-card"
-                  onClick={() => selectSubpage("chromatogram")}
-                >
-                  <div className="spec-jump-card-head">
-                    <Icon name="spectrum" size={16} />
-                    <span>MOCCA2 色谱基线校正与 DAD 二维峰纯度</span>
-                  </div>
-                  <p className="spec-jump-card-desc">
-                    实时切换 AsLS / SNIP / Rolling Min / Linear 基线扣除与 Savitzky-Golay 平滑，可视化二维 UV-DAD 吸收热图与上坡/峰顶/下坡紫外光谱余弦纯度检验。
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  className="spec-jump-card"
-                  onClick={() => selectSubpage("peak-integration")}
-                >
-                  <div className="spec-jump-card-head">
-                    <Icon name="spark" size={16} />
-                    <span>手动积分边界微调与重叠峰 Gaussian/EMG 解卷积</span>
-                  </div>
-                  <p className="spec-jump-card-desc">
-                    计算半峰宽、USP 拖尾因子、理论塔板数 N 与分离度 Rs，支持手动覆盖积分起止时间，并对共洗脱肩峰一键执行多组分非线性最小二乘解卷积。
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  className="spec-jump-card"
-                  onClick={() => {
-                    setImportSubMode("spectroscopy");
-                    selectSubpage("data-import");
-                  }}
-                >
-                  <div className="spec-jump-card-head">
-                    <Icon name="wave" size={16} />
-                    <span>UV-Vis / IR / Raman / NMR / MS 光谱工作台</span>
-                  </div>
-                  <p className="spec-jump-card-desc">
-                    打开完整分子光谱处理与多谱叠加工作台，支持 OMNIC .spa、JCAMP-DX、质谱 mzML/MGF/MSP 寻峰拟合与 AI 对话式调参解读。
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  className="spec-jump-card"
-                  onClick={() => selectSubpage("batch-analysis")}
-                >
-                  <div className="spec-jump-card-head">
-                    <Icon name="document" size={16} />
-                    <span>批量定量、平行样 RSD% 质控与下游闭环同步</span>
-                  </div>
-                  <p className="spec-jump-card-desc">
-                    汇总各实验条件样品转化率/产率/选择性/物料平衡，自动执行 Grubbs 与 Z-score 离群值标记，一键写入项目统一数据层供贝叶斯优化直接读取。
-                  </p>
-                </button>
-              </div>
+                <div className="spec-btn-row">
+                  <button type="button" className="spec-btn" onClick={() => selectSubpage("chromatogram")}>基线校正</button>
+                  <button type="button" className="spec-btn" onClick={() => selectSubpage("peak-integration")}>峰积分</button>
+                  <button type="button" className="spec-btn" onClick={() => selectSubpage("batch-analysis")}>批量质控</button>
+                  <button type="button" className="spec-btn" onClick={() => dispatchSkillRouteNavigate({
+                    skillId: "experiment", subpageId: "optimization",
+                  })}>打开优化工作台</button>
+                </div>
+              </details>
             </div>
           )}
 

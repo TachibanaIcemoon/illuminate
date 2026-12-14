@@ -145,7 +145,7 @@ export const xmlElements = (
     (element) => element.localName === localName,
   );
 
-export function decodeText(bytes: Uint8Array): string {
+export function decodeText(bytes: Uint8Array, partial = false): string {
   const encodings =
     bytes[0] === 0xff && bytes[1] === 0xfe
       ? ["utf-16le"]
@@ -154,7 +154,7 @@ export function decodeText(bytes: Uint8Array): string {
         : ["utf-8", "gb18030"];
   for (const encoding of encodings) {
     try {
-      const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+      const text = new TextDecoder(encoding, { fatal: true }).decode(bytes, {stream:partial});
       if (!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)) return text;
     } catch {
       /* Try the next supported encoding. */

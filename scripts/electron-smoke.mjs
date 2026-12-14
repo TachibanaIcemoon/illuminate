@@ -1,3 +1,4 @@
+import { revealToolbox } from "./toolbox-smoke-helpers.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -318,29 +319,8 @@ async function runElectronChild() {
     Boolean(window.illuminate && document.readyState === "complete" && document.querySelector(".illuminate-shell"))
   `, 30_000);
   if (!(await window.webContents.executeJavaScript('Boolean(document.querySelector(".paper-list"))', true))) {
-    await window.webContents.executeJavaScript(`(() => {
-      const dataCat = document.querySelector('[data-category="data"]');
-      if (dataCat && dataCat.getAttribute("data-open") !== "true") {
-        dataCat.querySelector('[data-category-toggle="data"]')?.click();
-      }
-    })()`, true);
-    await waitForRenderer(window, "data category expanded", 'Boolean(document.querySelector(\'[data-skill-button="preview"]\') || document.querySelector(\'button[aria-label^="PDF 阅读器"]\'))', 10_000);
-    await window.webContents.executeJavaScript(`(() => {
-      const previewSub = document.querySelector('[data-skill-id="preview"] [data-subpage-id="reader"]')
-        ?? document.querySelector('button[aria-label^="PDF 阅读器"]');
-      if (previewSub) { previewSub.click(); return; }
-      const previewSkill = document.querySelector('[data-skill-button="preview"]');
-      if (previewSkill) { previewSkill.click(); return; }
-      document.querySelector('button[title="技能"]')?.click();
-    })()`, true);
-    await waitForRenderer(window, "preview reader entry", 'Boolean(document.querySelector(".paper-list") || document.querySelector(\'[data-skill-id="preview"] [data-subpage-id="reader"]\') || document.querySelector(\'button[aria-label^="PDF 阅读器"]\'))', 15_000);
-    await window.webContents.executeJavaScript(`(() => {
-      if (document.querySelector(".paper-list")) return;
-      const btn = document.querySelector('[data-skill-id="preview"] [data-subpage-id="reader"]')
-        ?? document.querySelector('button[aria-label^="PDF 阅读器"]')
-        ?? document.querySelector('[data-skill-button="preview"]');
-      btn?.click();
-    })()`, true);
+    await revealToolbox(window);
+    await window.webContents.executeJavaScript('document.querySelector(\'[data-tool="preview"]\').click()', true);
   }
   await waitForRenderer(window, "initial library", `Boolean(document.querySelector(".paper-list"))`, 15_000);
   await installRendererHelpers(window);
@@ -620,6 +600,22 @@ async function exerciseFirstLaunch(window) {
     document.querySelector(".paper-row")?.textContent?.includes(${JSON.stringify(fixtureTitle)}) &&
     document.querySelector('input[aria-label="当前页码"]:not([disabled])')?.max === "3"
   `, 30_000);
+
+  // The fitted page can itself toggle the vertical scrollbar near the height threshold.
+  const readerWidths = await runRenderer(window, `
+    const reader = document.querySelector(".pdf-reader__workspace");
+    const original = reader.style.overflowY;
+    try {
+      reader.style.overflowY = "hidden";
+      const withoutScroll = reader.clientWidth;
+      reader.style.overflowY = "scroll";
+      return [withoutScroll, reader.clientWidth];
+    } finally {
+      reader.style.overflowY = original;
+    }
+  `);
+  assert(readerWidths[0] > 0);
+  assert.equal(readerWidths[0], readerWidths[1], "PDF fit width must stay stable when the scrollbar appears");
 
   await runRenderer(window, `
     const next = window.__illuminateSmoke.exact("button", "下一页");

@@ -16,6 +16,10 @@ export interface AIGenerationOptions {
   onProgress?: (progress: AIProgress) => void;
 }
 
+function isLoopback(url: URL): boolean {
+  return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(url.hostname.toLowerCase());
+}
+
 export function buildAIEndpoint(baseURL: string, provider: Provider): URL {
   let url: URL;
   try {
@@ -26,18 +30,49 @@ export function buildAIEndpoint(baseURL: string, provider: Provider): URL {
   if (url.username || url.password || url.search || url.hash) {
     throw new Error("AI 服务地址不能包含凭据、查询参数或片段。 ");
   }
-  const hostname = url.hostname.toLowerCase();
-  const isLoopback =
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "::1" ||
-    hostname === "[::1]";
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback)) {
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url))) {
     throw new Error("远程 AI 服务必须使用 HTTPS。 ");
   }
   const suffix = provider === "claude" ? "messages" : "chat/completions";
   url.pathname = `${url.pathname.replace(/\/+$/, "")}/${suffix}`.replace(/\/{2,}/g, "/");
   return url;
+}
+
+// Node fetch does not pick up the Windows proxy configuration. Use Chromium
+// for remote desktop traffic, with no browser cookies or persistent cache.
+// Select one transport before sending the body. Replaying on a second route
+// could duplicate a billable generation or send data outside a required proxy.
+async function sendAIRequest(endpoint: URL, init: RequestInit, fetchImpl?: typeof fetch): Promise<Response> {
+  const request: RequestInit = { ...init, credentials: "omit", redirect: "error", cache: "no-store" };
+  if (fetchImpl) return fetchImpl(endpoint, request);
+  if (!isLoopback(endpoint) && process.versions.electron && process.type === "browser") {
+    const { session } = await import("electron");
+    const network = session.fromPartition("illuminate-ai", { cache: false });
+    return network.fetch(endpoint.href, { ...request, bypassCustomProtocolHandlers: true });
+  }
+  return fetch(endpoint, request);
+}
+
+// Both Chromium and Node can include private URLs, headers or proxy addresses
+// in their exception text. Return only fixed messages for known failure classes.
+function connectionError(error: unknown): Error {
+  const record = asRecord(error);
+  const cause = asRecord(record?.cause);
+  const diagnostic = [record?.message, record?.code, cause?.message, cause?.code]
+    .filter(value => typeof value === "string").join(" ");
+  if (/ERR_(?:PROXY|TUNNEL|SOCKS|NO_SUPPORTED_PROXIES|MANDATORY_PROXY)/i.test(diagnostic))
+    return new Error("无法通过系统代理连接 AI 服务。请检查代理是否正在运行，以及它能否访问模型服务。");
+  if (/ERR_(?:CERT|SSL|TLS)|CERT_|SELF_SIGNED|UNABLE_TO_VERIFY_LEAF_SIGNATURE/i.test(diagnostic))
+    return new Error("AI 服务的 HTTPS 连接验证失败。请检查系统时间、服务证书和代理设置。");
+  if (/ERR_(?:NAME_NOT_RESOLVED|DNS_)|ENOTFOUND|EAI_AGAIN/i.test(diagnostic))
+    return new Error("无法解析 AI 服务域名。请检查 API 根地址、DNS 和系统代理设置。");
+  if (/TIMED?_?OUT|UND_ERR_CONNECT_TIMEOUT/i.test(diagnostic))
+    return new Error("连接 AI 服务超时，未收到服务响应。请检查网络和系统代理设置。");
+  if (/ECONNREFUSED|ERR_CONNECTION_REFUSED/i.test(diagnostic))
+    return new Error("AI 服务连接被拒绝。请检查服务是否运行、地址和端口是否正确。");
+  if (/ERR_INTERNET_DISCONNECTED|ENETUNREACH/i.test(diagnostic))
+    return new Error("当前网络不可用，请恢复网络后重试。");
+  return new Error("无法连接 AI 服务，未收到服务响应。请检查 API 根地址、网络和系统代理设置。");
 }
 
 export function readEnvApiKey(provider: Provider): string {
@@ -114,12 +149,12 @@ export async function generateAIResponse(options: AIGenerationOptions): Promise<
   try {
     const request = async () => {
       receivedHeaders = false;
-      const nextResponse = await (options.fetchImpl ?? fetch)(endpoint, {
+      const nextResponse = await sendAIRequest(endpoint, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
         signal: controller.signal,
-      });
+      }, options.fetchImpl);
       receivedHeaders = true;
       return nextResponse;
     };
@@ -193,11 +228,11 @@ export async function generateAIResponse(options: AIGenerationOptions): Promise<
     }
     return generated;
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
+    if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
       if (options.signal?.aborted && !timedOut) throw new Error("AI 请求已取消。 ");
       throw new Error("AI 请求超时，请稍后重试。 ");
     }
-    if (!receivedHeaders) throw new Error("无法连接 AI 服务，请检查地址和网络。 ");
+    if (!receivedHeaders) throw connectionError(error);
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -213,10 +248,12 @@ function validateContent(value: unknown, label: string, maxLength: number): stri
 }
 
 function providerHTTPError(status: number): Error {
-  if (status === 401) return new Error("API Key 无效或已过期。 ");
-  if (status === 403) return new Error("AI 服务拒绝了当前请求。 ");
-  if (status === 429) return new Error("AI 服务请求过于频繁，请稍后重试。 ");
-  if (status >= 500) return new Error("AI 服务暂时不可用，请稍后重试。 ");
+  if (status === 401) return new Error("API Key 无效或已过期（HTTP 401）。请检查所选服务商的密钥。");
+  if (status === 402) return new Error("AI 服务账户余额或额度不足（HTTP 402）。请检查账户可用额度。");
+  if (status === 403) return new Error("AI 服务拒绝了当前请求（HTTP 403）。请检查模型访问权限。");
+  if (status === 407) return new Error("系统代理需要身份验证（HTTP 407）。请检查代理登录状态。");
+  if (status === 429) return new Error("AI 服务请求过于频繁（HTTP 429），请稍后重试。");
+  if (status >= 500) return new Error(`AI 服务暂时不可用（HTTP ${status}），请稍后重试。`);
   return new Error(`AI 请求失败（HTTP ${status}）。`);
 }
 

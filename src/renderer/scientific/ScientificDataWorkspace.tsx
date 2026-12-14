@@ -1,5 +1,7 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { DOCUMENTS_CHANGED_EVENT } from "../workbench/persistence";
 import { useWorkspaceResearchSource } from "../research/workspaceSource";
+import { useLiveAnalysis } from "../research/liveAnalysis";
 import { Icon } from "../components/Icon";
 import { downloadPlotText, safeExportStem } from "../molecule/plotExports";
 import { readScientificFile } from "./parsers";
@@ -63,6 +65,7 @@ function ScientificWorkspaceContent({
 }: ScientificWorkspaceProps) {
   const library = useWorkspaceRecords<DataRecord>("analysis", projectID),
     selected = library.selected;
+  const [toolsOpen, setToolsOpen] = useState(false);
   useWorkspaceResearchSource("data", selected?.id, selected?.title, "analysis");
   const inputRef = useRef<HTMLInputElement>(null),
     chartRef = useRef<HTMLDivElement>(null);
@@ -71,6 +74,20 @@ function ScientificWorkspaceContent({
     [importing, setImporting] = useState(false),
     [status, setStatus] = useState("");
   const [drafts, setDrafts] = useState<Record<string, AnalysisSettings>>({});
+  useEffect(()=>{
+    const receive=(event:Event)=>{
+      const d=(event as CustomEvent).detail;
+      if (!d?.batch || d.namespace!=="analysis" || d.projectID!==library.project) return;
+      setDrafts(current=>{
+        if (!current[d.id]) return current;
+        const next={...current}; delete next[d.id];
+        return next;
+      });
+      if (d.id===library.selectedID) setStatus("已按对话更新图表。");
+    };
+    window.addEventListener(DOCUMENTS_CHANGED_EVENT,receive);
+    return ()=>window.removeEventListener(DOCUMENTS_CHANGED_EVENT,receive);
+  },[library.project,library.selectedID]);
   const [dragging, setDragging] = useState(false),
     [paste, setPaste] = useState(false),
     [pasted, setPasted] = useState("");
@@ -128,6 +145,9 @@ function ScientificWorkspaceContent({
       prepared.text + (prepared.settings ? "\n设置已保存，工作区已更新。" : "")
     );
   };
+  useLiveAnalysis(library.project,"analysis",selected?.id,{
+    subject:table?.id??"",state:JSON.stringify(settings),execute:executeTool,
+  });
   const importFiles = async (files: File[]) => {
     if (!files.length || importing || library.loading) return;
     setImporting(true);
@@ -304,6 +324,9 @@ function ScientificWorkspaceContent({
         >
           粘贴数据
         </button>
+        <button type="button" aria-expanded={toolsOpen} onClick={() => setToolsOpen((open) => !open)}>
+          {toolsOpen ? "收起工具" : "分析工具"}
+        </button>
         {selected && (
           <SourceActions
             record={selected}
@@ -334,7 +357,7 @@ function ScientificWorkspaceContent({
           {library.error}
         </p>
       )}
-      <div className="numeric-layout">
+      <div className="numeric-layout" data-library={library.records.length > 0} data-tools={toolsOpen}>
         <WorkspaceLibrary
           title="数据文件"
           records={library.records}
@@ -389,10 +412,7 @@ function ScientificWorkspaceContent({
             <div className="numeric-empty">
               <Icon name="document" size={38} />
               <h2>导入需要分析的数据</h2>
-              <p>
-                支持CSV/TSV、JSON/JSONL、XLSX/ODS、PLUMED、GROMACS
-                XVG、LAMMPS、VASP、Gaussian与数值谱图。可将文件拖到此处。
-              </p>
+              <p>拖入数据表或数值文件，也可以直接粘贴数据。</p>
               <button
                 type="button"
                 disabled={importing || library.loading}
@@ -400,7 +420,10 @@ function ScientificWorkspaceContent({
               >
                 选择文件
               </button>
-              <p>压缩文本直接读取gzip；工作簿公式使用已有缓存值。</p>
+              <details className="focus-details">
+                <summary>支持的文件格式</summary>
+                <p>支持 CSV、TSV、JSON、JSONL、XLSX、ODS、PLUMED、GROMACS XVG、LAMMPS、VASP、Gaussian 和数值谱图。大型文本表格分段读取，工作簿公式读取已缓存的值。</p>
+              </details>
             </div>
           ) : (
             <>
@@ -613,7 +636,7 @@ function ScientificWorkspaceContent({
           )}
         </WorkspaceInspector>
       </div>
-      <footer className="numeric-status" role="status">
+      {(table || library.loading || importing || status) && <footer className="numeric-status" role="status">
         <span>
           {table
             ? `${table.format} · ${table.rows.length.toLocaleString()}行 · ${table.columns.length}列 · 原始单位`
@@ -626,7 +649,7 @@ function ScientificWorkspaceContent({
             ? "正在导入文件…"
             : status || "拖入文件 · 拖选图表设置范围 · 参数更改即时计算"}
         </span>
-      </footer>
+      </footer>}
     </div>
   );
 }

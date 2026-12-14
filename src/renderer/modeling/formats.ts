@@ -1,5 +1,5 @@
-import { uid } from "../chemistry/types";
-import { readMOL } from "../chemistry/formats";
+import { newDrawing, uid } from "../chemistry/types";
+import { readMOL, writeMOL, writeSDF } from "../chemistry/formats";
 import { covalentRadius } from "../molecule/elements";
 import {
   add,
@@ -335,6 +335,24 @@ export function writePDB(doc: AtomicStructure) {
   lines.push("END");
   return lines.join("\n") + "\n";
 }
+/** Preserve the actual 3D graph. The ASE exporter has no MOL/SDF writer. */
+export function modelToMOL(model:AtomicStructure, format:"mol"|"sdf") {
+  const doc=validateStructure(model);
+  if (!doc.atoms.length || doc.pbc.some(Boolean) || doc.bonds.some(b=>b.image.some(Boolean)))
+    throw Error("MOL/SDF 仅支持非周期分子。晶胞结构请导出为 XYZ 或 CIF。");
+  if (doc.atoms.some(a=>!Number.isInteger(a.charge)))
+    throw Error("MOL/SDF 需要整数形式电荷。部分电荷请保留在项目或 JSON 中。");
+  if (doc.atoms.length<=999 && doc.bonds.length<=999 &&
+      doc.atoms.some(a=>a.position.some(v=>v.toFixed(4).length>10)))
+    throw Error("坐标超出 MOL V2000 字段宽度，请先平移分子或使用 XYZ。");
+  const drawing=newDrawing(doc.title.replace(/[\r\n]+/g," "));
+  drawing.atoms=doc.atoms.map(({id,element,charge,position})=>({
+    id,element,charge,position:[...position],x:24*position[0],y:-24*position[1],
+  }));
+  drawing.bonds=doc.bonds.map(({id,begin,end,order})=>({id,begin,end,order,stereo:"plain"}));
+  return format==="sdf" ? writeSDF(drawing,true) : writeMOL(drawing,true);
+}
+
 export function modelFromMOL(text: string, title: string) {
   const d = readMOL(text, title);
   if (d.atoms.some(a => a.query) || d.bonds.some(b => b.queryOrder))

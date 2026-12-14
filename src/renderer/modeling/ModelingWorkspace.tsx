@@ -30,11 +30,13 @@ import "../chemistry/workspace.css";
 
 export interface ModelingWorkspaceProps {
   projectID?: string;
+  documentRequest?: {id:string;projectID:string;token:number};
   className?: string;
   ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
 }
 export function ModelingWorkspace({
   projectID = "default-workspace",
+  documentRequest,
   className = "",
   ai,
 }: ModelingWorkspaceProps) {
@@ -48,6 +50,7 @@ export function ModelingWorkspace({
   const { perform: runAtomic, cancel: cancelNative } =
     useAtomicScope(projectID);
   const assistant = useStructureAssistantScope(projectID, store.selectedID);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]),
     [tool, setTool] = useState<"select" | "move" | "add">("select"),
     [style, setStyle] = useState<"ball-stick" | "space-filling" | "sticks">(
@@ -110,6 +113,11 @@ export function ModelingWorkspace({
     return () =>
       window.removeEventListener("illuminate:open-workspace-document", open);
   }, [store.documents, projectID, store.select]);
+  // A result may be opened before the lazy workspace or its catalog is ready.
+  useEffect(() => {
+    if (!store.ready || !documentRequest || documentRequest.projectID!==projectID) return;
+    store.select(documentRequest.id);
+  }, [store.ready,store.select,documentRequest?.token,documentRequest?.id,projectID]);
   const fail = (e: unknown) =>
     store.setError(e instanceof Error ? e.message : String(e));
   const apply = (action: (d: AtomicStructure) => AtomicStructure) => {
@@ -405,6 +413,7 @@ export function ModelingWorkspace({
           <Icon name="import" size={15} />
           导入
         </button>
+        {doc && <>
         <button
           disabled={!store.canUndo || busy}
           onClick={store.undo}
@@ -430,6 +439,7 @@ export function ModelingWorkspace({
           <option value="cif">CIF</option>
           <option value="pdb">PDB</option>
           <option value="mol">3D MOL</option>
+          <option value="sdf">3D SDF</option>
         </select>
         <button
           disabled={!doc}
@@ -448,6 +458,10 @@ export function ModelingWorkspace({
         <button disabled={!doc} onClick={research}>
           <Icon name="spark" size={15} />
           研究
+        </button>
+        </>}
+        <button type="button" aria-expanded={toolsOpen} onClick={() => setToolsOpen((shown) => !shown)}>
+          {toolsOpen ? "收起工具" : "建模工具"}
         </button>
         {busy && (
           <button
@@ -484,7 +498,7 @@ export function ModelingWorkspace({
           </button>
         </div>
       )}
-      <div className="structure-layout">
+      <div className="structure-layout" data-library={store.documents.length > 0} data-tools={toolsOpen}>
         <nav className="structure-documents" aria-label="三维结构列表">
           <h3>本项目的三维结构</h3>
           {store.documents.map((d) => (
@@ -603,9 +617,11 @@ export function ModelingWorkspace({
               <Icon name="molecule" size={38} />
               <h2>建立三维结构</h2>
               <p>
-                新建并放置原子，导入XYZ、CIF或POSCAR，或在右侧从分子、晶体与表面开始构建。
+                新建结构，或直接拖入 XYZ、CIF 或 POSCAR 文件。
               </p>
-              <p>可将文件直接拖入这里。</p>
+              <button type="button" onClick={() => { setToolsOpen(true); setPanel("build"); }}>
+                从分子或晶体构建
+              </button>
             </div>
           )}
         </main>
@@ -732,7 +748,7 @@ export function ModelingWorkspace({
           )}
         </aside>
       </div>
-      <footer className="structure-status">
+      {(doc || notice || !store.ready) && <footer className="structure-status">
         <span>
           {doc
             ? `${doc.atoms.length}原子 · ${doc.bonds.length}键 · 坐标Å`
@@ -746,7 +762,7 @@ export function ModelingWorkspace({
         {imageRange > 0 && (
           <span>最多显示5000个含周期像的球；像不增加真实原子数</span>
         )}
-      </footer>
+      </footer>}
     </div>
   );
 }

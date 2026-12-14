@@ -14,6 +14,7 @@ import {
   type ScientificWorkspaceProps,
 } from "../scientific/types";
 import { readSpectralFile } from "./parsers";
+import { useLiveAnalysis } from "../research/liveAnalysis";
 import { companionMatches } from "./readers";
 import { spectralSummary } from "./processing";
 import { useSpectrumProcessor } from "./useSpectrumProcessor";
@@ -383,6 +384,9 @@ function SpectroscopyWorkspaceContent({
       "已实际处理、更新图表/峰表并保存参数。\n" + spectralSummary(calculated)
     );
   };
+  useLiveAnalysis(library.project,"spectroscopy",selected?.id,{
+    subject:spectrum?.id??"",state:JSON.stringify(settings),execute:executeTool,
+  });
   const changed =
     result &&
     JSON.stringify({

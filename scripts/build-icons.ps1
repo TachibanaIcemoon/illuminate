@@ -1,12 +1,15 @@
 [CmdletBinding()]
-param([string]$OriginalLogo = (Join-Path $PSScriptRoot '../assets/branding/logo.png'))
+param([string]$OriginalLogo)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $source = Join-Path $PSScriptRoot '../public/brand/illuminate.png'
 $target = Join-Path $PSScriptRoot '../build/illuminate.ico'
 
-if ($OriginalLogo) {
+if (-not $OriginalLogo) {
+    & node (Join-Path $PSScriptRoot 'render-brand-icon.mjs')
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to render the illuminate vector mark.' }
+} else {
     $originalPath = (Resolve-Path -LiteralPath $OriginalLogo).Path
     $original = [Drawing.Bitmap]::new($originalPath)
     try {

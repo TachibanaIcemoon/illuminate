@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { parseDcd } from "./dcd";
+import { describe, expect, it, vi } from "vitest";
+import { parseDcd, readDcdFiles } from "./dcd";
 import { readMoleculeFiles } from "./moleculeFiles";
 import { parsePsf } from "./psf";
 
@@ -164,6 +164,28 @@ describe("DCD parser and paired import", () => {
     expect(dataset.frames).toHaveLength(2);
     expect(dataset.atoms.map((atom) => atom.element)).toEqual(["O", "H", "H"]);
     expect(dataset.bonds).toHaveLength(2);
+  });
+
+  it("decodes big-endian records split across read pages without buffering the entire file", async () => {
+    const points = Array.from({length:1001}, (_, i) => [i, 2, 3] as const);
+    const blob = new Blob([makeDcd(Array(360).fill(points), points.length, {littleEndian:false})]);
+    vi.spyOn(blob, "arrayBuffer").mockRejectedValue(Error("unexpected full read"));
+    const slice = vi.spyOn(blob, "slice");
+    const {frames} = await readDcdFiles([{blob, name:"split.dcd"}], points.length);
+    expect(slice).toHaveBeenCalledTimes(2);
+    expect(frames).toHaveLength(360);
+    expect(frames.at(-1)?.positions.at(-1)).toEqual([1000,2,3]);
+  });
+
+  it("samples across DCD segments and keeps the real last frame, even off stride", async () => {
+    const {frames, sampling} = await readDcdFiles([
+      {name:"a.dcd", blob:new Blob([makeDcd(Array(10000).fill(first), 3)])},
+      {name:"b.dcd", blob:new Blob([makeDcd([first, second], 3, {fixedAtoms:1})])},
+    ], 3);
+    expect(sampling).toMatchObject({sourceFrameCount:10002, loadedFrameCount:5002, stride:2});
+    expect(frames[0].label).toContain("a.dcd");
+    expect(frames.at(-1)?.positions[0][0]).toBeCloseTo(0.1);
+    expect(frames.at(-1)?.positions[2][1]).toBe(1);
   });
 
   it("rejects atom-count mismatches and declared but missing final frames", () => {

@@ -205,9 +205,10 @@ export class TerminalSessions {
       if (candidate && this.isLive(candidate) && candidate.type !== "sftp" && candidate.state === "ready" && candidate.input) {
         target = candidate;
       }
+      if (!target) throw new Error("指定的终端会话已不可用，未在其他会话执行。");
     }
 
-    if (!target) {
+    if (!target && !request.cwd) {
       const liveExecutable = [...this.sessions.values()].filter(
         (item) => this.isLive(item) && item.type !== "sftp" && item.state === "ready" && Boolean(item.input),
       );

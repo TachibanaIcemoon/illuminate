@@ -84,6 +84,7 @@ export interface BoBridgeLike {
 export interface UnifiedExperimentStoreOptions {
   reactionStore?: ReactionStore;
   hplcStore?: Pick<HplcStore, "list" | "get">;
+  resourcesDirectory?: string;
   boBridge?: BoBridgeLike;
   timestamp?: () => string;
   /** Automatically runs non-destructive v1->v2 migration when no v2 snapshot exists yet and legacy data is present. */
@@ -425,6 +426,7 @@ export class UnifiedExperimentStore implements UnifiedSkillsIPC {
   private readonly pending = new Map<string, Promise<void>>();
   private readonly reactionStore: ReactionStore;
   private readonly hplcStore?: Pick<HplcStore, "list" | "get">;
+  private readonly resourcesDirectory?: string;
   private boBridgePromise?: Promise<BoBridgeLike | null>;
   private loadedBoBridge: BoBridgeLike | null = null;
   private readonly timestamp: () => string;
@@ -437,6 +439,7 @@ export class UnifiedExperimentStore implements UnifiedSkillsIPC {
     this.directoryPath = resolveWithinRoot(dataRoot, "UnifiedExperiments");
     this.reactionStore = options.reactionStore ?? new ReactionStore(dataRoot);
     this.hplcStore = options.hplcStore;
+    this.resourcesDirectory = options.resourcesDirectory;
     if (options.boBridge) {
       this.loadedBoBridge = options.boBridge;
       this.boBridgePromise = Promise.resolve(options.boBridge);
@@ -1624,9 +1627,9 @@ export class UnifiedExperimentStore implements UnifiedSkillsIPC {
       const dynamicModulePath = "./bo-python-bridge.js";
       this.boBridgePromise = import(dynamicModulePath)
         .then((mod: Record<string, unknown>) => {
-          const BridgeCtor = mod.BoPythonBridge as (new (dataRoot?: string) => BoBridgeLike) | undefined;
+          const BridgeCtor = mod.BoPythonBridge as (new (resourcesDirectory?: string) => BoBridgeLike) | undefined;
           if (typeof BridgeCtor === "function") {
-            const instance = new BridgeCtor(this.dataRoot);
+            const instance = new BridgeCtor(this.resourcesDirectory);
             this.loadedBoBridge = instance;
             return instance;
           }

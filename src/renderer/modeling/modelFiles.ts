@@ -1,6 +1,6 @@
 import type { AtomicRequest, AtomicResponse } from "./engine";
 import {
-  modelFromMOL, readPDB, readPOSCAR, readXYZ, requiresXYZEngine,
+  modelFromMOL, modelToMOL, readPDB, readPOSCAR, readXYZ, requiresXYZEngine,
   writePDB, writePOSCAR, writeXYZ,
 } from "./formats";
 import { validateStructure, type AtomicStructure } from "./types";
@@ -58,6 +58,11 @@ export async function writeModelFile(
   const doc = validateStructure(structure), warnings: string[] = [];
   let content: string;
   if (format === "json") content = JSON.stringify({ ...doc, originals: undefined }, null, 2);
+  else if (format === "mol" || format === "sdf") {
+    content=modelToMOL(doc,format);
+    if (doc.atoms.some(a=>a.fixed.some(Boolean) || a.tag!==0))
+      warnings.push("MOL/SDF 不保存原子约束与标签，完整状态请用 JSON。");
+  }
   else if (format === "xyz" || format === "extxyz") content = writeXYZ(doc);
   else if (format === "poscar" || format === "vasp") {
     content = writePOSCAR(doc);

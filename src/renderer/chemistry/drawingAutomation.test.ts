@@ -144,6 +144,10 @@ describe("bound-project drawing tools", () => {
     revealLocalFolder: vi.fn(async () => {}),
     listLocal: vi.fn(async () => []),
     readLocal: vi.fn(async () => ({ path: "", bytes: new Uint8Array() })),
+    searchLocal: vi.fn(),
+    readLocalChunk: vi.fn(),
+    prepareLocalChange: vi.fn(),
+    resolveLocalChange: vi.fn(),
     ...overrides,
   });
   it("supports upstream edit_structure metadata and refuses another drawing", async () => {

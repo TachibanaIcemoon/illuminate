@@ -420,7 +420,8 @@ describe("open natural-language skill catalog and project/folder tools", () => {
       }),
     );
     expect(localInfo.bound).toBe(true);
-    expect(localInfo.localFolder).toBe("D:\\data\\2025_autumn");
+    expect(localInfo.localFolder).toBe(".");
+    expect(JSON.stringify(localInfo)).not.toContain("2025_autumn");
     expect(localInfo.entryCount).toBe(1);
 
     const assigned = JSON.parse(

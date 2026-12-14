@@ -20,6 +20,7 @@ import {
   isKnownElement,
 } from "./elements";
 import { parseLAMMPSData } from "./lammps";
+import { trajectoryLines, FrameSample, type StreamControl, type TrajectorySource } from "./trajectoryStream";
 import { parsePsf } from "./psf";
 import { parseArc } from "./arc";
 
@@ -265,59 +266,44 @@ export function validateMoleculeDataset(
   }
 }
 
-export function parseXyz(text: string): MoleculeDataset {
-  const lines = normalizedLines(text);
-  let cursor = 0;
+/** Shared parser for pasted text and streamed XYZ files. Only one frame is
+ * assembled at a time, and even skipped frames are checked against the topology. */
+function xyzReader(automatic: boolean) {
   let atoms: MoleculeAtom[] = [];
-  const frames: MoleculeFrame[] = [];
+  let sample: FrameSample | undefined;
   let sourceUnit: SourceLengthUnit | undefined;
   let title = "XYZ structure";
+  let count = 0;
+  let frameNumber = 0;
+  let comment: string | undefined;
+  let nextAtoms: MoleculeAtom[] = [];
+  let positions: Vector3Tuple[] = [];
 
-  while (cursor < lines.length) {
-    while (cursor < lines.length && lines[cursor].trim() === "") cursor += 1;
-    if (cursor >= lines.length) break;
-
-    const count = parsePositiveCount(lines[cursor], "XYZ");
-    if (cursor + 1 >= lines.length) {
-      throw new MoleculeParseError("INCOMPLETE_RECORD", "XYZ 缺少帧注释行。" );
+  const push = (line: string) => {
+    if (!count) {
+      if (!line.trim()) return;
+      count = parsePositiveCount(line, "XYZ");
+      sample ??= new FrameSample(count, automatic);
+      return;
     }
-    const comment = lines[cursor + 1].trim();
-    const hintedUnit = parseUnitHint(comment);
-    if (!sourceUnit) sourceUnit = hintedUnit ?? "angstrom";
-    if (hintedUnit && hintedUnit !== sourceUnit) {
-      throw new MoleculeParseError(
-        "UNSUPPORTED_UNIT",
-        "XYZ 轨迹各帧声明的坐标单位不一致。",
-      );
+    if (comment === undefined) {
+      comment = line.trim();
+      const hintedUnit = parseUnitHint(comment);
+      sourceUnit ??= hintedUnit ?? "angstrom";
+      if (hintedUnit && hintedUnit !== sourceUnit)
+        throw new MoleculeParseError("UNSUPPORTED_UNIT", "XYZ 轨迹各帧声明的坐标单位不一致。");
+      return;
     }
-    const scale = sourceUnit === "nanometer" ? 10 : 1;
-    const atomStart = cursor + 2;
-    const atomEnd = atomStart + count;
-    if (atomEnd > lines.length) {
-      throw new MoleculeParseError("INCOMPLETE_RECORD", "XYZ 原子记录不完整。" );
-    }
-    ensureCapacity(count, frames.length + 1);
-
-    const nextAtoms: MoleculeAtom[] = [];
-    const positions: Vector3Tuple[] = [];
-    for (let row = 0; row < count; row += 1) {
-      const columns = lines[atomStart + row].trim().split(/\s+/);
-      if (columns.length < 4) {
-        throw new MoleculeParseError(
-          "INCOMPLETE_RECORD",
-          `XYZ 第 ${row + 1} 个原子记录不完整。`,
-        );
-      }
-      const element = columns[0].toUpperCase() === "X" ? "X" : canonicalElementSymbol(columns[0]);
-      if (!element) {
-        throw new MoleculeParseError(
-          "INVALID_ATOM",
-          `XYZ 第 ${row + 1} 个元素符号“${columns[0]}”无效。`,
-        );
-      }
-      nextAtoms.push({ index: row, serial: row + 1, name: columns[0], element });
-      positions.push(position(columns[1], columns[2], columns[3], scale));
-    }
+    const row = nextAtoms.length;
+    const columns = line.trim().split(/\s+/, 4);
+    if (columns.length < 4)
+      throw new MoleculeParseError("INCOMPLETE_RECORD", `XYZ 第 ${row + 1} 个原子记录不完整。`);
+    const element = columns[0].toUpperCase() === "X" ? "X" : canonicalElementSymbol(columns[0]);
+    if (!element)
+      throw new MoleculeParseError("INVALID_ATOM", `XYZ 第 ${row + 1} 个元素符号“${columns[0]}”无效。`);
+    nextAtoms.push({ index: row, serial: row + 1, name: columns[0], element });
+    positions.push(position(columns[1], columns[2], columns[3], sourceUnit === "nanometer" ? 10 : 1));
+    if (positions.length !== count) return;
 
     if (!atoms.length) {
       atoms = nextAtoms;
@@ -325,26 +311,42 @@ export function parseXyz(text: string): MoleculeDataset {
     } else {
       assertSameAtoms(atoms, nextAtoms, "XYZ");
     }
-    frames.push({ label: comment || `Frame ${frames.length + 1}`, positions });
-    cursor = atomEnd;
-  }
-
-  const dataset: MoleculeDataset = {
-    format: "xyz",
-    title,
-    unit:
-      sourceUnit === "unspecified"
-        ? "raw"
-        : sourceUnit === "reduced"
-          ? "reduced"
-          : "angstrom",
-    sourceUnit: sourceUnit ?? "angstrom",
-    atoms,
-    frames,
-    bonds: [],
+    frameNumber++;
+    sample!.add({ label: comment || "Frame " + frameNumber, positions });
+    nextAtoms = [];
+    positions = [];
+    count = 0;
+    comment = undefined;
   };
-  validateMoleculeDataset(dataset);
-  return dataset;
+
+  function finish(): MoleculeDataset {
+    if (count) throw new MoleculeParseError("INCOMPLETE_RECORD",
+      comment === undefined ? "XYZ 缺少帧注释行。" : "XYZ 原子记录不完整。");
+    const dataset: MoleculeDataset = {
+      format: "xyz", title,
+      unit: sourceUnit === "unspecified" ? "raw" : sourceUnit === "reduced" ? "reduced" : "angstrom",
+      sourceUnit: sourceUnit ?? "angstrom", atoms, bonds: [],
+      ...(sample?.finish() ?? { frames: [] }),
+    };
+    validateMoleculeDataset(dataset);
+    return dataset;
+  }
+  return { push, finish };
+}
+
+export function parseXyz(text: string): MoleculeDataset {
+  const reader = xyzReader(false);
+  normalizedLines(text).forEach(reader.push);
+  return reader.finish();
+}
+
+export async function readXyz(source: TrajectorySource, control: StreamControl): Promise<MoleculeDataset> {
+  const reader = xyzReader(true);
+  for await (const line of trajectoryLines(source, control, "XYZ")) {
+    control.signal?.throwIfAborted();
+    reader.push(line);
+  }
+  return reader.finish();
 }
 
 interface PendingPdbFrame {

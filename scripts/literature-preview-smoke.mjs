@@ -1,3 +1,4 @@
+import { revealToolbox } from "./toolbox-smoke-helpers.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -155,41 +156,14 @@ async function runElectronChild() {
   );
   await installHelpers(window);
 
-  // 1. Verify Unified 3-Level Sidebar L1 category order and expand Explore -> Literature & Data -> Preview
+  // Opening the toolbox and expanding a branch must leave the current page alone.
+  await revealToolbox(window, "literature");
   const sidebarCategories = await window.webContents.executeJavaScript(
-    `[...document.querySelectorAll(".illuminate-main-nav [data-category]")].map((el) => el.getAttribute("data-category"))`,
+    `[...document.querySelectorAll(".toolbox-group h2")].map(el => el.textContent)`,
     true,
   );
-  assert.deepEqual(
-    sidebarCategories,
-    ["projects", "explore", "data", "terminal"],
-    `Unexpected sidebar category order: ${JSON.stringify(sidebarCategories)}`,
-  );
-
-  // Expand Explore and Data L1 groups, then expand Literature and Preview L2 skills
-  await window.webContents.executeJavaScript(
-    `(() => {
-      for (const id of ["explore", "data"]) {
-        const cat = document.querySelector('[data-category="' + id + '"]');
-        if (cat && cat.getAttribute("data-open") !== "true") {
-          cat.querySelector("button")?.click();
-        }
-      }
-      return true;
-    })()`,
-    true,
-  );
-  await delay(150);
-  await window.webContents.executeJavaScript(
-    `(() => {
-      const litGroup = document.querySelector('[data-skill-id="literature"]');
-      if (litGroup && litGroup.getAttribute("data-open") !== "true") {
-        document.querySelector('[data-skill-button="literature"]')?.click();
-      }
-      return true;
-    })()`,
-    true,
-  );
+  assert.deepEqual(sidebarCategories, ["研究与实验", "文献与资料", "分析与建模", "其他工具"]);
+  await window.webContents.executeJavaScript(`document.querySelector('[data-tool="literature"]').click()`, true);
 
   // Configure isolated download directory for this E2E run
   const envStatus = await window.webContents.executeJavaScript(
@@ -242,7 +216,7 @@ async function runElectronChild() {
 
   await window.webContents.executeJavaScript(
     `(() => {
-      const doiModeBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("DOI 精确检索"));
+      const doiModeBtn = [...document.querySelectorAll(".lit-mode-pill")].find((b) => b.textContent?.includes("DOI 核验"));
       doiModeBtn?.click();
       const input = document.querySelector('input[aria-label="文献检索输入"]');
       window.__litSmoke.setValue(input, ${JSON.stringify(TARGET_DOI)});

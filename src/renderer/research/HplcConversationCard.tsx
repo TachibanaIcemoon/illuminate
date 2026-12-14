@@ -30,7 +30,7 @@ import type { ResearchHplcBatchResult } from "./types";
 export interface HplcConversationCardProps {
   result: ResearchHplcBatchResult;
   hplcAPI?: Partial<HplcAPI>;
-  onOpenBatch(batchID: string): void;
+  onOpenBatch(batchID: string,chart?:boolean): void;
 }
 
 export function HplcConversationCard({
@@ -45,8 +45,10 @@ export function HplcConversationCard({
   const [customSpec, setCustomSpec] = useState<HplcCurveSpec>();
   const [customCommentary, setCustomCommentary] = useState<HplcCurveCommentary>();
   const [expandedRows, setExpandedRows] = useState(false);
+  const [preview,setPreview] = useState(false);
 
   useEffect(() => {
+    if (!preview) return;
     let alive = true;
     setLoading(true);
     setLoadError("");
@@ -84,7 +86,7 @@ export function HplcConversationCard({
     return () => {
       alive = false;
     };
-  }, [result.batchID, hplcAPI]);
+  }, [result.batchID, hplcAPI, preview]);
 
   const preset = useMemo(
     () => (batch && settings ? resolveHplcStatisticsPreset(batch, settings) : undefined),
@@ -157,7 +159,8 @@ export function HplcConversationCard({
               </span>
             )}
           </div>
-          {batch?.config.reaction.conditionNotes && (
+          <div className="batch-brief">{result.sampleCount} 个样品 · {result.quantifiedCount} 个已定量 · {result.anomalyCount} 个待核对</div>
+          {preview && batch?.config.reaction.conditionNotes && (
             <p
               style={{
                 margin: "4px 0 0",
@@ -170,7 +173,12 @@ export function HplcConversationCard({
           )}
         </div>
         <div className="hplc-actions">
-          {resolved && resolved.series.length > 0 && (
+          <button type="button" className="button secondary-button hplc-small" aria-expanded={preview} onClick={()=>setPreview(v=>!v)}>
+            {preview?"收起预览":"预览"}
+          </button>
+          {result.spec && <button type="button" className="button secondary-button hplc-small"
+            onClick={()=>onOpenBatch(result.batchID,true)}>打开曲线</button>}
+          {preview && resolved && resolved.series.length > 0 && (
             <button
               type="button"
               className="button secondary-button hplc-small"
@@ -189,11 +197,12 @@ export function HplcConversationCard({
             className="button primary-button hplc-small"
             onClick={() => onOpenBatch(result.batchID)}
           >
-            在 HPLC Analyzer 中打开
+            打开统计表
           </button>
         </div>
       </div>
 
+      {preview && <>
       <dl
         className="hplc-metrics"
         style={{
@@ -335,6 +344,7 @@ export function HplcConversationCard({
           <CompactMultiHeaderPreview table={table} rows={previewRows} />
         </div>
       )}
+      </>}
     </section>
   );
 }

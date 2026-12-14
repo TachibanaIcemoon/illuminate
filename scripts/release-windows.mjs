@@ -86,12 +86,16 @@ try {
       join(entry.parentPath, entry.name).slice(portable.length + 1).replaceAll("\\", "/")).sort();
     if (files.some((entry) => entry.isSymbolicLink())) throw new Error("The public portable directory contains a symbolic link.");
     await writeFile(join(portable, ".illuminate-portable.json"), JSON.stringify({ schema: 1, version, files: owned }));
-    const zip = "illuminate-Portable-" + releaseVersion + ".zip";
-    await run(resourcePath("hplc-archive/7z.exe"), ["a", "-tzip", "-mx=5", "-bd", join(staging, zip), "."],
-      portable, "Portable ZIP creation");
-    const hashes = await Promise.all([installer, zip].map(async (name) => await sha256(join(staging, name)) + "  " + name));
-    await writeFile(join(staging, "SHA256SUMS.txt"), hashes.join("\n") + "\n");
   }
+  // Both local and public builds archive exactly the same directory as the
+  // corresponding installer, with the portable update manifest only for public releases.
+  const zip = publicRelease ? "illuminate-Portable-" + releaseVersion + ".zip"
+    : "illuminate-Portable-" + version + "-Windows-x64.zip";
+  await run(resourcePath("hplc-archive/7z.exe"), ["a", "-tzip", "-mx=5", "-bd", join(staging, zip), "."],
+    portable, "Portable ZIP creation");
+  await run(resourcePath("hplc-archive/7z.exe"), ["t", "-bd", join(staging, zip)], portable, "Portable ZIP verification");
+  const hashes = await Promise.all([installer, zip].map(async (name) => await sha256(join(staging, name)) + "  " + name));
+  await writeFile(join(staging, "SHA256SUMS.txt"), hashes.join("\n") + "\n", {flag:"wx"});
   await rename(staging, destination);
   console.log("Windows installer and portable release: " + destination);
 } catch (error) {

@@ -1,3 +1,4 @@
+import { trajectoryLines } from "./trajectoryStream";
 import { canonicalElementSymbol, isKnownElement } from "./elements";
 import {
   MAX_ABSOLUTE_COORDINATE,
@@ -613,72 +614,6 @@ export function parseLAMMPSData(
   };
 }
 
-async function* blobLines(
-  source: LAMMPSDumpSource,
-  control: LAMMPSReadControl,
-): AsyncGenerator<string> {
-  const reader = source.blob.stream().getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let buffer = "";
-  let bytesRead = 0;
-  let nextReport = 16 * 1024 * 1024;
-  let completed = false;
-  try {
-    while (true) {
-      control.signal?.throwIfAborted();
-      const chunk = await reader.read();
-      control.signal?.throwIfAborted();
-      if (chunk.done) break;
-      bytesRead += chunk.value.byteLength;
-      buffer += decoder.decode(chunk.value, { stream: true });
-      if (buffer.length > 1_048_576 && !buffer.includes("\n")) {
-        throw new MoleculeParseError("INCOMPLETE_RECORD", "LAMMPS 文本单行超过 1 MiB。");
-      }
-      let newline = buffer.indexOf("\n");
-      while (newline >= 0) {
-        let line = buffer.slice(0, newline);
-        if (line.endsWith("\r")) line = line.slice(0, -1);
-        yield line;
-        buffer = buffer.slice(newline + 1);
-        newline = buffer.indexOf("\n");
-      }
-      if (bytesRead >= nextReport) {
-        const percent =
-          source.blob.size > 0 ? Math.min(100, (bytesRead / source.blob.size) * 100) : 100;
-        control.onProgress?.(
-          "正在流式读取 " + source.name + "：" + percent.toFixed(1) + "%",
-        );
-        nextReport += 16 * 1024 * 1024;
-      }
-    }
-    buffer += decoder.decode();
-    if (buffer.length > 1_048_576) {
-      throw new MoleculeParseError("INCOMPLETE_RECORD", "LAMMPS 文本单行超过 1 MiB。");
-    }
-    if (buffer.length) {
-      if (buffer.endsWith("\r")) buffer = buffer.slice(0, -1);
-      yield buffer;
-    }
-    completed = true;
-  } catch (error) {
-    if (control.signal?.aborted) throw control.signal.reason;
-    if (error instanceof MoleculeParseError) throw error;
-    throw new MoleculeParseError(
-      "INCOMPLETE_RECORD",
-      "LAMMPS 文本不是有效的 UTF-8，或读取过程中发生错误。",
-    );
-  } finally {
-    if (!completed) {
-      try {
-        await reader.cancel();
-      } catch {
-        // The parse error or AbortSignal remains the actionable failure.
-      }
-    }
-    reader.releaseLock();
-  }
-}
-
 class NonEmptyLines {
   constructor(private readonly iterator: AsyncIterator<string>) {}
 
@@ -846,7 +781,7 @@ export async function readLAMMPSDumps(
   for (const source of sources) {
     control.signal?.throwIfAborted();
     control.onProgress?.("正在检查 LAMMPS 轨迹 " + source.name + "…");
-    const iterator = blobLines(source, control)[Symbol.asyncIterator]();
+    const iterator = trajectoryLines(source, control, "LAMMPS")[Symbol.asyncIterator]();
     const lines = new NonEmptyLines(iterator);
     try {
       while (true) {

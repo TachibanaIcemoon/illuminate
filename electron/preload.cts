@@ -148,7 +148,7 @@ const api: IlluminateAPI = {
     citations: (request) => ipcRenderer.invoke(literatureChannelMap.citations, request),
     enqueueDownload: (request) => ipcRenderer.invoke(literatureChannelMap.enqueueDownload, request),
     cancelDownload: (taskId) => ipcRenderer.invoke(literatureChannelMap.cancelDownload, taskId),
-    retryDownload: (taskId) => ipcRenderer.invoke(literatureChannelMap.retryDownload, taskId),
+    retryDownload: (taskId, useEntitledAccess) => ipcRenderer.invoke(literatureChannelMap.retryDownload, taskId, useEntitledAccess),
     listDownloads: () => ipcRenderer.invoke(literatureChannelMap.listDownloads),
     onDownloadEvent: (listener) => {
       const callback = (_event: Electron.IpcRendererEvent, detail: Parameters<typeof listener>[0]) => listener(detail);
@@ -242,6 +242,10 @@ const api: IlluminateAPI = {
     revealLocalFolder: (projectID) => ipcRenderer.invoke("project-files:reveal-local-folder", projectID),
     listLocal: (projectID, directory) => ipcRenderer.invoke("project-files:list-local", projectID, directory),
     readLocal: (projectID, relativePath) => ipcRenderer.invoke("project-files:read-local", projectID, relativePath),
+    searchLocal: (projectID, request) => ipcRenderer.invoke("project-files:search-local", projectID, request),
+    readLocalChunk: (projectID, path, offset, revision) => ipcRenderer.invoke("project-files:read-local-chunk", projectID, path, offset, revision),
+    prepareLocalChange: (projectID, change) => ipcRenderer.invoke("project-files:prepare-change", projectID, change),
+    resolveLocalChange: (projectID, ticket, apply) => ipcRenderer.invoke("project-files:resolve-change", projectID, ticket, apply),
   },
   ocr: {
     recognize: (request) => ipcRenderer.invoke("ocr:recognize", request),

@@ -36,7 +36,7 @@ import { clearBrandedStorage, readBrandedStorage } from "../workbench/brandStora
 
 const ACTIVE_PROJECT_SESSION_KEY = "illuminate.molecule.activeProjectID";
 
-/** A guard against accidental multi-gigabyte selections, not a normal file-size limit. */
+/** Only applies to readers that must materialize complete text in memory. */
 export const MAX_MOLECULE_PROJECT_BYTES = 4 * 1024 * 1024 * 1024;
 
 export interface ActiveMoleculeProject {
@@ -47,6 +47,7 @@ export interface ActiveMoleculeProject {
 
 export interface UseMoleculeProjectsOptions {
   projectStore?: MoleculeProjectStore;
+  initialDocumentID?: string;
   initialDataset?: MoleculeDataset | null;
   onDatasetChange?(dataset: MoleculeDataset): void;
   /** Flush the currently mounted project immediately before a parsed import is committed. */
@@ -70,7 +71,7 @@ export interface UseMoleculeProjectsResult {
     options?: LAMMPSImportOptions,
     append?: boolean,
   ): Promise<boolean>;
-  openProject(project: MoleculeProjectMetadata): Promise<void>;
+  openProject(project: MoleculeProjectMetadata | string): Promise<void>;
   renameProject(project: MoleculeProjectMetadata, title: string): Promise<boolean>;
   deleteProject(project: MoleculeProjectMetadata): Promise<boolean>;
   moveProject(project: MoleculeProjectMetadata, folderID?: string): Promise<boolean>;
@@ -199,9 +200,13 @@ export function moleculeProjectByteLength(
 }
 
 export function validateMoleculeProjectByteLength(
-  files: readonly Pick<Blob, "size">[],
+  files: readonly { size: number; name?: string }[],
 ): void {
-  const total = moleculeProjectByteLength(files);
+  const total = moleculeProjectByteLength(files.filter(file => {
+    if (!file.name) return true;
+    const format = formatFromFilename(file.name);
+    return format !== "lammps-dump" && format !== "dcd" && format !== "xyz";
+  }));
   if (!Number.isSafeInteger(total) || total < 0 || total > MAX_MOLECULE_PROJECT_BYTES) {
     throw new MoleculeParseError(
       "CAPACITY_EXCEEDED",
@@ -322,6 +327,7 @@ function nextProjectAfterDeletion(
 export function useMoleculeProjects({
   projectStore,
   initialDataset = null,
+  initialDocumentID,
   onDatasetChange,
   beforeCommit,
 }: UseMoleculeProjectsOptions = {}): UseMoleculeProjectsResult {
@@ -345,6 +351,7 @@ export function useMoleculeProjects({
   const activeRead = useRef<AbortController | undefined>(undefined);
   const onDatasetChangeRef = useRef(onDatasetChange);
   const beforeCommitRef = useRef(beforeCommit);
+  const explicitOpen = useRef(initialDocumentID);
 
   useEffect(() => {
     onDatasetChangeRef.current = onDatasetChange;
@@ -410,9 +417,18 @@ export function useMoleculeProjects({
   }, []);
 
   const openProject = useCallback(
-    async (project: MoleculeProjectMetadata): Promise<void> => {
-      const { controller, generation } = beginRead(`正在打开 ${project.title}…`);
+    async (selection: MoleculeProjectMetadata | string): Promise<void> => {
+      const { controller, generation } = beginRead(
+        typeof selection === "string" ? "正在打开轨迹…" : `正在打开 ${selection.title}…`,
+      );
       try {
+        // Chat can save a trajectory while the same viewer stays mounted.
+        // Re-read the scoped catalog before deciding that a new result is missing.
+        const project = typeof selection === "string"
+          ? (await refreshCatalog())?.projects.find(item => item.id === selection)
+          : selection;
+        controller.signal.throwIfAborted();
+        if (!project) throw new MoleculeProjectStorageError("该分子资料已不存在或不属于当前项目。");
         const [result, state] = await Promise.all([
           loadMoleculeProject(store, project.id, {
             signal: controller.signal,
@@ -437,7 +453,7 @@ export function useMoleculeProjects({
         finishRead(generation, controller);
       }
     },
-    [beginRead, commitLoaded, finishRead, store],
+    [beginRead, commitLoaded, finishRead, refreshCatalog, store],
   );
 
   useEffect(() => {
@@ -467,7 +483,7 @@ export function useMoleculeProjects({
             : current,
         );
         setIsCatalogLoading(false);
-        if (initialDataset) return;
+        if (initialDataset || explicitOpen.current) return;
         const remembered = sessionProjectID();
         const target =
           nextProjects.find((project) => project.id === remembered) ?? nextProjects[0];
@@ -553,7 +569,7 @@ export function useMoleculeProjects({
           sources = [...projectSources(existing), ...incoming];
         }
 
-        validateMoleculeProjectByteLength(sources.map((source) => source.blob));
+        validateMoleculeProjectByteLength(sources.map(({ name, blob }) => ({ name, size: blob.size })));
         const dataset = await readMoleculeFiles(sources, effectiveOptions, {
           signal: controller.signal,
           onProgress: (message) => {

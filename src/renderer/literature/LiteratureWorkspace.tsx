@@ -13,6 +13,7 @@ import {
   subscribeBlindReviewState,
 } from "../../shared/anonymize";
 import type { IlluminateAPI } from "../../shared/ipc";
+import { useSelectionMotion } from "../app/useSelectionMotion";
 import {
   LITERATURE_TAB_IDS,
   PAPERSEARCH_TESTED_VERSION,
@@ -103,6 +104,7 @@ export function LiteratureWorkspace({
   }, [controlledTab]);
 
   const currentTab: LiteratureTabID = controlledTab ?? internalTab;
+  const selectionRef = useSelectionMotion("x");
 
   const selectTab = useCallback(
     (next: LiteratureTabID) => {
@@ -592,6 +594,7 @@ export function LiteratureWorkspace({
         className="lit-header glass-surface"
         aria-label="Literature 学术文献平台导航栏"
       >
+        <h1 className="focus-page-name">{TAB_META.find((tab) => tab.id === currentTab)?.zhHint}</h1>
         <nav className="lit-tabs" role="tablist" aria-label="Literature 功能模块">
           {TAB_META.map((tab) => {
             const isActive = currentTab === tab.id;
@@ -601,12 +604,13 @@ export function LiteratureWorkspace({
                 type="button"
                 role="tab"
                 aria-selected={isActive}
+                ref={isActive ? selectionRef : undefined}
                 data-active={isActive}
                 className="lit-tab-btn"
                 onClick={() => selectTab(tab.id)}
               >
                 <Icon name={tab.icon} size={14} />
-                <span>{tab.label}</span>
+                <span title={tab.label}>{tab.zhHint}</span>
                 {tab.id === "downloads" && activeDownloadQueueCount > 0 && (
                   <span
                     className="lit-tab-badge"
@@ -621,6 +625,11 @@ export function LiteratureWorkspace({
         </nav>
 
         <div className="lit-header-right">
+          {activeDownloadQueueCount > 0 && (
+            <button type="button" className="lit-btn lit-btn-sm focus-downloads" onClick={() => selectTab("downloads")}>
+              下载中 · {activeDownloadQueueCount}
+            </button>
+          )}
           {blindReview.enabled && (
             <span className="lit-badge" data-tone="blue" title="已自动脱敏本地路径与高校机构名称">
               盲审脱敏保护中
@@ -670,7 +679,7 @@ export function LiteratureWorkspace({
               <div>
                 <strong>浏览器界面预览模式：</strong>
                 <span>
-                  当前可完整浏览 Literature 全部 6 大科研子模块与专属配置界面，并体验离线确定性检索式拆解；真实跨库学术检索、期刊影响因子、引文追踪、PDF/SI 下载与 Zotero 协同请使用 Illuminate Windows 桌面版（Electron 进程外受控桥接 PaperSearch CLI）。
+                  浏览器预览支持浏览 Literature 各模块和离线拆解检索式。跨库检索、期刊指标、引文追踪、PDF/SI 下载与 Zotero 协同请使用已连接 PaperSearch CLI 的 illuminate Windows 桌面版。
                 </span>
               </div>
             </div>

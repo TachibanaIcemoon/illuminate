@@ -124,7 +124,6 @@ export function WavefunctionWorkspace({
     void guarded("导入中", async () => {
       for (const file of list) {
         if (file.size > MAX_BYTES) throw new Error(file.name + "超过512MB。");
-        const bytes = new Uint8Array(await file.arrayBuffer());
         if (store.scope.current.generation !== generation) return;
         const options: CubeOptions = {
           kind: cubeKind,
@@ -133,9 +132,9 @@ export function WavefunctionWorkspace({
               ? undefined
               : (lengthUnit as "bohr" | "angstrom"),
         };
-        const parsed = await store.work<ParsedElectronic>({
-          action: "parse",
-          bytes,
+        const {parsed,bytes} = await store.work<{parsed:ParsedElectronic;bytes:Uint8Array}>({
+          action: "parse-file",
+          source: file,
           filename: file.name,
           options,
         });

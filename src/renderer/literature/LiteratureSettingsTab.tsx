@@ -228,6 +228,18 @@ export function LiteratureSettingsTab({
 
   const [notice, setNotice] = useState<string>();
   const [errorMessage, setErrorMessage] = useState<string>();
+  const schoolReady=!!api && !!environment?.school.installed && !cliBusy;
+  const clearSchoolFeedback=()=>{
+    setErrorMessage(undefined);
+    setNotice(undefined);
+  };
+  const reportSchoolResult=(res:{ok:boolean;message:string})=>{
+    if (!res.ok) setErrorMessage(scrubText(res.message || "机构访问未配置成功，请重新检测环境。"));
+    else setNotice(scrubText(res.message));
+  };
+  const reportSchoolError=(error:unknown)=>setErrorMessage(
+    (error instanceof Error ? error.message : String(error))
+      .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i,""));
 
   useEffect(() => {
     if (!environment) return;
@@ -365,7 +377,7 @@ export function LiteratureSettingsTab({
       return;
     }
     setSchoolBusy(true);
-    setErrorMessage(undefined);
+    clearSchoolFeedback();
     try {
       const res = await api.configureSchool({
         institution: "复旦大学",
@@ -374,9 +386,9 @@ export function LiteratureSettingsTab({
         enableSchoolDownload: true,
       });
       await onRefreshEnvironment();
-      setNotice(scrubText(res.message || "已应用复旦大学 CARSI 机构认证配置。"));
+      reportSchoolResult(res);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
+      reportSchoolError(err);
     } finally {
       setSchoolBusy(false);
     }
@@ -389,7 +401,7 @@ export function LiteratureSettingsTab({
       return;
     }
     setSchoolBusy(true);
-    setErrorMessage(undefined);
+    clearSchoolFeedback();
     try {
       const res = await api.configureSchool({
         institution: schoolInstitution.trim(),
@@ -401,9 +413,9 @@ export function LiteratureSettingsTab({
         setCarsiCandidates(res.candidates);
       }
       await onRefreshEnvironment();
-      setNotice(scrubText(res.message || "学校机构认证配置已更新。"));
+      reportSchoolResult(res);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
+      reportSchoolError(err);
     } finally {
       setSchoolBusy(false);
     }
@@ -536,7 +548,7 @@ export function LiteratureSettingsTab({
         </div>
       )}
 
-      {notice && (
+      {notice && !errorMessage && (
         <div className="lit-banner" data-tone="success" role="status">
           <div className="lit-banner-copy">
             <Icon name="check" size={16} />
@@ -791,16 +803,15 @@ export function LiteratureSettingsTab({
                   disabled={!api || cliBusy}
                   onClick={() => {
                     if (!api) return;
+                    clearSchoolFeedback();
                     setCliBusy(true);
                     void api
                       .installSchoolExtension({ force: Boolean(environment?.school.installed) })
                       .then(async (res) => {
                         await onRefreshEnvironment();
-                        setNotice(scrubText(res.message));
+                        reportSchoolResult(res);
                       })
-                      .catch((e) =>
-                        setErrorMessage(e instanceof Error ? e.message : String(e)),
-                      )
+                      .catch(reportSchoolError)
                       .finally(() => setCliBusy(false));
                   }}
                 >
@@ -831,7 +842,7 @@ export function LiteratureSettingsTab({
             <button
               type="button"
               className="lit-btn lit-btn-sm lit-btn-primary"
-              disabled={schoolBusy}
+              disabled={!schoolReady || schoolBusy}
               onClick={() => void handleQuickFillFudanCarsi()}
             >
               <Icon name="spark" size={12} />
@@ -839,6 +850,11 @@ export function LiteratureSettingsTab({
             </button>
           </div>
 
+          {environment && !environment.school.installed && (
+            <p className="lit-section-sub" role="status">
+              学校订阅扩展未安装。请先点「安装桌面扩展」，再检索高校、保存配置和测试登录。公开论文无需安装扩展。
+            </p>
+          )}
           <div className="lit-chip-row">
             <span
               className="lit-badge"
@@ -904,7 +920,7 @@ export function LiteratureSettingsTab({
             <button
               type="button"
               className="lit-btn lit-btn-sm lit-btn-soft"
-              disabled={!api || schoolBusy}
+              disabled={!schoolReady || schoolBusy}
               onClick={() => void handleApplySchoolSetup()}
             >
               保存并应用学校配置
@@ -925,16 +941,15 @@ export function LiteratureSettingsTab({
               <button
                 type="button"
                 className="lit-btn lit-btn-sm"
-                disabled={!api || schoolBusy}
+                disabled={!schoolReady || schoolBusy}
                 onClick={() => {
                   if (!api) return;
+                  clearSchoolFeedback();
                   setSchoolBusy(true);
                   void api
                     .listCarsiSchools(carsiKeyword.trim())
                     .then((list) => setCarsiCandidates(list))
-                    .catch((e) =>
-                      setErrorMessage(e instanceof Error ? e.message : String(e)),
-                    )
+                    .catch(reportSchoolError)
                     .finally(() => setSchoolBusy(false));
                 }}
               >
@@ -979,16 +994,15 @@ export function LiteratureSettingsTab({
               <button
                 type="button"
                 className="lit-btn lit-btn-sm lit-btn-primary"
-                disabled={!api || schoolBusy || !schoolTestDoi.trim()}
+                disabled={!schoolReady || schoolBusy || !schoolTestDoi.trim()}
                 onClick={() => {
                   if (!api) return;
+                  clearSchoolFeedback();
                   setSchoolBusy(true);
                   void api
                     .testSchoolLogin(schoolTestDoi.trim())
-                    .then((res) => setNotice(scrubText(res.message)))
-                    .catch((e) =>
-                      setErrorMessage(e instanceof Error ? e.message : String(e)),
-                    )
+                    .then(reportSchoolResult)
+                    .catch(reportSchoolError)
                     .finally(() => setSchoolBusy(false));
                 }}
               >

@@ -395,20 +395,26 @@ const FAVORITES_META: WorkspaceModuleMeta = {
   quickPrompts: PREVIEW_READER_MODULE.quickPrompts,
 };
 
-const LEGACY_RESEARCH_RUNS_META: WorkspaceModuleMeta = {
+// /research is reachable from chat and the toolbox, but is not a second
+// Experiment entry in the main sidebar.
+export const RESEARCH_RUNS_MODULE: SkillModuleDefinition = {
   id: "research",
   category: "explore",
-  categoryLabel: CATEGORY_LABELS.explore,
-  title: "Experiment",
-  label: "Experiment",
-  badge: "Experiment",
-  description: EXPERIMENT_MODULE.description,
+  title: "Research",
+  label: "研究记录",
+  badge: "六智能体调研",
+  description: "查看调研进度、核对各阶段的依据和结果，回到原对话继续研究。",
   workspace: "research-runs",
   icon: "flask",
   isSkill: true,
-  skillID: "experiment",
-  command: "/experiment",
-  quickPrompts: EXPERIMENT_MODULE.quickPrompts,
+  skillID: "research",
+  command: "/research",
+  quickPrompts: [
+    "概括这次调研的结论和证据缺口",
+    "找出与当前课题直接相关的论文，并说明原因",
+    "区分已测结果与待验证的候选条件",
+    "根据已有数据列出最值得复验的条件",
+  ],
 };
 
 const REACTION_META: WorkspaceModuleMeta = {
@@ -539,7 +545,7 @@ export function moduleMetaForWorkspace(
   );
   if (skillModule) return toWorkspaceMeta(skillModule);
   if (workspace === "favorites") return FAVORITES_META;
-  if (workspace === "research-runs") return LEGACY_RESEARCH_RUNS_META;
+  if (workspace === "research-runs") return toWorkspaceMeta(RESEARCH_RUNS_MODULE);
   if (workspace === "reaction") return REACTION_META;
   if (workspace === "hplc") return LEGACY_HPLC_REDIRECT_META;
   if (workspace === "skills") return SKILLS_CATALOG_META;

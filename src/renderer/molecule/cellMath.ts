@@ -63,10 +63,7 @@ function cellTransform(cell: MoleculeCell): CellTransform | null {
   };
 }
 
-function fractionalVector(
-  cell: MoleculeCell,
-  vector: Vector3Tuple,
-): Vector3Tuple | null {
+function fractionalVector(cell: MoleculeCell, vector: Vector3Tuple): Vector3Tuple | null {
   const transform = cellTransform(cell);
   if (!transform || !finiteVector(vector)) return null;
   return [
@@ -106,10 +103,7 @@ export function cellCorners(cell: MoleculeCell): Vector3Tuple[] {
 }
 
 /** Fractional coordinates relative to the cell origin, or null for a singular cell. */
-export function fractionalCoordinates(
-  cell: MoleculeCell,
-  point: Vector3Tuple,
-): Vector3Tuple | null {
+export function fractionalCoordinates(cell: MoleculeCell, point: Vector3Tuple): Vector3Tuple | null {
   return fractionalVector(cell, subtract(point, cell.origin));
 }
 
@@ -130,34 +124,40 @@ export function wrapPoint(cell: MoleculeCell, point: Vector3Tuple): Vector3Tuple
 }
 
 /** Shortest lattice-image vector from `from` to `to` on enabled periodic axes. */
-export function minimumImageVector(
-  cell: MoleculeCell,
-  from: Vector3Tuple,
-  to: Vector3Tuple,
-): Vector3Tuple {
+export function minimumImageVector(cell: MoleculeCell, from: Vector3Tuple, to: Vector3Tuple): Vector3Tuple {
   const direct = subtract(to, from);
   const fractional = fractionalVector(cell, direct);
   if (!fractional) return direct;
   const periodic = cell.periodic ?? DEFAULT_PERIODIC;
   const image: Vector3Tuple = [
-    periodic[0]
-      ? fractional[0] - nearestIntegerAwayFromZero(fractional[0])
-      : fractional[0],
-    periodic[1]
-      ? fractional[1] - nearestIntegerAwayFromZero(fractional[1])
-      : fractional[1],
-    periodic[2]
-      ? fractional[2] - nearestIntegerAwayFromZero(fractional[2])
-      : fractional[2],
+    periodic[0] ? fractional[0] - nearestIntegerAwayFromZero(fractional[0]) : fractional[0],
+    periodic[1] ? fractional[1] - nearestIntegerAwayFromZero(fractional[1]) : fractional[1],
+    periodic[2] ? fractional[2] - nearestIntegerAwayFromZero(fractional[2]) : fractional[2],
   ];
-  return cartesianVector(cell, image);
+  const base = cartesianVector(cell, image);
+  if (!dot(cell.a, cell.b) && !dot(cell.a, cell.c) && !dot(cell.b, cell.c)) return base;
+  // Independent fractional rounding need not give the closest Cartesian
+  // image for tilted boxes. Compare the neighbouring lattice translations.
+  let best = base;
+  let squared = dot(base, base);
+  const a = periodic[0] ? 1 : 0,
+    b = periodic[1] ? 1 : 0,
+    c = periodic[2] ? 1 : 0;
+  for (let i = -a; i <= a; i++)
+    for (let j = -b; j <= b; j++)
+      for (let k = -c; k <= c; k++) {
+        const x = base[0] + i * cell.a[0] + j * cell.b[0] + k * cell.c[0];
+        const y = base[1] + i * cell.a[1] + j * cell.b[1] + k * cell.c[1];
+        const z = base[2] + i * cell.a[2] + j * cell.b[2] + k * cell.c[2];
+        const candidate = x * x + y * y + z * z;
+        if (candidate < squared - 1e-12) {
+          best = [x, y, z];
+          squared = candidate;
+        }
+      }
+  return best;
 }
 
-export function minimumImageDistance(
-  cell: MoleculeCell,
-  from: Vector3Tuple,
-  to: Vector3Tuple,
-): number {
+export function minimumImageDistance(cell: MoleculeCell, from: Vector3Tuple, to: Vector3Tuple): number {
   return length(minimumImageVector(cell, from, to));
 }
-

@@ -1,6 +1,6 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { setBlindReviewState } from "../shared/anonymize";
-import { APP_NAME, BRAND_ASSET } from "../shared/brand";
+import { APP_NAME } from "../shared/brand";
 import {
   LITERATURE_TAB_IDS,
   type LiteratureTabID,
@@ -30,6 +30,7 @@ import {
 } from "./app/useWorkspaceHistory";
 import { scopedAIClient } from "./ai/scopedClient";
 import { AssistantPane } from "./components/AssistantPane";
+import { BrandMark } from "./components/BrandMark";
 import { Icon } from "./components/Icon";
 import { LibraryDialog } from "./components/LibraryDialog";
 import {
@@ -38,11 +39,13 @@ import {
   normalizeWorkspaceID,
   reconcilePaperSelection,
   WORKSPACE_IDS,
+  WORKSPACE_TITLES,
   type WorkspaceID,
 } from "./components/libraryState";
 import { PaperList } from "./components/PaperList";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
+import { SplashTransition } from "./components/SplashTransition";
 import { StatusRegion, type AppNotice } from "./components/StatusRegion";
 import { WindowToolbar } from "./components/WindowToolbar";
 import { Workspace, type WorkspaceSlots } from "./components/Workspace";
@@ -58,7 +61,7 @@ import {
   useProjects,
   type ProjectEditorRequest,
 } from "./modules/projects";
-import type { WorkspaceModuleChromeProps } from "./modules/shared/WorkspaceProjectBar";
+import { WorkspaceProjectBar, type WorkspaceModuleChromeProps } from "./modules/shared/WorkspaceProjectBar";
 import {
   readSelection,
   writeSelection,
@@ -80,6 +83,11 @@ import {
   type ResearchConversation,
 } from "./research/types";
 import { useResearchConversations } from "./research/useResearchConversations";
+import { useFileReview } from "./research/WorkspaceFolder";
+import { StudyWorkspace } from "./research/StudyWorkspace";
+import { QuickFind } from "./components/QuickFind";
+import { ConversationCurve } from "./hplc/ConversationCurve";
+import { FileResult } from "./research/FileResult";
 import { WorkspaceResearchSource } from "./research/workspaceSource";
 
 const ReactionWorkspace = lazy(() =>
@@ -104,6 +112,7 @@ export default function App({ slots }: AppProps) {
     const params = new URLSearchParams(window.location.search);
     const requested = params.get("workspace");
     const requestedSkill = params.get("skill");
+    if (requested === "research" && !requestedSkill) return "research";
     if (requested || requestedSkill) {
       const redirected = resolveLegacyRouteRedirect({
         workspace: requested,
@@ -111,6 +120,9 @@ export default function App({ slots }: AppProps) {
       });
       return normalizeWorkspaceID(redirected.workspace, "research");
     }
+    // Cold launches start in the conversation. A reload preserves the page being debugged or read.
+    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (navigation?.type !== "reload") return "research";
     const restored = restoreSkillRouteState();
     const value =
       restored?.workspace ?? readSelection("active-workspace", "research");
@@ -158,12 +170,26 @@ export default function App({ slots }: AppProps) {
   const [activeFolderID, setActiveFolderID] = useState<string>();
   const [selectedPaperID, setSelectedPaperID] = useState<string>();
   const [query, setQuery] = useState("");
-  const [assistantOpen, setAssistantOpen] = useState(true);
+  // Opening an assistant for a paper should not crowd the next workspace.
+  const [assistantPages, setAssistantPages] = useState<Partial<Record<WorkspaceID, boolean>>>({});
+  const assistantPage = workspace === "favorites" ? "library" : workspace;
+  const assistantOpen = Boolean(assistantPages[assistantPage]);
+  const toggleAssistant = useCallback(() => {
+    if (assistantPage === "research") return;
+    setAssistantPages((current) => ({ ...current, [assistantPage]: !current[assistantPage] }));
+  }, [assistantPage]);
   const [compactNavigation, setCompactNavigation] = useState(
     () => window.matchMedia("(max-width: 1180px)").matches,
   );
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean | "models">(false);
+  const [quickFind, setQuickFind] = useState(false);
+  const [fullTools,setFullTools] = useState(false);
+  const [splashReplay, setSplashReplay] = useState(0);
   const [selectedResearchRunID, setSelectedResearchRunID] = useState<string>();
+  const [resultThread, setResultThread] = useState<{
+    id:string; projectID:string; page:WorkspaceID; token:number; sourceID?:string;
+    openedAt?:number; curveID?:string;
+  }>();
   const [scratchDraft, setScratchDraft] = useState("");
   const [notice, setNotice] = useState<AppNotice>();
   const [projectEditor, setProjectEditor] = useState<ProjectEditorRequest>();
@@ -243,6 +269,7 @@ export default function App({ slots }: AppProps) {
 
   const navigate = useCallback(
     (nextWorkspace: WorkspaceID, folderID?: string) => {
+      setResultThread(undefined);
       setWorkspace(nextWorkspace);
       setActiveFolderID(folderID);
       setQuery("");
@@ -451,7 +478,9 @@ export default function App({ slots }: AppProps) {
     return desktopAPI && ai ? { ...desktopAPI, ai } : undefined;
   }, [desktopAPI, projects.selectedID]);
 
-  const research = useResearchConversations({
+  const fileReview = useFileReview();
+  const research: ReturnType<typeof useResearchConversations> = useResearchConversations({
+    reviewChange: fileReview.request,
     projects,
     papers: library.papers,
     folders: library.folders,
@@ -460,9 +489,40 @@ export default function App({ slots }: AppProps) {
     preferences: library.preferences,
     api: researchAPI,
     externalBusy: !!task,
-    onNavigate: navigateDocument,
+    onNavigate: (page,id,namespace,projectID,threadID)=>openChatResult(page,id,namespace,projectID,threadID),
     onOpenSkill: openSkill,
   });
+
+  // Opening an output is an explicit handoff. Keep its originating thread rather
+  // than selecting another conversation that happens to use the same data.
+  function openChatResult(next: WorkspaceID, id?: string, namespace?: string,
+    projectID = projects.selectedID, threadID = research.selectedID): void {
+    const thread = research.conversations.find(c=>c.id===threadID && c.projectID===projectID);
+    const page = next === "hplc" ? "spectroscopy" : next;
+    if (!projects.projects.some(p=>p.id===projectID && !p.archivedAt)) {
+      setNotice({kind:"error",message:"无法打开已归档项目的结果。"});
+      return;
+    }
+    if (thread && page !== "research") {
+      research.select(thread.id);
+      setFullTools(false);
+      setResultThread({id:thread.id, projectID, page, sourceID:id, token:++openDocumentToken.current,
+        openedAt:Date.now(),curveID:namespace?.startsWith("curve:") ? namespace.slice(6):undefined});
+      setAssistantPages(current=>({...current, [page]:true}));
+    }
+    if (page === "literature" && (namespace==="downloads" || namespace==="settings")) setActiveLiteratureTab(namespace);
+    if (namespace?.startsWith("curve:")) namespace="hplc";
+    if (page === "experiment" && namespace && (EXPERIMENT_SUBPAGE_IDS as readonly string[]).includes(namespace))
+      setActiveSkillSubpages(current=>({...current,experiment:namespace}));
+    if (namespace==="spectroscopy")
+      setActiveSkillSubpages(current=>({...current,spectrum:"data-import"}));
+    if (next === "hplc" || namespace==="hplc")
+      setActiveSkillSubpages(current=>({...current, spectrum:"hplc-analysis"}));
+    navigateDocument(page,id,namespace,projectID);
+  }
+  const studyThread = openDocument?.namespace==="study" && openDocument.projectID === projects.selectedID
+    ? research.conversations.find(c=>c.projectID===openDocument.projectID && c.messages.some(m=>m.id===openDocument.id))
+    : undefined;
 
   const openResearchContext = useCallback(
     async (
@@ -873,8 +933,8 @@ export default function App({ slots }: AppProps) {
       {
         kind: "success",
         message: nextEnabled
-          ? "竞赛盲审脱敏模式已开启：本地用户名路径与敏感高校/姓名词条已自动隐藏。"
-          : "竞赛盲审脱敏模式已关闭。",
+          ? "盲审脱敏已开启。仅在支持的界面隐藏敏感信息。"
+          : "盲审脱敏已关闭。",
       },
     );
     if (desktopAPI?.settings?.save) {
@@ -886,7 +946,7 @@ export default function App({ slots }: AppProps) {
     }
   }, [desktopAPI, libraryState, loadState]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     const appearance = library.preferences.appearance;
     if (appearance === "system") root.removeAttribute("data-theme");
@@ -897,7 +957,6 @@ export default function App({ slots }: AppProps) {
     const narrowWindow = window.matchMedia("(max-width: 1180px)");
     const update = () => {
       setCompactNavigation(narrowWindow.matches);
-      if (narrowWindow.matches) setAssistantOpen(false);
     };
     update();
     narrowWindow.addEventListener("change", update);
@@ -990,10 +1049,7 @@ export default function App({ slots }: AppProps) {
 
   const newConversation = useCallback(async () => {
     try {
-      const id = await research.create(
-        projects.selectedID,
-        getResearchSource(),
-      );
+      const id = await research.create(projects.selectedID);
       if (!research.selected && scratchDraft.trim()) {
         research.updateDraft(id, scratchDraft);
         setScratchDraft("");
@@ -1011,17 +1067,45 @@ export default function App({ slots }: AppProps) {
     research.updateDraft,
     projects.selectedID,
     navigate,
-    getResearchSource,
     scratchDraft,
   ]);
 
   const openResearchRun = useCallback(
     (id: string) => {
       setSelectedResearchRunID(id);
+      const thread = research.conversations.find(c=>c.projectID===projects.selectedID && c.messages.some(m=>m.id===id));
+      if (thread) {
+        navigate("research-runs");
+        setResultThread({id:thread.id,projectID:thread.projectID,page:"research-runs",token:++openDocumentToken.current});
+        setAssistantPages(current=>({...current,"research-runs":true}));
+        return;
+      }
       navigate("research-runs");
     },
-    [navigate],
+    [navigate,projects.selectedID,research.conversations],
   );
+
+  function openToolPage(skill: ConversationSkill, context?: ConversationContext) {
+    try {
+      if (skill.id === "research") {
+        // Bind the history page and its dock in the same navigation step, even
+        // when a project only has a single run and no history selector.
+        const runs = research.conversations
+          .filter(thread => thread.projectID === projects.selectedID)
+          .flatMap(thread => thread.messages.filter(message => message.researchRun));
+        const run = runs.find(message => message.id === research.busyResearchRunID)
+          ?? runs.find(message => message.id === selectedResearchRunID)
+          ?? runs.sort((a, b) => b.createdAt - a.createdAt)[0];
+        if (run) {
+          openResearchRun(run.id);
+          return;
+        }
+      }
+      openSkill(skill, projects.selectedID, context);
+    } catch (error) {
+      setNotice({ kind: "error", message: error instanceof Error ? error.message : "无法打开工作区。" });
+    }
+  }
 
   const addSkillToConversation = useCallback(
     async (skill: ConversationSkill) => {
@@ -1106,8 +1190,8 @@ export default function App({ slots }: AppProps) {
       folderID: paperWorkspace ? activeFolderID : undefined,
       paperID: paperWorkspace ? selectedPaperID : undefined,
       query: paperWorkspace ? query : undefined,
-      conversationID:
-        workspace === "research" ? research.selected?.id : undefined,
+      conversationID: workspace === "research" ? research.selected?.id :
+        resultThread?.page===workspace && resultThread.projectID===projects.selectedID ? resultThread.id : undefined,
       researchRunID:
         workspace === "research-runs" ? selectedResearchRunID : undefined,
       projectOverview: workspace === "projects" ? projectOverview : undefined,
@@ -1121,6 +1205,7 @@ export default function App({ slots }: AppProps) {
       selectedPaperID,
       query,
       research.selected?.id,
+      resultThread,
       selectedResearchRunID,
       projectOverview,
       openDocument,
@@ -1154,6 +1239,11 @@ export default function App({ slots }: AppProps) {
         );
         research.select(available ? conversation?.id : undefined);
       }
+      if(available && destination.workspace!=="research" && destination.conversationID) {
+        setResultThread({id:destination.conversationID,page:destination.workspace,projectID:destination.projectID,
+          sourceID:destination.document?.id ?? destination.paperID,token:++openDocumentToken.current});
+        setAssistantPages(current=>({...current,[destination.workspace]:true}));
+      } else setResultThread(undefined);
       setOpenDocument(
         available && destination.document
           ? { ...destination.document, token: ++openDocumentToken.current }
@@ -1162,10 +1252,12 @@ export default function App({ slots }: AppProps) {
     },
   );
 
+  const showWindowProject = workspace !== "research" && workspace !== "projects" && workspace !== "skills";
   const workspaceChrome = useMemo<WorkspaceModuleChromeProps>(
     () => ({
       projects,
       projectID: projects.selectedID,
+      hideProjectBar: true,
       onCreateProject: () => {
         setCreateProjectNavigates(false);
         setProjectEditor({ kind: "create" });
@@ -1200,6 +1292,9 @@ export default function App({ slots }: AppProps) {
       if (key === "o") {
         event.preventDefault();
         void importPDFs();
+      } else if (key==="k") {
+        event.preventDefault();
+        setQuickFind(true);
       } else if (key === "n") {
         event.preventDefault();
         if (projects.ready && research.ready) void newConversation();
@@ -1208,7 +1303,7 @@ export default function App({ slots }: AppProps) {
         setSettingsOpen(true);
       } else if (event.key === "\\") {
         event.preventDefault();
-        setAssistantOpen((value) => !value);
+        toggleAssistant();
       }
     };
     window.addEventListener("keydown", handleShortcut);
@@ -1219,30 +1314,36 @@ export default function App({ slots }: AppProps) {
     research.ready,
     newConversation,
     workspaceHistory,
+    toggleAssistant,
   ]);
 
-  if (loadState === "error") {
+  // The library may load before IndexedDB has restored projects and threads.
+  // Do not accept a document or tool selection against an empty project list.
+  // Index errors still reach the existing recovery UI.
+  const pendingIndex = !projects.ready || (!projects.error && !research.ready);
+  const bootState = loadState === "ready" && pendingIndex ? "loading" : loadState;
+  const splash = (
+    <SplashTransition key={splashReplay} kind={bootState} replay={splashReplay > 0} />
+  );
+  if (bootState !== "ready") {
     return (
-      <BootState
-        kind="error"
-        title="无法打开资料库"
-        message={loadError}
-        onRetry={() => void loadDesktopLibrary()}
-        onRevealDataFolder={() => void revealRecoveryDataFolder()}
-        onRecoverIndex={() => void recoverLibraryIndex()}
-        recoveryAction={recoveryAction}
-        actionError={recoveryError}
-      />
-    );
-  }
-
-  if (loadState === "loading") {
-    return (
-      <BootState
-        kind="loading"
-        title="正在打开 illuminate"
-        message="正在读取本地资料库…"
-      />
+      <div className="app-root">
+        {splash}
+        {loadState === "error" ? (
+          <BootState
+            kind="error"
+            title="无法打开资料库"
+            message={loadError}
+            onRetry={() => void loadDesktopLibrary()}
+            onRevealDataFolder={() => void revealRecoveryDataFolder()}
+            onRecoverIndex={() => void recoverLibraryIndex()}
+            recoveryAction={recoveryAction}
+            actionError={recoveryError}
+          />
+        ) : (
+          <BootState kind="loading" title={`正在打开 ${APP_NAME}`} message="正在读取本地资料库…" />
+        )}
+      </div>
     );
   }
 
@@ -1259,10 +1360,40 @@ export default function App({ slots }: AppProps) {
             : "全部论文";
   const favoriteLabel = selectedPaper?.isFavorite ? "取消收藏" : "加入收藏";
   const assistantLabel = assistantOpen ? "收起 AI 助手" : "展开 AI 助手";
+  const currentOutput = resultThread?.page===workspace && resultThread.projectID===projects.selectedID
+    ? research.conversations.find(c=>c.id===resultThread.id) : undefined;
+  const canFocusOutput = currentOutput && (["analysis","spectroscopy","hplc","molecules","modeling","wavefunction","drawing"].includes(workspace) ||
+    (workspace==="experiment" && !!openDocument && ["design","separate","optimization"].includes(openDocument.namespace)));
+  const curveMessage=workspace==="spectroscopy" && openDocument?.namespace==="hplc" ?
+    currentOutput?.messages.findLast(m=>m.hplcBatchResult?.batchID===openDocument.id && m.hplcBatchResult.spec &&
+      (m.id===resultThread?.curveID || m.createdAt>(resultThread?.openedAt ?? Infinity))) : undefined;
+  const expandNav = () => setCompactNavigation(false);
+  const selectTool = (skill: ConversationSkill) => {
+    if (skill.workspace || skill.id === "settings") openToolPage(skill);
+    else void addSkillToConversation(skill);
+  };
+  const visitThread = (id:string) => {
+    const thread=research.conversations.find(c=>c.id===id);
+    if(!thread) return;
+    research.select(id);
+    projects.select(thread.projectID);
+    navigate("research");
+  };
 
   const workspaceActions =
     workspace !== "research" ? (
       <>
+        {currentOutput && workspace!=="research-runs" && (
+          <button type="button" className="window-return" title="返回原对话" aria-label="返回原对话" onClick={()=>visitThread(currentOutput.id)}>
+            <Icon name="chat" size={15}/><span>返回对话</span>
+          </button>
+        )}
+        {canFocusOutput && (
+          <button type="button" className="window-detail" title={fullTools ? "专注结果" : "展开专业工具"}
+            aria-label="完整工具" aria-pressed={fullTools} onClick={()=>setFullTools(value=>!value)}>
+            <Icon name="grid" size={14}/><span>{fullTools ? "专注结果" : "完整工具"}</span>
+          </button>
+        )}
         {paperWorkspace && selectedPaper && (
           <button
             className="icon-button"
@@ -1276,29 +1407,35 @@ export default function App({ slots }: AppProps) {
           </button>
         )}
         <button
-          className="icon-button"
+          className="workspace-assistant-toggle"
           type="button"
           data-active={assistantOpen}
           aria-expanded={assistantOpen}
           aria-label={assistantLabel}
           title={assistantLabel + "（Ctrl+\\）"}
-          onClick={() => setAssistantOpen((value) => !value)}
+          onClick={toggleAssistant}
         >
-          <Icon name="panel" size={16} />
+          <Icon name="spark" size={15} />
+          <span>AI 助手</span>
         </button>
       </>
     ) : undefined;
 
   return (
     <div className="app-root">
+      {splash}
+      {fileReview.dialog}
       <WindowToolbar
         compact={compactNavigation}
+        project={showWindowProject && (
+          <WorkspaceProjectBar title={WORKSPACE_TITLES[workspace]} {...workspaceChrome} />
+        )}
         actions={workspaceActions}
         blindReviewMode={Boolean(library.preferences.blindReviewMode)}
         onToggleBlindReview={toggleBlindReviewMode}
         canGoBack={workspaceHistory.canGoBack}
         canGoForward={workspaceHistory.canGoForward}
-        onToggleNavigation={() => setCompactNavigation((value) => !value)}
+        onToggleNavigation={() => setCompactNavigation(value => !value)}
         onBack={workspaceHistory.back}
         onForward={workspaceHistory.forward}
         onShowMenu={
@@ -1322,9 +1459,11 @@ export default function App({ slots }: AppProps) {
       <div
         className="illuminate-shell"
         data-workspace={paperWorkspace ? "papers" : "wide"}
-        data-dock={workspace !== "research" ? "present" : "none"}
+        data-dock={workspace !== "research" && assistantOpen ? "present" : "none"}
         data-page={workspace}
         data-navigation={compactNavigation ? "compact" : "expanded"}
+        data-result={currentOutput ? "true" : undefined}
+        data-focus={canFocusOutput && !fullTools ? "result" : undefined}
         data-assistant={assistantOpen ? "open" : "closed"}
       >
         <Sidebar
@@ -1352,19 +1491,14 @@ export default function App({ slots }: AppProps) {
           onEditProject={(project) =>
             setProjectEditor({ kind: "rename", project })
           }
-          onExpandCompact={() => setCompactNavigation(false)}
+          onExpandCompact={expandNav}
+          onQuickFind={() => setQuickFind(true)}
+          onTool={selectTool}
           onOpenSettings={() => setSettingsOpen(true)}
           onCreateFolder={() => editFolder()}
           onEditFolder={editFolder}
           onNewConversation={() => void newConversation()}
-          onSelectConversation={(id) => {
-            research.select(id);
-            const conversation = research.conversations.find(
-              (record) => record.id === id,
-            );
-            if (conversation) projects.select(conversation.projectID);
-            navigate("research");
-          }}
+          onSelectConversation={visitThread}
           onEditConversation={(conversation) =>
             setConversationEditor({ kind: "rename", conversation })
           }
@@ -1389,6 +1523,9 @@ export default function App({ slots }: AppProps) {
           />
         )}
         <WorkspaceResearchSource.Provider value={reportWorkspaceSource}>
+          <ConversationCurve.Provider value={curveMessage?.hplcBatchResult?.spec ? {
+            batchID:curveMessage.hplcBatchResult.batchID, messageID:curveMessage.id, spec:curveMessage.hplcBatchResult.spec,
+          }:undefined}>
           <Workspace
             workspace={workspace}
             papers={library.papers}
@@ -1480,23 +1617,8 @@ export default function App({ slots }: AppProps) {
                   <SkillsWorkspace
                     ready={research.ready && projects.ready && !projects.error}
                     onUse={(skill) => void addSkillToConversation(skill)}
-                    onOpen={(skill) => {
-                      const context =
-                        research.selected?.projectID === projects.selectedID
-                          ? research.selected.context
-                          : undefined;
-                      try {
-                        openSkill(skill, projects.selectedID, context);
-                      } catch (error) {
-                        setNotice({
-                          kind: "error",
-                          message:
-                            error instanceof Error
-                              ? error.message
-                              : "无法打开工作区。",
-                        });
-                      }
-                    }}
+                    onOpen={skill => openToolPage(skill,
+                      research.selected?.projectID === projects.selectedID ? research.selected.context : undefined)}
                   />
                 )),
               reaction:
@@ -1519,16 +1641,30 @@ export default function App({ slots }: AppProps) {
                 )),
               researchRuns:
                 slots?.researchRuns ??
-                (() => (
+                (() => openDocument?.namespace==="file-preview" && openDocument.projectID===projects.selectedID ? (
+                  <FileResult key={openDocument.id} id={openDocument.id} projectID={projects.selectedID}
+                    onReturn={()=>navigate("research")} />
+                ) : openDocument?.namespace==="study" ? (
+                  <StudyWorkspace thread={studyThread} controller={research} messageID={openDocument.id}
+                    onReturn={()=>{research.select(studyThread?.id);navigate("research");}}
+                    onPaper={id=>openChatResult("library",id,undefined,projects.selectedID,studyThread?.id)}
+                    onDownloads={tab=>openChatResult("literature",undefined,tab??"downloads",projects.selectedID,studyThread?.id)}
+                    onContinue={text=>{
+                      if (!studyThread || studyThread.draft) return;
+                      research.updateDraft(studyThread.id,text);
+                      setAssistantPages(current=>({...current,"research-runs":true}));
+                      setResultThread({id:studyThread.id, projectID:studyThread.projectID,page:"research-runs",token:++openDocumentToken.current});
+                    }} />
+                ) : (
                   <ResearchModuleWorkspace
                     {...workspaceChrome}
-                    conversations={research.conversations}
+                    conversations={research.conversations.filter(thread => thread.projectID === projects.selectedID)}
                     selectedRunID={selectedResearchRunID}
                     activeRunID={research.busyResearchRunID}
                     canStart={
                       projects.ready && research.ready && !projects.error
                     }
-                    onSelect={setSelectedResearchRunID}
+                    onSelect={openResearchRun}
                     onStart={() => void startResearchSkill()}
                     onReactionProjects={() => navigate("reaction")}
                     onConversation={(id, projectID) => {
@@ -1557,10 +1693,10 @@ export default function App({ slots }: AppProps) {
                     onResearch={startResearchSkill}
                     onOpenResearchRun={openResearchRun}
                     onRemoveReport={removeResearch}
-                    onNavigate={navigateDocument}
+                    onNavigate={openChatResult}
                     onOpenSkill={openSkill}
                     onOpenSkills={() => navigate("skills")}
-                    onOpenSettings={() => setSettingsOpen(true)}
+                    onOpenSettings={() => setSettingsOpen("models")}
                   />
                 )),
               projects:
@@ -1611,14 +1747,16 @@ export default function App({ slots }: AppProps) {
                 : undefined
             }
           />
+          </ConversationCurve.Provider>
         </WorkspaceResearchSource.Provider>
         {workspace !== "research" && (
           <WorkspaceAIDock
             workspace={workspace}
+            continuation={resultThread?.page===workspace && resultThread.projectID===projects.selectedID ? resultThread : undefined}
             activeFolderID={activeFolderID}
             activeFolderName={activeFolder?.name}
             open={assistantOpen}
-            onToggle={() => setAssistantOpen((value) => !value)}
+            onToggle={toggleAssistant}
             controller={research}
             projects={projects}
             papers={library.papers}
@@ -1629,7 +1767,7 @@ export default function App({ slots }: AppProps) {
             reactionAPI={desktopAPI?.reaction}
             externalBusy={!!task}
             desktopAvailable={!!desktopAPI}
-            onNavigate={navigateDocument}
+            onNavigate={openChatResult}
             onExpandToMainChat={(conversationID) => {
               if (conversationID) {
                 research.select(conversationID);
@@ -1661,7 +1799,7 @@ export default function App({ slots }: AppProps) {
                   }
                   busy={!!task || research.busy}
                   desktopAvailable={!!desktopAPI}
-                  onToggle={() => setAssistantOpen((value) => !value)}
+                  onToggle={toggleAssistant}
                   onSaveNotes={saveNotes}
                   onSendQuestion={sendQuestion}
                   onAnalyze={analyzeSelectedPaper}
@@ -1674,10 +1812,12 @@ export default function App({ slots }: AppProps) {
       </div>
 
       <StatusRegion notice={notice} onDismiss={() => setNotice(undefined)} />
+      {quickFind && <QuickFind threads={research.conversations} projects={projects.projects}
+        onThread={visitThread} onProject={selectProjectWorkspace}
+        onTool={selectTool} close={() => setQuickFind(false)} />}
       {task && (
         <div className="active-operation" role="status">
-          <span className="operation-spinner" aria-hidden="true" />
-          <span>{task.title}</span>
+          <BrandMark variant="status-pill" message={task.title} />
           <button type="button" onClick={() => void cancelTask()}>
             停止
           </button>
@@ -1685,10 +1825,10 @@ export default function App({ slots }: AppProps) {
       )}
       {research.busy &&
         workspace !== "research" &&
+        !(assistantOpen && currentOutput?.id===research.busyConversationID) &&
         (workspace !== "research-runs" || !research.busyResearchRunID) && (
           <div className="active-operation" role="status">
-            <span className="operation-spinner" aria-hidden="true" />
-            <span>{research.status || "研究助手正在回复"}</span>
+            <BrandMark variant="status-pill" message={research.status || "正在回复…"} />
             <button
               type="button"
               onClick={() => {
@@ -1760,6 +1900,8 @@ export default function App({ slots }: AppProps) {
 
       {settingsOpen && (
         <SettingsDialog
+          initialTab={settingsOpen === "models" ? "models" : "general"}
+          onReplaySplash={() => setSplashReplay((run) => run + 1)}
           preferences={library.preferences}
           paperCount={library.papers.length}
           appVersion={appVersion}
@@ -1800,13 +1942,7 @@ function BootState({
       data-kind={kind}
       aria-busy={Boolean(recoveryAction) || kind === "loading"}
     >
-      <img
-        className="illuminate-logo"
-        src={BRAND_ASSET}
-        alt=""
-        width="76"
-        height="76"
-      />
+      <BrandMark size={64} />
       <h1>{title}</h1>
       <p>{message}</p>
       {(onRetry || onRevealDataFolder || onRecoverIndex) && (

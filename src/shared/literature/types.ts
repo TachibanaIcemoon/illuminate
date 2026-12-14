@@ -737,7 +737,7 @@ export interface LiteratureAPI {
   citations(request: LiteratureCitationLookupRequest): Promise<LiteratureCitationResponse>;
   enqueueDownload(request: LiteratureDownloadEnqueueRequest): Promise<LiteratureDownloadTask[]>;
   cancelDownload(taskId: string): Promise<void>;
-  retryDownload(taskId: string): Promise<LiteratureDownloadTask>;
+  retryDownload(taskId: string, useEntitledAccess?: boolean): Promise<LiteratureDownloadTask>;
   listDownloads(): Promise<LiteratureDownloadTask[]>;
   onDownloadEvent(listener: (event: LiteratureDownloadEvent) => void): () => void;
   discoverOaSupplements(recordId: string): Promise<LiteratureSupplementItem[]>;

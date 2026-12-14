@@ -1,3 +1,4 @@
+import { asBytes, byteLength, droppedSources, fileSources, type FileSource } from "../utils/fileSources";
 import {
   HPLC_BYTES_LIMIT,
   HPLC_FILE_LIMIT,
@@ -16,79 +17,31 @@ export function isHplcArchiveFileName(name: string): boolean {
   return HPLC_ARCHIVE_PATTERN.test(name.trim());
 }
 
-function validateAndCollect(
-  target: { file: File; path: string }[],
-  file: File,
-  path: string,
-  runningTotal: { bytes: number },
-): void {
-  runningTotal.bytes += file.size;
-  if (
-    file.size > HPLC_SINGLE_LIMIT ||
-    runningTotal.bytes > HPLC_BYTES_LIMIT ||
-    target.length >= HPLC_FILE_LIMIT
-  ) {
-    throw new Error("拖入文件超过单项 64 MiB 或单批 1,000 项、256 MiB。");
+// Only HPLC batches cross the existing whole-batch IPC boundary. Validate
+// before allocating any buffers, never while collecting general chat files.
+export async function hplcUploads(sources: readonly FileSource[], signal?: AbortSignal): Promise<HplcUpload[]> {
+  signal?.throwIfAborted();
+  if (!sources.length) throw new Error("拖入内容没有可读取的文件。");
+  if (sources.length > HPLC_FILE_LIMIT)
+    throw new Error(`HPLC 批次有 ${sources.length} 个文件，每批最多 ${HPLC_FILE_LIMIT} 个。请拆分色谱批次。`);
+  let total = 0;
+  for (const source of sources) {
+    const size = byteLength(source);
+    if (size > HPLC_SINGLE_LIMIT)
+      throw new Error(`HPLC 文件「${source.path}」为 ${(size / 1048576).toFixed(1)} MiB，超过单份色谱文件的 ${HPLC_SINGLE_LIMIT / 1048576} MiB 上限。`);
+    total += size;
   }
-  target.push({ file, path });
-}
-
-export async function filesToHplcUploads(
-  files: readonly File[],
-): Promise<HplcUpload[]> {
-  if (!files.length) throw new Error("拖入内容没有可读取的文件。");
-  const staged: { file: File; path: string }[] = [];
-  const total = { bytes: 0 };
-  for (const file of files) {
-    validateAndCollect(staged, file, file.webkitRelativePath || file.name, total);
-  }
+  if (total > HPLC_BYTES_LIMIT)
+    throw new Error(`HPLC 批次合计 ${(total / 1048576).toFixed(1)} MiB，超过 ${HPLC_BYTES_LIMIT / 1048576} MiB。请拆分色谱批次。`);
   const uploads: HplcUpload[] = [];
-  for (const { file, path } of staged) {
-    uploads.push({ path, bytes: new Uint8Array(await file.arrayBuffer()) });
-  }
+  for (const source of sources) uploads.push(await asBytes(source, signal));
   return uploads;
 }
 
-export async function readDroppedHplcFiles(
-  data: DataTransfer,
-): Promise<HplcUpload[]> {
-  const entries = [...(data.items ?? [])]
-    .filter((item) => item.kind === "file")
-    .map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null));
-  const looseFiles = [...(data.files ?? [])];
-  const staged: { file: File; path: string }[] = [];
-  const total = { bytes: 0 };
+export async function filesToHplcUploads(files: readonly File[]): Promise<HplcUpload[]> {
+  return hplcUploads(fileSources(files));
+}
 
-  async function walk(entry: FileSystemEntry): Promise<void> {
-    if (entry.isFile) {
-      const file = await new Promise<File>((resolve, reject) =>
-        (entry as FileSystemFileEntry).file(resolve, reject),
-      );
-      validateAndCollect(staged, file, entry.fullPath.replace(/^\//, "") || file.name, total);
-    } else if (entry.isDirectory) {
-      const reader = (entry as FileSystemDirectoryEntry).createReader();
-      for (;;) {
-        const block = await new Promise<FileSystemEntry[]>((resolve, reject) =>
-          reader.readEntries(resolve, reject),
-        );
-        if (!block.length) break;
-        for (const nested of block) await walk(nested);
-      }
-    }
-  }
-
-  if (entries.length > 0 && entries.every((entry): entry is FileSystemEntry => entry !== null)) {
-    for (const entry of entries) await walk(entry);
-  } else {
-    for (const file of looseFiles) {
-      validateAndCollect(staged, file, file.webkitRelativePath || file.name, total);
-    }
-  }
-
-  if (!staged.length) throw new Error("拖入内容没有可读取的文件。");
-  const uploads: HplcUpload[] = [];
-  for (const { file, path } of staged) {
-    uploads.push({ path, bytes: new Uint8Array(await file.arrayBuffer()) });
-  }
-  return uploads;
+export async function readDroppedHplcFiles(data: DataTransfer): Promise<HplcUpload[]> {
+  return hplcUploads(await droppedSources(data));
 }

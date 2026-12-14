@@ -1,18 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   formatBlindReviewTerms,
   parseBlindReviewTerms,
 } from "../../shared/anonymize";
-import { APP_NAME, APP_TAGLINE, BRAND_ASSET } from "../../shared/brand";
+import { APP_NAME, APP_TAGLINE } from "../../shared/brand";
 import {
   providerDefaults,
   type Preferences,
   type Provider,
   type ProviderConfiguration,
 } from "../../shared/models";
+import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
 
-type SettingsTab = "general" | "models" | "data";
+const TutorialPanel = lazy(() => import("../tutorials/TutorialPanel"));
+
+type SettingsTab = "general" | "models" | "tutorials" | "data";
 
 interface ConnectionTestStatus {
   kind: "success" | "error";
@@ -20,11 +23,13 @@ interface ConnectionTestStatus {
 }
 
 interface SettingsDialogProps {
+  initialTab?: SettingsTab;
   preferences: Preferences;
   paperCount: number;
   appVersion: string;
   isPreview: boolean;
   isDataPreview?: boolean;
+  onReplaySplash: () => void;
   onClose: () => void;
   onReadCredential: (provider: Provider) => Promise<string>;
   onRevealDataFolder: () => Promise<void>;
@@ -46,12 +51,14 @@ const providerModelPresets: Readonly<Record<Provider, readonly string[]>> = {
 };
 
 export function SettingsDialog({
+  initialTab = "general",
   preferences,
   paperCount,
   appVersion,
   isPreview,
   isDataPreview = false,
-  onClose,
+  onReplaySplash,
+  onClose: unmount,
   onReadCredential,
   onRevealDataFolder,
   onSave,
@@ -59,7 +66,7 @@ export function SettingsDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
-  const [tab, setTab] = useState<SettingsTab>("general");
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [draft, setDraft] = useState<Preferences>(() => clonePreferences(preferences));
   const [apiKey, setAPIKey] = useState("");
   const [saving, setSaving] = useState(false);
@@ -113,7 +120,30 @@ export function SettingsDialog({
     setAPIKey(value);
   };
 
+  const onClose = () => {
+    const dialog = dialogRef.current;
+    if (!dialog || dialog.inert) return;
+    dialog.inert = true;
+    const fade = dialog.getAnimations().find((animation) =>
+      animation instanceof CSSTransition && animation.transitionProperty === "opacity"
+    );
+    if (!fade) {
+      unmount();
+      return;
+    }
+    const finish = () => { if (mountedRef.current) unmount(); };
+    void fade.finished.then(finish, finish);
+  };
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDialogElement>) => {
+    if (tab === "tutorials" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      event.stopPropagation();
+      const search = dialogRef.current?.querySelector<HTMLInputElement>(".tutorial-search input");
+      search?.focus();
+      search?.select();
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
@@ -126,8 +156,9 @@ export function SettingsDialog({
         'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
       ) ?? [],
     );
-    const first = focusable[0];
-    const last = focusable.at(-1);
+    const visible = focusable.filter((element) => element.getClientRects().length > 0);
+    const first = visible[0];
+    const last = visible.at(-1);
     if (!first || !last) return;
 
     if (event.shiftKey && document.activeElement === first) {
@@ -292,11 +323,11 @@ export function SettingsDialog({
       aria-labelledby="settings-title"
       onKeyDown={handleKeyDown}
     >
-      <div className="settings-window">
+      <div className="settings-window" data-tutorials={tab === "tutorials" || undefined}>
         <header className="settings-header">
           <div>
             <h1 id="settings-title">设置</h1>
-            <p>管理阅读偏好、模型连接和本地资料库。</p>
+            <p>{tab === "tutorials" ? "查看操作步骤、界面示例与常见问题。" : "管理阅读偏好、模型连接和本地资料库。"}</p>
           </div>
           <button
             className="icon-button"
@@ -324,6 +355,12 @@ export function SettingsDialog({
               onClick={() => setTab("models")}
             />
             <SettingsTabButton
+              label="使用教程"
+              icon="book"
+              active={tab === "tutorials"}
+              onClick={() => setTab("tutorials")}
+            />
+            <SettingsTabButton
               label="资料库与关于"
               icon="library"
               active={tab === "data"}
@@ -331,62 +368,69 @@ export function SettingsDialog({
             />
           </nav>
 
-          <form
-            className="settings-content"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void save();
-            }}
-          >
-            {tab === "general" ? (
-              <GeneralSettings draft={draft} setDraft={setDraft} />
-            ) : tab === "models" ? (
-              <ModelSettings
-                draft={draft}
-                configuration={configuration}
-                apiKey={apiKey}
-                testing={testing}
-                saving={saving}
-                testStatus={testStatus}
-                setDraft={setDraft}
-                setAPIKey={handleAPIKeyChange}
-                updateConfiguration={updateConfiguration}
-                onTestConnection={() => void testConnection()}
-                onResetStatus={() => {
-                  setTestStatus(undefined);
-                  setError(undefined);
-                }}
-              />
-            ) : (
-              <DataSettings
-                paperCount={paperCount}
-                appVersion={appVersion}
-                isPreview={isPreview}
-                isDataPreview={isDataPreview}
-                onRevealDataFolder={onRevealDataFolder}
-              />
-            )}
+          {tab === "tutorials" ? (
+            <Suspense fallback={<p className="settings-section" role="status">正在打开使用教程…</p>}>
+              <TutorialPanel />
+            </Suspense>
+          ) : (
+            <form
+              className="settings-content"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void save();
+              }}
+            >
+              {tab === "general" ? (
+                <GeneralSettings draft={draft} setDraft={setDraft} />
+              ) : tab === "models" ? (
+                <ModelSettings
+                  draft={draft}
+                  configuration={configuration}
+                  apiKey={apiKey}
+                  testing={testing}
+                  saving={saving}
+                  testStatus={testStatus}
+                  setDraft={setDraft}
+                  setAPIKey={handleAPIKeyChange}
+                  updateConfiguration={updateConfiguration}
+                  onTestConnection={() => void testConnection()}
+                  onResetStatus={() => {
+                    setTestStatus(undefined);
+                    setError(undefined);
+                  }}
+                />
+              ) : (
+                <DataSettings
+                  onReplaySplash={onReplaySplash}
+                  paperCount={paperCount}
+                  appVersion={appVersion}
+                  isPreview={isPreview}
+                  isDataPreview={isDataPreview}
+                  onRevealDataFolder={onRevealDataFolder}
+                />
+              )}
 
-            {error && (
-              <div className="settings-error" role="alert">
-                <Icon name="warning" size={16} />
-                {error}
-              </div>
-            )}
+              {error && (
+                <div className="settings-error" role="alert">
+                  <Icon name="warning" size={16} />
+                  {error}
+                </div>
+              )}
 
-            <footer className="settings-footer">
-              <button
-                className="button secondary-button"
-                onClick={onClose}
-                type="button"
-              >
-                取消
-              </button>
-              <button className="button primary-button" disabled={saving || testing} type="submit">
-                {saving ? "正在保存…" : "保存设置"}
-              </button>
-            </footer>
-          </form>
+              <footer className="settings-footer">
+                <button
+                  className="button secondary-button"
+                  onClick={onClose}
+                  type="button"
+                >
+                  取消
+                </button>
+                <button className="button primary-button" disabled={saving || testing} type="submit">
+                  {saving ? "正在保存…" : "保存设置"}
+                </button>
+              </footer>
+            </form>
+          )}
         </div>
       </div>
     </dialog>
@@ -426,7 +470,7 @@ function GeneralSettings({
             <option value="dark">深色</option>
           </select>
         </label>
-        <p>阅读背景保持清晰，深色模式使用中性 Windows 灰。</p>
+        <p>可以选择冰白、深海蓝，或跟随系统切换外观。</p>
       </div>
       <div className="form-group">
         <label>
@@ -485,7 +529,7 @@ function GeneralSettings({
             gap: "10px",
           }}
         >
-          <h3>竞赛盲审脱敏模式</h3>
+          <h3>盲审脱敏</h3>
           <span
             style={{
               display: "inline-flex",
@@ -533,7 +577,7 @@ function GeneralSettings({
             }}
           />
           <span style={{ lineHeight: 1.5 }}>
-            开启竞赛盲审脱敏模式（录屏、截图与导出材料自动隐藏高校名称、本地用户名路径与自定义姓名）
+            在支持的界面隐藏本机用户名路径、部分高校名称和自定义词条
           </span>
         </label>
         <label
@@ -576,7 +620,7 @@ function GeneralSettings({
           />
         </label>
         <p style={{ margin: 0 }}>
-          开启后也可随时通过窗口顶部工具栏的「盲审脱敏」徽章一键切换；底层真实工作目录与终端会话不受影响。
+          用于匿名评审、截图或录屏。原文件保持不变，导出内容和发送给 AI 的信息仍需自行核对。
         </p>
       </div>
     </div>
@@ -612,7 +656,7 @@ function ModelSettings({
   const presets = providerModelPresets[draft.provider];
   return (
     <div className="settings-section">
-      <SettingsHeading title="AI 模型" description="配置论文分析与实验曲线生成使用的模型服务。" />
+      <SettingsHeading title="AI 模型" description="桌面端访问在线模型时沿用系统代理设置。localhost 和本机回环地址直连。" />
       <div className="form-group">
         <label>
           <span>服务商</span>
@@ -720,12 +764,14 @@ function ModelSettings({
 }
 
 function DataSettings({
+  onReplaySplash,
   paperCount,
   appVersion,
   isPreview,
   isDataPreview,
   onRevealDataFolder,
 }: {
+  onReplaySplash: () => void;
   paperCount: number;
   appVersion: string;
   isPreview: boolean;
@@ -735,8 +781,11 @@ function DataSettings({
   return (
     <div className="settings-section">
       <div className="illuminate-about">
-        <img className="illuminate-logo" src={BRAND_ASSET} alt="" width="62" height="62" />
-        <div><h2>{APP_NAME}</h2><p>{APP_TAGLINE}</p></div>
+        <BrandMark variant="appicon" />
+        <div><h2 className="brand-wordmark">{APP_NAME}</h2><p>{APP_TAGLINE}</p></div>
+        <button className="button secondary-button replay-splash" type="button" onClick={onReplaySplash}>
+          <Icon name="refresh" size={14} />重播启动动效
+        </button>
       </div>
       <dl className="data-summary">
         <div><dt>论文数量</dt><dd>{paperCount} 篇</dd></div>
@@ -766,12 +815,12 @@ function SettingsTabButton({
   onClick,
 }: {
   label: string;
-  icon: "settings" | "spark" | "library";
+  icon: "settings" | "spark" | "library" | "book";
   active: boolean;
   onClick: () => void;
 }) {
   return (
-    <button data-active={active} onClick={onClick} type="button">
+    <button data-active={active} aria-pressed={active} onClick={onClick} type="button">
       <Icon name={icon} size={17} /> {label}
     </button>
   );
@@ -806,7 +855,9 @@ function toErrorMessage(error: unknown): string {
 }
 
 function formatConnectionTestError(error: unknown, provider: Provider): string {
-  const raw = error instanceof Error ? error.message.trim() : "连接测试失败，请检查配置后重试。";
+  const raw = error instanceof Error
+    ? error.message.trim().replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/u, "")
+    : "连接测试失败，请检查配置后重试。";
   if (/保存 API Key/.test(raw)) {
     if (provider === "deepseek") {
       return "请先输入 DeepSeek API Key（或在系统环境变量中配置 DEEPSEEK_API_KEY）。";

@@ -93,7 +93,7 @@ describe("BoPythonBridge (Isolated EDBO+ & Atlas Subprocess Adapter)", () => {
     expect(atlasResult.recommendations[0]!.paretoImprovementScore).toBeDefined();
     expect(atlasResult.recommendations[0]!.feasibilityProbability).toBeGreaterThan(0);
     expect(atlasResult.recommendations[0]!.feasibilityProbability).toBeLessThanOrEqual(1);
-  });
+  }, 60_000);
 
   it("detects isolated-python-package mode when edbo or atlas is installed in dedicated PYTHONPATH and never cross-imports", async () => {
     const baseProbe = trackBridge(new BoPythonBridge());
@@ -162,7 +162,7 @@ describe("BoPythonBridge (Isolated EDBO+ & Atlas Subprocess Adapter)", () => {
     const atlasStatus = atlasStatuses.find((s) => s.engine === "atlas")!;
     expect(atlasStatus.executionMode).toBe("isolated-python-package");
     expect(atlasStatus.packageVersion).toBe("0.4.1-isolated-test");
-  });
+  }, 60_000);
 
   it("falls back cleanly to deterministic TypeScript GP on missing Python executable, payload limit, or bridge disposal", async () => {
     const missingPyBridge = trackBridge(

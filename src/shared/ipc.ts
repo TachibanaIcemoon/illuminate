@@ -1,5 +1,6 @@
 import type { LibraryData, Paper, Preferences, Provider } from "./models.js";
 import type { AtomicModelingAPI } from "./atomic.js";
+import type { LocalWorkspaceAPI } from "./localWorkspace.js";
 import type { WavefunctionNativeAPI } from "./wavefunction.js";
 import type {
   ProjectFileData,
@@ -29,7 +30,7 @@ export interface ProjectLocalReadResult {
   bytes: Uint8Array;
 }
 
-export interface ProjectFilesAPI extends BaseProjectFilesAPI {
+export interface ProjectFilesAPI extends BaseProjectFilesAPI, LocalWorkspaceAPI {
   getLocalFolder(projectID: string): Promise<string | null>;
   pickLocalFolder(projectID: string): Promise<string | null>;
   unbindLocalFolder(projectID: string): Promise<void>;
@@ -50,6 +51,10 @@ export const projectFileChannels = {
   revealLocalFolder: "project-files:reveal-local-folder",
   listLocal: "project-files:list-local",
   readLocal: "project-files:read-local",
+  searchLocal: "project-files:search-local",
+  readLocalChunk: "project-files:read-local-chunk",
+  prepareLocalChange: "project-files:prepare-change",
+  resolveLocalChange: "project-files:resolve-change",
 } as const;
 
 export const unifiedSkillsChannels = {

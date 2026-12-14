@@ -1,4 +1,4 @@
-import { readDcd } from "./dcd";
+import { readDcdFiles } from "./dcd";
 import {
   type LAMMPSImportOptions,
   parseLAMMPSData,
@@ -7,6 +7,7 @@ import {
 import {
   formatFromFilename,
   parseMoleculeText,
+  readXyz,
   validateMoleculeDataset,
 } from "./parsers";
 import {
@@ -56,6 +57,7 @@ async function readStructure(
   options: LAMMPSImportOptions,
   control: MoleculeReadControl,
 ): Promise<MoleculeDataset> {
+  if (file.format === "xyz") return readXyz(file, control);
   const text = await readText(file, control);
   const dataset =
     file.format === "lammps-data"
@@ -212,30 +214,7 @@ export async function readMoleculeFiles(
       "DCD 不含原子身份；请同时选择匹配的 PSF、PDB 或其他结构文件。",
     );
   }
-  const frames = [];
-  for (const file of dcdFiles) {
-    control.signal?.throwIfAborted();
-    const next = await readDcd(file.blob, structure.atoms.length, {
-      signal: control.signal,
-      onProgress: (message) => control.onProgress?.(file.name + " · " + message),
-    });
-    for (const frame of next) {
-      if (
-        frames.length >= MAX_FRAMES ||
-        (frames.length + 1) * structure.atoms.length > MAX_COORDINATES
-      ) {
-        throw new MoleculeParseError(
-          "CAPACITY_EXCEEDED",
-          "DCD 轨迹组合超过项目载入上限。",
-        );
-      }
-      frames.push({
-        ...frame,
-        label:
-          dcdFiles.length > 1 ? file.name + " · " + frame.label : frame.label,
-      });
-    }
-  }
+  const { frames, sampling } = await readDcdFiles(dcdFiles, structure.atoms.length, control);
   const ordered = [...structureFiles, ...dcdFiles];
   const result: MoleculeDataset = {
     format: "dcd",
@@ -244,6 +223,7 @@ export async function readMoleculeFiles(
     sourceUnit: structure.sourceUnit,
     atoms: structure.atoms.map((atom, index) => ({ ...atom, index })),
     frames,
+    sampling,
     bonds: structure.bonds.map((bond) => ({ ...bond })),
     typeMasses: structure.typeMasses ? { ...structure.typeMasses } : undefined,
     sourceFiles: ordered.map((file) => file.name),

@@ -647,7 +647,8 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
       rec.rank,
       rec.candidateId,
       ...varKeys.map((k) => rec.inputs[k] ?? ""),
-      ...objKeys.flatMap((m) => [rec.predictedMeans[m] ?? "", rec.predictedStds[m] ?? ""]),
+      ...objKeys.flatMap<string | number>((m) => campaign.modelDiagnostics.trainedObservationCount
+        ? [rec.predictedMeans[m] ?? "", rec.predictedStds[m] ?? ""] : ["",""]),
       rec.feasibilityProbability,
       rec.acquisitionValue,
       rec.expectedImprovement,
@@ -747,7 +748,6 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
       {/* 1. Campaign Manager & Upstream Data Import Bar */}
       <header className="opt-top-bar">
         <div className="opt-title-group">
-          <span className="opt-skill-pill">/optimization · 贝叶斯多目标寻优</span>
           <select
             aria-label="切换优化轮次"
             className="opt-campaign-select"
@@ -791,7 +791,7 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
             onClick={() => void handleImportFromDesign()}
             title="从项目统一数据存储一键读取 Design 首轮实验因子与样品矩阵"
           >
-            一键导入 Design 矩阵 ({availableDesigns.length})
+            导入实验矩阵 ({availableDesigns.length})
           </button>
           <button
             type="button"
@@ -800,8 +800,10 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
             onClick={() => void handleImportFromSpectrum()}
             title="从项目统一数据存储一键关联 Spectrum / HPLC 批量定量产率与选择性"
           >
-            一键导入 Spectrum 定量 ({availableSpectra.length})
+            导入定量结果 ({availableSpectra.length})
           </button>
+          <details className="focus-details opt-examples">
+            <summary>示例数据</summary>
           <button
             type="button"
             className="opt-btn"
@@ -818,13 +820,14 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
           >
             合成基准: 光还原 (q-EHVI)
           </button>
+          </details>
           {onNavigateToSkill && (
             <button
               type="button"
               className="opt-btn opt-btn-xs"
               onClick={() => onNavigateToSkill("separate", "separate")}
             >
-              前往 Separate 纯化 →
+              分离纯化
             </button>
           )}
         </div>
@@ -833,8 +836,7 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
       {isSyntheticBenchmark && (
         <div className="opt-banner" data-tone="warning" role="status">
           <span>
-            <strong>合成基准数据集标识：</strong>
-            当前展示的数据为明确标记的算法验证/教学合成基准（非真实仪器谱图）。点击上方「一键导入 Design 矩阵」与「一键导入 Spectrum 定量」即可切换为真实实验数据闭环。
+            <strong>当前使用合成示例。</strong> 请导入实验矩阵和定量结果后再分析实际课题。
           </span>
         </div>
       )}
@@ -859,12 +861,14 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
       {/* 2. Engine & Acquisition Configurator */}
       <section className="opt-card">
         <div className="opt-card-header">
-          <div>
-            <h3 className="opt-card-title">优化引擎、高斯过程核函数与采集策略配置</h3>
-            <p className="opt-card-subtitle">
-              EDBO+ 与 Atlas 通过独立子进程 JSON 适配器隔离调用（MIT 协议零代码混用），实时汇报真实执行环境状态
-            </p>
-          </div>
+          <h3 className="opt-card-title">第 {maxRound + 1} 轮 · 推荐 {campaign.batchSize} 组</h3>
+          <button type="button" className="opt-btn opt-btn-primary" disabled={busy}
+            onClick={() => void handleRecalculate()}>
+            {busy ? "正在计算…" : "运行贝叶斯优化"}
+          </button>
+        </div>
+        <details className="focus-details opt-config">
+          <summary>模型与采集参数 · {ENGINE_OPTIONS.find((engine) => engine.id === campaign.engine)?.label}</summary>
           <div className="opt-runtime-badges">
             <span
               className="opt-badge"
@@ -885,7 +889,6 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
               </span>
             )}
           </div>
-        </div>
 
         <div className="opt-config-grid">
           <label className="opt-field">
@@ -978,15 +981,8 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
             />
           </label>
 
-          <button
-            type="button"
-            className="opt-btn opt-btn-primary"
-            disabled={busy}
-            onClick={() => void handleRecalculate()}
-          >
-            {busy ? "正在训练 GP 并求解…" : "运行贝叶斯寻优 (Ask)"}
-          </button>
         </div>
+        </details>
 
         {/* KPI Overview Row */}
         <div className="opt-kpi-row">
@@ -1040,7 +1036,8 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
         </div>
       </section>
 
-      {/* 3. Search Space (Inputs) vs Objectives (Outputs) & Constraints */}
+      <details className="focus-details opt-card">
+        <summary>实验变量 {campaign.variables.length} · 优化目标 {campaign.objectives.length} · 约束 {campaign.constraints.length}</summary>
       <div className="opt-grid-2">
         {/* Input Experimental Factors Card */}
         <section className="opt-card">
@@ -1402,7 +1399,10 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
         </section>
       </div>
 
-      {/* 4. Pareto Front Scatter SVG, 2D Factor Interaction Heatmap & LOO-R² Diagnostics */}
+      </details>
+
+      <details className="focus-details opt-card">
+        <summary>帕累托前沿、响应曲面与模型诊断</summary>
       <div className="opt-grid-3">
         {/* Pareto Front Scatter SVG */}
         <section className="opt-card">
@@ -1849,16 +1849,19 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
         </section>
       </div>
 
-      {/* 5. Ask-Tell Ranked Recommendations & Human Review Gate */}
-      <section className="opt-card">
+      </details>
+
+      {/* Ask-Tell Ranked Recommendations & Human Review Gate */}
+      <section className="opt-card opt-candidates">
         <div className="opt-card-header">
           <div>
             <h3 className="opt-card-title">
-              下一轮推荐实验条件 (Ask-Tell Recommendations · 第 {maxRound + 1} 轮 · 共{" "}
-              {campaign.recommendations.length} 组)
+              推荐条件 · {campaign.recommendations.length} 组
             </h3>
             <p className="opt-card-subtitle">
-              展示各目标预测后验均值与不确定度 (μ ± σ)、采集得分、可行概率与探索占比；勾选后可人工批准归档或一键填入实测结果
+              {campaign.modelDiagnostics.trainedObservationCount
+                ? "预测值附带不确定度。核对条件后可批准归档或填写实测结果。"
+                : "暂无有效训练数据。以下仅为探索点，不能作为已验证的最优条件。"}
             </p>
           </div>
           <div className="opt-item-meta">
@@ -1921,9 +1924,10 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
                     </td>
                     {campaign.objectives.map((obj) => (
                       <td key={obj.metric}>
-                        <strong>{(rec.predictedMeans[obj.metric] ?? 0).toFixed(2)}</strong> ±{" "}
-                        {(rec.predictedStds[obj.metric] ?? 0).toFixed(2)}
-                        {obj.unit ?? ""}
+                        {campaign.modelDiagnostics.trainedObservationCount && rec.predictedMeans[obj.metric] != null
+                          ? <><strong>{rec.predictedMeans[obj.metric]!.toFixed(2)}</strong>
+                            {rec.predictedStds[obj.metric]!=null && " ± "+rec.predictedStds[obj.metric]!.toFixed(2)}{obj.unit ?? ""}</>
+                          : "—"}
                       </td>
                     ))}
                     <td>
@@ -1949,7 +1953,7 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
                     <td>{(rec.explorationRatio * 100).toFixed(0)}%</td>
                     <td style={{ maxWidth: 280 }}>
                       <div style={{ fontSize: 11.5, color: "var(--graphite)", marginBottom: 4 }}>
-                        {rec.rationale}
+                        {campaign.modelDiagnostics.trainedObservationCount ? rec.rationale : "在约束范围内补充观察点，等待实测反馈。"}
                       </div>
                       <button
                         type="button"

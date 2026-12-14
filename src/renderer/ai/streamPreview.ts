@@ -10,7 +10,8 @@ export function workspaceReplyPreview(output: string): string {
 
 export function researchReplyPreview(output: string): string {
   const clean = output.trimStart();
-  if (!clean || clean.startsWith("{")) return "";
+  if (!clean || clean.startsWith("{") || isToolMarkup(clean) ||
+      /(?:^|\n)\s*(?:\x60{3}json\s*)?\{\s*"?(?:action|tool_calls|function_call)?\s*"?\s*:?[^\n]*$/i.test(clean)) return "";
   if (clean.startsWith("```")) {
     const newline = clean.indexOf("\n");
     if (newline < 0 && /^```(?:j(?:s(?:o(?:n)?)?)?)?\s*$/i.test(clean)) return "";

@@ -41,6 +41,7 @@ export { emptyMoleculeAnalysisState, restoreMoleculeAnalysisState } from "./anal
 export type { MoleculeAnalysisState } from "./analysis/state";
 
 export interface MoleculeAnalysisPanelProps {
+  display?: import("./moleculeView").MoleculeDisplaySettings;
   dataset: MoleculeDataset;
   frameIndex: number;
   selectedSerials: readonly number[];
@@ -89,6 +90,7 @@ function defaultDefinition(kind: CVKind, dataset: MoleculeDataset, selectedSeria
 export function MoleculeAnalysisPanel({
   dataset,
   frameIndex,
+  display,
   selectedSerials,
   analysisIndices,
   projectTitle,
@@ -296,6 +298,7 @@ export function MoleculeAnalysisPanel({
       try {
         const context = buildMoleculeContext(dataset, {
           projectTitle,
+            display,
           frameIndex,
           selectedSerials,
           metrics: started.metrics,
@@ -358,7 +361,7 @@ export function MoleculeAnalysisPanel({
     const executeTool = async (call: MoleculeToolCall): Promise<{ text: string; plot?: MoleculePlot }> => {
       switch (call.tool) {
         case "structure_context":
-          return { text: buildMoleculeContext(dataset, { projectTitle, frameIndex, selectedSerials, metrics: stateRef.current.metrics }) };
+            return { text: buildMoleculeContext(dataset, { projectTitle, frameIndex, selectedSerials, display, metrics: stateRef.current.metrics }) };
         case "analyze_trajectory": {
           const metrics = stateRef.current.metrics.length ? stateRef.current.metrics : await runMetrics();
           const plot = metricsPlot(dataset, metrics);

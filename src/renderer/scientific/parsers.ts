@@ -160,7 +160,7 @@ export function parseCSV(text: string, delimiter: string): string[][] {
   flushRow();
   return records;
 }
-function parseDelimited(text: string, filename: string): NumericTable[] {
+function delimiterFor(text: string, filename: string) {
   const first =
     text.split("\n").find((line) => line.trim() && !/^\s*[#@]/.test(line)) ??
     "";
@@ -173,7 +173,7 @@ function parseDelimited(text: string, filename: string): NumericTable[] {
     if (!quoted && c === ";") semi++;
     if (!quoted && c === "\n") break;
   }
-  const delimiter = first.includes("\t")
+  return first.includes("\t")
     ? "\t"
     : semi > comma
       ? ";"
@@ -182,9 +182,10 @@ function parseDelimited(text: string, filename: string): NumericTable[] {
         : first.includes("|")
           ? "|"
           : undefined;
-  const records = delimiter
-    ? parseCSV(text, delimiter)
-    : text.split("\n").map((line) => line.trim().split(/\s+/));
+}
+
+function delimitedTable(filename: string, delimiter: string | undefined, percentages = false) {
+  let index = 0, cells = 0, converted = false;
   let columns: string[] = [],
     rows: (number | null)[][] = [],
     candidate: string[] = [],
@@ -210,6 +211,7 @@ function parseDelimited(text: string, filename: string): NumericTable[] {
           : legends.get(i - 1) || (labels.length === 2 ? yLabel : "") || name,
       );
     const notes: string[] = [];
+    if (converted) notes.push("百分比列按百分点读取。");
     if (missing)
       notes.push(`${missing}个缺失、非数值或非有限单元格记为缺失值。`);
     if (/^HILLS/i.test(filename))
@@ -226,7 +228,8 @@ function parseDelimited(text: string, filename: string): NumericTable[] {
     rows = [];
     missing = 0;
   };
-  records.forEach((record, index) => {
+  const accept = (record: string[]) => {
+    index++;
     if (record.length <= 1 && !record[0]?.trim()) return;
     const raw = record.join(" ").trim(),
       head = record[0]?.trim() ?? "";
@@ -257,7 +260,13 @@ function parseDelimited(text: string, filename: string): NumericTable[] {
       flush();
       return;
     }
-    const values = record.map(numeric);
+    const values = record.map(value => {
+      if (percentages && /^[+-]?\d+(?:\.\d+)?\s*%$/.test(value)) {
+        converted = true;
+        return numeric(value.slice(0,-1));
+      }
+      return numeric(value);
+    });
     if (
       values.every((value) => value === null) &&
       !rows.length &&
@@ -272,7 +281,7 @@ function parseDelimited(text: string, filename: string): NumericTable[] {
         /^(?:|nan|[-+]?inf|na|n\/a|null|none)$/i.test(value.trim()),
       )
     )
-      throw new Error(`第${index + 1}行没有可识别的数值，请检查分隔符。`);
+      throw new Error(`第${index}行没有可识别的数值，请检查分隔符。`);
     if (!columns.length)
       columns =
         candidate.length === values.length
@@ -280,14 +289,32 @@ function parseDelimited(text: string, filename: string): NumericTable[] {
           : values.map((_, i) => `列 ${i + 1}`);
     if (values.length !== columns.length)
       throw new Error(
-        `第${index + 1}行有${values.length}列，表头为${columns.length}列。`,
+        `第${index}行有${values.length}列，表头为${columns.length}列。`,
       );
     rows.push(values);
     missing += values.filter((value) => value === null).length;
     checkSize(rows.length, columns.length);
-  });
-  flush();
-  return tables;
+    cells += values.length;
+    if (cells > MAX_CELLS) throw new Error("导入数据超过300万个单元格。");
+  };
+  return {
+    push(text: string) {
+      const records = delimiter
+        ? parseCSV(text, delimiter)
+        : text.split("\n").map((line) => line.trim().split(/\s+/));
+      records.forEach(accept);
+    },
+    finish() {
+      flush();
+      return tables;
+    },
+  };
+}
+
+function parseDelimited(text: string, filename: string): NumericTable[] {
+  const reader = delimitedTable(filename, delimiterFor(text, filename));
+  reader.push(text);
+  return reader.finish();
 }
 
 function flatten(
@@ -676,12 +703,78 @@ export function parseScientificText(
   return finalizeTables(tables);
 }
 
+export const TABLE_STREAM_THRESHOLD = 8 * 1024 * 1024;
+const tableText = /\.(?:csv|tsv|txt|dat|asc|xy|xvg|xrd|xps|tab|colvar)$/i;
+
+/** Split only on complete records. Quoted newlines, paired quotes, CRLF
+ * and multibyte characters can all cross a read boundary. */
+export async function* delimitedChunks(source: Blob, filename: string, signal?: AbortSignal) {
+  if (!tableText.test(filename)) return;
+  const page = 512 * 1024;
+  signal?.throwIfAborted();
+  const first = new Uint8Array(await source.slice(0, page).arrayBuffer());
+  if ((first[0] === 31 && first[1] === 139) || (first[0] === 80 && first[1] === 75)) return;
+  const encoding = first[0] === 255 && first[1] === 254 ? "utf-16le"
+    : first[0] === 254 && first[1] === 255 ? "utf-16be" : "utf-8";
+  let decoder = new TextDecoder(encoding, {fatal:true});
+  let prefix: string;
+  try {
+    prefix = decoder.decode(first, {stream:true});
+  } catch (error) {
+    if (encoding !== "utf-8") throw error;
+    decoder = new TextDecoder("gb18030", {fatal:true});
+    prefix = decoder.decode(first, {stream:true});
+  }
+  const head = prefix.slice(0,65_536);
+  if (/^\s*[\[{]|##JCAMP|BEGIN IONS|<(\w+:)?(indexed)?mzML\b|Spectral Data File|Frequencies --|SCF Done:|LAMMPS \(/i.test(head) ||
+      head.split(/\r?\n/).some(thermoHeader)) return;
+  const delimiter = delimiterFor(head.replace(/\r\n?/g, "\n"), filename);
+  let tail = "", cr = false;
+  for (let offset = 0; offset < source.size; offset += page) {
+    signal?.throwIfAborted();
+    const end = Math.min(offset + page, source.size);
+    let text = offset ? decoder.decode(await source.slice(offset, end).arrayBuffer(), {stream:true}) : prefix;
+    signal?.throwIfAborted();
+    if (end === source.size) text += decoder.decode();
+    if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)) throw new Error("表格包含二进制数据，请检查文件格式。");
+    if (cr && text.startsWith("\n")) text = text.slice(1);
+    cr = text.endsWith("\r");
+    text = tail + text.replace(/\r\n?/g, "\n");
+    let quoted = false, boundary = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (delimiter && text[i] === '"') quoted = !quoted;
+      if (!quoted && text[i] === "\n") boundary = i+1;
+    }
+    if (boundary) yield {text:text.slice(0,boundary), delimiter};
+    tail = text.slice(boundary);
+    if (tail.length > 1_048_576) throw new Error("单条表格记录过长，请检查引号和分隔符。");
+  }
+  if (tail) yield {text:tail, delimiter};
+}
+
+export async function readDelimitedFile(
+  source: Blob, filename: string, signal?: AbortSignal, percentages = false,
+): Promise<NumericTable[] | undefined> {
+  let reader: ReturnType<typeof delimitedTable> | undefined;
+  for await (const {text,delimiter} of delimitedChunks(source,filename,signal)) {
+    reader ??= delimitedTable(filename, delimiter, percentages);
+    reader.push(text);
+  }
+  return reader && finalizeTables(reader.finish());
+}
+
 export async function readScientificFile(
   source: Blob,
   filename: string,
+  signal?: AbortSignal,
+  percentages = false,
 ): Promise<NumericTable[]> {
+  if (source.size > TABLE_STREAM_THRESHOLD) {
+    const streamed = await readDelimitedFile(source, filename, signal, percentages);
+    if (streamed) return streamed;
+  }
   if (source.size > 64 * 1024 * 1024)
-    throw new Error("单个文件上限为64 MB，请先截取需要的数据。");
+    throw new Error("此格式须整份读取，最多支持 64 MiB。大型数值表可另存为 CSV 或 TSV。");
   let bytes = new Uint8Array(await source.arrayBuffer()),
     name = filename;
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
@@ -731,14 +824,27 @@ function workbookXML(entries: Map<string, Uint8Array>) {
   };
 }
 
-export async function readXlsxRows(bytes: Uint8Array) {
+export async function readXlsxRows(bytes: Uint8Array, percentagePoints=false) {
   const entries = await readZip(bytes);
   if (!entries.has("xl/workbook.xml")) throw new Error("请选择未加密的 XLSX 工作簿。");
-  return xlsxRows(workbookXML(entries), entries);
+  return xlsxRows(workbookXML(entries), entries,percentagePoints);
 }
 
-function xlsxRows(xml: ReturnType<typeof workbookXML>, entries: Map<string, Uint8Array>) {
+function xlsxRows(xml: ReturnType<typeof workbookXML>, entries: Map<string, Uint8Array>,percentagePoints=false) {
     const output: { name: string; rows: unknown[][]; notes: string[] }[] = [];
+    const percentStyles = new Set<number>();
+    if (percentagePoints && entries.has("xl/styles.xml")) {
+      const styles=xml("xl/styles.xml");
+      const ids=new Set(["9","10"]);
+      for(const node of xmlElements(styles,"numFmt")) {
+        const code=(node.getAttribute("formatCode")??"").replace(/"[^"]*"|\\./g,"");
+        if(code.includes("%") && node.hasAttribute("numFmtId")) ids.add(node.getAttribute("numFmtId")!);
+      }
+      const formats=xmlElements(styles,"cellXfs")[0];
+      if(formats) xmlElements(formats,"xf").forEach((xf,index)=>{
+        if(ids.has(xf.getAttribute("numFmtId")??""))percentStyles.add(index);
+      });
+    }
     const workbook = xml("xl/workbook.xml"),
       relationships = xml("xl/_rels/workbook.xml.rels");
     const paths = new Map(
@@ -813,6 +919,8 @@ function xlsxRows(xml: ReturnType<typeof workbookXML>, entries: Map<string, Uint
               throw new Error("Excel共享字符串索引无效。");
             content = strings[at];
           }
+          if (content && (!type || type==="n") && percentStyles.has(Number(cell.getAttribute("s")??0)) &&
+            Number.isFinite(Number(content))) content=String(Number((Number(content)*100).toPrecision(13)));
           if (content) {
             if (column >= MAX_COLUMNS) throw new Error("非空数据超过128列。");
             values[column] = content;

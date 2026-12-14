@@ -233,7 +233,8 @@ def rdkit_to_document(mol, atoms=None, source=None):
     ids = [row["id"] for row in document["atoms"]]
     for bond in mol.GetBonds():
         a, b = ids[bond.GetBeginAtomIdx()], ids[bond.GetEndAtomIdx()]
-        order = 4 if bond.GetIsAromatic() else int(round(bond.GetBondTypeAsDouble()))
+        # RDKit can flag a ring triple bond as aromatic. Preserve its order.
+        order = 3 if bond.GetBondTypeAsDouble() == 3 else 4 if bond.GetIsAromatic() else int(round(bond.GetBondTypeAsDouble()))
         document["bonds"].append({"id": existing.get((a, b), existing.get((b, a), new_id())), "begin": a, "end": b, "order": order, "image": [0, 0, 0]})
     return document
 
@@ -453,11 +454,25 @@ def dispatch(request):
         require(mol.GetNumAtoms() <= 500, "分子构象生成最多支持 500 个原子。")
         settings = AllChem.ETKDGv3()
         settings.randomSeed = 0x5415
-        require(AllChem.EmbedMolecule(mol, settings) == 0, "RDKit 无法生成此分子的合理初始构象。")
+        embedded = AllChem.EmbedMolecule(mol, settings)
+        relaxed_ring = embedded < 0 and any(
+            bond.IsInRing() and bond.GetBondType() == Chem.BondType.TRIPLE for bond in mol.GetBonds())
+        if relaxed_ring:
+            # Linear sp-angle preferences can be incompatible with a small ring.
+            # Keep connectivity, stereochemistry, distance bounds and the seed.
+            settings.useBasicKnowledge = False
+            embedded = AllChem.EmbedMolecule(mol, settings)
+        require(embedded == 0, "RDKit 无法生成此分子的合理初始构象。")
         report = minimize_molecule(mol, p) if p.get("optimize", True) else {"converged": "false", "method": "ETKDGv3 initial geometry"}
+        require(np.isfinite(mol.GetConformer().GetPositions()).all(), "三维构象含无效坐标，未保存。")
         doc = rdkit_to_document(mol)
         doc["title"] = p.get("title", smiles)[:200]
-        return {"structure": doc, "report": report, "warnings": [] if report.get("converged") == "true" else ["初始构象已生成，但未达到力场收敛标准。"]}
+        notices = [] if report.get("converged") == "true" else ["初始构象已生成，但未达到力场收敛标准。"]
+        if relaxed_ring:
+            report["embedding"] = "ETKDGv3 (ring triple bond, useBasicKnowledge=False)"
+            doc["metadata"]["embedding"] = report["embedding"]
+            notices.append("环内三键使用放宽键角偏好的距离几何构象，仅用于结构预览。")
+        return {"structure": doc, "report": report, "warnings": notices}
     if op == "bulk":
         element = p.get("element", "Cu")
         require(element in atomic_numbers and atomic_numbers[element] > 0, "体相元素无效。")

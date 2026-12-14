@@ -63,7 +63,7 @@ export function resetHplcWebAIStatusCache() { statusCache = undefined; }
 export function buildHplcCurveSystemPrompt(): string {
   const metrics = Object.entries(HPLC_CURVE_METRICS).map(([id, info]) => id + " = " + info.label).join("; ");
   return [
-    "你是 Illuminate HPLC Analyzer 的绘图规划助手。用户会用中文或英文描述想要的曲线，你只负责输出 JSON 绘图方案。",
+    "你是 illuminate HPLC Analyzer 的绘图规划助手。用户会用中文或英文描述想要的曲线，你只负责输出 JSON 绘图方案。",
     "严格规则：",
     "1. 只能使用数据摘要 digest 中真实存在的 metric 与 compound key；不要编造化合物、实验组或数值。",
     "2. 所有数值统计由程序重新计算；commentary 只能引用 digest 中给出的 n/min/max/mean/sd/anomalies，不确定时不要写数字。",

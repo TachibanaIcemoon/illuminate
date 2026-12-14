@@ -1,4 +1,5 @@
 import type { IconName } from "../components/Icon";
+import { localFileTools } from "./localFiles";
 import { WORKSPACE_IDS, type WorkspaceID } from "../components/libraryState";
 import { LITERATURE_AGENT_TOOL_NAMES } from "./literatureAgentTools";
 import { researchSkill } from "./researchSkill";
@@ -48,6 +49,7 @@ export const OPEN_SKILL_TOOLS: readonly string[] = [
   "inspect_asset",
   "list_project_files",
   "read_project_file",
+  ...localFileTools,
   "get_project_local_folder",
   "bind_project_local_folder",
   "list_literature_folders",
@@ -216,7 +218,7 @@ export const conversationSkills: readonly ConversationSkill[] = [
     example: "比较这批 UPLC 数据的产率",
     workspace: "research-runs",
     tools: [],
-    aliases: ["调研", "多智能体调研"],
+    aliases: ["调研", "多智能体调研", "研究记录", "调研记录"],
   },
   {
     id: "project",
@@ -224,7 +226,7 @@ export const conversationSkills: readonly ConversationSkill[] = [
     title: "项目与笔记",
     icon: "folder",
     description:
-      "查找当前项目资料、关联本地文件夹、阅读文本文件、管理文献文件夹关联或保存笔记。",
+      "查找、读取和分析本地文件，确认后创建目录、新建或修改文本，也可管理项目资料和笔记。",
     example: "列出当前项目已保存的资料与本地文件夹",
     workspace: "projects",
     namespaces: [
@@ -244,6 +246,7 @@ export const conversationSkills: readonly ConversationSkill[] = [
       "inspect_asset",
       "list_project_files",
       "read_project_file",
+      ...localFileTools,
       "get_project_local_folder",
       "bind_project_local_folder",
       "list_literature_folders",
@@ -255,7 +258,7 @@ export const conversationSkills: readonly ConversationSkill[] = [
       "save_note",
       "open_workspace",
     ],
-    aliases: ["projects", "项目", "资料", "笔记", "文件夹"],
+    aliases: ["projects", "workspace", "files", "项目", "资料", "笔记", "文件夹", "工作区"],
   },
   {
     id: "literature",
@@ -364,6 +367,7 @@ export const conversationSkills: readonly ConversationSkill[] = [
       "list_project_assets",
       "inspect_asset",
       "analyze_spectrum",
+      "spectrum_interpretation",
       "list_hplc_batches",
       "read_hplc_batch",
       "import_hplc_archive",
@@ -385,7 +389,7 @@ export const conversationSkills: readonly ConversationSkill[] = [
     command: "/structure",
     title: "Structure",
     icon: "molecule",
-    description: "读取实际分子结构，计算轨迹 RMSD、回转半径、距离和角度。",
+    description: "查看并调整轨迹的原子追踪、标注、配色、成键截断与周期复制，计算 RMSD、回转半径、距离和角度。",
     example: "计算当前轨迹的 RMSD 和回转半径",
     workspace: "molecules",
     namespaces: ["molecules"],
@@ -403,7 +407,7 @@ export const conversationSkills: readonly ConversationSkill[] = [
     title: "Draw",
     icon: "drawing",
     description:
-      "在对话里绘制分子和反应式，预览图稿并导入或下载 ChemDraw 文件。",
+      "绘制分子和反应式，支持二维图与三维模型联动、导入和下载 ChemDraw 文件。",
     example: "反应 CCO>>CC=O",
     workspace: "drawing",
     namespaces: ["drawing", "reactio-draw"],
@@ -412,6 +416,7 @@ export const conversationSkills: readonly ConversationSkill[] = [
       "inspect_asset",
       "reactio_draw",
       "reactio_import",
+      "modeling_tool",
       "open_workspace",
     ],
     aliases: ["drawing", "绘图", "二维绘图"],
@@ -542,6 +547,11 @@ export const findConversationSkill = (
 };
 
 export function parseConversationSkill(text: string) {
+  if (/^(?:\/preview\s+(?:打开)?|(?:请|帮我|请帮我)?(?:打开|进入|切换到))(?:知识网络|知识图谱|引用网络)[。！!]?$/u.test(text.trim())) {
+    const base=findConversationSkill("preview")!;
+    const target:ConversationSkill={...base,title:"知识网络",workspace:"concepts",defaultSubpage:"knowledge-network"};
+    return {skill:target,topic:""};
+  }
   const match = text.trim().match(/^\/([^\s/]+)(?:\s+([\s\S]+))?$/);
   const skill = match && findConversationSkill(match[1].toLowerCase());
   return skill && match ? { skill, topic: match[2]?.trim() ?? "" } : undefined;

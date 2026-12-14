@@ -17,6 +17,7 @@ export interface ModelingSceneHandle {
 }
 interface Props {
   structure: AtomicStructure;
+  preview?: boolean;
   selected: string[];
   tool: "select" | "move" | "add";
   style: "ball-stick" | "space-filling" | "sticks";
@@ -108,6 +109,7 @@ export function ModelingScene(props: Props) {
       group = new THREE.Group(),
       camera = new THREE.PerspectiveCamera(42, 1, 0.01, 100000);
     camera.position.set(10, 8, 12);
+    if (props.preview) camera.zoom=1.2;
     scene.add(group, new THREE.AmbientLight(0xffffff, 1.6));
     const light = new THREE.DirectionalLight(0xffffff, 2.2);
     light.position.set(8, 12, 15);
@@ -413,22 +415,24 @@ export function ModelingScene(props: Props) {
               c.position[2] + delta[2] + extra[2],
             );
           const axis = end.clone().sub(start).normalize(),
+            viewDirection = props.preview && b.order > 1 ? r.camera.getWorldDirection(new THREE.Vector3()) : undefined,
             side = new THREE.Vector3()
               .crossVectors(
                 axis,
+                viewDirection && Math.abs(axis.dot(viewDirection)) < 0.99 ? viewDirection :
                 Math.abs(axis.z) < 0.9
                   ? new THREE.Vector3(0, 0, 1)
                   : new THREE.Vector3(0, 1, 0),
               )
               .normalize()
-              .multiplyScalar(0.12),
+              .multiplyScalar(props.preview ? 0.165 : 0.12),
             offsets =
               b.order === 2 ? [-0.5, 0.5] : b.order === 3 ? [-1, 0, 1] : [0];
           for (const value of offsets)
             cylinder(
               start.clone().addScaledVector(side, value),
               end.clone().addScaledVector(side, value),
-              b.order > 1 ? 0.06 : 0.085,
+              b.order === 2 || b.order === 3 ? (props.preview ? 0.04 : 0.06) : b.order > 1 ? 0.06 : 0.085,
               material(
                 props.selected.includes(a.id) && props.selected.includes(c.id)
                   ? 0x579de1

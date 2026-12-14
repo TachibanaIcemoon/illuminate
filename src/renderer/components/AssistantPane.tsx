@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { MindNode, Paper } from "../../shared/models";
 import { downloadText } from "../utils/download";
+import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import { MarkdownText } from "./MarkdownText";
 import type { PaperChatProgress } from "../app/usePaperTasks";
@@ -439,7 +440,7 @@ function ChatPanel({
         )}
         {sending && streaming?.reasoning && <details className="numeric-tool-result"><summary>模型返回的思考摘要</summary><MarkdownText text={streaming.reasoning} /></details>}
         {sending && streaming?.text && <article className="chat-message" data-role="assistant"><strong>助手</strong><MarkdownText text={streaming.text} /></article>}
-        {sending && <div className="chat-thinking" role="status"><span />正在生成回答…</div>}
+        {sending && <div role="status"><BrandMark variant="status-pill" message="正在生成回答…" /></div>}
         <div ref={chatEndRef} />
       </div>
       <form

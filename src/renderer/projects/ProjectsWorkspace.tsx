@@ -21,8 +21,6 @@ import type { WorkspaceID } from "../components/libraryState";
 import {
   DATA_MODULES,
   EXPLORE_MODULES,
-  LITERATURE_KNOWLEDGE_ITEM,
-  TERMINAL_MODULE,
 } from "../modules/registry";
 import type { ConversationContext } from "../research/types";
 import {
@@ -289,6 +287,12 @@ export function ProjectsWorkspace({
   useEffect(() => {
     if (!project?.localFolderPath) return;
     void loadLocalDirectory(localSubdir);
+    const refresh=(event:Event)=>{
+      if ((event as CustomEvent<{projectID:string}>).detail?.projectID===project.id)
+        void loadLocalDirectory(localSubdir);
+    };
+    window.addEventListener("illuminate:local-files-changed",refresh);
+    return ()=>window.removeEventListener("illuminate:local-files-changed",refresh);
   }, [project?.id, project?.localFolderPath, localSubdir, loadLocalDirectory]);
 
   useEffect(() => {
@@ -935,14 +939,6 @@ export function ProjectsWorkspace({
         <div className="project-layout">
           <aside className="project-details">
             <section className="project-hero-card">
-              <div className="project-hero-badge">
-                <Icon name="folder" size={13} />
-                <span>
-                  {project.id === DEFAULT_PROJECT_ID
-                    ? "默认工作区 · 独立空间"
-                    : "独立项目工作区"}
-                </span>
-              </div>
               <h2>{displayText(project.name)}</h2>
               <p>
                 {assets.length} 项保存资料 · {linkedPapers.length} 篇关联文献
@@ -995,59 +991,21 @@ export function ProjectsWorkspace({
               )}
             </section>
 
-            <section>
-              <h3>探索 · Explore</h3>
+            <details className="focus-details project-tools">
+              <summary>项目工具</summary>
               <div className="project-module-matrix">
-                {EXPLORE_MODULES.map((mod) => (
-                  <button
-                    key={mod.id}
-                    type="button"
-                    className="project-matrix-card"
-                    onClick={() => onNavigate(mod.workspace)}
-                  >
+                {[...EXPLORE_MODULES, ...DATA_MODULES].map((mod) => (
+                  <button key={mod.id} type="button" className="project-matrix-card"
+                    title={mod.command} onClick={() => onNavigate(mod.workspace)}>
                     <Icon name={mod.icon} size={16} />
-                    <div>
-                      <strong>{mod.title}</strong>
-                      <small>{mod.command}</small>
-                    </div>
+                    <strong>{mod.title}</strong>
                   </button>
                 ))}
               </div>
-            </section>
+            </details>
 
-            <section>
-              <h3>数据 · Data</h3>
-              <div className="project-module-matrix">
-                {DATA_MODULES.map((mod) => (
-                  <button
-                    key={mod.id}
-                    type="button"
-                    className="project-matrix-card"
-                    onClick={() => onNavigate(mod.workspace)}
-                  >
-                    <Icon name={mod.icon} size={16} />
-                    <div>
-                      <strong>{mod.title}</strong>
-                      <small>{mod.command}</small>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            <section>
-              <div className="project-section-heading">
-                <h3>文献文件夹与知识网络</h3>
-                <button
-                  type="button"
-                  className="project-link-btn"
-                  onClick={openLinkedKnowledgeNetwork}
-                >
-                  <Icon name={LITERATURE_KNOWLEDGE_ITEM.icon} size={13} />
-                  <span>知识网络</span>
-                </button>
-              </div>
-              <p>勾选将文献文件夹关联至本项目，或一键用关联文献创建知识网络。</p>
+            <details className="focus-details project-tools">
+              <summary>文献文件夹与知识网络</summary>
               {folders.map((folder) => {
                 const count = folderPaperCounts.get(folder.id) ?? 0;
                 const linked = project.paperFolderIDs.includes(folder.id);
@@ -1082,7 +1040,7 @@ export function ProjectsWorkspace({
               })}
               {!folders.length && (
                 <p className="project-muted-hint">
-                  暂未创建文献文件夹，可在「文献 → 创建文件夹」中新建。
+                  可在「数据 → Preview」创建文献文件夹。
                 </p>
               )}
               <button
@@ -1095,27 +1053,7 @@ export function ProjectsWorkspace({
                   ? `用 ${linkedPapers.length} 篇关联文献构建知识网络`
                   : "打开多文献知识网络"}
               </button>
-            </section>
-
-            <section>
-              <h3>终端 · Terminal</h3>
-              <button
-                type="button"
-                className="project-terminal-card"
-                onClick={() => handleOpenTerminalHere()}
-              >
-                <Icon name={TERMINAL_MODULE.icon} size={18} />
-                <div>
-                  <strong>PowerShell · CMD · SSH</strong>
-                  <small>
-                    {project.localFolderPath
-                      ? `工作目录: ${displayFolderName(project.localFolderPath)}`
-                      : "进入命令行终端 · 支持右侧 AI 实时操控"}
-                  </small>
-                </div>
-                <Icon name="chevron" size={13} />
-              </button>
-            </section>
+            </details>
           </aside>
 
           <div className="project-assets-pane">
@@ -1129,25 +1067,13 @@ export function ProjectsWorkspace({
                 <div className="project-local-folder-title">
                   <div className="project-local-folder-headline">
                     <Icon name="folder" size={18} />
-                    <h3>关联本地文件夹</h3>
-                    <span
-                      className={`project-local-status ${project.localFolderPath ? "is-bound" : "is-unbound"}`}
-                    >
-                      {project.localFolderPath ? "已连接本地目录" : "未关联本地文件夹"}
-                    </span>
+                    <h3>本地文件夹</h3>
                   </div>
-                  <code
-                    className="project-local-path"
-                    title={
-                      project.localFolderPath
-                        ? displayPath(project.localFolderPath)
-                        : undefined
-                    }
-                  >
-                    {project.localFolderPath
-                      ? displayPath(project.localFolderPath)
-                      : "未关联本地文件夹"}
-                  </code>
+                  {project.localFolderPath && (
+                    <code className="project-local-path" title={displayPath(project.localFolderPath)}>
+                      {displayPath(project.localFolderPath)}
+                    </code>
+                  )}
                 </div>
                 <div className="project-local-folder-actions">
                   <button
@@ -1159,7 +1085,7 @@ export function ProjectsWorkspace({
                     <Icon name="folder" size={14} />
                     {project.localFolderPath ? "更换文件夹" : "关联本地文件夹"}
                   </button>
-                  {desktopFilesAPI && (
+                  {desktopFilesAPI && project.localFolderPath && (
                     <button
                       type="button"
                       className="button secondary-button"
@@ -1484,9 +1410,7 @@ export function ProjectsWorkspace({
                 </div>
               ) : (
                 <p className="project-local-unbound-hint">
-                  关联本地实验数据目录（例如含 HPLC 压缩包、谱图、计算输出或代码脚本的文件夹）后，可在此直接浏览子文件夹、预览
-                  CSV/XYZ/MD/代码文件，并在该目录一键开启 PowerShell/CMD 终端或由右侧
-                  AI 助手直接读取。
+                  关联文件夹后，可在这里浏览和预览本地实验文件。
                 </p>
               )}
             </section>
@@ -1494,8 +1418,7 @@ export function ProjectsWorkspace({
             {/* 项目内部已保存资料、导入文件与笔记 */}
             <header className="project-saved-header">
               <div>
-                <h2>项目已保存资料与研究笔记</h2>
-                <p>各功能模块中保存的分析记录、导入文件与 Markdown 笔记统一汇总于此。</p>
+                <h2>项目资料与笔记</h2>
               </div>
               <div className="project-saved-actions">
                 {desktopFilesAPI && (
@@ -1531,13 +1454,13 @@ export function ProjectsWorkspace({
               </div>
             </header>
 
-            <input
+            {(assets.length > 0 || query) && <input
               className="project-asset-search"
               aria-label="搜索项目资料"
               placeholder="搜索资料名称或类型（如 HPLC、数据分析、结构、研究笔记…）"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-            />
+            />}
 
             <div className="project-asset-list">
               {visibleAssets.map((asset) => {

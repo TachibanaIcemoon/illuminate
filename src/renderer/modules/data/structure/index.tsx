@@ -23,6 +23,7 @@ export interface StructureModuleWorkspaceProps
 
 export function StructureModuleWorkspace({
   className = "workspace-molecule",
+  documentRequest,
   initialDataset,
   onDatasetChange,
   projectStore,
@@ -50,6 +51,7 @@ export function StructureModuleWorkspace({
         <LazyMoleculeWorkspace
           key={effectiveProjectID}
           projectID={effectiveProjectID}
+          documentRequest={documentRequest}
           className={className}
           initialDataset={initialDataset}
           onDatasetChange={onDatasetChange}

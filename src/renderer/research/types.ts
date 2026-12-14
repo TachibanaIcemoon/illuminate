@@ -1,3 +1,5 @@
+import { studyMarkdown, type StudyRecord } from "./studyRoute";
+import type { ScientificOutput } from "./chatFiles";
 import { APP_NAME } from "../../shared/brand";
 import type { HplcCurveCommentary, HplcCurveSpec } from "../../shared/hplc/curve-assistant";
 import type { ResearchPaperSearchResult } from "../../shared/ipc";
@@ -70,6 +72,8 @@ export interface ResearchMessage {
   drawing?: { id: string; title: string; namespace?: "reactio-draw" };
   citationNetwork?: { id: string; title: string };
   hplcBatchResult?: ResearchHplcBatchResult;
+  study?: StudyRecord;
+  outputs?: ScientificOutput[];
   researchRun?: ResearchSkillRun;
   skillID?: ConversationSkillID;
 }
@@ -149,9 +153,11 @@ export function conversationMarkdown(
     lines.push(
       `## ${message.role === "user" ? "你" : APP_NAME}`,
       "",
-      message.content,
+      message.study ? studyMarkdown(message.study, message.content) : message.content,
       "",
     );
+    for (const output of message.outputs ?? []) lines.push(
+      "### "+output.title+" · "+output.caption, "", output.summary, "");
     for (const activity of message.tools ?? [])
       lines.push(
         `### ${activity.title}（${activity.state}）`,

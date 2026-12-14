@@ -143,75 +143,20 @@
 .molecule-workspace__body { display: grid; min-width: 0; min-height: 0; grid-template-columns: minmax(0, 1fr) 300px; }
 .molecule-workspace__stage { position: relative; display: grid; min-width: 0; min-height: 0; grid-template-rows: 42px 26px minmax(0, 1fr) auto 28px; overflow: hidden; background: var(--molecule-stage); }
 .molecule-workspace__canvas { position: relative; grid-row: 3; min-width: 0; min-height: 0; overflow: hidden; }
-.molecule-workspace__stage-hint {
-  grid-row: 2;
-  grid-column: 1;
-  align-self: center;
-  overflow: hidden;
-  padding: 0 14px;
-  color: var(--graphite);
-  font-size: 11px;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.molecule-workspace__transport {
-  display: grid;
-  grid-row: 4;
-  grid-template-columns: 26px 26px 48px 26px minmax(30px, 1fr) auto;
-  align-items: center;
-  gap: 6px;
-  min-height: 52px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-}
-.molecule-workspace__transport .button { min-height: 30px; padding: 3px; }
-.molecule-workspace__transport input[type="range"] { min-width: 0; width: 100%; accent-color: var(--system-blue); }
-.molecule-workspace__transport output { min-width: 46px; color: var(--graphite); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.molecule-workspace__view-toolbar { display: flex; grid-row: 1; grid-column: 1; align-items: center; gap: 6px; min-width: 0; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--paper); }
-.molecule-workspace__view-toolbar input { min-width: 40px; flex: 1; }
-.molecule-workspace__view-toolbar input, .molecule-workspace__view-toolbar select { height: 30px; padding: 4px 7px; border: 1px solid var(--line-strong); border-radius: var(--radius-small); color: var(--ink); background: var(--surface); font-size: 12px; }
-.molecule-workspace__view-toolbar > span { color: var(--graphite); font-size: 11px; white-space: nowrap; }
-.molecule-workspace__view-toolbar .icon-button { width: 28px; height: 28px; }
-.molecule-frame-number { display: flex; align-items: center; gap: 5px; color: var(--graphite); font-size: 11px; white-space: nowrap; }
-.molecule-frame-number input { width: 50px; min-width: 0; height: 30px; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--radius-small); color: var(--ink); background: var(--paper); font-size: 12px; }
-.molecule-play-speed { display: flex; grid-row: 2; grid-column: 1 / -1; align-items: center; justify-content: flex-end; gap: 8px; color: var(--graphite); font-size: 11px; }
-.molecule-play-speed select { height: 25px; padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--radius-small); color: var(--ink); background: var(--paper); font-size: 11px; }
 .molecule-workspace__frame-status { display: flex; grid-row: 5; justify-content: space-between; gap: 10px; overflow: hidden; padding: 5px 12px; border-top: 1px solid var(--line); color: var(--graphite); background: var(--paper); font-size: 11px; white-space: nowrap; }
 .molecule-workspace__sampling { margin: 12px 0 0; color: var(--graphite); font-size: 11px; line-height: 1.6; }
 .molecule-source-files { margin-top: 10px; color: var(--graphite); font-size: 11px; }
 .molecule-source-files summary { cursor: pointer; }
 .molecule-source-files ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.7; overflow-wrap: anywhere; }
-.molecule-inspector-tabs { display: flex; position: sticky; z-index: 1; top: -18px; gap: 4px; margin: 16px -16px 0; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
-.molecule-inspector-tabs button { flex: 1; padding: 10px 6px; border: 0; border-bottom: 2px solid transparent; color: var(--graphite); background: transparent; font-size: 13px; cursor: pointer; }
-.molecule-inspector-tabs button[aria-selected="true"] { border-bottom-color: var(--system-blue); color: var(--system-blue-strong); font-weight: 600; }
-.molecule-display-controls details, .molecule-file-exports { padding-block: 14px; border-bottom: 1px solid var(--line); }
-.molecule-display-controls summary, .molecule-file-exports summary { color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; }
-.molecule-display-controls label { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; color: var(--graphite); font-size: 12px; }
-.molecule-display-controls label > select { max-width: 160px; }
-.molecule-display-controls input:not([type="checkbox"]):not([type="range"]):not([type="color"]), .molecule-display-controls select, .molecule-library-dialog input:not([type="checkbox"]), .molecule-library-dialog select { min-width: 0; min-height: 30px; padding: 4px 7px; border: 1px solid var(--line-strong); border-radius: var(--radius-small); color: var(--ink); background: var(--paper); font: inherit; }
-.molecule-display-controls input[type="number"] { width: 70px; }
-.molecule-display-controls input[type="color"] { width: 36px; height: 26px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--surface); }
-.molecule-display-controls input[type="range"] { width: 100%; min-width: 20px; accent-color: var(--system-blue); }
+.molecule-file-exports { padding-block: 14px; border-bottom: 1px solid var(--line); }
+.molecule-file-exports summary { color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; }
+.molecule-library-dialog input:not([type="checkbox"]), .molecule-library-dialog select { min-width: 0; min-height: 30px; padding: 4px 7px; border: 1px solid var(--line-strong); border-radius: var(--radius-small); color: var(--ink); background: var(--paper); font: inherit; }
 .molecule-check { display: flex; justify-content: flex-start !important; align-items: center; gap: 7px !important; font-size: 12px; }
 .molecule-check input { margin: 0; accent-color: var(--system-blue); }
-.molecule-slider { display: flex; align-items: center; gap: 7px; max-width: 150px; min-width: 0; }
-.molecule-slider output { min-width: 36px; text-align: right; color: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums; }
-.molecule-color-field { display: flex; align-items: center; gap: 6px; }
 .molecule-control-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.molecule-display-controls button, .molecule-file-exports button { min-height: 28px; padding: 4px 7px; border: 1px solid var(--line-strong); border-radius: var(--radius-small); color: var(--ink); background: var(--surface); font-size: 11px; cursor: pointer; }
-.molecule-display-controls button:hover:not(:disabled), .molecule-file-exports button:hover { background: var(--hover); }
-.molecule-periodic-directions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 10px; }
-.molecule-type-list { display: grid; gap: 6px; max-height: 180px; overflow: auto; margin-top: 12px; }
-.molecule-type-list > div { display: flex; justify-content: space-between; gap: 10px; color: var(--graphite); font-size: 11px; }
-.molecule-mapping-input { display: grid !important; grid-template-columns: 1fr !important; gap: 6px !important; margin-bottom: 10px; }
-.molecule-mapping-input input { width: 100%; }
-.molecule-category-list { max-height: 220px; overflow: auto; }
-.molecule-category-list label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.molecule-file-exports button { min-height: 28px; padding: 4px 7px; border: 1px solid var(--line-strong); border-radius: var(--radius-small); color: var(--ink); background: var(--surface); font-size: 11px; cursor: pointer; }
+.molecule-file-exports button:hover { background: var(--hover); }
 .molecule-control-note { margin: 10px 0 0; color: var(--graphite); font-size: 11px; line-height: 1.6; }
-.molecule-control-error { color: var(--warning); font-size: 12px; }
 .molecule-library-dialog { width: min(480px, calc(100vw - 40px)); padding: 22px; border: 1px solid var(--line-strong); border-radius: var(--radius-large); color: var(--ink); background: var(--surface-raised); box-shadow: var(--shadow-high); }
 .molecule-library-dialog::backdrop { background: rgb(0 0 0 / 28%); }
 .molecule-library-dialog h2 { margin: 0 0 14px; font-size: 17px; }
@@ -274,15 +219,13 @@
   .molecule-workspace__body { grid-template-columns: minmax(0, 1fr) 260px; }
   .molecule-workspace__inspector { padding: 14px 12px; }
   .molecule-workspace__heading > span { display: none; }
-  .molecule-workspace__transport { gap: 4px; padding-inline: 8px; }
 }
 
 @container molecule (max-width: 720px) {
   .molecule-workspace__content { grid-template-columns: 180px minmax(0, 1fr); overflow-y: auto; }
   .molecule-workspace__body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(340px, 55vh) auto; overflow-y: auto; }
   .molecule-workspace__inspector { overflow: visible; border-top: 1px solid var(--line); border-left: 0; }
-  .molecule-workspace__stage-hint { padding-inline: 8px; font-size: 10px; }
-}
+  }
 
 @container molecule (max-width: 500px) {
   .molecule-workspace__header { gap: 8px; padding-inline: 10px; }

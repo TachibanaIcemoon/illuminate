@@ -1,268 +1,599 @@
-import { useEffect, useImperativeHandle, useRef, type CSSProperties, type Ref } from "react";
-import { ACESFilmicToneMapping, AmbientLight, Box3, BufferGeometry, Color, CylinderGeometry, DirectionalLight, DynamicDrawUsage, Group, InstancedMesh, Line, LineBasicMaterial, LineSegments, Matrix4, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Quaternion, Raycaster, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer } from "three";
+import { useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type Ref } from "react";
+import {
+  AmbientLight,
+  Box3,
+  BufferGeometry,
+  Color,
+  CylinderGeometry,
+  DirectionalLight,
+  DynamicDrawUsage,
+  InstancedMesh,
+  LineBasicMaterial,
+  LineSegments,
+  Matrix4,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  Quaternion,
+  Raycaster,
+  Scene,
+  SphereGeometry,
+  SRGBColorSpace,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { atomDisplayRadius } from "./elements";
-import { displayBonds } from "./bonds";
-import { cellCorners, minimumImageVector, wrapPoint } from "./cellMath";
-import { atomInFrame, atomViewColor, defaultMoleculeDisplay, periodicShifts, visibleAtomIndices, type MoleculeDisplaySettings } from "./moleculeView";
-import type { MoleculeBond, MoleculeDataset, Vector3Tuple } from "./types";
+import { atomDisplayRadius, atomicNumber } from "./elements";
+import { cellCorners } from "./cellMath";
+import { atomInFrame, atomViewColor, defaultMoleculeDisplay, type MoleculeDisplaySettings } from "./moleculeView";
+import { makeSceneFrame, measurementSegments, trackPath, traceRange, type SceneFrame } from "./trajectoryView";
+import { drawSceneOverlay, type LabelAnchor } from "./sceneOverlay";
+import type { MoleculeDataset, Vector3Tuple } from "./types";
 
-export interface MoleculeSceneHandle { resetView(): void; capturePNG(): string | undefined }
+export type ViewAxis = "X" | "Y" | "Z" | "iso";
+export interface MoleculeSceneHandle {
+  resetView(axis?: ViewAxis, fullCell?: boolean): void;
+  centerOn(index: number): void;
+  capturePNG(): string | undefined;
+}
 export interface MoleculeSceneProps {
   dataset: MoleculeDataset;
   frameIndex: number;
   selectedIndices: readonly number[];
   onAtomPick(index: number, additive?: boolean): void;
+  onTogglePlay?(): void;
+  onStep?(delta: number): void;
   display?: MoleculeDisplaySettings;
+  geometry?: SceneFrame;
   className?: string;
   style?: CSSProperties;
   ref?: Ref<MoleculeSceneHandle>;
 }
-interface Runtime {
-  scene: Scene; camera: PerspectiveCamera; renderer: WebGLRenderer; controls: OrbitControls;
-  group: Group; atoms?: InstancedMesh; bonds?: InstancedMesh; cell?: LineSegments; traces: Group; halo?: InstancedMesh; measure?: LineSegments;
-  atomGeometry: SphereGeometry; bondGeometry: CylinderGeometry; atomMaterial: MeshStandardMaterial; bondMaterial: MeshStandardMaterial; cellMaterial: LineBasicMaterial; haloMaterial: MeshBasicMaterial; measureMaterial: LineBasicMaterial;
-  center: Vector3; bounds: Box3; atomIndices: number[]; lastDataset?: MoleculeDataset; lastFrame?: number; lastDisplay?: MoleculeDisplaySettings;
-  traceDataset?: MoleculeDataset; traceKey?: string; selectedColor: Color; background: Color; animationFrame: number;
-  followKey?: string; followCenter?: Vector3;
-}
-const vector = (point: Vector3Tuple) => new Vector3(...point);
-const cellEdges = [[0, 1], [0, 2], [0, 4], [1, 3], [1, 5], [2, 3], [2, 6], [3, 7], [4, 5], [4, 6], [5, 7], [6, 7]];
-function clearTraces(runtime: Runtime) {
-  for (const child of [...runtime.traces.children]) {
-    const line = child as Line<BufferGeometry, LineBasicMaterial>;
-    line.geometry.dispose(); line.material.dispose();
-  }
-  runtime.traces.clear();
-}
-function fitCamera(runtime: Runtime) {
-  const center = runtime.bounds.getCenter(new Vector3());
-  const radius = Math.max(runtime.bounds.getSize(new Vector3()).length() / 2, 1.5);
-  const halfFov = Math.atan(Math.tan(runtime.camera.fov * Math.PI / 360) * Math.min(runtime.camera.aspect, 1));
-  const distance = Math.max(radius / Math.sin(halfFov), 4);
-  runtime.camera.near = Math.max(distance / 1000, .01);
-  runtime.camera.far = Math.max(distance * 100, 1000);
-  runtime.camera.position.copy(center).add(new Vector3(distance * .36, distance * .24, distance));
-  runtime.camera.updateProjectionMatrix();
-  runtime.controls.target.copy(center); runtime.controls.update();
-}
-function updateFrame(runtime: Runtime, dataset: MoleculeDataset, frameIndex: number, selected: readonly number[], display: MoleculeDisplaySettings) {
-  const frame = dataset.frames[frameIndex];
-  if (!frame) return;
-  const datasetChanged = runtime.lastDataset !== dataset;
-  const geometryChanged = datasetChanged || runtime.lastFrame !== frameIndex || runtime.lastDisplay !== display;
-  if (datasetChanged) {
-    const initialBounds = new Box3().setFromPoints(dataset.frames[0].positions.map(vector));
-    runtime.center.copy(initialBounds.getCenter(new Vector3()));
-  }
-  const indices = visibleAtomIndices(dataset, frameIndex, display);
-  const shifts = frame.cell ? periodicShifts(display, indices.length, frame.cell.periodic) : display.selfImage ? [[0, 0, 0] as Vector3Tuple] : [];
-  const count = indices.length * shifts.length;
-  if (!runtime.atoms || runtime.atoms.count !== count) {
-    if (runtime.atoms) { runtime.group.remove(runtime.atoms); runtime.atoms.dispose(); }
-    runtime.atoms = new InstancedMesh(runtime.atomGeometry, runtime.atomMaterial, count);
-    runtime.atoms.instanceMatrix.setUsage(DynamicDrawUsage); runtime.atoms.frustumCulled = false; runtime.group.add(runtime.atoms);
-  }
-  const matrix = new Matrix4(), rotation = new Quaternion(), scale = new Vector3();
-  const picked = new Set(selected);
-  const tracked = new Set(display.trackedSerials);
-  const haloCount = indices.filter(index => tracked.has(dataset.atoms[index].serial)).length * shifts.length;
-  if (!runtime.halo || runtime.halo.count !== haloCount) {
-    if (runtime.halo) { runtime.group.remove(runtime.halo); runtime.halo.dispose(); }
-    runtime.halo = new InstancedMesh(runtime.atomGeometry, runtime.haloMaterial, haloCount);
-    runtime.halo.frustumCulled = false; runtime.group.add(runtime.halo);
-  }
-  const points = frame.cell && display.wrap ? frame.positions.map(point => wrapPoint(frame.cell!, point)) : frame.positions;
-  const translations = shifts.map(shift => frame.cell ? vector(frame.cell.a).multiplyScalar(shift[0]).addScaledVector(vector(frame.cell.b), shift[1]).addScaledVector(vector(frame.cell.c), shift[2]) : new Vector3());
-  runtime.atomIndices = [];
-  runtime.bounds.makeEmpty();
-  let instance = 0, haloIndex = 0;
-  shifts.forEach((shift, shiftIndex) => {
-    const translation = translations[shiftIndex];
-    indices.forEach(index => {
-      const atom = atomInFrame(dataset, index, frameIndex);
-      const position = vector(points[index]).add(translation).sub(runtime.center);
-      runtime.bounds.expandByPoint(position);
-      const radius = display.style === "space-filling" ? ({ H: 1.2, D: 1.2, C: 1.7, N: 1.55, O: 1.52, F: 1.47, P: 1.8, S: 1.8, Cl: 1.75 }[atom.element] ?? 1.8) : display.style === "sticks" ? display.bondRadius * 1.15 : display.style === "backbone" ? .2 : atomDisplayRadius(atom);
-      matrix.compose(position, rotation, scale.setScalar(radius));
-      runtime.atoms!.setMatrixAt(instance, matrix);
-      if (tracked.has(atom.serial)) {
-        matrix.compose(position, rotation, scale.setScalar(radius * 1.18));
-        runtime.halo!.setMatrixAt(haloIndex++, matrix);
-      }
-      const color = picked.has(index) ? runtime.selectedColor.clone() : new Color(atomViewColor(atom, display));
-      if (shift.some(Boolean)) color.lerp(runtime.background, .2);
-      runtime.atoms!.setColorAt(instance, color);
-      runtime.atomIndices.push(index); instance += 1;
-    });
-  });
-  runtime.atoms.instanceMatrix.needsUpdate = true;
-  runtime.halo.instanceMatrix.needsUpdate = true;
-  if (runtime.atoms.instanceColor) runtime.atoms.instanceColor.needsUpdate = true;
-  if (geometryChanged) {
-    const visible = new Set(indices);
-    let bonds: MoleculeBond[] = display.style === "space-filling" ? [] : displayBonds(dataset, frameIndex, display).filter(bond => visible.has(bond.a) && visible.has(bond.b));
-    if (display.style === "backbone") {
-      bonds = [];
-      for (let index = 1; index < indices.length; index += 1) {
-        const a = indices[index - 1], b = indices[index];
-        if (dataset.atoms[a].chain === dataset.atoms[b].chain && vector(points[a]).distanceTo(vector(points[b])) < 6) bonds.push({ a, b, source: "inferred" });
-      }
-    }
-    if (runtime.bonds) { runtime.group.remove(runtime.bonds); runtime.bonds.dispose(); }
-    runtime.bonds = new InstancedMesh(runtime.bondGeometry, runtime.bondMaterial, bonds.length * shifts.length);
-    runtime.bonds.frustumCulled = false;
-    runtime.group.add(runtime.bonds);
-    const up = new Vector3(0, 1, 0);
-    let bondIndex = 0;
-    translations.forEach(translation => bonds.forEach(bond => {
-      const start = vector(points[bond.a]).add(translation).sub(runtime.center);
-      const delta = frame.cell && display.wrap ? vector(minimumImageVector(frame.cell, frame.positions[bond.a], frame.positions[bond.b])) : vector(points[bond.b]).sub(vector(points[bond.a]));
-      const length = delta.length();
-      const midpoint = start.clone().addScaledVector(delta, .5);
-      rotation.setFromUnitVectors(up, delta.clone().normalize());
-      matrix.compose(midpoint, rotation, scale.set(display.bondRadius, length, display.bondRadius));
-      runtime.bonds!.setMatrixAt(bondIndex++, matrix);
-    }));
-    runtime.bonds.instanceMatrix.needsUpdate = true;
-    if (runtime.cell) { runtime.group.remove(runtime.cell); runtime.cell.geometry.dispose(); runtime.cell = undefined; }
-    if (frame.cell && display.showCell) {
-      const corners = cellCorners(frame.cell).map(point => vector(point).sub(runtime.center));
-      corners.forEach(point => runtime.bounds.expandByPoint(point));
-      const geometry = new BufferGeometry().setFromPoints(cellEdges.flatMap(([a, b]) => [corners[a], corners[b]]));
-      runtime.cell = new LineSegments(geometry, runtime.cellMaterial); runtime.group.add(runtime.cell);
-    }
-  }
-  if (runtime.measure) { runtime.group.remove(runtime.measure); runtime.measure.geometry.dispose(); runtime.measure = undefined; }
-  if (selected.length === 2) {
-    const first = vector(points[selected[0]]).sub(runtime.center);
-    const second = frame.cell && display.wrap ? first.clone().add(vector(minimumImageVector(frame.cell, frame.positions[selected[0]], frame.positions[selected[1]]))) : vector(points[selected[1]]).sub(runtime.center);
-    runtime.measure = new LineSegments(new BufferGeometry().setFromPoints([first, second]), runtime.measureMaterial); runtime.group.add(runtime.measure);
-  }
-  const traceKey = `${display.trackedSerials.join(",")}:${display.wrap}`;
-  if (runtime.traceDataset !== dataset || runtime.traceKey !== traceKey) {
-    clearTraces(runtime);
-    display.trackedSerials.forEach(serial => {
-      const index = dataset.atoms.findIndex(atom => atom.serial === serial);
-      if (index < 0) return;
-      const vertices: Vector3[] = [];
-      for (let position = 1; position < dataset.frames.length; position += 1) {
-        const previous = dataset.frames[position - 1], current = dataset.frames[position];
-        const a = display.wrap && previous.cell ? wrapPoint(previous.cell, previous.positions[index]) : previous.positions[index];
-        const b = display.wrap && current.cell ? wrapPoint(current.cell, current.positions[index]) : current.positions[index];
-        if (current.cell && display.wrap) {
-          const shortest = vector(minimumImageVector(current.cell, a, b)).length();
-          if (vector(a).distanceTo(vector(b)) > shortest + .001) continue;
-        }
-        vertices.push(vector(a).sub(runtime.center), vector(b).sub(runtime.center));
-      }
-      const line = new LineSegments(new BufferGeometry().setFromPoints(vertices), new LineBasicMaterial({ color: runtime.selectedColor, transparent: true, opacity: .65 }));
-      runtime.traces.add(line);
-    });
-    runtime.traceDataset = dataset; runtime.traceKey = traceKey;
-  }
-  for (const child of runtime.traces.children) (child as LineSegments<BufferGeometry, LineBasicMaterial>).material.color.copy(runtime.selectedColor);
-  if (display.followTracked && display.trackedSerials.length) {
-    const trackedPoints = dataset.atoms.flatMap((atom, index) => display.trackedSerials.includes(atom.serial) ? [vector(points[index]).sub(runtime.center)] : []);
-    if (trackedPoints.length) {
-      const target = trackedPoints.reduce((sum, point) => sum.add(point), new Vector3()).divideScalar(trackedPoints.length);
-      const followKey = display.trackedSerials.join(",");
-      if (!datasetChanged && runtime.followCenter && runtime.followKey === followKey) {
-        const change = target.clone().sub(runtime.followCenter);
-        runtime.camera.position.add(change); runtime.controls.target.add(change);
-      }
-      runtime.followCenter = target; runtime.followKey = followKey;
-    }
-  } else { runtime.followCenter = undefined; runtime.followKey = undefined; }
-  if (runtime.bounds.isEmpty()) runtime.bounds.set(new Vector3(-1, -1, -1), new Vector3(1, 1, 1));
-  if (datasetChanged) fitCamera(runtime);
-  runtime.lastDataset = dataset; runtime.lastFrame = frameIndex; runtime.lastDisplay = display;
+interface View {
+  dataset: MoleculeDataset;
+  frameIndex: number;
+  selectedIndices: readonly number[];
+  onAtomPick: MoleculeSceneProps["onAtomPick"];
+  display: MoleculeDisplaySettings;
+  geometry: SceneFrame;
 }
 
-export function MoleculeScene({ dataset, frameIndex, selectedIndices, onAtomPick, display, className, style, ref }: MoleculeSceneProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const runtimeRef = useRef<Runtime | undefined>(undefined);
-  const defaultDisplay = useRef(defaultMoleculeDisplay());
-  const view = useRef({ dataset, frameIndex, selectedIndices, display: display ?? defaultDisplay.current, onAtomPick });
-  useEffect(() => { view.current = { dataset, frameIndex, selectedIndices, display: display ?? defaultDisplay.current, onAtomPick }; });
-  useImperativeHandle(ref, () => ({
-    resetView() { const runtime = runtimeRef.current; if (runtime) { fitCamera(runtime); runtime.renderer.render(runtime.scene, runtime.camera); } },
-    capturePNG() { const runtime = runtimeRef.current; if (!runtime) return undefined; runtime.renderer.render(runtime.scene, runtime.camera); return runtime.renderer.domElement.toDataURL("image/png"); },
-  }), []);
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const scene = new Scene(), camera = new PerspectiveCamera(42, 1, .01, 10000);
-    const renderer = new WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.outputColorSpace = SRGBColorSpace; renderer.toneMapping = ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
-    const canvas = renderer.domElement;
-    canvas.tabIndex = 0; canvas.setAttribute("aria-label", "分子三维视图。拖动旋转，滚轮缩放，Ctrl 多选原子，双击复位。");
-    Object.assign(canvas.style, { display: "block", width: "100%", height: "100%", touchAction: "none" });
-    container.appendChild(canvas);
-    const controls = new OrbitControls(camera, canvas);
-    controls.enableDamping = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    controls.dampingFactor = .08; controls.minDistance = .25; controls.maxDistance = 100000;
-    scene.add(new AmbientLight(0xcfe4ec, 1.8));
-    const key = new DirectionalLight(0xffffff, 3.1); key.position.set(5, 7, 9); scene.add(key);
-    const fill = new DirectionalLight(0x81a9c5, 1.3); fill.position.set(-7, -2, 5); scene.add(fill);
-    const group = new Group(), traces = new Group(); scene.add(group, traces);
-    const runtime: Runtime = { scene, camera, renderer, controls, group, traces, atomGeometry: new SphereGeometry(1, 24, 18), bondGeometry: new CylinderGeometry(1, 1, 1, 10), atomMaterial: new MeshStandardMaterial({ color: 0xffffff, roughness: .48, metalness: .03 }), bondMaterial: new MeshStandardMaterial({ color: 0x9aa8ae, roughness: .58 }), cellMaterial: new LineBasicMaterial({ transparent: true, opacity: .8 }), haloMaterial: new MeshBasicMaterial({ color: 0xc66da4, wireframe: true, transparent: true, opacity: .65 }), measureMaterial: new LineBasicMaterial({ color: 0x1769e0 }), center: new Vector3(), bounds: new Box3(), atomIndices: [], selectedColor: new Color(), background: new Color(), animationFrame: 0 };
-    runtimeRef.current = runtime;
-    const draw = () => {
-      const current = view.current;
-      const css = getComputedStyle(container);
-      runtime.background.set(current.display.background || css.getPropertyValue("--molecule-stage").trim() || "#f7f9fc");
-      scene.background = runtime.background;
-      runtime.selectedColor.set(css.getPropertyValue("--system-blue").trim() || "#1769e0");
-      runtime.measureMaterial.color.copy(runtime.selectedColor);
-      runtime.cellMaterial.color.set(css.getPropertyValue("--line-strong").trim() || "#c4cedb");
-      updateFrame(runtime, current.dataset, current.frameIndex, current.selectedIndices, current.display);
-      renderer.render(scene, camera);
-    };
-    const resize = () => {
-      const previous = camera.aspect;
-      const width = Math.max(container.clientWidth, 1), height = Math.max(container.clientHeight, 1);
-      renderer.setSize(width, height, false); camera.aspect = width / height;
-      if (runtime.lastDataset) {
-        const tan = Math.tan(camera.fov * Math.PI / 360);
-        const ratio = Math.sin(Math.atan(tan * Math.min(previous, 1))) / Math.sin(Math.atan(tan * Math.min(camera.aspect, 1)));
-        camera.position.sub(controls.target).multiplyScalar(ratio).add(controls.target);
+const vec = (point: Vector3Tuple) => new Vector3(...point);
+const edges = [
+  [0, 1],
+  [0, 2],
+  [0, 4],
+  [1, 3],
+  [1, 5],
+  [2, 3],
+  [2, 6],
+  [3, 7],
+  [4, 5],
+  [4, 6],
+  [5, 7],
+  [6, 7],
+];
+const vdw: Record<string, number> = {
+  H: 1.2,
+  D: 1.2,
+  C: 1.7,
+  N: 1.55,
+  O: 1.52,
+  F: 1.47,
+  P: 1.8,
+  S: 1.8,
+  Cl: 1.75,
+};
+
+function createViewer(host: HTMLDivElement) {
+  const scene = new Scene();
+  const camera = new PerspectiveCamera(38, 1, 0.01, 10000);
+  const renderer = new WebGLRenderer({ antialias: true, alpha: false });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = SRGBColorSpace;
+  const canvas = renderer.domElement;
+  canvas.tabIndex = 0;
+  canvas.setAttribute(
+    "aria-label",
+    "分子三维视图。拖动旋转，右键平移，滚轮缩放，Ctrl 多选，双击复位。空格播放或暂停，左右箭头切换帧。",
+  );
+  const overlay = document.createElement("canvas");
+  overlay.className = "trajectory-annotations";
+  overlay.setAttribute("aria-hidden", "true");
+  const hint = document.createElement("div");
+  hint.className = "trajectory-hover";
+  hint.hidden = true;
+  host.append(canvas, overlay, hint);
+  camera.up.set(0, 0, 1);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  controls.dampingFactor = 0.14;
+  controls.minDistance = 0.15;
+  controls.maxDistance = 10_000_000;
+  scene.add(new AmbientLight(0xe8efff, 1.7));
+  const key = new DirectionalLight(0xfffaff, 2.1),
+    fill = new DirectionalLight(0xb3dcff, 1.15);
+  // Keep the key light in camera space so atoms stay legible from both sides.
+  key.position.set(-4, 6, 7);
+  fill.position.set(5, -2, 3);
+  camera.add(key, fill);
+  scene.add(camera);
+  const sphere = new SphereGeometry(1, 24, 16);
+  const lowSphere = new SphereGeometry(1, 10, 8);
+  const cylinder = new CylinderGeometry(1, 1, 1, 10);
+  const atomMaterial = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.46, metalness: 0.04 });
+  const bondMaterial = new MeshStandardMaterial({ color: 0x8797ad, roughness: 0.55 });
+  const cellMaterial = new LineBasicMaterial({ transparent: true, opacity: 0.58 });
+  const measureMaterial = new LineBasicMaterial({ color: 0x157bff, depthTest: false, transparent: true });
+  const trailMaterial = new LineBasicMaterial({ depthTest: false, transparent: true, opacity: 0.92 });
+  const cellLines = new LineSegments(new BufferGeometry(), cellMaterial);
+  const measure = new LineSegments(new BufferGeometry(), measureMaterial);
+  measure.renderOrder = 3;
+  scene.add(cellLines, measure);
+  const trails: { line: LineSegments; ends: number[] }[] = [];
+  const clearTrails = () => {
+    for (const { line } of trails) {
+      scene.remove(line);
+      line.geometry.dispose();
+    }
+    trails.length = 0;
+  };
+  let atoms: InstancedMesh | undefined, bonds: InstancedMesh | undefined;
+  function instances(
+    current: InstancedMesh | undefined,
+    count: number,
+    geometry: BufferGeometry,
+    material: MeshStandardMaterial,
+  ) {
+    if (!current || current.instanceMatrix.count < count || current.geometry !== geometry) {
+      if (current) {
+        scene.remove(current);
+        current.dispose();
       }
-      camera.updateProjectionMatrix(); renderer.render(scene, camera);
-    };
-    const resizeObserver = new ResizeObserver(resize); resizeObserver.observe(container); resize(); draw();
-    const themeObserver = new MutationObserver(draw); themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    const systemTheme = window.matchMedia("(prefers-color-scheme: dark)"); systemTheme.addEventListener("change", draw);
-    let pointerDown: Vector2 | undefined;
-    const coordinates = (event: PointerEvent) => new Vector2(event.clientX, event.clientY);
-    const onDown = (event: PointerEvent) => { pointerDown = coordinates(event); };
-    const onUp = (event: PointerEvent) => {
-      if (!pointerDown || pointerDown.distanceTo(coordinates(event)) > 5 || !runtime.atoms) return;
-      pointerDown = undefined;
-      const box = canvas.getBoundingClientRect();
-      const ray = new Raycaster(); ray.setFromCamera(new Vector2((event.clientX - box.left) / box.width * 2 - 1, -(event.clientY - box.top) / box.height * 2 + 1), camera);
-      const hit = ray.intersectObject(runtime.atoms)[0];
-      if (hit?.instanceId !== undefined) view.current.onAtomPick(runtime.atomIndices[hit.instanceId], event.ctrlKey || event.metaKey || event.shiftKey);
-    };
-    const onDouble = () => { fitCamera(runtime); renderer.render(scene, camera); };
-    canvas.addEventListener("pointerdown", onDown); canvas.addEventListener("pointerup", onUp); canvas.addEventListener("dblclick", onDouble);
-    const animate = () => { controls.update(); renderer.render(scene, camera); runtime.animationFrame = requestAnimationFrame(animate); }; animate();
+      current = new InstancedMesh(geometry, material, Math.max(1, Math.ceil(count * 1.15)));
+      current.instanceMatrix.setUsage(DynamicDrawUsage);
+      current.frustumCulled = false;
+      scene.add(current);
+    }
+    current.count = count;
+    return current;
+  }
+
+  let view: View | undefined,
+    trailKey = "",
+    followKey = "",
+    lastRepeat = "";
+  let animation = 0,
+    disposed = false;
+  let anchors: LabelAnchor[] = [];
+  const center = new Vector3(),
+    bounds = new Box3(),
+    atomBounds = new Box3(),
+    background = new Color();
+  scene.background = background;
+  const positions: Vector3[] = [];
+  function render() {
+    if (!view || disposed) return;
+    renderer.render(scene, camera);
+    const dark = background.r * 0.213 + background.g * 0.715 + background.b * 0.072 < 0.33;
+    drawSceneOverlay(overlay, camera, anchors, view.display, view.dataset, view.frameIndex, dark);
+  }
+  function schedule() {
+    if (animation || disposed) return;
+    animation = requestAnimationFrame(() => {
+      animation = 0;
+      controls.update();
+      render();
+    });
+  }
+  controls.addEventListener("change", schedule);
+
+  const fit = (axis?: ViewAxis, fullCell = false) => {
+    const box = fullCell || atomBounds.isEmpty() ? bounds : atomBounds;
+    const target = box.getCenter(new Vector3());
+    const direction =
+      axis === "X"
+        ? new Vector3(1, 0, 0)
+        : axis === "Y"
+          ? new Vector3(0, 1, 0)
+          : axis === "Z"
+            ? new Vector3(0, -0.000001, 1)
+            : axis === "iso"
+              ? view?.dataset.frames[view.frameIndex].cell
+                ? new Vector3(0.24, -1, 0.19)
+                : new Vector3(0.2, -0.42, 1)
+              : camera.position.clone().sub(controls.target).normalize();
+    // Fit against the screen extents, not the bounding sphere of vacuum plus atoms.
+    direction.normalize();
+    const right = new Vector3().crossVectors(camera.up, direction).normalize();
+    const up = new Vector3().crossVectors(direction, right);
+    const half = box.getSize(new Vector3()).multiplyScalar(0.5);
+    const tan = Math.tan((camera.fov * Math.PI) / 360);
+    let distance = 2.6;
+    for (const i of [-1, 1])
+      for (const j of [-1, 1])
+        for (const k of [-1, 1]) {
+          const p = new Vector3(i * half.x, j * half.y, k * half.z);
+          const size = Math.max(Math.abs(p.dot(right)) / camera.aspect, Math.abs(p.dot(up)));
+          distance = Math.max(distance, p.dot(direction) + (1.1 * size) / tan);
+        }
+    camera.near = Math.max(distance / 5000, 0.001);
+    camera.far = Math.max(distance * 200, 1000);
+    camera.position.copy(target).addScaledVector(direction.normalize(), distance);
+    camera.updateProjectionMatrix();
+    controls.target.copy(target);
+    controls.update();
+    render();
+  };
+  function centerOn(index: number) {
+    if (!view?.geometry.points[index]) return;
+    const target = vec(view.geometry.points[index]).sub(center);
+    camera.position.add(target.clone().sub(controls.target));
+    controls.target.copy(target);
+    controls.update();
+    render();
+  }
+
+  function update(next: View) {
+    const { dataset, frameIndex, selectedIndices, display, geometry } = next;
+    const { indices, shifts, offsets, points } = geometry;
+    const frame = dataset.frames[frameIndex];
+    const reset = view?.dataset.frames[0].positions !== dataset.frames[0].positions;
+    const rebuild = view?.geometry !== geometry;
+    view = next;
+    hint.hidden = true;
+    if (reset)
+      center.copy(new Box3().setFromPoints(dataset.frames[0].positions.map(vec)).getCenter(new Vector3()));
+    const css = getComputedStyle(host);
+    background.set(display.background || css.backgroundColor || "#f7f9fc");
+    const dark = background.r * 0.213 + background.g * 0.715 + background.b * 0.072 < 0.33;
+    cellMaterial.color.set(dark ? "#8cafe0" : "#8096b4");
+    trailMaterial.color.set(display.trailColor);
+    const selected = new Set(selectedIndices),
+      tracked = new Set(display.trackedSerials);
+    const count = indices.length * shifts.length;
+    atoms = instances(atoms, count, count > 5000 ? lowSphere : sphere, atomMaterial);
+    const transform = new Matrix4(),
+      q = new Quaternion(),
+      scale = new Vector3();
+    const translations = offsets.map(vec);
+    positions.length = count;
+    anchors = [];
+    bounds.makeEmpty();
+    let labelBudget = 5000;
+    let instance = 0;
+    const paint = indices.map((index) => {
+      const atom = atomInFrame(dataset, index, frameIndex);
+      const r =
+        display.style === "space-filling"
+          ? (vdw[atom.element] ?? 1.8)
+          : display.style === "sticks"
+            ? display.bondRadius * 1.2
+            : display.style === "backbone"
+              ? 0.2
+              : atomDisplayRadius(atom);
+      return {
+        color: new Color(atomViewColor(atom, display)),
+        radius: r * display.atomScale,
+        tracked: tracked.has(atom.serial),
+      };
+    });
+    for (let tile = 0; tile < translations.length; tile++) {
+      const translation = translations[tile];
+      for (let i = 0; i < indices.length; i++) {
+        const index = indices[i],
+          { radius, color, tracked: isTracked } = paint[i];
+        const p = (positions[instance] ??= new Vector3());
+        p.fromArray(points[index]).sub(center).add(translation);
+        bounds.expandByPoint(p);
+        transform.compose(p, q, scale.setScalar(radius));
+        atoms.setMatrixAt(instance, transform);
+        atoms.setColorAt(instance, color);
+        const picked = selected.has(index);
+        const primary = tile === 0;
+        if (
+          primary &&
+          (picked || isTracked || (display.labels !== "off" && display.labelScope === "all" && labelBudget-- > 0))
+        ) {
+          anchors.push({ atom: index, position: p, radius, selected: picked, tracked: isTracked, primary });
+        }
+        instance++;
+      }
+    }
+    atoms.instanceMatrix.needsUpdate = true;
+    atoms.boundingSphere = null;
+    if (atoms.instanceColor) atoms.instanceColor.needsUpdate = true;
+    atomBounds.copy(bounds).expandByScalar(paint.reduce((max, a) => Math.max(max, a.radius), 0.4));
+
+    if (rebuild) {
+      bonds = instances(bonds, geometry.edges.length, cylinder, bondMaterial);
+      const delta = new Vector3(),
+        midpoint = new Vector3(),
+        up = new Vector3(0, 1, 0);
+      for (let i = 0; i < geometry.edges.length; i++) {
+        const [a, b] = geometry.edges[i];
+        delta.subVectors(positions[b], positions[a]);
+        const length = delta.length();
+        midpoint.copy(positions[a]).addScaledVector(delta, 0.5);
+        q.setFromUnitVectors(up, delta.normalize());
+        bonds.setMatrixAt(
+          i,
+          transform.compose(midpoint, q, scale.set(display.bondRadius, length, display.bondRadius)),
+        );
+      }
+      bonds.instanceMatrix.needsUpdate = true;
+      const vertices: Vector3[] = [];
+      if (frame.cell && display.showCell) {
+        const corners = cellCorners(frame.cell).map((point) => vec(point).sub(center));
+        for (const offset of translations)
+          for (const [a, b] of edges)
+            vertices.push(corners[a].clone().add(offset), corners[b].clone().add(offset));
+      }
+      cellLines.visible = vertices.length > 0;
+      cellLines.geometry.dispose();
+      cellLines.geometry = new BufferGeometry().setFromPoints(vertices);
+    }
+    if (frame.cell && display.showCell)
+      for (const point of cellCorners(frame.cell)) {
+        for (const offset of translations) bounds.expandByPoint(vec(point).sub(center).add(offset));
+      }
+    measure.visible = selectedIndices.length === 2;
+    if (measure.visible) {
+      const [a, b] = selectedIndices;
+      const segments = measurementSegments(points[a], points[b], display.wrap ? frame.cell : undefined);
+      measure.geometry.dispose();
+      measure.geometry = new BufferGeometry().setFromPoints(segments.map((p) => vec(p).sub(center)));
+    }
+
+    const traceID = [...tracked].join(",") + ":" + display.wrap + ":" + display.showTrails;
+    if (reset || traceID !== trailKey) {
+      clearTrails();
+      if (display.showTrails)
+        for (const serial of tracked) {
+          const index = dataset.atoms.findIndex((a) => a.serial === serial);
+          if (index < 0) continue;
+          const { segments, ends } = trackPath(dataset, index, display.wrap);
+          const line = new LineSegments(
+            new BufferGeometry().setFromPoints(segments.map((p) => vec(p).sub(center))),
+            trailMaterial,
+          );
+          line.renderOrder = 2;
+          line.frustumCulled = false;
+          scene.add(line);
+          trails.push({ line, ends });
+        }
+      trailKey = traceID;
+    }
+    for (const { line, ends } of trails) {
+      const { first, count } = traceRange(ends, frameIndex, display.trailFrames);
+      line.geometry.setDrawRange(first, count);
+    }
+    if (bounds.isEmpty()) bounds.set(new Vector3(-1, -1, -1), new Vector3(1, 1, 1));
+    else bounds.expandByScalar(paint.reduce((max, a) => Math.max(max, a.radius), 0.4));
+    const repeat = shifts.length + ":" + shifts.at(-1)?.join(",");
+    if (reset || lastRepeat !== repeat) fit(reset ? "iso" : undefined);
+    lastRepeat = repeat;
+    const following = display.followTracked ? display.trackedSerials[0] : undefined;
+    if (following !== undefined) {
+      const index = dataset.atoms.findIndex((a) => a.serial === following);
+      const id = following + ":" + frameIndex + ":" + repeat + ":" + display.wrap;
+      if (index >= 0 && (reset || followKey !== id)) centerOn(index);
+      followKey = id;
+    } else followKey = "";
+    render();
+  }
+  const resize = () => {
+    const w = Math.max(1, host.clientWidth),
+      h = Math.max(1, host.clientHeight);
+    if (w < 2 || h < 2) return;
+    renderer.setSize(w, h, false);
+    overlay.width = canvas.width;
+    overlay.height = canvas.height;
+    const before = camera.aspect;
+    camera.aspect = w / h;
+    if (view) {
+      const tan = Math.tan((camera.fov * Math.PI) / 360);
+      const ratio =
+        Math.sin(Math.atan(tan * Math.min(before, 1))) / Math.sin(Math.atan(tan * Math.min(camera.aspect, 1)));
+      camera.position.sub(controls.target).multiplyScalar(ratio).add(controls.target);
+    }
+    camera.updateProjectionMatrix();
+    render();
+  };
+  const observer = new ResizeObserver(resize);
+  observer.observe(host);
+  resize();
+  const themeChanged = () => {
+    if (view) update(view);
+  };
+  const themeObserver = new MutationObserver(themeChanged);
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  const theme = window.matchMedia("(prefers-color-scheme: dark)");
+  theme.addEventListener("change", themeChanged);
+
+  let start: Vector2 | undefined,
+    hover = 0;
+  const ray = new Raycaster();
+  function pick(e: PointerEvent) {
+    if (!atoms?.count || !view) return;
+    const box = canvas.getBoundingClientRect();
+    ray.setFromCamera(
+      new Vector2(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2),
+      camera,
+    );
+    const hit = ray.intersectObject(atoms, false)[0]?.instanceId;
+    if (hit !== undefined) return view.geometry.indices[hit % view.geometry.indices.length];
+  }
+  const leave = () => {
+    hint.hidden = true;
+    cancelAnimationFrame(hover);
+  };
+  const down = (e: PointerEvent) => {
+    leave();
+    start = e.button === 0 ? new Vector2(e.clientX, e.clientY) : undefined;
+  };
+  const up = (e: PointerEvent) => {
+    const down = start;
+    start = undefined;
+    if (!down || down.distanceTo(new Vector2(e.clientX, e.clientY)) > 4 || !view) return;
+    const index = pick(e);
+    if (index !== undefined) view.onAtomPick(index, e.ctrlKey || e.metaKey || e.shiftKey);
+  };
+  const move = (event: PointerEvent) => {
+    leave();
+    if (event.buttons || !atoms || atoms.count > 25000) return;
+    hover = requestAnimationFrame(() => {
+      const index = pick(event);
+      if (index === undefined || !view) return;
+      const atom = atomInFrame(view.dataset, index, view.frameIndex);
+      const z = atomicNumber(atom.element);
+      hint.textContent = [
+        "#" + atom.serial,
+        atom.atomType && "类型 " + atom.atomType,
+        z ? atom.element + " · Z=" + z : "元素未指定",
+      ]
+        .filter(Boolean)
+        .join("  ·  ");
+      hint.hidden = false;
+      hint.style.left = Math.max(4, Math.min(host.clientWidth - hint.offsetWidth - 5, event.offsetX + 12)) + "px";
+      hint.style.top =
+        Math.max(4, Math.min(host.clientHeight - hint.offsetHeight - 5, event.offsetY + 12)) + "px";
+    });
+  };
+  const reset = () => fit("iso");
+  canvas.addEventListener("pointerdown", down);
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointermove", move);
+  canvas.addEventListener("pointerleave", leave);
+  canvas.addEventListener("dblclick", reset);
+
+  return {
+    update,
+    centerOn,
+    resetView(axis: ViewAxis = "iso", fullCell = false) {
+      fit(axis, fullCell);
+    },
+    capturePNG() {
+      render();
+      const output = document.createElement("canvas");
+      output.width = canvas.width;
+      output.height = canvas.height;
+      const ctx = output.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(canvas, 0, 0);
+      ctx.drawImage(overlay, 0, 0);
+      return output.toDataURL("image/png");
+    },
+    dispose() {
+      disposed = true;
+      cancelAnimationFrame(animation);
+      cancelAnimationFrame(hover);
+      theme.removeEventListener("change", themeChanged);
+      observer.disconnect();
+      themeObserver.disconnect();
+      canvas.removeEventListener("pointerdown", down);
+      canvas.removeEventListener("pointerup", up);
+      canvas.removeEventListener("pointermove", move);
+      canvas.removeEventListener("pointerleave", leave);
+      canvas.removeEventListener("dblclick", reset);
+      controls.removeEventListener("change", schedule);
+      controls.dispose();
+      atoms?.dispose();
+      bonds?.dispose();
+      clearTrails();
+      for (const resource of [
+        sphere,
+        lowSphere,
+        cylinder,
+        atomMaterial,
+        bondMaterial,
+        trailMaterial,
+        cellMaterial,
+        measureMaterial,
+        measure.geometry,
+        cellLines.geometry,
+      ])
+        resource.dispose();
+      scene.clear();
+      renderer.renderLists.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      canvas.remove();
+      overlay.remove();
+      hint.remove();
+    },
+  };
+}
+
+export function MoleculeScene({
+  dataset,
+  frameIndex,
+  selectedIndices,
+  onAtomPick,
+  onTogglePlay,
+  onStep,
+  display,
+  geometry,
+  className,
+  style,
+  ref,
+}: MoleculeSceneProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const runtime = useRef<ReturnType<typeof createViewer> | undefined>(undefined);
+  const defaults = useMemo(defaultMoleculeDisplay, []);
+  const settings = display ?? defaults;
+  const frame = useMemo(
+    () => geometry ?? makeSceneFrame(dataset, frameIndex, settings),
+    [geometry, dataset, frameIndex, settings],
+  );
+  useImperativeHandle(
+    ref,
+    () => ({
+      resetView: (axis, fullCell) => runtime.current?.resetView(axis, fullCell),
+      centerOn: (index) => runtime.current?.centerOn(index),
+      capturePNG: () => runtime.current?.capturePNG(),
+    }),
+    [],
+  );
+  useEffect(() => {
+    if (!host.current) return;
+    const viewer = createViewer(host.current);
+    runtime.current = viewer;
     return () => {
-      cancelAnimationFrame(runtime.animationFrame); resizeObserver.disconnect(); themeObserver.disconnect(); systemTheme.removeEventListener("change", draw);
-      canvas.removeEventListener("pointerdown", onDown); canvas.removeEventListener("pointerup", onUp); canvas.removeEventListener("dblclick", onDouble);
-      controls.dispose(); runtime.atoms?.dispose(); runtime.bonds?.dispose(); runtime.halo?.dispose(); runtime.cell?.geometry.dispose(); runtime.measure?.geometry.dispose(); clearTraces(runtime);
-      runtime.atomGeometry.dispose(); runtime.bondGeometry.dispose(); runtime.atomMaterial.dispose(); runtime.bondMaterial.dispose(); runtime.cellMaterial.dispose(); runtime.haloMaterial.dispose(); runtime.measureMaterial.dispose();
-      renderer.renderLists.dispose(); renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); scene.clear(); runtimeRef.current = undefined;
+      runtime.current = undefined;
+      viewer.dispose();
     };
   }, []);
   useEffect(() => {
-    const runtime = runtimeRef.current, container = containerRef.current;
-    if (!runtime || !container) return;
-    const settings = display ?? defaultDisplay.current;
-    runtime.background.set(settings.background || getComputedStyle(container).getPropertyValue("--molecule-stage").trim() || "#f7f9fc");
-    updateFrame(runtime, dataset, frameIndex, selectedIndices, settings);
-    runtime.renderer.render(runtime.scene, runtime.camera);
-  }, [dataset, frameIndex, selectedIndices, display]);
-  return <div ref={containerRef} className={className} style={style} />;
+    runtime.current?.update({
+      dataset,
+      frameIndex,
+      selectedIndices,
+      onAtomPick,
+      display: settings,
+      geometry: frame,
+    });
+  }, [dataset, frameIndex, selectedIndices, onAtomPick, settings, frame]);
+  return (
+    <div
+      ref={host}
+      className={className}
+      style={style}
+      onKeyDown={(e) => {
+        if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+        if (e.key === " " && onTogglePlay) {
+          e.preventDefault();
+          if (!e.repeat) onTogglePlay();
+        }
+        if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && onStep) {
+          e.preventDefault();
+          onStep(e.key === "ArrowLeft" ? -1 : 1);
+        }
+      }}
+      data-atoms={frame.indices.length * frame.shifts.length}
+      data-bonds={frame.edges.length}
+      data-cells={frame.shifts.length}
+      data-tracked={settings.trackedSerials.join(",")}
+    />
+  );
 }

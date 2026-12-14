@@ -98,7 +98,7 @@ export function ReactioWorkspace({ projectID = "default-workspace", className = 
       const selected = store.current.currentRef();
       if (!selected || selected.id !== initial.id || selected.snapshot === snapshot) return;
       try {
-        store.current.commit({ ...selected, snapshot, preview: undefined }, false);
+        store.current.commit({ ...selected, snapshot, sourceSmiles: undefined, preview: undefined }, false);
         setStatus("正在保存…");
         void store.current.flush().then(() => {
           if (live && store.current.currentRef()?.snapshot === snapshot) setStatus("图稿已保存");
@@ -164,7 +164,7 @@ export function ReactioWorkspace({ projectID = "default-workspace", className = 
     try {
       const snapshot = await captureReactio(editor);
       if (snapshot !== sheet.snapshot && store.current.currentRef()?.id === sheet.id)
-        store.current.commit((previous) => ({ ...previous, snapshot, preview: undefined }), false);
+        store.current.commit((previous) => ({ ...previous, snapshot, sourceSmiles: undefined, preview: undefined }), false);
       const blob = await reactioExport(editor, format);
       downloadBlob(sheet.title + "." + format, blob);
       setStatus("已导出 " + format.toUpperCase());
@@ -217,12 +217,12 @@ export function ReactioWorkspace({ projectID = "default-workspace", className = 
         title="3D 预览（空格）" onClick={() => void updatePreview3D()}>
         <Icon name="cube" size={15} /> 3D 预览
       </button>}
-      <div className="reactio-export-buttons">
+      {drawing && <div className="reactio-export-buttons">
         {(["cdx", "cdxml"] as const).map((format) => <button key={format} type="button" className="button"
           disabled={!drawing || !client.current || loading || busy} onClick={() => void exportFile(format)}>
           导出 {format.toUpperCase()}
         </button>)}
-      </div>
+      </div>}
     </div>
     {documents.error && <div className="structure-alert" role="alert">
       <Icon name="warning" size={16} /><span>{documents.error}</span>

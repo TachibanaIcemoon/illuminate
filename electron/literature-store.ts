@@ -928,7 +928,7 @@ export class LiteratureStore {
     void this.pumpDownloadQueue();
   }
 
-  async retryDownload(taskId: string): Promise<LiteratureDownloadTask> {
+  async retryDownload(taskId: string, useEntitledAccess?:boolean): Promise<LiteratureDownloadTask> {
     const { updatedTask, tasks, record } = await this.mutate(async () => {
       const state = await this.ensureStateLoadedUnlocked();
       const idx = state.downloads.findIndex((t) => t.taskId === taskId);
@@ -948,6 +948,7 @@ export class LiteratureStore {
       const now = new Date().toISOString();
       const resetTask: LiteratureDownloadTask = {
         ...existing,
+        useEntitledAccess:useEntitledAccess ?? existing.useEntitledAccess,
         status: "queued",
         stageLabel: "等待重新下载",
         attempts: [],
@@ -1137,13 +1138,14 @@ export class LiteratureStore {
         if (
           enrichedRecord &&
           enrichedRecord.doi &&
-          (!enrichedRecord.pmcid || enrichedRecord.title === enrichedRecord.doi || enrichedRecord.title === "待下载文献")
+          !/^10\.48550\/arxiv\.\d{4}\.\d{4,5}(?:v\d+)?$/i.test(enrichedRecord.doi) &&
+          ((!enrichedRecord.pmcid && !enrichedRecord.verified?.doiVerified) || enrichedRecord.title === enrichedRecord.doi || enrichedRecord.title === "待下载文献")
         ) {
           try {
             const verified = await this.verifyDois([enrichedRecord.doi]);
-            if (verified.found[0]) {
-              enrichedRecord = verified.found[0];
-            }
+            const requestedDoi=normalizeDoi(enrichedRecord.doi);
+            const match=verified.found.find(record=>normalizeDoi(record.doi)===requestedDoi);
+            if (match) enrichedRecord=match;
           } catch {
             // Best-effort metadata pre-enrichment before download.
           }
@@ -1154,6 +1156,7 @@ export class LiteratureStore {
           {
             source: job.isCnki ? "cnki" : enrichedRecord?.sources[0] || "crossref",
             paperId: job.task.paperId || enrichedRecord?.paperId || job.task.doi,
+            pmcid: enrichedRecord?.pmcid,
             cnkiId: enrichedRecord?.cnkiId,
             doi: job.task.doi || enrichedRecord?.doi,
             title: enrichedRecord?.title || job.task.title,
@@ -1186,6 +1189,7 @@ export class LiteratureStore {
 
       // Open-Access Supporting Information discovery & auto-download for PDF SI <= 50 MB
       const shouldDiscoverOaSi =
+        job.task.includeSupplements &&
         (runtimeOpts?.discoverOpenAccessSupplements ?? job.settings.discoverOaSupplements) &&
         !job.controller.signal.aborted &&
         Boolean(job.task.doi || currentRecord?.pmcid);
@@ -1203,7 +1207,8 @@ export class LiteratureStore {
           const latestRec =
             (await this.listRecords()).find((r) => r.id === job.task.recordId) ?? currentRecord;
           if (latestRec) {
-            const discovered = await this.adapter.discoverOaSupplements({
+            const archiveItems=downloadedSupplements.filter(item=>item.remoteUrl?.startsWith("https://pmc-oa-opendata.s3.amazonaws.com/"));
+            const discovered = archiveItems.length ? archiveItems : await this.adapter.discoverOaSupplements({
               doi: latestRec.doi || job.task.doi,
               pmcid: latestRec.pmcid,
               supplements: downloadedSupplements,
@@ -1219,6 +1224,8 @@ export class LiteratureStore {
                     saveRoot,
                     sanitizeRecordFolderSegment(latestRec.doi || latestRec.title || latestRec.id),
                   );
+              // Keep the PDF usable on slow connections. Other items remain available in Downloads.
+              const deadline=archiveItems.length ? AbortSignal.any([job.controller.signal,AbortSignal.timeout(65_000)]) : job.controller.signal;
               const autoCandidates = downloadedSupplements
                 .filter(
                   (s) =>
@@ -1227,15 +1234,16 @@ export class LiteratureStore {
                     (/\.pdf$/i.test(s.filename) || s.mimeType === "application/pdf") &&
                     (s.size === undefined || s.size <= MAX_AUTO_OA_SUPPLEMENT_PDF_BYTES),
                 )
+                .sort((a,b)=>(a.size ?? Infinity)-(b.size ?? Infinity))
                 .slice(0, MAX_AUTO_OA_SUPPLEMENT_PDF_COUNT);
 
               for (const candidate of autoCandidates) {
-                if (job.controller.signal.aborted) break;
+                if (deadline.aborted) break;
                 try {
                   const savedItem = await this.adapter.downloadOaSupplement(
                     candidate,
                     paperDir,
-                    job.controller.signal,
+                    deadline,
                   );
                   if (savedItem.size && savedItem.size <= MAX_AUTO_OA_SUPPLEMENT_PDF_BYTES) {
                     downloadedSupplements = this.mergeSupplementLists(downloadedSupplements, [

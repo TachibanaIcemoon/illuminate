@@ -1,6 +1,9 @@
 import type { ChatMessage } from "../../shared/models";
 import type { TrajectoryMetric } from "./analysis";
 import { displayBonds } from "./bonds";
+import { atomInventory } from "./trajectoryView";
+import { atomInFrame, defaultMoleculeDisplay, type MoleculeDisplaySettings } from "./moleculeView";
+import { minimumImageDistance } from "./cellMath";
 import type { CVDefinition } from "./collectiveVariables";
 import {
   parseCoordinationGroup,
@@ -213,25 +216,26 @@ function frameChanges(
   dataset: MoleculeDataset,
   from: number,
   to: number,
+  display: MoleculeDisplaySettings,
 ): string[] {
   const before = new Map(
-    displayBonds(dataset, from).map((bond) => [bondKey(bond.a, bond.b), bond]),
+    displayBonds(dataset, from, display).map((bond) => [bondKey(bond.a, bond.b), bond]),
   );
   const after = new Map(
-    displayBonds(dataset, to).map((bond) => [bondKey(bond.a, bond.b), bond]),
+    displayBonds(dataset, to, display).map((bond) => [bondKey(bond.a, bond.b), bond]),
   );
   const result: string[] = [];
   for (const [key, bond] of after) {
     if (!before.has(key)) {
       result.push(
-        `形成 ${atomLabel(dataset, bond.a)}–${atomLabel(dataset, bond.b)}`,
+        `新增连线 ${atomLabel(dataset, bond.a)}–${atomLabel(dataset, bond.b)}`,
       );
     }
   }
   for (const [key, bond] of before) {
     if (!after.has(key)) {
       result.push(
-        `断裂 ${atomLabel(dataset, bond.a)}–${atomLabel(dataset, bond.b)}`,
+        `减少连线 ${atomLabel(dataset, bond.a)}–${atomLabel(dataset, bond.b)}`,
       );
     }
   }
@@ -248,9 +252,12 @@ function distance(
   frameIndex: number,
   first: number,
   second: number,
+  wrap: boolean,
 ): number {
   const a = dataset.frames[frameIndex]?.positions[first];
   const b = dataset.frames[frameIndex]?.positions[second];
+  const cell = dataset.frames[frameIndex]?.cell;
+  if (cell && wrap && a && b) return minimumImageDistance(cell, a, b);
   return a && b
     ? Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
     : Number.NaN;
@@ -261,6 +268,7 @@ export interface MoleculeContextOptions {
   frameIndex: number;
   selectedSerials: readonly number[];
   metrics?: readonly TrajectoryMetric[];
+  display?: MoleculeDisplaySettings;
 }
 
 export function buildMoleculeContext(
@@ -275,17 +283,15 @@ export function buildMoleculeContext(
   if (!frame) return `项目：${options.projectTitle}\n没有可用轨迹帧。`;
   const lengthUnit = lengthUnitLabel(dataset);
   const selectedSet = new Set(options.selectedSerials);
-  const currentBonds = displayBonds(dataset, frameIndex);
+  const display = options.display ?? defaultMoleculeDisplay();
+  const currentBonds = displayBonds(dataset, frameIndex, display);
   const coordination = new Array(dataset.atoms.length).fill(0) as number[];
   currentBonds.forEach((bond) => {
     coordination[bond.a] += 1;
     coordination[bond.b] += 1;
   });
-  const composition = new Map<string, number>();
-  dataset.atoms.forEach((atom, index) => {
-    const element = frame.elements?.[index] ?? atom.element;
-    composition.set(element, (composition.get(element) ?? 0) + 1);
-  });
+  const { counts, elements: composition } = atomInventory(dataset, frameIndex);
+  const types = [...counts].sort(([a],[b])=>a.localeCompare(b,undefined,{numeric:true}));
   const selectedIndices = dataset.atoms.flatMap((atom, index) =>
     selectedSet.has(atom.serial) ? [index] : [],
   );
@@ -295,20 +301,22 @@ export function buildMoleculeContext(
   const lines = [
     `项目：${options.projectTitle}`,
     `结构：${dataset.atoms.length} 原子，${dataset.frames.length} 帧；当前帧 ${frameIndex + 1}${timestep === undefined ? "" : `；timestep ${timestep}`}；长度单位 ${lengthUnit}。`,
-    `组成：${[...composition]
+    ...(counts.size ? [`当前帧全量统计：${counts.size} 种原子类型；${types.slice(0,64).map(([name,n])=>"类型 "+name+" × "+n).join("，")}${types.length>64?"（只列前64种）":""}。按此统计判断类型，不从坐标节选推断。`] : []),
+    `元素组成（X 表示元素未知，不能把类型或 ID 当原子序数）：${[...composition]
       .sort((a, b) => b[1] - a[1])
       .map(([element, count]) => `${element} ${count}`)
       .join(", ")}`,
-    `当前帧按文件拓扑与距离规则显示 ${currentBonds.length} 条键。`,
-    `当前帧原子（serial 名称 元素 CN 坐标 Å；最多 300 个，已选优先）：`,
+    frame.cell ? "晶胞周期性 X/Y/Z：" + (frame.cell.periodic ?? [true,true,true]).map(v=>v?"周期":"非周期").join("/") : "未提供晶胞。",
+    `原胞连接 ${currentBonds.length} 条（几何推断 ${currentBonds.filter(b=>b.source==="inferred").length} 条），按当前设置统计，不含复制。连线不等于化学键。`,
+    `当前帧原子节选（serial 名称 元素 CN 坐标 ${lengthUnit}；最多 300 个，已选优先）：`,
   ];
   for (const index of uniquePriority) {
-    const atom = dataset.atoms[index];
+    const atom = atomInFrame(dataset, index, frameIndex);
     const point = frame.positions[index];
     if (!atom || !point) continue;
     const element = frame.elements?.[index] ?? atom.element;
     lines.push(
-      `  #${atom.serial} ${atom.name} ${element} CN=${coordination[index]} (${point.map((value) => value.toFixed(4)).join(", ")})`,
+      `  #${atom.serial} ${atom.atomType ? "Type "+atom.atomType : atom.name} ${element} CN=${coordination[index]} (${point.map((value) => value.toFixed(4)).join(", ")})`,
     );
   }
   if (uniquePriority.length < dataset.atoms.length)
@@ -316,7 +324,7 @@ export function buildMoleculeContext(
       `  （其余 ${dataset.atoms.length - uniquePriority.length} 个原子未列出）`,
     );
   if (selectedIndices.length >= 2) {
-    lines.push("选中原子距离：");
+    lines.push(frame.cell && display.wrap ? "选中原子距离（最小镜像）：" : "选中原子距离：");
     for (
       let index = 1;
       index < selectedIndices.length && index < 8;
@@ -325,12 +333,12 @@ export function buildMoleculeContext(
       const first = selectedIndices[index - 1];
       const second = selectedIndices[index];
       lines.push(
-        `  ${atomLabel(dataset, first)}–${atomLabel(dataset, second)} ${distance(dataset, frameIndex, first, second).toFixed(5)} ${lengthUnit}`,
+        `  ${atomLabel(dataset, first)}–${atomLabel(dataset, second)} ${distance(dataset, frameIndex, first, second,display.wrap).toFixed(5)} ${lengthUnit}`,
       );
     }
   }
   if (dataset.frames.length > 1) {
-    const changes = frameChanges(dataset, 0, frameIndex);
+    const changes = frameIndex ? frameChanges(dataset, 0, frameIndex, display) : [];
     lines.push(
       `首帧到当前帧的键变化：${changes.length ? "" : "未检测到。"}`,
       ...changes.map((change) => `  ${change}`),

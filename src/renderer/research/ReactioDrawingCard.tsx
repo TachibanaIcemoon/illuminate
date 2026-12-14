@@ -39,7 +39,7 @@ export function ReactioDrawingCard({ projectID, id, title, onOpen }: {
   };
 
   return <figure className="reactio-chat-card" aria-label="Reactio Draw 绘图结果">
-    <figcaption>{title}</figcaption>
+    <figcaption>{title}<span>2D</span></figcaption>
     {preview && <img src={preview} alt={title + " 的化学图稿"} />}
     <div className="reactio-chat-actions">
       <button className="button secondary-button" onClick={onOpen} type="button">打开二维结构</button>

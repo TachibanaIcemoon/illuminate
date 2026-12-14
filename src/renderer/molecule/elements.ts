@@ -15,6 +15,13 @@ const PERIODIC_SYMBOLS = new Set([
   "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og",
 ]);
 
+const atomicNumbers = new Map([...PERIODIC_SYMBOLS].map((element, index) => [element, index + 1]));
+
+/** Atomic number is an element property, never a serial or a force-field type. */
+export function atomicNumber(symbol: string): number | undefined {
+  return atomicNumbers.get(symbol === "D" ? "H" : symbol);
+}
+
 /** Deuterium is retained as an identity but uses hydrogen geometry. */
 export const isKnownElement = (symbol: string): boolean =>
   symbol === "D" || PERIODIC_SYMBOLS.has(symbol);

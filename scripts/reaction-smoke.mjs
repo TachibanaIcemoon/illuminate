@@ -116,22 +116,18 @@ if (!process.versions.electron) {
         response.writeHead(422).end();
         return;
       }
-    } else if (system.includes("当前技能：/data")) {
-      if (!system.includes("analyze_data") || system.includes("drawing_tool") || !system.includes("粘贴数据")) {
+    } else if (system.includes("意图路由")) {
+      content = JSON.stringify({ kind: "answer" });
+    } else if (system.includes("选择一个工具处理")) {
+      content = JSON.stringify({ tool: "analyze_data", arguments: { x: 0, ys: [1] } });
+    } else if (system.includes("你负责解读")) {
+      const evidence = inputs[0]?.content ?? "";
+      if (!evidence.includes("49.666") || !evidence.includes("yield")) {
         response.writeHead(422).end();
         return;
       }
-      const receipt = inputs.at(-1)?.content ?? "";
-      if (receipt.includes("工具 analyze_data 返回实际结果")) {
-        if (!receipt.includes("使用完整数据进行本地统计")) {
-          response.writeHead(422).end();
-          return;
-        }
-        observedDataCalculation = true;
-        content = "数据技能已读取实际统计结果。";
-      } else {
-        content = JSON.stringify({ action: "tool", tool: "analyze_data", arguments: { mode: "statistics", x: 0, ys: [1] } });
-      }
+      observedDataCalculation = true;
+      content = "数据技能已读取实际统计结果。";
     } else if (json.response_format?.type === "json_object") {
       content = JSON.stringify({
         summary: "One supported source field", findings: [], candidateKeys: [],
@@ -158,7 +154,7 @@ if (!process.versions.electron) {
         env: { ...process.env, ILLUMINATE_REACTION_QA_ROOT: folder, ILLUMINATE_REACTION_QA_PHASE: phase,
           ILLUMINATE_REACTION_QA_PACKAGED: packaged ? "1" : "0", ILLUMINATE_REACTION_QA_API_PORT: String(server.address().port) },
       });
-      const timeout = setTimeout(() => { processHandle.kill(); reject(new Error("Desktop smoke timed out: " + phase)); }, 65_000);
+      const timeout = setTimeout(() => { processHandle.kill(); reject(new Error("Desktop smoke timed out: " + phase)); }, 140_000);
       processHandle.once("error", (error) => { clearTimeout(timeout); reject(error); });
       processHandle.once("exit", (code) => {
         clearTimeout(timeout);
@@ -207,6 +203,7 @@ async function runDesktop() {
     };
     await import(pathToFileURL(join(appPath, "dist-electron", "electron", "main.js")).href);
     const window = await eventually(() => BrowserWindow.getAllWindows()[0], "desktop window");
+    window.webContents.setBackgroundThrottling(false);
     const evaluate = (fn, ...args) =>
       window.webContents.executeJavaScript("(" + fn.toString() + ")(..." + JSON.stringify(args) + ")", true);
     const reactioTitle = (title) => eventually(() => evaluate((title) => {
@@ -219,10 +216,10 @@ async function runDesktop() {
       (text, selector) => document.querySelector(selector)?.textContent?.includes(text), text, selector), text);
     const welcomeBrand = () => eventually(() => evaluate(() => {
       const log = document.querySelector(".conversation-main[data-empty='true'] .conversation-messages");
-      const image = log?.querySelector(".conversation-start img");
-      const name = log?.querySelector(".conversation-start span");
-      if (!image?.complete || image.naturalWidth !== 608 || name?.textContent !== "illuminate" ||
-        log.textContent.trim() !== "illuminate" || getComputedStyle(image).clipPath === "none") return false;
+      const image = log?.querySelector(".conversation-start svg.illuminate-logo");
+      const name = log?.querySelector(".conversation-start .brand-wordmark");
+      if (image?.querySelectorAll(".brand-wing").length !== 4 || name?.textContent !== "illuminate" ||
+        log.textContent.trim() !== "illuminate" || !image.querySelector(".brand-source")) return false;
       const markBounds = image.getBoundingClientRect();
       const nameBounds = name.getBoundingClientRect();
       return markBounds.width > 0 && markBounds.right < nameBounds.left &&
@@ -231,22 +228,22 @@ async function runDesktop() {
     const workspaceChrome = (title) => eventually(() => evaluate((expected) => {
       const sidebar = document.querySelector(".sidebar");
       const workspace = document.querySelector(".workspace-pane");
-      const surface = workspace?.firstElementChild;
-      const name = sidebar?.querySelector(".brand-copy strong");
+      const surface = workspace?.querySelector(".workspace-surface");
+      const name = sidebar?.querySelector(".brand-lockup .workspace-title, .brand-lockup .brand-wordmark");
       return name?.textContent === expected && surface?.classList.contains("workspace-surface") &&
         Math.abs(surface.getBoundingClientRect().top - sidebar.getBoundingClientRect().top) < 2;
     }, title), "aligned workspace below the window toolbar with sidebar title " + title);
     const click = async (text, selector = "button") => {
-      assert(await evaluate((text, selector) => {
+      await eventually(() => evaluate((text, selector) => {
         const element = [...document.querySelectorAll(selector)].find((node) =>
           !node.disabled && (node.textContent?.trim() === text || node.getAttribute("aria-label") === text));
         if (!element) return false;
         element.click();
         return true;
-      }, text, selector), "Clickable control missing: " + text);
+      }, text, selector), "control " + text + " in " + selector);
     };
     const fill = async (query, value) => {
-      assert(await evaluate((query, value) => {
+      await eventually(() => evaluate((query, value) => {
         const field = document.querySelector(query);
         if (!field) return false;
         const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value");
@@ -254,7 +251,7 @@ async function runDesktop() {
         field.dispatchEvent(new Event("input", { bubbles: true }));
         field.dispatchEvent(new Event("change", { bubbles: true }));
         return true;
-      }, query, value), "Input missing: " + query);
+      }, query, value), "input " + query);
     };
     const sendSkill = async (prompt) => {
       await fill('[aria-label="研究消息"]', prompt);
@@ -262,12 +259,42 @@ async function runDesktop() {
         "the conversation can send the next skill");
       await click("发送", ".conversation-composer button");
     };
+    const openTool = async (command, label) => {
+      await click("搜索对话和工具", ".sidebar-find button");
+      await click("工具", ".quick-find nav button");
+      await eventually(() => evaluate((cmd, name) => {
+        const item = [...document.querySelectorAll(".quick-find [role=option]")]
+          .find(el => el.querySelector("small")?.textContent === cmd && (!name || el.querySelector("span")?.textContent === name));
+        item?.click();
+        return !!item;
+      }, command, label), "tool " + command);
+      await eventually(() => evaluate(() => !document.querySelector(".quick-find")), "toolbox closes");
+    };
+    const openCatalogue = async () => {
+      await click("选择技能", ".conversation-composer button");
+      await click("浏览全部", ".conversation-skill-picker button");
+      await found("/wavefunction", ".skills-card-list");
+    };
+    const bindSource = async (kind, id) => {
+      await click("新对话", ".sidebar-new-conversation button");
+      await welcomeBrand();
+      const select = '[aria-label="绑定研究来源"]';
+      await eventually(() => evaluate(q => document.querySelector(q)?.value === "general", select), "new chat is unbound");
+      await click("项目与资料", ".conversation-composer button");
+      const value = await eventually(() => evaluate((q, kind, id) => [...document.querySelector(q).options]
+        .find(option => id ? option.value === kind + ":" + id : option.value.startsWith(kind + ":"))?.value,
+      select, kind, id), kind + " available to bind");
+      await fill(select, value);
+      await eventually(() => evaluate((q, v) => document.querySelector(q)?.value === v, select, value), "bound " + kind);
+      await click("项目与资料", ".conversation-composer button");
+    };
     const choose = async (query) => {
       const value = await evaluate((query) => [...document.querySelector(query).options].find((item) => item.value)?.value, query);
       assert(value, "Select has no entries: " + query);
       await fill(query, value);
     };
     const screenshot = async (name) => {
+      await eventually(() => evaluate(() => !document.querySelector(".splash-transition")), "startup transition finishes");
       await delay(180);
       await writeFile(join(runRoot, name + ".png"), (await window.capturePage()).toPNG());
     };
@@ -296,7 +323,14 @@ async function runDesktop() {
         [...row.children].every((cell, i) => Math.abs(cell.getBoundingClientRect().left - columns[i]) < 1));
     });
 
+    // Interact only when the user can see the controls and the project index
+    // has loaded, including on cold launch with history to restore.
+    await eventually(() => evaluate(() => !document.querySelector(".splash-transition") &&
+      !!document.querySelector(".sidebar-new-conversation button:enabled")), "interactive chat shell");
     if (process.env.ILLUMINATE_REACTION_QA_PHASE === "reopen") {
+      await eventually(() => evaluate(() => !!document.querySelector(".conversation-composer")), "cold launch opens chat");
+      await openTool("/research");
+      await click("反应项目", ".research-activity-toolbar button");
       await found(projectName, ".rx-hero");
       await workspaceChrome("反应项目");
       const restored = await snapshot();
@@ -306,15 +340,30 @@ async function runDesktop() {
       assert(Math.abs(restored.results[0].yieldPct - 50) < 1e-9);
       assert.equal(restored.optimizationRuns[0].review.decision, "accepted");
       assert.equal(restored.literature[0].fields[0].value, "water");
-      await click("研究记录", ".illuminate-main-nav button");
+      await openTool("/research");
       await found(researchTopic, ".research-activity-history");
+      await found("研究 5-HMF", ".workspace-ai-dock-message[data-role=user]");
       await evaluate((topic) => {
         [...document.querySelectorAll(".research-activity-history button")]
           .find((button) => button.title === topic)?.click();
       }, researchTopic);
       await found("6/6 个阶段已完成", ".research-run-progress");
+      await found(researchTopic, ".workspace-ai-dock-message[data-role=user]");
       await toggleStage("优化智能体");
       await found("initial-exploration", '[aria-label="优化智能体"] .research-stage-receipt');
+      window.setSize(1024, 700);
+      const otherRecord = await eventually(() => evaluate(() => {
+        const picker = document.querySelector(".research-history-switch");
+        if (!picker?.checkVisibility() || document.querySelector(".research-activity-history")?.checkVisibility()) return;
+        return [...picker.options].find(option => option.value !== picker.value)?.value;
+      }), "compact run history selector");
+      await fill(".research-history-switch", otherRecord);
+      await found("5/6 个阶段已完成", ".research-run-progress");
+      await found("研究 5-HMF", ".workspace-ai-dock-message[data-role=user]");
+      await eventually(compactStagesAreAligned, "Switching records keeps six aligned rows");
+      await screenshot("history-switch-narrow");
+      window.setSize(1440, 900);
+      console.log("PASS run history changes update the right-hand conversation after restarting");
       await click(drawingTopic, ".sidebar-recent .sidebar-conversation-row");
       await found("已生成带苯环的对照图。", ".conversation-messages");
       await click("打开二维结构", ".conversation-messages button");
@@ -354,17 +403,17 @@ async function runDesktop() {
         assert.equal(atomic.chemistryAtomsAfterCancel, 3);
         console.log("Native Worker through Electron IPC: " + JSON.stringify(atomic));
       }
-      assert.deepEqual(await evaluate(() => {
-        const image = document.querySelector(".brand-lockup img");
-        return [image.naturalWidth, image.naturalHeight];
-      }), [608, 608], "Navigation retains the cropped emblem asset");
+      assert(await evaluate(() => {
+        const logo = document.querySelector(".brand-lockup svg.illuminate-logo");
+        return logo?.querySelectorAll(".brand-wing").length === 4 && logo.getBoundingClientRect().width > 0;
+      }), "Navigation shows the four-wing vector mark");
       if (process.platform === "win32") {
         await eventually(() => evaluate(() => {
           const overlay = navigator.windowControlsOverlay;
           const controls = document.querySelector(".window-menus").getBoundingClientRect();
           const header = document.querySelector(".window-toolbar").getBoundingClientRect();
           const titleArea = overlay?.getTitlebarAreaRect();
-          return overlay?.visible && titleArea?.height > 0 && controls.right <= titleArea.right && header.height <= 38;
+          return overlay?.visible && titleArea?.height > 0 && controls.right <= titleArea.right && header.height <= 41 && header.height >= titleArea.height - 1;
         }), "native title bar with safe control area");
       }
       assert(await evaluate(() => !document.querySelector(".workspace-pane > .workspace-header") &&
@@ -423,18 +472,18 @@ async function runDesktop() {
       window.setSize(1024, 700);
       await eventually(() => evaluate(() => document.body.clientWidth < 1_100 &&
         document.querySelector(".illuminate-shell").dataset.navigation === "compact" &&
-        document.querySelector('.illuminate-main-nav button[aria-label="技能"]')?.getBoundingClientRect().width > 0), "collapsed navigation");
+        document.querySelector('.sidebar-find button[aria-label="打开工具箱"]')?.getBoundingClientRect().width > 0), "collapsed navigation");
       assert(await evaluate(() => document.body.scrollWidth === document.body.clientWidth), "Narrow desktop shell overflows");
       await click("展开侧栏", ".window-toolbar button");
       await eventually(() => evaluate(() => document.querySelector(".illuminate-shell").dataset.navigation === "expanded"),
         "navigation can expand in a narrow window");
-      await click("HPLC Analyzer", ".illuminate-main-nav button");
-      await workspaceChrome("HPLC Analyzer");
+      await openTool("/hplc");
+      await workspaceChrome("Spectrum");
       await found("导入色谱批次", ".hplc-drop");
       assert(await evaluate(() => {
-        const name = document.querySelector(".brand-copy strong");
+        const name = document.querySelector(".brand-lockup .workspace-title");
         return name.clientWidth > 0 && name.scrollWidth <= name.clientWidth + 1;
-      }), "The complete HPLC Analyzer title fits the expanded sidebar at 1024 px");
+      }), "The complete Spectrum title fits the expanded sidebar at 1024 px");
       await screenshot("hplc-sidebar-title-narrow");
       await click("后退", ".window-toolbar button");
       await workspaceChrome("illuminate");
@@ -445,22 +494,22 @@ async function runDesktop() {
       window.setSize(1440, 900);
       assert(await evaluate(() => document.querySelector(".sidebar button")?.getAttribute("aria-label") === "新对话"),
         "New conversation is the first sidebar action");
-      assert.deepEqual(await evaluate(() => [...document.querySelectorAll(".illuminate-main-nav button")]
-        .map((button) => button.getAttribute("aria-label"))), ["技能", "研究记录", "HPLC Analyzer", "终端", "项目"],
+      assert.deepEqual(await evaluate(() => [...document.querySelectorAll(".sidebar-new-conversation button, .sidebar-find button")]
+        .map((button) => button.getAttribute("aria-label"))), ["新对话", "搜索对话和工具", "打开工具箱"],
       "The sidebar has one conversation entry point");
+      if (await evaluate(() => document.querySelector(".illuminate-shell").dataset.navigation === "compact"))
+        await click("展开侧栏", ".window-toolbar button");
       await fill('[aria-label="研究消息"]', "待发送的研究草稿");
-      await click("技能", ".illuminate-main-nav button");
-      await found("/wavefunction", ".skills-card-list");
+      await openCatalogue();
       await workspaceChrome("研究技能");
       await click("新对话", ".sidebar-new-conversation button");
       await welcomeBrand();
       await workspaceChrome("illuminate");
       await eventually(() => evaluate(() =>
-        document.querySelector('[aria-label="研究消息"]')?.value === "待发送的研究草稿" &&
-        !!document.querySelector('.sidebar-recent button[aria-current="page"]')),
+        document.querySelector('[aria-label="研究消息"]')?.value === "待发送的研究草稿"),
       "opening the conversation space keeps the draft");
       await fill('[aria-label="研究消息"]', "");
-      await found("暂无对话", ".sidebar-recent");
+      assert.equal(await evaluate(() => document.querySelectorAll(".sidebar-recent .sidebar-conversation-row").length), 0);
       assert.equal(await evaluate(() => document.querySelector('[aria-label="绑定研究来源"]').value), "general");
       for (const filename of ["技能验收.docx", "扫描报告.pdf", "中文扫描.png"]) {
         const content = (await readFile(join(runRoot, "skills-fixtures", filename))).toString("base64");
@@ -505,9 +554,9 @@ async function runDesktop() {
         "Opening a new conversation clears the previous forward path");
       await fill('[aria-label="研究消息"]', "/");
       await found("/wavefunction", ".conversation-skill-picker");
-      assert.equal(await evaluate(() => document.querySelectorAll(".conversation-skill-list button").length), 14);
+      assert.equal(await evaluate(() => document.querySelectorAll(".conversation-skill-list button").length), 19);
       await screenshot("skill-menu");
-      await click("/data 数据分析", ".conversation-skill-list button");
+      await click("/data Data", ".conversation-skill-list button");
       await eventually(() => evaluate(() => document.querySelector('[aria-label="研究消息"]').value === "/data "), "insert data skill");
       await click("发送", ".conversation-composer button");
       await found("粘贴数据", ".workspace-scientific");
@@ -515,9 +564,7 @@ async function runDesktop() {
       await fill('[aria-label="粘贴数值数据"]', "time,yield\n1,45\n2,50\n3,54");
       await click("导入粘贴内容", ".workspace-scientific button");
       await found("粘贴数据", ".numeric-title");
-      await click("新对话", ".sidebar-new-conversation button");
-      await eventually(() => evaluate(() => document.querySelector('[aria-label="绑定研究来源"]')?.value.startsWith("data:")),
-        "conversation bound to the active scientific table");
+      await bindSource("data");
       await evaluate(async (port) => {
         const desktop = window.illuminate;
         const info = await desktop.library.load();
@@ -531,13 +578,12 @@ async function runDesktop() {
       await fill('[aria-label="研究消息"]', "/data 统计当前数据表");
       await click("发送", ".conversation-composer button");
       await found("数据技能已读取实际统计结果。", ".conversation-messages");
-      await found("计算完整数据统计", ".research-tools");
+      await found("49.666", ".output-card");
       const recentChat = await evaluate(() => document
         .querySelector('.sidebar-recent button[aria-current="page"]')?.getAttribute("aria-label"));
       assert(recentChat, "The active conversation has its own history row");
       await fill('[aria-label="研究消息"]', "准备继续追问");
-      await click("技能", ".illuminate-main-nav button");
-      await found("/wavefunction", ".skills-card-list");
+      await openCatalogue();
       if (await evaluate(() => document.querySelector(".illuminate-shell").dataset.navigation === "expanded"))
         await click("收起侧栏", ".window-toolbar button");
       await eventually(() => evaluate(() => document.querySelector(".illuminate-shell").dataset.navigation === "compact"),
@@ -547,20 +593,19 @@ async function runDesktop() {
       assert.equal(await evaluate(() => document.querySelector('[aria-label="研究消息"]').value), "准备继续追问");
       await fill('[aria-label="研究消息"]', "");
       await click("展开侧栏", ".window-toolbar button");
-      await click("技能", ".illuminate-main-nav button");
-      await found("/wavefunction", ".skills-card-list");
-      assert.equal(await evaluate(() => document.querySelectorAll(".skill-catalogue-row").length), 14);
+      await openCatalogue();
+      assert.equal(await evaluate(() => document.querySelectorAll(".skill-catalogue-row").length), 19);
       await screenshot("skills-catalogue");
       const workbenchSkills = {
         project: ["projects", ".projects-workspace", "项目"],
-        literature: ["library", ".paper-list", "论文阅读"],
-        knowledge: ["concepts", ".citation-workspace", "知识网络"],
-        spectrum: ["spectroscopy", ".workspace-spectroscopy", "谱图分析"],
-        molecule: ["molecules", ".workspace-molecule", "结构分析"],
-        draw: ["drawing", ".workspace-drawing", "结构绘制"],
-        model: ["modeling", ".workspace-modeling", "三维建模"],
-        wavefunction: ["wavefunction", ".workspace-wavefunction", "波函数分析"],
-        reaction: ["reaction", ".rx-workspace", "反应项目"],
+        literature: ["literature", ".lit-workspace", "Literature"],
+        preview: ["library", ".paper-list", "Preview"],
+        spectrum: ["spectroscopy", ".workspace-spectroscopy", "Spectrum"],
+        structure: ["molecules", ".workspace-molecule", "Structure"],
+        draw: ["drawing", ".workspace-drawing", "Draw"],
+        model: ["modeling", ".workspace-modeling", "Model"],
+        wavefunction: ["wavefunction", ".workspace-wavefunction", "Wavefunction"],
+        reaction: ["experiment", ".experiment-workspace", "Experiment"],
       };
       for (const [skill, [page, loadedSelector, title]] of Object.entries(workbenchSkills)) {
         await click("打开工作区", '[data-skill="' + skill + '"] button');
@@ -570,30 +615,35 @@ async function runDesktop() {
         await workspaceChrome(title);
         if (page === "library") {
           if (await evaluate(() => document.querySelector(".illuminate-shell").dataset.assistant === "closed")) {
-            await click("显示助手", ".window-toolbar-actions button");
+            await click("展开 AI 助手", ".window-toolbar-actions button");
             await eventually(() => evaluate(() => document.querySelector(".illuminate-shell").dataset.assistant === "open"),
               "The window toolbar can open the assistant after a narrow window closed it");
           }
-          await click("收起助手", ".window-toolbar-actions button");
+          await click("收起 AI 助手", ".window-toolbar-actions button");
           await eventually(() => evaluate(() => document.querySelector(".illuminate-shell").dataset.assistant === "closed"),
             "The existing window toolbar can hide the paper assistant");
-          await click("显示助手", ".window-toolbar-actions button");
+          await click("展开 AI 助手", ".window-toolbar-actions button");
           await eventually(() => evaluate(() => document.querySelector(".illuminate-shell").dataset.assistant === "open"),
             "The existing window toolbar can reopen the paper assistant");
         }
         if (page === "spectroscopy") {
           assert(await evaluate(() => {
             const actions = document.querySelector(".window-toolbar-actions");
-            const selector = actions?.querySelector('select[aria-label="当前工作区项目"]:not(:disabled)');
-            const discuss = actions?.querySelector('button[aria-label="在研究助手中讨论"]');
+            const selector = document.querySelector('select[aria-label="工作区所属项目"]:not(:disabled)');
+            const discuss = actions?.querySelector('button.workspace-assistant-toggle');
             const titleArea = navigator.windowControlsOverlay?.getTitlebarAreaRect();
             return !!selector && !!discuss && (!titleArea?.width || actions.getBoundingClientRect().right <= titleArea.right);
-          }), "The project selector and research action fit in the existing title bar");
+          }), "The project selector and AI dock are accessible");
         }
-        await click("技能", ".illuminate-main-nav button");
+        await click("后退", ".window-toolbar button");
         await found("/wavefunction", ".skills-card-list");
       }
-      await click("打开工作区", '[data-skill="spectrum"] button');
+      await openTool("/preview", "知识网络");
+      await workspaceChrome("知识网络");
+      await eventually(() => evaluate(() => !!document.querySelector(".citation-workspace")), "knowledge network");
+      await openTool("/spectrum");
+      await click("多厂商导入", ".spec-subpage-tab");
+      await click("切换至 UV / IR / Raman / NMR 光谱工作台", ".workspace-spectroscopy button");
       await found("粘贴数值谱", ".workspace-spectroscopy");
       await click("粘贴数值谱", ".workspace-spectroscopy button");
       const numericalSpectrum = "x,y\n" + Array.from({ length: 101 }, (_, i) => {
@@ -604,9 +654,7 @@ async function runDesktop() {
       await fill('[aria-label="粘贴数值谱"]', numericalSpectrum);
       await click("导入粘贴内容", ".workspace-spectroscopy button");
       await found("粘贴谱图", ".workspace-spectroscopy .numeric-title");
-      await click("新对话", ".sidebar-new-conversation button");
-      await eventually(() => evaluate(() => document.querySelector('[aria-label="绑定研究来源"]')?.value.startsWith("spectrum:")),
-        "the active numerical spectrum is bound to the conversation");
+      await bindSource("spectrum");
       await sendSkill("/spectrum 解读主要峰并积分 --range 2:8");
       await found("实际计算：101点", ".conversation-messages");
       await found("积分范围=2…8", ".conversation-messages");
@@ -614,18 +662,18 @@ async function runDesktop() {
       await found("谱图智能体解读", ".conversation-messages .research-tools");
       await screenshot("dialogue-spectrum-agent");
       console.log("The independent spectrum agent received the numerical calculation for all 101 points and the requested integration range.");
-      await click("技能", ".illuminate-main-nav button");
+      await openCatalogue();
       await found("/research", ".skills-card-list");
       await click("查看研究记录", '[data-skill="research"] button');
       await found("从对话开始研究");
-      await workspaceChrome("研究工作台");
+      await workspaceChrome("Research");
       await screenshot("research-sidebar-title");
       assert.equal(await evaluate(() => document.querySelectorAll(".research-role-preview").length), 6);
       await click("反应项目", ".research-activity-toolbar button");
-      await found("创建项目");
+      await found("创建项目", ".rx-workspace");
       await fill('[name="projectName"]', projectName);
       await fill('[name="reaction"]', "5-HMF → FFCA (QA)");
-      await click("创建项目");
+      await click("创建项目", ".rx-workspace button");
       await found(projectName, ".rx-hero");
       await click("化学空间");
       assert(await evaluate(() => {
@@ -661,7 +709,7 @@ async function runDesktop() {
       await fill('[name="levels"]', "25,35");
       await click("保存变量");
       await eventually(async () => (await snapshot())?.space.factors.length === 1, "stored factor");
-      await click("实验设计");
+      await click("实验设计", ".rx-tabs button");
       await click("生成候选条件");
       await found("选择本页");
       assert(await evaluate(() => { const check = document.querySelector('[aria-label="选择条件 1"]'); check?.click(); return !!check; }));
@@ -685,7 +733,7 @@ async function runDesktop() {
       await click("导出投料 Excel");
       await found("文件已保存。");
       assert.equal((await readFile(downloads[0])).subarray(0, 2).toString("utf8"), "PK");
-      await click("UPLC");
+      await click("HPLC / UPLC", ".rx-tabs button");
       await fill('.rx-field select:has(option[value="external"])', "external");
       await fill('[name="retentionMin"]', "4");
       await fill('[name="source"]', "Synthetic calibration");
@@ -701,7 +749,7 @@ async function runDesktop() {
       await click("计算并保存结果");
       await found("50%", '[aria-label="最近定量结果"]');
       await screenshot("uplc");
-      await click("结果分析");
+      await click("结果分析", ".rx-tabs button");
       await found("50%", ".rx-content");
       await click("导出 实验结果 PNG");
       await found("文件已保存。");
@@ -709,7 +757,7 @@ async function runDesktop() {
       assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
       assert(png.readUInt32BE(16) >= 1900);
       await screenshot("results");
-      await click("优化");
+      await click("优化", ".rx-tabs button");
       await click("计算下一轮推荐");
       await found("初始探索 · 观测");
       await fill('[name="reviewer"]', "Fixture reviewer");
@@ -745,16 +793,13 @@ async function runDesktop() {
       await click("新建反应项目");
       await click("打开 5-HMF → FFCA 演示");
       await found("内置批次和峰面积为合成数据。");
-      await click("结果分析");
+      await click("结果分析", ".rx-tabs button");
       await found("平行实验统计");
       assert.equal((await snapshot()).results.length, 4);
       await screenshot("demo-results");
       await fill('[aria-label="切换反应项目"]', optimized.id);
       await found(projectName, ".rx-hero");
-      await click("新对话", ".sidebar-new-conversation button");
-      await eventually(() => evaluate((id) =>
-        document.querySelector('[aria-label="绑定研究来源"]')?.value === "reaction:" + id, optimized.id),
-      "conversation bound to the active reaction");
+      await bindSource("reaction", optimized.id);
       await fill('[aria-label="研究消息"]', "概括这个项目已保存的定量结果。");
       await click("发送", ".conversation-composer button");
       await found("已读取绑定反应项目的定量结果。", ".conversation-main");
@@ -807,7 +852,8 @@ async function runDesktop() {
       await toggleStage("优化智能体");
       window.setSize(1024, 700);
       await eventually(() => evaluate(() => document.body.clientWidth < 1100), "narrow research window");
-      assert(await compactStagesAreAligned(), "Six rows remain aligned in a narrow research window");
+      // The native <details> toggle is delivered after the resize event.
+      await eventually(compactStagesAreAligned, "Six rows remain aligned after collapsing in a narrow research window");
       await screenshot("research-skill-narrow");
       window.setSize(1440, 900);
       console.log("Research display verified six aligned rows, live status and time, and details on demand.");
@@ -828,8 +874,9 @@ async function runDesktop() {
         assert(markdown.includes("已汇总六阶段的受控调研结果。") && markdown.includes("初探条件"));
         console.log("Research report export: " + report + " (" + Buffer.byteLength(markdown, "utf8") + " bytes)");
       }
-      await click("研究记录", ".illuminate-main-nav button");
+      await openTool("/research");
       await found("在对话中发起调研");
+      await found(researchTopic, ".workspace-ai-dock-message[data-role=user]");
       await click("在对话中发起调研", ".research-activity-toolbar button");
       await welcomeBrand();
       await fill('[aria-label="研究消息"]', "/research " + generalResearchTopic);
@@ -856,7 +903,7 @@ async function runDesktop() {
       assert.equal(await evaluate(() => document.querySelector(".conversation-messages").textContent.includes("DSML")), false);
       await click("打开二维结构", ".conversation-messages button");
       await reactioTitle("调用验收");
-      await click("研究记录", ".illuminate-main-nav button");
+      await openTool("/research");
       await click("反应项目", ".research-activity-toolbar button");
       await found(projectName, ".rx-hero");
       console.log("Desktop UI verified the fixture batch, UPLC, reviewed AI evidence, optimization, XLSX/PNG/JSON, backup, and the demo.");

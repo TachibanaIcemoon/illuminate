@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProjectFileStore, projectFilePath } from "./project-file-store.js";
+import { LocalWorkspace } from "./local-workspace.js";
 import { terminalExecRequest, terminalRequest } from "./terminal-profiles.js";
 import { TerminalSessions, stripTerminalAnsi } from "./terminal-sessions.js";
 import type { TerminalEvent } from "../src/shared/terminal.js";
@@ -192,6 +193,89 @@ describe("project local folder binding", () => {
 
     // Disk file remains 100% untouched
     expect(await readFile(importantFile, "utf8")).toContain("0.74");
+  });
+});
+
+describe("local agent filesystem", () => {
+  async function setup() {
+    const {root,store}=await fixture();
+    const dir=join(root,"本地工作区");
+    await mkdir(dir);
+    await store.bindLocalFolder("project",dir);
+    return {root,store,dir,workspace:new LocalWorkspace(store)};
+  }
+
+  it("previews without filesystem side effects and applies a ticket once to its original project",async()=>{
+    const {dir,workspace}=await setup();
+    const proposal=await workspace.prepare("project",{kind:"create",path:"结果/报告.md",content:"成功\n"});
+    expect(proposal.parents).toEqual(["结果"]);
+    await expect(stat(join(dir,"结果"))).rejects.toMatchObject({code:"ENOENT"});
+    await expect(workspace.resolve("other",proposal.ticket,true)).rejects.toThrow();
+    expect(await workspace.resolve("project",proposal.ticket,true)).toMatchObject({path:"结果/报告.md",kind:"create"});
+    await expect(workspace.resolve("project",proposal.ticket,true)).rejects.toThrow(/过期/);
+    await expect(workspace.prepare("project",{kind:"create",path:"结果/报告.md",content:"覆盖"})).rejects.toThrow(/存在/);
+    expect(await readFile(join(dir,"结果","报告.md"),"utf8")).toBe("成功\n");
+  });
+
+  it("supports exact text edits with a BOM and CRLF, rejects ambiguous or stale input",async()=>{
+    const {dir,workspace}=await setup();
+    const path="统计.csv";
+    const file=join(dir,path);
+    await writeFile(file,"\ufeffx,y\r\n1,15\r\n2,15\r\n");
+    const edit={kind:"edit" as const,path,oldText:"1,15\n2,15",newText:"1,20\n2,30"};
+    await expect(workspace.prepare("project",{...edit,oldText:"15"})).rejects.toThrow(/一处/);
+    const preview=await workspace.prepare("project",edit);
+    expect(preview.line).toBe(2);
+    await workspace.resolve("project",preview.ticket,true);
+    expect(await readFile(file,"utf8")).toBe("\ufeffx,y\r\n1,20\r\n2,30\r\n");
+    const other=await workspace.prepare("project",{...edit,oldText:"30",newText:"31"});
+    await writeFile(file,"changed");
+    await expect(workspace.resolve("project",other.ticket,true)).rejects.toThrow(/变化/);
+    expect(await readFile(file,"utf8")).toBe("changed");
+  });
+
+  it("does not overwrite new entries, reuse cancelled proposals or follow a re-bound root",async()=>{
+    const {dir,workspace,root,store}=await setup();
+    const a=await workspace.prepare("project",{kind:"mkdir",path:"实验组"});
+    expect(await workspace.resolve("project",a.ticket,false)).toBeNull();
+    await expect(workspace.resolve("project",a.ticket,true)).rejects.toThrow();
+    const b=await workspace.prepare("project",{kind:"create",path:"a.md",content:"proposed"});
+    await writeFile(join(dir,"a.md"),"external");
+    await expect(workspace.resolve("project",b.ticket,true)).rejects.toThrow(/变化/);
+    const c=await workspace.prepare("project",{kind:"mkdir",path:"实验组"});
+    await store.bindLocalFolder("project",root);
+    await expect(workspace.resolve("project",c.ticket,true)).rejects.toThrow(/变化/);
+    for (const parent of [dir,root]) await expect(stat(join(parent,"实验组"))).rejects.toMatchObject({code:"ENOENT"});
+  });
+
+  it("restricts traversal, links, Windows alternate streams and sensitive entries",async()=>{
+    const {dir,root,workspace,store}=await setup();
+    await writeFile(join(dir,".env.local"),"never send");
+    await writeFile(join(root,"outside.txt"),"private");
+    await link(join(root,"outside.txt"),join(dir,"alias.txt"));
+    await symlink(root,join(dir,"linked"),process.platform==="win32"?"junction":"dir");
+    for (const path of ["../escape.txt","C:\\other\\escape.md","file.txt:alt","NUL.txt","alias.txt","linked/new.txt",".env.local",".ssh/config.txt",".git/config.txt","credentials.json"]) {
+      await expect(workspace.prepare("project",{kind:"create",path,content:"bad"})).rejects.toThrow();
+      await expect(workspace.readChunk("project",path,0)).rejects.toThrow();
+    }
+    expect(await store.listLocal("project")).toEqual([]);
+    expect((await workspace.search("project",{query:"never",inContent:true})).matches).toEqual([]);
+    expect(await readFile(join(root,"outside.txt"),"utf8")).toBe("private");
+  });
+
+  it("returns only relative matches and rejects changes between IPC chunks",async()=>{
+    const {dir,workspace}=await setup();
+    await mkdir(join(dir,"批次"));
+    await writeFile(join(dir,"批次","sample.txt"),"A\nhello Sample\nB");
+    const result=await workspace.search("project",{query:"HELLO",inContent:true});
+    expect(result.matches).toEqual([{path:"批次/sample.txt",line:2,excerpt:"hello Sample"}]);
+    expect((await workspace.search("project",{query:"SAMPLE"})).matches[0].path).toBe("批次/sample.txt");
+    await writeFile(join(dir,"big.csv"),new Uint8Array(4*1024*1024+10));
+    const page=await workspace.readChunk("project","big.csv",0);
+    expect(page.bytes.length).toBe(4194304);
+    expect((await workspace.readChunk("project","big.csv",page.bytes.length,page.revision)).bytes.length).toBe(10);
+    await writeFile(join(dir,"big.csv"),"changed");
+    await expect(workspace.readChunk("project","big.csv",0,page.revision)).rejects.toThrow(/变化/);
   });
 });
 

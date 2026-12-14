@@ -1082,10 +1082,22 @@ export class BoPythonBridge {
       }
     }
 
+    // The embedded Windows runtime ignores PYTHONPATH from the process environment.
+    const extraPythonPath = this.options.extraPythonEnv?.PYTHONPATH;
+    const args = extraPythonPath
+      ? ["-c", [
+          "import os, sys",
+          "extra_path = sys.argv.pop(1)",
+          "if sys.flags.ignore_environment:",
+          "    sys.path[:0] = [os.path.abspath(p) for p in extra_path.split(os.pathsep) if p]",
+          request.script,
+        ].join("\n"), extraPythonPath]
+      : ["-c", request.script];
+
     return new Promise<T>((resolve, reject) => {
       let child: ChildProcessWithoutNullStreams;
       try {
-        child = spawn(request.pythonPath, ["-c", request.script], {
+        child = spawn(request.pythonPath, args, {
           shell: false,
           windowsHide: true,
           stdio: ["pipe", "pipe", "pipe"],

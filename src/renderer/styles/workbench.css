@@ -31,8 +31,35 @@
 .library-dialog footer { display: flex; align-items: center; gap: 8px; margin-top: 25px; }
 .library-dialog footer > span { flex: 1; }
 .library-dialog .dialog-error { color: var(--warning); }
-.active-operation { position: fixed; bottom: 22px; left: 50%; z-index: 60; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 40px); padding: 11px 16px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--surface-raised); box-shadow: var(--shadow-low); transform: translateX(-50%); font-size: 13px; }
-.active-operation button { padding: 3px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); }
+.active-operation {
+  position: fixed;
+  z-index: 60;
+  bottom: 22px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 40px);
+  padding: 6px 7px 6px 13px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-low);
+  transform: translateX(-50%);
+  font-size: 12px;
+}
+
+.active-operation button {
+  flex: none;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 999px;
+  color: var(--system-blue-strong);
+  background: var(--system-blue-soft);
+}
+
+.active-operation button:hover { background: var(--selection); }
+
 .operation-spinner { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--system-blue); border-radius: 50%; animation: status-spin .8s linear infinite; }
 .research-workspace { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--surface); }
 .research-query { padding: 22px 28px 17px; border-bottom: 1px solid var(--line); background: var(--paper); }

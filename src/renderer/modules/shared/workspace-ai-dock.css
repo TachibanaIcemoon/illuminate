@@ -12,9 +12,13 @@ body[data-ai-dock-resizing="true"] canvas {
 }
 
 .workspace-ai-dock {
+  --dock-limit: min(660px, calc(100vw - 380px));
+  --dock-size: min(var(--dock-width, 370px), var(--dock-limit));
   position: relative;
   display: flex;
   flex-direction: column;
+  flex: none;
+  width: var(--dock-size);
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -23,7 +27,6 @@ body[data-ai-dock-resizing="true"] canvas {
   background: var(--surface);
   box-shadow: var(--content-shadow, var(--shadow-low));
   overflow: hidden;
-  transition: width 120ms ease-out;
 }
 
 .workspace-ai-dock[data-resizing="true"] {
@@ -32,12 +35,19 @@ body[data-ai-dock-resizing="true"] canvas {
 }
 
 .workspace-ai-dock[data-open="false"] {
-  width: 38px !important;
-  min-width: 38px;
-  max-width: 38px;
-  flex: 0 0 38px !important;
+  width: 38px;
   align-items: center;
   background: var(--paper);
+}
+
+/* Keep text and the composer at their final width while the panel slides open. */
+.workspace-ai-dock[data-open="true"] > :is(
+  .workspace-ai-dock-header, .workspace-ai-dock-mode-switch, .workspace-ai-dock-session-bar,
+  .workspace-ai-dock-paper-slot, .workspace-ai-dock-messages, .workspace-ai-dock-composer,
+  .workspace-ai-dock-context-banner
+) {
+  align-self: flex-end;
+  width: calc(var(--dock-size) - 2px);
 }
 
 /* Left-edge drag-resize handle ("可以伸缩") */
@@ -498,7 +508,8 @@ body[data-ai-dock-resizing="true"] canvas {
 }
 
 .workspace-ai-dock-composer-form:focus-within {
-  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .workspace-ai-dock-composer-form textarea {
@@ -510,11 +521,14 @@ body[data-ai-dock-resizing="true"] canvas {
   resize: vertical;
   border: 0;
   border-radius: 12px 12px 0 0;
-  outline: 0;
   color: var(--ink);
   background: transparent;
   font-size: 12.5px;
   line-height: 1.52;
+}
+
+.workspace-ai-dock-composer-form > textarea:focus-visible {
+  outline: none;
 }
 
 .workspace-ai-dock-toolbar {

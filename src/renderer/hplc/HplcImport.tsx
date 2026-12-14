@@ -11,15 +11,6 @@ import { formatLabels, HplcTable, shortFile } from "./HplcParts";
 
 const states = { parsed: "已读取", review: "待复核", failed: "失败", duplicate: "重复", skipped: "保留原件" } as const;
 
-const supportedFormats = [
-  ".rar (RAR4 / RAR5)",
-  ".zip / .7z 压缩包",
-  "文件夹递归导入",
-  "ChemStation PDF 报告",
-  "Excel (.xlsx / .xls) 统计模板",
-  "CSV 峰表 · PNG / JPEG 校准图",
-] as const;
-
 export interface HplcImportProps {
   batch?: HplcBatch;
   dragOver: boolean;
@@ -62,22 +53,11 @@ export function HplcImport({
   const formats = [...new Set(batch?.reports.map((report) => report.format) ?? [])];
 
   return <>
-    <section className="hplc-card hplc-drop" data-drag={dragOver}>
-      <div className="hplc-drop-icon"><Icon name="chart" size={25} /></div>
+    <section className="hplc-card hplc-drop" data-drag={dragOver} data-empty={!batch}>
+      <div className="hplc-drop-icon"><Icon name="import" size={25} /></div>
       <div>
-        <h2>导入色谱批次</h2>
-        <p>拖入 RAR/ZIP 压缩包即可自动完成批量解包、内置表格汇总、单 PDF 统计与自然语言生图。</p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }} aria-label="支持导入的文件格式">
-          {supportedFormats.map((item) => (
-            <span
-              key={item}
-              className="hplc-state"
-              style={{ fontSize: 11.5, padding: "2px 8px" }}
-            >
-              {item}
-            </span>
-          ))}
-        </div>
+        <h2>{dragOver ? "松开文件即可导入" : batch ? "导入新批次" : "导入色谱批次"}</h2>
+        <p>拖入仪器报告、压缩包或文件夹，也可以从本机选择。</p>
       </div>
       <div className="hplc-actions">
         <button type="button" className="button" disabled={disabled} onClick={() => onPick("folder")}>选择文件夹</button>
@@ -85,18 +65,11 @@ export function HplcImport({
       </div>
     </section>
     {!batch && (
-      <section className="hplc-card" aria-label="快速上手流程">
-        <div className="hplc-section-head">
-          <h2>一键批处理流程</h2>
-          <p>支持直接拖入完整实验归档（如 2024 / 2025 秋季光反应 `.rar`、`.zip`、`.7z` 或多层目录），自动识别外标曲线、光反应参数与实验分组。</p>
-        </div>
-        <dl className="hplc-meta" style={{ marginBottom: 0 }}>
-          <div><dt>1 · 自动解包与解析</dt><dd>解包 RAR4 / RAR5 / ZIP / 7z，提取 ChemStation 外标法与面积归一法 PDF 及 Excel 模板</dd></div>
-          <div><dt>2 · 内置多级统计表</dt><dd>按化合物自动分栏计算进样浓度、反应液总质量、产率、底物剩余量与转化率</dd></div>
-          <div><dt>3 · 单 PDF 深度统计</dt><dd>逐份重构色谱峰形、理论塔板数、分离度、物料衡算闭合度与组内 Z-score 诊断</dd></div>
-          <div><dt>4 · 自然语言生图</dt><dd>支持中文自然语言描述（接入 DeepSeek 或本地解析）一键绘制产率与转化率变化曲线</dd></div>
-        </dl>
-      </section>
+      <details className="focus-details hplc-import-help">
+        <summary>支持的格式和处理流程</summary>
+        <p>支持 ChemStation PDF、Excel 工作簿、CSV 峰表和 PNG / JPEG 校准图。可批量导入 RAR、ZIP、7z 或多层文件夹。</p>
+        <p>导入后先复核样品编号和标准曲线，再查看定量结果、单份 PDF 统计或批次趋势图。</p>
+      </details>
     )}
     {batch && <>
       <dl className="hplc-metrics">

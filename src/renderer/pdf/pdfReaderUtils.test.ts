@@ -46,6 +46,15 @@ describe("PDF zoom helpers", () => {
     expect(calculateFitWidthScale(440, 800, 40)).toBe(0.5);
     expect(calculateFitWidthScale(0, 800)).toBe(1);
   });
+
+  it("fits fractional PDF widths without rounding up past the reserved scrollbar", () => {
+    const width = 583.2;
+    const available = 516 - 40;
+    const scale = calculateFitWidthScale(516, width);
+    expect(scale * width).toBeCloseTo(available);
+    expect(Math.floor(scale * width)).toBeLessThanOrEqual(available);
+    expect(stepPdfZoom(scale, 1)).toBe(0.97);
+  });
 });
 
 describe("PDF highlight coordinate helpers", () => {

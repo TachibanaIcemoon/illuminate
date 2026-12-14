@@ -1,0 +1,24 @@
+.hmf-pilot {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 9px;
+  padding: 16px 18px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font: 13px/1.65 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.hmf-pilot > header, .hmf-pilot h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; }
+.hmf-pilot > header { justify-content: space-between; }
+.hmf-pilot h3 { color: var(--ink); font-size: 16px; font-weight: 650; }
+.hmf-pilot h3 svg, .hmf-pilot a, .hmf-group-list strong { color: var(--system-blue-strong); }
+.hmf-group-list { background: var(--surface); padding: 9px 13px; border-radius: 10px; }
+.hmf-group-list > div { display: grid; grid-template-columns: 42px 1fr; padding-block: 3px; }
+.hmf-pilot .hmf-caution { color: var(--warning); font-size: 12.5px; }
+.hmf-pilot .hmf-supplement { color: var(--graphite); font-size: 12px; }
+.hmf-pilot > details { border-top: 1px solid var(--line); padding-top: 7px; }
+.hmf-pilot summary { color: var(--graphite); font-weight: 560; }
+.hmf-pilot > details p { margin-top: 8px; }
+.hmf-pilot .study-table th, .hmf-pilot .study-table td { padding: 5px 8px; font-size: 12px; }
+.workspace-ai-dock .hmf-pilot { padding: 10px; }

@@ -16,6 +16,8 @@ export interface ReactioDrawing {
   title: string;
   updatedAt: string;
   snapshot: string;
+  /** Exact input of an unedited, single-molecule drawing. */
+  sourceSmiles?: string;
   preview?: string;
   source?: { name: string; format: ChemDrawFormat; file: Blob };
 }
@@ -102,7 +104,8 @@ export async function createReactioDrawing(
     }
     const snapshot = await captureReactio(client);
     const preview = input ? await reactioPreview(client).catch(() => undefined) : undefined;
-    return { id, title: cleanTitle(title), updatedAt: new Date().toISOString(), snapshot, preview, source };
+    const sourceSmiles = input && "smiles" in input && !input.smiles.includes(">") ? input.smiles : undefined;
+    return { id, title: cleanTitle(title), updatedAt: new Date().toISOString(), snapshot, preview, source, sourceSmiles };
   }, signal);
   await saveDocumentBatch(REACTIO_NAMESPACE, projectID, [], [drawing], signal);
   return drawing;

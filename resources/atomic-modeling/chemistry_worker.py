@@ -189,7 +189,8 @@ def graph(mol, source=None, three_d=False):
         ident = b.GetProp("ts_id") if b.HasProp("ts_id") else uid()
         old = previous_bonds.get(ident, {})
         stereo = {Chem.BondDir.BEGINWEDGE: "wedge", Chem.BondDir.BEGINDASH: "hash", Chem.BondDir.UNKNOWN: "wavy"}.get(b.GetBondDir(), "plain")
-        edge = {**old, "id": ident, "begin": atoms[b.GetBeginAtomIdx()]["id"], "end": atoms[b.GetEndAtomIdx()]["id"], "order": 4 if b.GetIsAromatic() else int(b.GetBondTypeAsDouble()), "stereo": old.get("stereo", stereo)}
+        order = 3 if b.GetBondTypeAsDouble() == 3 else 4 if b.GetIsAromatic() else int(b.GetBondTypeAsDouble())
+        edge = {**old, "id": ident, "begin": atoms[b.GetBeginAtomIdx()]["id"], "end": atoms[b.GetEndAtomIdx()]["id"], "order": order, "stereo": old.get("stereo", stereo)}
         if b.GetStereo() in (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOZ):
             edge["cipStereo"] = "E" if b.GetStereo() == Chem.BondStereo.STEREOE else "Z"
         bonds.append(edge)
@@ -259,7 +260,11 @@ def dispatch(request):
         require(mol.GetNumAtoms() <= 500, "补氢后超过500个原子。")
         settings = AllChem.ETKDGv3()
         settings.randomSeed = 0x5415
-        require(AllChem.EmbedMolecule(mol, settings) == 0, "RDKit无法生成此结构的初始构象。")
+        embedded = AllChem.EmbedMolecule(mol, settings)
+        if embedded < 0 and any(b.IsInRing() and b.GetBondType() == Chem.BondType.TRIPLE for b in mol.GetBonds()):
+            settings.useBasicKnowledge = False
+            embedded = AllChem.EmbedMolecule(mol, settings)
+        require(embedded == 0, "RDKit无法生成此结构的初始构象。")
     elif any(a.GetNumImplicitHs() for a in mol.GetAtoms()):
         mol = Chem.AddHs(mol, addCoords=True)
         require(mol.GetNumAtoms() <= 500, "补氢后超过500个原子。")

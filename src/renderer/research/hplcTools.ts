@@ -113,7 +113,7 @@ export function computeHplcBatchStats(batch: HplcBatch): {
           item.state === "matched" &&
           (item.concentrationMgMl !== undefined ||
             item.yieldPct !== undefined ||
-            item.area !== undefined),
+            item.amountMmol !== undefined),
       ),
   ).length;
   const anomalyRows = table.rows.filter((row) => {
@@ -204,6 +204,7 @@ export function formatHplcBatchAssistantMarkdown(
 
 export async function importAndAnalyzeHplcUploads(options: {
   uploads: HplcUpload[];
+  localOnly?: boolean;
   prompt?: string;
   hplcAPI?: Partial<HplcAPI>;
   ai?: IlluminateAPI["ai"];
@@ -241,17 +242,23 @@ export async function importAndAnalyzeHplcUploads(options: {
 
   if (dataset.samples.length > 0 && dataset.indicators.length > 0) {
     const curvePrompt = selectHplcCurvePrompt(dataset, prompt);
-    const outcome = await generateHplcCurveFromPrompt({
-      prompt: curvePrompt,
-      dataset,
-      desktopAI: ai,
-      modelLabel,
-      sessionWebConfig: typeof window !== "undefined" ? readHplcSessionAIConfig() : undefined,
-      signal,
-    });
-    spec = outcome.resolved.spec;
-    commentary = outcome.commentary;
-    fallbackReason = outcome.fallbackReason;
+    if (options.localOnly) {
+      const local = resolveHplcCurve(dataset, parseLocalHplcCurveQuery(curvePrompt, dataset));
+      spec = local.spec;
+      commentary = buildLocalHplcCommentary(local);
+    } else {
+      const outcome = await generateHplcCurveFromPrompt({
+        prompt: curvePrompt,
+        dataset,
+        desktopAI: ai,
+        modelLabel,
+        sessionWebConfig: typeof window !== "undefined" ? readHplcSessionAIConfig() : undefined,
+        signal,
+      });
+      spec = outcome.resolved.spec;
+      commentary = outcome.commentary;
+      fallbackReason = outcome.fallbackReason;
+    }
   }
 
   const batchResult: ResearchHplcBatchResult = {
@@ -491,7 +498,7 @@ export function extractHplcBatchReceipt(
   tool: string,
   rawResult: string,
 ): ResearchHplcBatchResult | undefined {
-  if (tool !== "import_hplc_archive" && tool !== "plot_hplc_curve") return undefined;
+  if (tool !== "import_hplc_archive" && tool !== "plot_hplc_curve" && tool !== "analyze_project_file") return undefined;
   try {
     const parsed = JSON.parse(rawResult) as {
       hplcBatchResult?: ResearchHplcBatchResult;

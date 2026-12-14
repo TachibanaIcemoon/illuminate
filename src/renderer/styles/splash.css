@@ -1,0 +1,128 @@
+.app-root {
+  --splash-duration: 2s;
+}
+
+.splash-transition {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  user-select: none;
+  background: linear-gradient(150deg, var(--paper), var(--canvas));
+  animation: splash-curtain var(--splash-duration) linear both;
+}
+
+.splash-transition .brand-mark {
+  /* At full scale even the star's narrowest radius reaches the viewport corners. */
+  --splash-size: max(5vmax, clamp(92px, 14vmin, 148px));
+  position: relative;
+  width: var(--splash-size);
+  height: var(--splash-size);
+  pointer-events: none;
+}
+
+.splash-transition .illuminate-logo {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.splash-transition .brand-wordmark {
+  position: absolute;
+  top: 111%;
+  font-size: calc(var(--splash-size) * .33);
+  animation: splash-name var(--splash-duration) ease-out both;
+}
+
+.splash-transition .brand-wing,
+.splash-transition .brand-source {
+  transform-box: view-box;
+  transform-origin: center;
+}
+
+.splash-transition .brand-symbol {
+  animation: splash-turn var(--splash-duration) cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.splash-transition .brand-wing {
+  animation: splash-gather var(--splash-duration) cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.splash-transition .brand-source {
+  /* Fade independently so the star crosses its normal size without braking. */
+  animation:
+    splash-illuminate var(--splash-duration) ease-in-out both,
+    splash-expand var(--splash-duration) cubic-bezier(.9, .005, .94, 0) both;
+}
+
+.splash-transition ~ .window-toolbar {
+  animation: splash-enter 560ms 1440ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.splash-transition ~ .illuminate-shell > .sidebar {
+  animation: splash-enter 490ms 1510ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.splash-transition ~ .illuminate-shell > :not(.sidebar) {
+  animation: splash-enter 420ms 1580ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+/* Keep unsaved form values and keyboard focus when replaying from About. */
+.splash-transition ~ .settings-dialog {
+  animation: splash-return 230ms 1770ms ease-out both;
+}
+
+/* Finish turning before the light appears. Keep the star on its axes as it expands. */
+@keyframes splash-turn {
+  0% { transform: rotate(-52deg); }
+  22%, 100% { transform: rotate(0); }
+}
+
+@keyframes splash-gather {
+  0% { opacity: 0; transform: translate(52px, -52px) scale(.58); }
+  22%, 36% { opacity: 1; transform: translate(0, 0) scale(1); animation-timing-function: ease-in; }
+  64%, 100% { opacity: 0; transform: translate(16px, -16px) scale(1.12); }
+}
+
+@keyframes splash-name {
+  0%, 10% { opacity: 0; transform: translateY(10px); }
+  38% { opacity: 1; transform: translateY(0); animation-timing-function: ease-in; }
+  58%, 100% { opacity: 0; transform: translateY(-5px); }
+}
+
+@keyframes splash-illuminate {
+  0%, 24% { opacity: 0; }
+  30%, 100% { opacity: 1; }
+}
+
+/* One continuous zoom from the aligned cutout to the full viewport. */
+@keyframes splash-expand {
+  0%, 24% { transform: scale(.5); }
+  72%, 100% { transform: scale(160); }
+}
+
+@keyframes splash-curtain {
+  0%, 72% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes splash-enter {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes splash-return {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-transition { display: none; }
+  .splash-transition ~ .window-toolbar,
+  .splash-transition ~ .illuminate-shell > *,
+  .splash-transition ~ .settings-dialog {
+    animation: none;
+  }
+}

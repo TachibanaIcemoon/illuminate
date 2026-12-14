@@ -35,19 +35,39 @@ export async function executeSkillAnalysisTool(
       import("../molecule/projectStore"), import("../molecule/scopedProjectStore"), import("../molecule/analysis"),
       import("../molecule/collectiveVariables"), import("../molecule/molecularAssistant"), import("../molecule/types"),
     ]);
-    const { metadata, dataset } = await loadMoleculeProject(scopedMoleculeProjectStore(defaultMoleculeProjectStore(), conversation.projectID), id);
-    signal.throwIfAborted();
+    const { activeTrajectory, prepareTrajectoryView } = await import("../molecule/trajectoryCommands");
+    const { applyTypeMapping, restoreMoleculeDisplay } = await import("../molecule/moleculeView");
     const mode = call.arguments.mode ?? "structure";
+    signal.throwIfAborted();
+    const view = activeTrajectory(conversation.projectID,id);
+    if (mode === "view") {
+      if (conversation.mode !== "workspace") throw Error("只读模式下不能修改轨迹显示。");
+      if (!view || conversation.context?.kind !== "molecule" || conversation.context.sourceID !== id)
+        throw Error("请先打开绑定的轨迹结果，在对应视图右侧继续操作。");
+      const patch = prepareTrajectoryView(view,call.arguments);
+      signal.throwIfAborted();
+      view.apply(patch);
+      return JSON.stringify(patch.receipt);
+    }
+    const store = scopedMoleculeProjectStore(defaultMoleculeProjectStore(), conversation.projectID);
+    const state = view ?? await store.getProjectState(id);
+    const display = view?.display ?? restoreMoleculeDisplay(state?.display);
+    const stored = view ? undefined : await loadMoleculeProject(store,id);
+    const dataset = view?.dataset ?? applyTypeMapping(stored!.dataset,display.typeMapping);
+    const title = stored?.metadata.title ?? conversation.context?.title ?? dataset.title;
+    const selected = Array.isArray(state?.selectedSerials) ? state.selectedSerials.filter(Number.isSafeInteger).slice(0,8) : [];
+    const frameIndex = typeof state?.frameIndex==="number" && Number.isInteger(state.frameIndex) ? state.frameIndex : 0;
+    signal.throwIfAborted();
     if (mode === "structure")
-      return buildMoleculeContext(dataset, { projectTitle: metadata.title, frameIndex: 0, selectedSerials: [] });
-    const info = { name: metadata.title, loadedFrames: dataset.frames.length, sampling: dataset.sampling, unit: lengthUnitLabel(dataset) };
+      return buildMoleculeContext(dataset, { projectTitle: title, frameIndex, selectedSerials: selected, display });
+    const info = { name: title, loadedFrames: dataset.frames.length, sampling: dataset.sampling, unit: lengthUnitLabel(dataset) };
     if (mode === "trajectory") {
       const points = trajectoryMetrics(dataset);
       signal.throwIfAborted();
       return boundedJSON({ ...info, alignment: "以第一帧为参考，纳入所有载入原子", points });
     }
     if (mode !== "cv") throw new Error("mode 支持 structure、trajectory 或 cv。");
-    const { definition, error } = cvDefinitionFromToolArguments(call.arguments, dataset, []);
+    const { definition, error } = cvDefinitionFromToolArguments(call.arguments, dataset, selected);
     if (!definition) throw new Error(error ?? "集体变量参数无效。");
     const [result] = computeCVSeries(dataset, [definition]);
     signal.throwIfAborted();

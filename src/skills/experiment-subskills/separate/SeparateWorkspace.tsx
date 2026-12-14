@@ -106,7 +106,7 @@ export function SeparateWorkspace({
     [defaultPreset],
   );
 
-  const [activePresetId, setActivePresetId] = useState<string>(defaultPreset.id);
+  const [activePresetId, setActivePresetId] = useState<string>(initialSeparation?"":defaultPreset.id);
   const [title, setTitle] = useState<string>(initialSeparation?.title ?? defaultPreset.title);
   const [crudeMassMg, setCrudeMassMg] = useState<number>(
     initialSeparation?.crudeMassMg ?? defaultPreset.crudeMassMg,
@@ -116,11 +116,12 @@ export function SeparateWorkspace({
     defaultPreset.compounds.map((c) => enrichCompoundWithSmilesAnalysis({ ...c })),
   );
 
-  const [platePixels, setPlatePixels] = useState<RawRgbaImageInput | null>(initialFixture);
-  const [isSyntheticTlc, setIsSyntheticTlc] = useState<boolean>(!initialSeparation?.tlc);
+  const [platePixels, setPlatePixels] = useState<RawRgbaImageInput | null>(initialSeparation ? null : initialFixture);
+  const [isSyntheticTlc, setIsSyntheticTlc] = useState<boolean>(initialSeparation
+    ? initialSeparation.warnings.some(message=>/合成校准|synthetic/i.test(message)) : true);
 
   const [tlc, setTlc] = useState<TlcPlateAnalysis | undefined>(() => {
-    if (initialSeparation?.tlc) return initialSeparation.tlc;
+    if (initialSeparation) return initialSeparation.tlc;
     const enriched = defaultPreset.compounds.map((c) => enrichCompoundWithSmilesAnalysis({ ...c }));
     return analyzeTlcImagePixels(initialFixture, {
       imageName: initialFixture.label,
@@ -487,18 +488,16 @@ export function SeparateWorkspace({
       <header className="sep-top-banner glass-surface">
         <div>
           <div className="sep-title-row">
-            <h2 className="sep-title">Separate · 薄层分析与快速柱层析纯化 (/separate)</h2>
-            <span className="sep-badge">Clean-Room TLC CV + Snyder ε⁰</span>
+            <h2 className="sep-title">薄层分析与柱层析</h2>
             <span className="sep-badge" data-tone="green">
               已存档 {savedCount} 份纯化方案
             </span>
           </div>
-          <p className="sep-subtitle">
-            SMILES 极性表面积 (Ertl TPSA) 解析 · 交互式 TLC 点板基线/前沿/斑点 Rf 校准 · 带适用域与 ±σ_Rf 不确定度的洗脱剂推荐 · Still 快速硅胶柱梯度规划
-          </p>
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
+          <details className="focus-details focus-exports">
+            <summary>导出方案</summary>
           <button
             type="button"
             className="sep-btn"
@@ -525,12 +524,13 @@ export function SeparateWorkspace({
           >
             导出纯化规程 (.md)
           </button>
+          </details>
           <button
             type="button"
             className="sep-btn sep-btn-primary"
             onClick={() => void handleSavePlan()}
           >
-            保存分离纯化方案至项目统一库
+            保存纯化方案
           </button>
         </div>
       </header>
@@ -1019,7 +1019,7 @@ export function SeparateWorkspace({
       <section className="sep-card">
         <div className="sep-card-header">
           <h3 className="sep-card-title">
-            3. 洗脱剂体系推荐（含适用域与 ±σ_Rf 不确定度标注）及快速柱层析梯度表
+            洗脱剂与柱层析梯度建议
           </h3>
           <span className="sep-badge">点击任一洗脱剂卡片切换柱层析梯度</span>
         </div>

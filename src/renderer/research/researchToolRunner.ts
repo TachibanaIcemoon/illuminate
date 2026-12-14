@@ -4,6 +4,7 @@ import type { WorkspaceID } from "../components/libraryState";
 import type { WorkspaceProject } from "../projects/types";
 import type { ProjectController } from "../projects/useProjects";
 import { waitForOperation } from "../ai/operation";
+import { knownKeys } from "../ai/toolContracts";
 import { REACTIO_NAMESPACE, summarizeReactioDrawing, type ReactioDrawing } from "../chemistry/reactioDrawings";
 import { listDocuments, listProjectAssets } from "../workbench/persistence";
 import {
@@ -14,6 +15,9 @@ import {
   saveResearchNote,
 } from "./context";
 import { executeExtendedResearchTool } from "./workspaceAutomation";
+import { interpretSpectrum } from "./spectrumAgent";
+import type { ReviewChange } from "./localFiles";
+import type { ScientificOutput } from "./chatFiles";
 import { checkSkillToolAccess, type ConversationSkill } from "./conversationSkills";
 import { executeCitationTool } from "./knowledgeTools";
 import {
@@ -31,9 +35,12 @@ import { executeTerminalTool, isTerminalToolName } from "./terminalTools";
 import { contextKey, type ResearchConversation, type ResearchToolCall } from "./types";
 
 interface ResearchToolRunnerOptions {
+  onOutput?: (output:ScientificOutput)=>void;
   conversation: ResearchConversation;
   question: string;
   currentOptions: {
+    preferences?: {outputLanguage:string};
+    reviewChange?: ReviewChange;
     projects: Pick<ProjectController, "projects" | "create"> &
       Partial<Pick<ProjectController, "setPaperFolders">> & {
         bindLocalFolder?: (projectID: string) => Promise<string | null>;
@@ -62,6 +69,7 @@ interface ResearchToolRunnerOptions {
 
 /** Executes fixed tools for the originating conversation, independent of React state. */
 export function createResearchToolRunner({
+  onOutput,
   conversation,
   question: clean,
   currentOptions,
@@ -82,7 +90,31 @@ export function createResearchToolRunner({
         (item) => item.id === conversation.projectID && !item.archivedAt,
       ) as (WorkspaceProject & { localFolderPath?: string }) | undefined;
       if (!currentProject) throw new Error("当前项目已归档或不可用。");
+      // Commands from a folder conversation must not fall into a focused SSH
+      // session or another project's shell. A bound terminal keeps its own session.
+      let workspaceRoot: string | undefined;
+      if (currentProject.localFolderPath && conversation.context?.kind !== "terminal" &&
+          (call.tool==="terminal_run_command" || call.tool==="terminal_open_session")) {
+        if (conversation.mode !== "workspace" || getConversation()?.mode !== "workspace")
+          throw Error("当前为只读模式，未启动终端。");
+        if (call.arguments.id || call.arguments.sessionId ||
+            (call.arguments.cwd && call.arguments.cwd!=="." && call.arguments.cwd!==currentProject.localFolderPath))
+          throw Error("工作文件夹命令从当前目录启动。要使用指定会话，请在终端页面操作。");
+        workspaceRoot = currentProject.localFolderPath;
+        if (call.tool==="terminal_run_command") {
+          if (!currentOptions.reviewChange) throw Error("当前环境不能确认终端命令。");
+          const approved = await currentOptions.reviewChange({kind:"command",folder:workspaceRoot,
+            shell:call.arguments.shell==="cmd"?"CMD":"PowerShell",
+            command:argumentString(call,"command",8000),ticket:crypto.randomUUID()},signal);
+          if (!approved) return JSON.stringify({cancelled:true});
+        }
+        signal.throwIfAborted();
+        if (await api.projectFiles?.getLocalFolder(conversation.projectID)!==workspaceRoot ||
+            !getCurrentProjects().some(p=>p.id===conversation.projectID && !p.archivedAt && p.localFolderPath===workspaceRoot) ||
+            getConversation()?.mode!=="workspace") throw Error("工作目录或权限已变化，未运行命令。");
+      }
       return executeTerminalTool(call, {
+        workspaceRoot,
         projectID: conversation.projectID,
         projectLocalFolder: currentProject.localFolderPath,
         mode: conversation.mode,
@@ -147,8 +179,7 @@ export function createResearchToolRunner({
               id: project.id,
               name: project.name,
               paperFolderIDs: project.paperFolderIDs,
-              localFolderPath:
-                (project as WorkspaceProject & { localFolderPath?: string }).localFolderPath ?? null,
+              hasLocalFolder: !!project.localFolderPath,
             })),
         );
       case "list_project_assets":
@@ -236,7 +267,8 @@ export function createResearchToolRunner({
         );
       }
       case "analyze_data":
-      case "analyze_spectrum": {
+      case "analyze_spectrum":
+      case "spectrum_interpretation": {
         const { executeScientificReadTool } = await import(
           "./scientificTools"
         );
@@ -245,7 +277,11 @@ export function createResearchToolRunner({
         const kind = call.tool === "analyze_data" ? "data" : "spectrum";
         const tool = source?.kind === kind && call.arguments.id === undefined
           ? { ...call, arguments: { ...call.arguments, id: source.sourceID } } : call;
-        return executeScientificReadTool(tool, conversation.projectID);
+        if (call.tool!=="spectrum_interpretation") return executeScientificReadTool(tool, conversation.projectID);
+        knownKeys(call.arguments,["id","spectrumIndex","lower","upper"]);
+        const computation = await executeScientificReadTool({...tool,tool:"analyze_spectrum"},conversation.projectID);
+        signal.throwIfAborted();
+        return interpretSpectrum(api.ai,clean,computation,currentOptions.preferences?.outputLanguage??"zh",signal);
       }
       case "search_literature": {
         const results = await waitForOperation(
@@ -446,7 +482,15 @@ export function createResearchToolRunner({
       }
       default:
         return executeExtendedResearchTool(call, { projectID: conversation.projectID, context: getConversation()?.context ?? conversation.context,
-          mode: conversation.mode, api, signal, sessionID, papers: currentOptions.papers });
+          mode: conversation.mode, api, signal, sessionID, papers: currentOptions.papers, question:clean,
+          reviewChange:currentOptions.reviewChange, onOutput,
+          checkActive() {
+            const live=getConversation();
+            if (!live || live.archivedAt || live.mode!=="workspace" || live.projectID!==conversation.projectID ||
+                !getCurrentProjects().some(p=>p.id===conversation.projectID && !p.archivedAt))
+              throw Error("会话或项目权限已更改，未写入文件。");
+          },
+        });
     }
   };
 }

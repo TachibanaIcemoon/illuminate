@@ -4,8 +4,8 @@ import { join, resolve } from "node:path";
 import { BRAND_ASSET } from "../src/shared/brand.js";
 
 const THEME_COLORS = {
-  dark: { background: "#0f1520", symbol: "#aeb5bf" },
-  light: { background: "#e6edf8", symbol: "#5e6875" },
+  dark: { background: "#08101E", symbol: "#F8FAFC" },
+  light: { background: "#F8FAFF", symbol: "#0A1D42" },
 } as const;
 
 /** `dist/` exists only after a build; fall back to `public/` so `npm run dev` has an icon. */

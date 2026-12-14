@@ -226,6 +226,7 @@ export function Workspace({
                 ) : (
                   <LazyExperimentWorkspace
                     subpage={experimentSubpage}
+                    requestedOutput={openDocument?.projectID===effectiveProjectID ? openDocument : undefined}
                     onSubpageChange={onExperimentSubpageChange}
                     ai={workspaceAI}
                     onNavigateWorkspace={onNavigateSkillWorkspace}
@@ -361,6 +362,7 @@ export function Workspace({
                 ) : (
                   <SpectrumModuleWorkspace
                     className="workspace-spectroscopy"
+                    requestedSpectrumID={openDocument?.namespace==="spectroscopy" ? openDocument.id : undefined}
                     ai={workspaceAI}
                     hplc={hplc}
                     preferences={preferences}
@@ -393,6 +395,7 @@ export function Workspace({
                 ) : (
                   <ModelModuleWorkspace
                     className="workspace-modeling"
+                    documentRequest={openDocument?.namespace==="modeling"?openDocument:undefined}
                     ai={workspaceAI}
                     {...mergedChrome}
                   />
@@ -412,6 +415,7 @@ export function Workspace({
               ) : (
                 <StructureModuleWorkspace
                   className="workspace-molecule"
+                  documentRequest={openDocument?.namespace === "molecules" ? openDocument : undefined}
                   ai={workspaceAI}
                   {...mergedChrome}
                 />

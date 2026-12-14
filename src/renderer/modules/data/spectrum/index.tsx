@@ -31,6 +31,7 @@ export function SpectrumModuleWorkspace({
   onOpenSettings,
   onOpenReaction,
   requestedBatchID,
+  requestedSpectrumID,
   subpage,
   activeSubpage,
   initialSubpage,
@@ -68,6 +69,7 @@ export function SpectrumModuleWorkspace({
           onOpenSettings={onOpenSettings}
           onOpenReaction={onOpenReaction}
           requestedBatchID={requestedBatchID}
+          requestedSpectrumID={requestedSpectrumID}
           subpage={subpage ?? activeSubpage}
           initialSubpage={initialSubpage}
           onSubpageChange={onSubpageChange}

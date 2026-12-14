@@ -95,13 +95,14 @@ async function desktop() {
   try {
     await visible(".conversation-main");
     assert.equal(await evaluate(() => window.illuminate.app.version()), version);
-    await send("/knowledge");
+    await send("打开知识网络");
     await visible(".citation-workspace");
-    for (const label of ["探索", "对比", "关系路径", "概念图"])
+    await click("概念知识图谱", ".citation-primary-tabs button");
+    await visible('[aria-label="知识网络分析模式"]');
+    await click("引用关联分析", ".citation-primary-tabs button");
+    for (const label of ["单篇探索", "双篇对比", "关系路径"])
       await text(label, ".citation-tabs");
-    await click("概念图", ".citation-tabs button");
-    await visible(".knowledge-scope");
-    await click("探索", ".citation-tabs button");
+    await click("单篇探索", ".citation-tabs button");
 
     // A deterministic local fixture exercises cache-only behavior. Live checks below
     // use public DOIs through the production IPC and do not use these fixture edges.
@@ -140,10 +141,10 @@ async function desktop() {
     await visible(".citation-map-edge.outgoing");
     await click("被引论文", ".citation-filters button");
     assert.equal(await evaluate(() => document.querySelectorAll(".citation-map-edge").length), 0);
-    await click("全部", ".citation-filters button");
+    await click("全部关联", ".citation-filters button");
     await click("设为 A", ".citation-inspector-actions button");
     await choose('[aria-label="论文 B"]', "doi:" + offlineDOI[1]);
-    await click("对比两篇论文", ".citation-endpoints button");
+    await click("对比两篇论文", ".citation-endpoints-inline button");
     await until(() => evaluate(() => document.querySelectorAll(".citation-compare .citation-map").length === 2), "two comparison maps");
     await screenshot("citation-compare");
     await click("查看关系路径", ".citation-compare button");
@@ -151,9 +152,9 @@ async function desktop() {
     assert.equal(await evaluate(() => document.querySelectorAll(".citation-paths li a").length), 2);
     await screenshot("citation-path");
     await click("在对话中讨论", ".citation-actions button");
-    await send("/knowledge 读取当前引用网络");
+    await send("读取当前引用网络");
     await text("共同参考文献", ".conversation-messages");
-    await send("/knowledge 仅本地 路径 " + offlineDOI[0] + " | " + offlineDOI[1]);
+    await send("/preview 仅本地 路径 " + offlineDOI[0] + " | " + offlineDOI[1]);
     await until(() => evaluate(() => document.querySelectorAll(".conversation-messages .research-run-link button").length === 2), "two actual skill receipts");
     await evaluate(() => [...document.querySelectorAll(".conversation-messages .research-run-link button")].at(-1).click());
     await text("共同参考文献", ".citation-paths");
@@ -161,7 +162,7 @@ async function desktop() {
 
     if (live) {
       await click("新对话", ".sidebar button");
-      await send("/knowledge 路径 10.1038/nature16961 | 10.1038/nature14236");
+      await send("/preview 路径 10.1038/nature16961 | 10.1038/nature14236");
       await text("直接引用", ".conversation-messages");
       await click("打开引用网络", ".conversation-messages .research-run-link button");
       await text("Human-level control through deep reinforcement learning", ".citation-paths");

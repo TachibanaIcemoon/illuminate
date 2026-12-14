@@ -75,7 +75,14 @@ describe("molecule project hook helpers", () => {
     expect(before.analysis.cvSeries).toHaveLength(1);
   });
 
-  it("allows realistic large trajectories while rejecting accidental selections above 4 GiB", () => {
+  it("excludes streamable trajectories from the memory budget", () => {
+    expect(() => validateMoleculeProjectByteLength(
+      ["run.dump", "traj.lammpstrj", "run.xyz", "run.dcd"].map(name =>
+        ({ name, size: MAX_MOLECULE_PROJECT_BYTES + 1 })),
+    )).not.toThrow();
+  });
+
+  it("applies the memory budget to sources that require full buffering", () => {
     const realFixtureSizes = [{ size: 7_371 }, { size: 209_462_997 }];
     expect(moleculeProjectByteLength(realFixtureSizes)).toBe(209_470_368);
     expect(() => validateMoleculeProjectByteLength(realFixtureSizes)).not.toThrow();

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   deleteDocument,
+  DOCUMENTS_CHANGED_EVENT,
   listDocuments,
   saveDocument,
 } from "../workbench/persistence";
@@ -91,6 +92,28 @@ export function useWorkspaceRecords<T extends SourceRecord>(
     return () =>
       window.removeEventListener("illuminate:open-workspace-document", open);
   }, [namespace, project, key]);
+  // A chat tool commits through saveDocumentBatch. Re-read only externally committed
+  // revisions, so native edits in this window keep their draft and current selection.
+  useEffect(()=>{
+    let alive=true;
+    let latest=0;
+    const refresh=(event:Event)=>{
+      const change=(event as CustomEvent).detail;
+      if(!change?.batch || change.namespace!==namespace || change.projectID!==project) return;
+      const serial=++latest;
+      void listDocuments<T>(namespace,project).then(records=>{
+        if(!alive || serial!==latest || liveKey.current!==key) return;
+        const record=records.find(item=>item.id===change.id);
+        if(!record || deletedIDs.current.has(record.id)) return;
+        latestRecords.current.set(record.id,record);
+        setState(current=>current.key===key?{...current,
+          records:[record,...current.records.filter(r=>r.id!==record.id)]}:current);
+        setSelection(current=>current.id ? current : {key,id:record.id});
+      }).catch(()=>{if(alive)setState(current=>({...current,error:"请重新打开数据查看最新结果。"}));});
+    };
+    window.addEventListener(DOCUMENTS_CHANGED_EVENT,refresh);
+    return ()=>{alive=false;window.removeEventListener(DOCUMENTS_CHANGED_EVENT,refresh);};
+  },[key,namespace,project]);
   const setError = useCallback(
     (error: string) => {
       if (liveKey.current === key)

@@ -15,9 +15,13 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const { version } = require("../package.json");
 const baseVersion = version.split("-")[0];
 const launch = promisify(execFile);
-const release = await realpath(process.argv[2] ?? join(root, "release", "v" + version));
+const release = await realpath(process.argv.slice(2).find(arg => !arg.startsWith("--")) ?? join(root, "release", "v" + version));
+const local = process.argv.includes("--local");
 const checkInstaller = process.argv.includes("--install-on-runner");
 const upgradeFromAlpha = process.argv.includes("--upgrade-from-alpha");
+if (local && (checkInstaller || upgradeFromAlpha)) {
+  throw new Error("Local verification only extracts the payload. Install and upgrade tests require a public build.");
+}
 if (checkInstaller && process.env.GITHUB_ACTIONS !== "true") {
   throw new Error("The NSIS install and uninstall test requires an isolated GitHub runner.");
 }
@@ -34,10 +38,18 @@ await mkdir(profile);
 const marker = join(profile, ".owned-release-preview");
 await writeFile(marker, testRoot, { flag: "wx" });
 const bundle = join(testRoot, upgradeFromAlpha ? "portable bundle under a long Windows directory with spaces" : "portable");
-const setup = join(release, "illuminate-Setup-" + baseVersion + ".exe");
-const portable = join(release, "illuminate-Portable-" + baseVersion + ".zip");
+const setup = join(release, local ? "illuminate-" + version + "-Windows-x64.exe" : "illuminate-Setup-" + baseVersion + ".exe");
+const portable = join(release, "illuminate-Portable-" + (local ? version + "-Windows-x64" : baseVersion) + ".zip");
 const archiver = join(root, "resources", "hplc-archive", "7z.exe");
 try {
+  if (local) {
+    const sums = (await readFile(join(release, "SHA256SUMS.txt"), "utf8")).trim().split(/\r?\n/);
+    for (const file of [setup, portable]) {
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(file)) hash.update(chunk);
+      assert(sums.includes(hash.digest("hex") + "  " + file.slice(release.length + 1)), "Release checksum mismatch");
+    }
+  }
   const previous = upgradeFromAlpha ? await fetchFirstAlpha() : undefined;
   await launch(archiver, ["x", previous?.portable ?? portable, "-o" + bundle, "-y", "-bd"],
     { windowsHide: true, timeout: 120_000 });
@@ -60,7 +72,21 @@ try {
     console.log("PASS portable ZIP, visible workspaces and brand, Python Worker, engine discovery and saved HPLC data");
   }
 
-  if (checkInstaller) {
+  if (local) {
+    const payload = join(testRoot, "installer");
+    const options = { windowsHide: true, timeout: 120_000 };
+    await launch(archiver, ["e", setup, "$PLUGINSDIR\\app-64.7z", "-o" + testRoot, "-bd"], options);
+    await launch(archiver, ["x", join(testRoot, "app-64.7z"), "-o" + payload, "-bd"], options);
+    await startApp(join(payload, "illuminate.exe"), async (evaluate) => {
+      await checkSaved(evaluate, batch);
+      const water = await evaluate(async () => {
+        const model = await window.illuminate.atomic.perform({ operation: "molecule", parameters: { smiles: "O", optimize: false } });
+        return model.structure.atoms.length;
+      });
+      assert.equal(water, 3);
+    });
+    console.log("PASS checksums, extracted NSIS payload startup, Python, chat toolbox and data saved by ZIP build (no installation)");
+  } else if (checkInstaller) {
     const installedDirectory = join(testRoot, "installed");
     await launch(previous?.setup ?? setup, ["/S", "/D=" + installedDirectory], {
       windowsHide: true, windowsVerbatimArguments: true, timeout: 180_000,
@@ -103,8 +129,11 @@ try {
 async function startApp(executable, test, expectedVersion = version) {
   await access(executable);
   const brandPath = join(dirname(executable), "resources");
-  assert(!(await access(join(brandPath, "hplc-workbooks")).then(() => true, () => false)), "Local workbook present");
-  await access(join(brandPath, "atomic-runtime", "illuminate-runtime.json"));
+  if (!local) {
+    assert(!(await access(join(brandPath, "hplc-workbooks")).then(() => true, () => false)), "Local workbook present");
+    await access(join(brandPath, "atomic-runtime", "illuminate-runtime.json"));
+  }
+  await access(join(brandPath, "atomic-runtime", "python.exe"));
   const devToolsFile = join(profile, "DevToolsActivePort");
   await rm(devToolsFile, { force: true });
   const child = spawn(executable, ["--data-preview", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1"], {
@@ -121,6 +150,8 @@ async function startApp(executable, test, expectedVersion = version) {
   try {
     const [port, address] = await until(async () => {
       if (child.exitCode !== null) throw new Error("Desktop exited " + child.exitCode + "\n" + stderr);
+      const announced = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)(\/devtools\/browser\/[a-f\d-]+)/i.exec(stderr);
+      if (announced) return [announced[1], announced[2]];
       const active = await readFile(devToolsFile, "utf8").catch(() => "");
       const [number, socket] = active.trim().split(/\r?\n/);
       return /^\d+$/.test(number) && socket?.startsWith("/devtools/browser/") ? [number, socket] : undefined;
@@ -138,8 +169,14 @@ async function startApp(executable, test, expectedVersion = version) {
       if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description ?? response.exceptionDetails.text);
       return response.result.value;
     };
-    await until(() => evaluate(() => [...document.querySelectorAll("img.illuminate-logo")].some((img) =>
-      img.complete && img.naturalWidth > 0) && !!window.illuminate?.hplc), "the illuminate UI and loaded logo");
+    await until(() => evaluate((legacy) => {
+      const mark = document.querySelector(".brand-lockup svg.illuminate-logo");
+      const previous = legacy && document.querySelector(".brand-lockup img.illuminate-logo");
+      return !!window.illuminate?.hplc && (
+        (mark?.querySelectorAll(".brand-wing").length === 4 && mark.getBoundingClientRect().width > 0) ||
+        (previous?.complete && previous.naturalWidth > 0)
+      );
+    }, expectedVersion !== version), "the illuminate UI and loaded logo");
     assert.equal(await evaluate(() => window.illuminate.app.version()), expectedVersion);
     return await test(evaluate);
   } finally {
@@ -228,7 +265,7 @@ async function importSample(evaluate) {
   });
   assert.deepEqual({ host: report.host, water: report.water, multiwfn: report.multiwfn,
     bader: report.bader, peak: report.peak, reference: report.reference },
-  { host: true, water: 3, multiwfn: true, bader: true, peak: 42, reference: false });
+  { host: true, water: 3, multiwfn: true, bader: true, peak: 42, reference: local });
   assert(report.atoms > 0);
   await checkSaved(evaluate, report.id);
   return report.id;
@@ -237,7 +274,21 @@ async function importSample(evaluate) {
 async function checkSaved(evaluate, id) {
   const saved = await evaluate(async (batchID) => (await window.illuminate.hplc.get(batchID)).reports[0]?.sampleName, id);
   assert.equal(saved, "Alpha-QA");
-  await until(() => click(evaluate, "HPLC Analyzer"), "the HPLC navigation control");
+  if (await evaluate(()=>!!document.querySelector(".sidebar-find"))) {
+    // Verify that search and the toolbox are separate even in the packaged UI.
+    await until(() => click(evaluate, "新对话"), "new conversation");
+    await until(() => evaluate(() => !!document.querySelector(".conversation-composer textarea")), "chat inputs ready");
+    await until(() => click(evaluate, "打开工具箱"), "toolbox");
+    await until(() => evaluate(() => {
+      const item = document.querySelector("#sidebar-tools [data-tool=hplc]");
+      if (!item || item.closest("[inert]") || !item.checkVisibility() || document.querySelector(".quick-find")) return false;
+      item.scrollIntoView({ block: "nearest" });
+      item.click();
+      return true;
+    }), "HPLC in the tool list");
+  } else {
+    await until(() => click(evaluate, "HPLC Analyzer"), "legacy HPLC navigation");
+  }
   await until(() => click(evaluate, "统计表格"), "the HPLC statistics tab");
   await until(() => evaluate(() => document.querySelector(".hplc-worksheet")?.textContent.includes("Alpha-QA") ?? false),
     "the persisted batch in the renderer");

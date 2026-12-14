@@ -37,7 +37,7 @@ export function isProjectFolderToolName(tool: string): tool is ProjectFolderTool
 
 export const OPEN_SKILL_TOOL_DEFINITIONS: Readonly<Record<string, string>> = {
   get_project_local_folder:
-    '{"directory":""} 查询当前项目已关联的本地磁盘文件夹路径，并列出其中的顶层或指定子目录文件。',
+    '{"directory":""} 查询项目工作文件夹的关联状态，并列出其中的顶层或指定子目录文件。',
   bind_project_local_folder:
     "{} 在工作区内修改模式下打开系统文件夹选择器，为当前项目关联或更换本地磁盘文件夹。",
   list_literature_folders:
@@ -73,7 +73,7 @@ export const OPEN_SKILL_TOOL_DEFINITIONS: Readonly<Record<string, string>> = {
 
 export const OPEN_NATURAL_LANGUAGE_TOOL_SPEC = [
   "【全工作区开放自然语言技能目录（无需 / 命令前缀，可直接按用户自然语言意图自由组合调用）】",
-  "- 项目与本地文件夹（/project）：list_projects、get_project_local_folder、bind_project_local_folder、list_project_files、read_project_file、list_project_assets、inspect_asset、create_project、save_note",
+  "- 项目与本地文件夹（/project）：list_projects、get_project_local_folder、bind_project_local_folder、list_project_files、search_project_files、read_project_file、analyze_project_file、create_project_directory、write_project_file、edit_project_file、list_project_assets、inspect_asset、create_project、save_note",
   "- 探索 · Experiment 主控与专职实验技能（/experiment、/design、/separate、/optimization）：experiment_plan_workflow、experiment_run_workflow、design_generate_plan（首轮 DoE 因子设计与配液 SOP）、separate_plan_purification（TLC 洗脱剂推荐与硅胶柱层析梯度）、optimization_recommend_next（多目标高斯过程与 EDBO+/Atlas 贝叶斯优化），兼容历史反应工具 list_reaction_projects、read_reaction_project、create_photoreaction_bo_project、backfill_hplc_to_reaction、screen_reaction_conditions、rank_reaction_conditions",
   "- 探索 · Literature（/literature PaperSearch 权威多源学术文献平台）：paper_search_query（多源文献检索与自动 DOI 核验）、paper_verify_doi（批量 DOI 真实性核验）、paper_search_snippets（论文正文 Full Text 片段检索）、paper_journal_metrics（期刊影响因子 IF 与 JCR/中科院/新锐分区查询）、paper_citations（参考文献与施引文献网络）、paper_download（合法授权全文 PDF 与 SI 补充材料下载）、paper_open_in_preview（一键导入并在 Preview 阅读器打开）、search_literature",
   "- 探索 · Draw（/draw 二维化学绘图）：reactio_draw（传入分子 SMILES 或反应 SMILES 新建图稿）、reactio_import（导入 CDX/CDXML）",
@@ -81,7 +81,7 @@ export const OPEN_NATURAL_LANGUAGE_TOOL_SPEC = [
   "- 数据 · Preview（/preview 本地 PDF/SI 阅读批注、文献文件夹与知识网络）：read_paper、read_docx、ocr_scan、list_literature_folders、create_literature_folder、assign_folder_to_project、read_knowledge、citation_search、citation_expand、citation_compare、read_citation_network",
   "- 数据 · Data（/data 统计回归）：analyze_data（描述统计、OLS 线性拟合、分布直方图）",
   "- 数据 · Spectrum（/spectrum 统一光谱与 HPLC 色谱分析，兼容旧 /hplc）：analyze_spectrum（本地寻峰、区间积分与解卷积）、list_hplc_batches、read_hplc_batch、import_hplc_archive、plot_hplc_curve（自然语言生成内嵌产率/转化率/组间对比曲线卡片）",
-  "- 数据 · Structure（/structure 结构与轨迹）：analyze_molecule（结构摘要、轨迹 RMSD/回转半径、距离/角度/二面角/配位数 CV）",
+  "- 数据 · Structure（/structure 结构与轨迹）：analyze_molecule（结构、轨迹 RMSD/回转半径、CV，或用 view 调整已打开轨迹的追踪、标注、配色、截断和复制）",
   "- 数据 · Wavefunction（/wavefunction 波函数体数据）：analyze_volume（三维网格积分、极值与平面平均）",
   "- 终端 · Terminal（/terminal 实时命令行）：terminal_list_sessions、terminal_open_session、terminal_run_command（直接在 PowerShell/CMD/SSH 终端中实时运行命令并获取退出码与输出）、terminal_read_output",
   "- 工作区跳转：open_workspace（支持 projects、experiment、design、separate、optimization、literature、preview/library、favorites、concepts、drawing、modeling、analysis、spectroscopy/spectrum、molecules、wavefunction、terminal，以及兼容历史别名 hplc、reaction、research-runs）",
@@ -172,7 +172,7 @@ export async function executeProjectFolderTool(
           projectID,
           projectName: currentProject.name,
           bound: true,
-          localFolder,
+          localFolder: ".",
           directory: cleanDir,
           error: cause instanceof Error ? cause.message : "读取本地文件夹列表失败。",
         });
@@ -182,7 +182,7 @@ export async function executeProjectFolderTool(
       projectID,
       projectName: currentProject.name,
       bound: true,
-      localFolder,
+      localFolder: ".",
       directory: cleanDir || "/",
       entryCount: entries.length,
       entries,
@@ -225,9 +225,9 @@ export async function executeProjectFolderTool(
       projectID,
       projectName: currentProject.name,
       bound: true,
-      localFolder: chosen,
+      localFolder: ".",
       topEntries: entries,
-      message: `已将项目「${currentProject.name}」关联到本地文件夹：${chosen}`,
+      message: "已选择工作文件夹。所有操作使用相对路径。",
     });
   }
 

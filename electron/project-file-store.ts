@@ -23,7 +23,16 @@ export function projectFilePath(value: unknown, allowRoot = false): string {
   return parts.join("/");
 }
 
-/** Project working files are profile-local; no access to unrelated directories. */
+const privateEntry = /^(?:\.git|\.svn|\.hg|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.env(?:\..*)?|\.venv|node_modules|__pycache__|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|(?:credentials?|secrets?|passwords?|access[_-]?tokens?|api[_-]?keys?)(?:\..*)?|.*\.(?:key|p12|pfx|pem|kdbx))$/i;
+
+export function localFilePath(value: unknown, allowRoot = false) {
+  const path = projectFilePath(value, allowRoot);
+  if (path.split("/").some(name => privateEntry.test(name) || /[\u202a-\u202e\u2066-\u2069]/u.test(name)))
+    throw new Error("工作区禁止访问凭据、私有配置或保留目录。");
+  return path;
+}
+
+/** The application archive and the user-selected working directory are separate. */
 export class ProjectFileStore {
   constructor(private readonly dataRoot: string) {}
 
@@ -37,7 +46,8 @@ export class ProjectFileStore {
     return resolve(this.dataRoot, LOCAL_FOLDERS_FILENAME);
   }
 
-  private serializeMapping<T>(work: () => Promise<T>): Promise<T> {
+  /** Commit approvals and changes of root in the same order across IPC requests. */
+  serializeMapping<T>(work: () => Promise<T>): Promise<T> {
     const key = this.localFoldersPath();
     const previous = mappingQueues.get(key) ?? Promise.resolve();
     const task = previous.then(work);
@@ -54,7 +64,7 @@ export class ProjectFileStore {
       const raw = JSON.parse(await readFile(this.localFoldersPath(), "utf8")) as unknown;
       if (!raw || typeof raw !== "object" || Array.isArray(raw))
         throw new Error("项目本地文件夹映射格式无效。");
-      const result: Record<string, string> = {};
+      const result: Record<string, string> = Object.create(null);
       for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
         if (/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(key) && typeof value === "string" && value.length > 0 && isAbsolute(value)) {
           result[key] = value;
@@ -62,7 +72,7 @@ export class ProjectFileStore {
       }
       return result;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return Object.create(null);
       throw error;
     }
   }
@@ -112,7 +122,7 @@ export class ProjectFileStore {
     return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
   }
 
-  private async resolveBoundRoot(projectID: string): Promise<string | null> {
+  async resolveBoundRoot(projectID: string): Promise<string | null> {
     const configured = await this.getLocalFolder(projectID);
     if (!configured) return null;
     const resolved = await realpath(configured).catch((error: NodeJS.ErrnoException) => {
@@ -120,15 +130,30 @@ export class ProjectFileStore {
       throw error;
     });
     if (!resolved) throw new Error("关联的本地文件夹不存在或已被移动，请重新关联。");
+    if (relative(configured, resolved) !== "") throw new Error("工作文件夹指向已变化，请重新选择。");
     const info = await lstat(resolved);
     if (!info.isDirectory()) throw new Error("关联的本地路径不再是文件夹，请重新关联。");
     return resolved;
   }
 
-  private async locateLocal(boundReal: string, normalizedPath: string) {
+  async locateLocal(boundReal: string, normalizedPath: string) {
+    normalizedPath = projectFilePath(normalizedPath, true);
     const candidate = normalizedPath ? resolve(boundReal, ...normalizedPath.split("/")) : boundReal;
     if (!this.isInsideRealRoot(boundReal, candidate))
       throw new Error("文件路径超出当前项目关联的本地文件夹。");
+    let current = boundReal;
+    for (const name of normalizedPath.split("/").filter(Boolean)) {
+      localFilePath(name);
+      current = join(current, name);
+      const info = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (!info) return undefined;
+      if (info.isSymbolicLink() || (info.isFile() && info.nlink > 1))
+        throw new Error("链接可能超出当前工作文件夹，已阻止访问。");
+      if (current !== candidate && !info.isDirectory()) throw new Error("路径中的上级目录不是文件夹。");
+    }
     const targetReal = await realpath(candidate).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined;
       throw error;
@@ -136,6 +161,8 @@ export class ProjectFileStore {
     if (!targetReal) return undefined;
     if (!this.isInsideRealRoot(boundReal, targetReal))
       throw new Error("文件路径超出当前项目关联的本地文件夹。");
+    localFilePath(relative(boundReal, targetReal), true);
+    if (relative(candidate, targetReal) !== "") throw new Error("文件路径与工作区实际路径不一致。");
     const info = await lstat(targetReal);
     return { targetReal, info };
   }
@@ -155,15 +182,13 @@ export class ProjectFileStore {
       // Ignore entries whose names are not valid relative segments (e.g. trailing dots or reserved names)
       let relativePath: string;
       try {
-        relativePath = projectFilePath([normalized, item.name].filter(Boolean).join("/"));
+        relativePath = localFilePath([normalized, item.name].filter(Boolean).join("/"));
       } catch {
         continue;
       }
-      const candidatePath = join(located.targetReal, item.name);
-      const resolvedItem = await realpath(candidatePath).catch(() => undefined);
-      if (!resolvedItem || !this.isInsideRealRoot(boundReal, resolvedItem)) continue;
-      const stat = await lstat(resolvedItem).catch(() => undefined);
-      if (!stat || (!stat.isFile() && !stat.isDirectory())) continue;
+      const stat = await lstat(join(located.targetReal, item.name)).catch(() => undefined);
+      if (!stat || stat.isSymbolicLink() || (stat.isFile() && stat.nlink > 1) ||
+          (!stat.isFile() && !stat.isDirectory())) continue;
       entries.push({
         name: item.name,
         relativePath,

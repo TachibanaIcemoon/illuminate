@@ -175,6 +175,9 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
           </button>)}
         </div>
       </div>
+      <div className="hplc-display-options">
+      <details className="focus-details">
+        <summary>筛选与排序{(query || group || !ascending || (showTable && !showExcluded)) && " · 已应用"}</summary>
       <div className="hplc-filters">
         <input type="search" aria-label="搜索统计样品" value={query} placeholder="搜索样品编号或组别"
           onChange={(event) => { setQuery(event.target.value); setPage(0); setChartPage(0); }} />
@@ -188,8 +191,9 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
           setShowExcluded(event.target.checked); setPage(0); setChartPage(0);
         }} />显示已排除样品</label>}
       </div>
-      <details className="hplc-reference">
-        <summary>比较批次 <span>{chosen.length}</span></summary>
+      </details>
+      {batches.length > 1 && <details className="focus-details">
+        <summary>比较批次{chosen.length > 1 && " · " + chosen.length}</summary>
         <div className="hplc-batch-list">
           {batches.map((item) => <label key={item.id} className="hplc-check"><input type="checkbox" value={item.id}
             checked={chosen.includes(item.id)} disabled={item.id === batch.id || (chosen.length >= 20 && !chosen.includes(item.id))}
@@ -197,12 +201,10 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
             <span>{item.name} · {new Date(item.createdAt).toLocaleString("zh-CN")} · {item.samples} 份</span>
           </label>)}
         </div>
-      </details>
-      {loading && <p className="hplc-caption" role="status">正在读取所选批次…</p>}
-      {loadError && <p className="hplc-inline-warning" role="alert">{loadError}</p>}
-      {statistics && <>
-        {presetError && <p className="hplc-inline-warning" role="alert">{presetError}</p>}
-        {selected.length === 1 && <div className="hplc-row hplc-header-layout">
+      </details>}
+      {statistics && selected.length === 1 && <details className="focus-details">
+        <summary>表头设置</summary>
+        <div className="hplc-row hplc-header-layout">
           <label className="hplc-layout-choice">表头
             <select aria-label="统计表头预设" value={settings?.selectedPresetId ?? ""}
               disabled={!settings || presetBusy || busy} onChange={(event) => {
@@ -215,7 +217,13 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
           </label>
           {!presetEditor && <button className="button" type="button" disabled={!settings || presetBusy || busy}
             onClick={() => setPresetEditor(true)}>新建表头预设</button>}
-        </div>}
+        </div>
+      </details>}
+      </div>
+      {loading && <p className="hplc-caption" role="status">正在读取所选批次…</p>}
+      {loadError && <p className="hplc-inline-warning" role="alert">{loadError}</p>}
+      {statistics && <>
+        {presetError && <p className="hplc-inline-warning" role="alert">{presetError}</p>}
         {selected.length === 1 && presetEditor && <HplcStatisticsPresetEditor
           initial={statistics.compounds} compounds={allNames} busy={presetBusy}
           onClose={() => setPresetEditor(false)} onSave={(preset: HplcStatisticsPresetInput) =>

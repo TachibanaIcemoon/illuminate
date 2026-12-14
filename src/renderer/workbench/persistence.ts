@@ -182,6 +182,16 @@ async function commitDocumentBatch<T extends { id: string }>(
   finally { signal?.removeEventListener("abort", abort); }
 }
 
+/** Read one saved artifact for a chat card without cloning a whole project. */
+export async function readProjectDocument<T>(namespace:string, projectID:string, id:string):Promise<T | undefined> {
+  const db=await database();
+  const transaction=db.transaction("documents","readonly");
+  const done=completed(transaction);
+  const request=transaction.objectStore("documents").get(JSON.stringify([projectID,namespace,id]));
+  await done;
+  return (request.result as StoredDocument<T> | undefined)?.record;
+}
+
 export async function listDocuments<T>(
   namespace: string,
   projectID = DEFAULT_PROJECT_ID,

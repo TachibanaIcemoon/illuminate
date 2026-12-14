@@ -105,11 +105,16 @@ export function DesignWorkspace({
 }: DesignWorkspaceProps): React.ReactElement {
   const defaultPreset = DESIGN_PRESET_TEMPLATES[0];
 
-  const [activePresetId, setActivePresetId] = useState<string>(defaultPreset.id);
-  const [nlPrompt, setNlPrompt] = useState<string>(defaultPreset.promptText);
+  const [activePresetId, setActivePresetId] = useState<string>(initialDesign ? "" : defaultPreset.id);
+  const [nlPrompt, setNlPrompt] = useState<string>(initialDesign?.objectiveSummary ?? defaultPreset.promptText);
   const [parsingAI, setParsingAI] = useState<boolean>(false);
 
-  const [requestDraft, setRequestDraft] = useState<DesignPlanRequest>(() => ({
+  const [requestDraft, setRequestDraft] = useState<DesignPlanRequest>(() => initialDesign ? ({
+    projectId,experimentId:initialDesign.experimentId, title:initialDesign.title, objectiveText:initialDesign.objectiveSummary,
+    factors:initialDesign.factors, fixedConditions:initialDesign.fixedConditions, method:initialDesign.method,
+    reagents:initialDesign.reagents, referenceScaleMmol:initialDesign.referenceScaleMmol, totalVolumeUl:initialDesign.totalVolumeUl,
+    sampleCount:initialDesign.rows.length,
+  }) : ({
     ...defaultPreset.request,
     projectId,
     experimentId,
@@ -126,10 +131,10 @@ export function DesignWorkspace({
 
   const [activeViewTab, setActiveViewTab] = useState<"matrix" | "sop">("matrix");
   const [scatterXKey, setScatterXKey] = useState<string>(
-    defaultPreset.request.factors[0]?.key ?? "temperature",
+    (initialDesign ?? defaultPreset.request).factors[0]?.key ?? "temperature",
   );
   const [scatterYKey, setScatterYKey] = useState<string>(
-    defaultPreset.request.factors[1]?.key ?? "time",
+    (initialDesign ?? defaultPreset.request).factors[1]?.key ?? "time",
   );
   const [hoveredSampleId, setHoveredSampleId] = useState<string | null>(null);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
@@ -416,18 +421,13 @@ export function DesignWorkspace({
       <header className="design-top-banner glass-surface">
         <div className="design-title-group">
           <div className="design-title-row">
-            <h2 className="design-title">Design · 首轮实验设计 (/design)</h2>
-            <span className="design-pill">Round-1 Systematic DoE</span>
-            <span className="design-pill" data-tone="green">
-              {plan.rows.length} Runs · 已存档 {savedDesignsCount} 份方案
-            </span>
+            <h2 className="design-title">实验矩阵 · {plan.rows.length} 组</h2>
+            {savedDesignsCount > 0 && <span className="design-pill">已存档 {savedDesignsCount} 份</span>}
           </div>
-          <p className="design-subtitle">
-            全因子 / Box-Hunter 部分因子 / Plackett-Burman / Maximin 拉丁超立方 / Joe-Kuo Sobol 准蒙特卡洛 · 精密移液配比与 SOP 生成
-          </p>
         </div>
-
         <div className="design-banner-actions">
+          <details className="focus-details focus-exports">
+            <summary>导出方案</summary>
           <button
             type="button"
             className="design-btn"
@@ -464,12 +464,13 @@ export function DesignWorkspace({
           >
             导出 SOP (.md)
           </button>
+          </details>
           <button
             type="button"
             className="design-btn design-btn-primary"
             onClick={() => void handlePersistAndPush(false)}
           >
-            保存至项目并推送为 Experiment / Optimization 初始实验
+            保存并推送至优化
           </button>
         </div>
       </header>
@@ -491,14 +492,11 @@ export function DesignWorkspace({
       {/* 1. Natural Language Objective & Preset Templates */}
       <section className="design-card">
         <div className="design-card-header">
-          <h3 className="design-card-title">1. 自然语言首轮实验目标解析与预设模板</h3>
-          <span className="design-card-hint">
-            支持中英文连续范围（温度/时间/mol%/浓度/波长）与离散分类因子（催化剂/溶剂/配体/碱）自动提取
-          </span>
+          <h3 className="design-card-title">研究目标</h3>
         </div>
 
         <div className="design-preset-bar">
-          <span style={{ fontSize: 11.5, color: "var(--graphite)", fontWeight: 600 }}>预设模板：</span>
+          <span style={{ fontSize: 11.5, color: "var(--graphite)", fontWeight: 600 }}>示例</span>
           {DESIGN_PRESET_TEMPLATES.map((preset) => (
             <button
               key={preset.id}
@@ -526,7 +524,7 @@ export function DesignWorkspace({
               className="design-btn design-btn-primary"
               onClick={() => void handleParsePrompt(false)}
             >
-              本地解析并生成矩阵
+              生成实验矩阵
             </button>
             <button
               type="button"
@@ -543,13 +541,8 @@ export function DesignWorkspace({
 
       {/* 2. DoE Method & Sampling Parameters */}
       <section className="design-card">
-        <div className="design-card-header">
-          <h3 className="design-card-title">2. 首轮 DoE 实验设计方法与随机化控制</h3>
-          <span className="design-card-hint">
-            严格首轮无偏空间采样（多轮闭环寻优请在实测后推入 /optimization 贝叶斯引擎）
-          </span>
-        </div>
-
+        <details className="focus-details">
+          <summary>设计方法与参数 · {DOE_METHOD_OPTIONS.find((item) => item.id === requestDraft.method)?.name}</summary>
         <div className="design-method-grid">
           {DOE_METHOD_OPTIONS.map((opt) => (
             <button
@@ -734,6 +727,7 @@ export function DesignWorkspace({
             <strong>设计分辨度与统计性质：</strong> {plan.resolutionNote}
           </div>
         )}
+        </details>
         {plan.warnings.map((w, i) => (
           <div key={i} className="design-warning-box">
             {w}
@@ -742,10 +736,12 @@ export function DesignWorkspace({
       </section>
 
       {/* 3. Factor Editor, Fixed Conditions & Reagents Stoichiometry */}
-      <div className="design-two-col">
+      <details className="focus-details design-card">
+        <summary>实验因子、固定条件与试剂用量</summary>
+        <div className="design-two-col">
         <section className="design-card">
           <div className="design-card-header">
-            <h3 className="design-card-title">3A. 考察因子与固定反应条件编辑器</h3>
+            <h3 className="design-card-title">考察因子与固定条件</h3>
             <div style={{ display: "flex", gap: 6 }}>
               <button type="button" className="design-btn" onClick={handleAddFactor}>
                 + 添加因子
@@ -930,7 +926,7 @@ export function DesignWorkspace({
         {/* 3B. Reagents Stoichiometry Table */}
         <section className="design-card">
           <div className="design-card-header">
-            <h3 className="design-card-title">3B. 化学计量与母液分液配置表</h3>
+            <h3 className="design-card-title">化学计量与母液分液</h3>
             <button type="button" className="design-btn" onClick={handleAddReagent}>
               + 添加试剂 / 母液
             </button>
@@ -1058,11 +1054,14 @@ export function DesignWorkspace({
         </section>
       </div>
 
-      {/* 4. 2D Space-Filling Scatter Preview + Interactive Editable Matrix / SOP */}
-      <div className="design-two-col">
+      </details>
+
+      <details className="focus-details design-card">
+        <summary>设计空间与母液消耗预览</summary>
+        <div className="design-two-col">
         <section className="design-card design-scatter-box">
           <div className="design-card-header">
-            <h3 className="design-card-title">4A. 二维空间填充投影预览 (4×4 二进网格平衡检查)</h3>
+            <h3 className="design-card-title">二维空间投影</h3>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <select
                 className="design-select"
@@ -1186,7 +1185,7 @@ export function DesignWorkspace({
         {/* 4B. Summary & Downstream Handoff Card */}
         <section className="design-card">
           <div className="design-card-header">
-            <h3 className="design-card-title">4B. 下游多智能体数据流与试剂母液总消耗</h3>
+            <h3 className="design-card-title">试剂与母液总消耗</h3>
             <span className="design-pill">Sample ID 自动对齐</span>
           </div>
           <p style={{ margin: 0, fontSize: 12, color: "var(--graphite)", lineHeight: 1.5 }}>
@@ -1243,11 +1242,13 @@ export function DesignWorkspace({
         </section>
       </div>
 
-      {/* 5. Interactive Editable Matrix & SOP Markdown Viewer */}
-      <section className="design-card">
+      </details>
+
+      {/* Interactive Editable Matrix & SOP Markdown Viewer */}
+      <section className="design-card design-matrix-result">
         <div className="design-card-header">
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <h3 className="design-card-title">5. 交互式实验矩阵、精密移液计算与标准 SOP</h3>
+            <h3 className="design-card-title">实验矩阵与操作规程</h3>
             <div className="design-view-tabs">
               <button
                 type="button"

@@ -1,3 +1,4 @@
+import { revealToolbox } from "./toolbox-smoke-helpers.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -111,7 +112,7 @@ async function desktop() {
       }, label, value), "Missing field: " + label);
     }
     async function connection(name, user) {
-      await click("SSH 连接", ".terminal-launchers button");
+      await click("SSH", ".terminal-mode-selector button");
       await text(".terminal-connection-dialog h2", "SSH 与 SFTP 连接");
       await field("连接名称", name);
       await field("主机地址", "127.0.0.1");
@@ -120,22 +121,24 @@ async function desktop() {
     }
 
     await until(() => runJS(() => !!window.illuminate?.terminal), "the trusted terminal bridge");
+    await until(() => runJS(() => !!document.querySelector(".sidebar-new-conversation button:enabled")), "project ready");
     assert.equal(await runJS(() => window.illuminate.app.version()), version);
-    await click("终端", ".illuminate-main-nav button");
-    await text(".terminal-launchers", "PowerShell");
-    await click("PowerShell", ".terminal-launchers button");
+    await revealToolbox(window);
+    await click("终端与文件传输", ".sidebar-tools [data-tool=terminal]");
+    await text(".terminal-mode-selector", "PowerShell");
     await status("本地会话运行中");
     await invoke("copy", "[string]::Concat('PTY_', 'LIVE_OK')\r");
     await click("粘贴", active + " button");
     await consoleText("PTY_LIVE_OK");
-    await click("CMD", ".terminal-launchers button");
+    await click("CMD", ".terminal-mode-selector button");
     await status("本地会话运行中");
     const commandId = await runJS(() => document.querySelector('.terminal-tab [aria-selected="true"]').id.replace("terminal-tab-", ""));
     await invoke("input", commandId, "echo CMD_^PROBE_OK\r");
     await consoleText("CMD_PROBE_OK");
-    await click("技能", ".illuminate-main-nav button");
+    await click("新对话", ".sidebar button");
     await until(() => runJS(() => document.querySelector(".workspace-terminal-host")?.hidden), "terminal workspace hidden");
-    await click("终端", ".illuminate-main-nav button");
+    await revealToolbox(window);
+    await click("终端与文件传输", ".sidebar-tools [data-tool=terminal]");
     await click("PowerShell", '.terminal-tab button[role="tab"]');
     await consoleText("PTY_LIVE_OK");
     console.log("PASS local ConPTY, PowerShell, CMD, terminal input, clipboard paste and preserved tabs");

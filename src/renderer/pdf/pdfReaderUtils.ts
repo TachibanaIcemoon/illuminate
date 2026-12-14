@@ -53,11 +53,11 @@ export const clampPageNumber = (pageNumber: number, pageCount: number): number =
   return Math.min(safeCount, Math.max(1, safePage));
 };
 
-export const clampPdfZoom = (zoom: number): number => {
-  const safeZoom = asFiniteNumber(zoom, 1);
-  const clamped = Math.min(MAX_PDF_ZOOM, Math.max(MIN_PDF_ZOOM, safeZoom));
-  return Math.round(clamped * 100) / 100;
-};
+const limitPdfZoom = (zoom: number): number =>
+  Math.min(MAX_PDF_ZOOM, Math.max(MIN_PDF_ZOOM, asFiniteNumber(zoom, 1)));
+
+export const clampPdfZoom = (zoom: number): number =>
+  Math.round(limitPdfZoom(zoom) * 100) / 100;
 
 export const stepPdfZoom = (zoom: number, direction: -1 | 1): number =>
   clampPdfZoom(zoom + direction * PDF_ZOOM_STEP);
@@ -77,7 +77,8 @@ export const calculateFitWidthScale = (
   }
 
   const availableWidth = Math.max(1, containerWidth - Math.max(0, horizontalPadding));
-  return clampPdfZoom(availableWidth / pageWidth);
+  // Only round the displayed percentage. A rounded-up scale can add a horizontal scrollbar.
+  return limitPdfZoom(availableWidth / pageWidth);
 };
 
 const roundPdfCoordinate = (coordinate: number): number =>

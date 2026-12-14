@@ -630,7 +630,7 @@ describe("3-Level Routing, URL + localStorage Persistence, and Registry-Driven S
     });
   });
 
-  it("12. renders the 3-level Liquid Glass Sidebar 100% from skillRegistry with Preview folders and zero standalone HPLC", () => {
+  it("12. keeps the toolbox collapsed across workspaces and retains the Preview folders and HPLC shortcut", () => {
     const html = renderToStaticMarkup(
       createElement(Sidebar, {
         workspace: "library",
@@ -647,6 +647,8 @@ describe("3-Level Routing, URL + localStorage Persistence, and Registry-Driven S
           spectrum: "hplc-analysis",
         },
         onNavigate: () => undefined,
+        onQuickFind: () => undefined,
+        onTool: () => undefined,
         onOpenSettings: () => undefined,
         onCreateFolder: () => undefined,
         onEditFolder: () => undefined,
@@ -656,13 +658,15 @@ describe("3-Level Routing, URL + localStorage Persistence, and Registry-Driven S
       }),
     );
 
-    // L1 categories: 项目, 探索, 数据, 终端
-    expect(html).toContain("项目");
-    expect(html).toContain("探索");
-    expect(html).toContain("数据");
-    expect(html).toContain("终端");
-
-    // Data group is open because workspace="library" (Preview in 数据)
+    expect(html).toContain('aria-label="搜索对话和工具"');
+    expect(html).toContain('aria-label="打开工具箱"');
+    expect(html).toContain('aria-controls="sidebar-tools"');
+    expect(html).toContain('data-category-toggle="projects"');
+    expect(html).not.toContain('data-category-toggle="explore"');
+    expect(html).not.toContain('data-category-toggle="data"');
+    expect(html).toMatch(/id="sidebar-tools"[^>]*inert/);
+    expect(html).not.toContain('class="quick-find"');
+    // The active page is highlighted, without forcing the tree open.
     expect(html).toContain('data-skill-button="preview"');
     expect(html).toContain('data-skill-button="data"');
     expect(html).toContain('data-skill-button="spectrum"');
@@ -671,6 +675,7 @@ describe("3-Level Routing, URL + localStorage Persistence, and Registry-Driven S
 
     // No standalone HPLC L2 button in Sidebar!
     expect(html).not.toContain('data-skill-button="hplc"');
+    expect(html).toContain('data-tool="hplc"');
     // HPLC Analysis exists as L3 subpage inside Spectrum
     expect(html).toContain('data-subpage-id="hplc-analysis"');
 
@@ -681,10 +686,8 @@ describe("3-Level Routing, URL + localStorage Persistence, and Registry-Driven S
     expect(html).toContain("光催化专题文件夹");
     expect(html).toContain("知识网络");
 
-    // Simple L2 skills have data-has-children="false" (no chevron / no L3 list)
-    expect(html).toContain('data-skill-id="data" data-has-children="false"');
-    expect(html).toContain(
-      'data-skill-id="structure" data-has-children="false"',
-    );
+    expect(html).not.toContain('data-skill-toggle="data"');
+    expect(html).not.toContain('data-skill-toggle="structure"');
+    expect(html).toContain('data-skill-toggle="preview" aria-expanded="false"');
   });
 });

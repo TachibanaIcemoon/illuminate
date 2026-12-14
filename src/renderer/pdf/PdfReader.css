@@ -188,6 +188,8 @@
   min-height: 0;
   flex: 1 1 auto;
   overflow: auto;
+  /* Fitting a page must not change its own available width when it starts to scroll. */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   background: var(--pdf-canvas);
 }

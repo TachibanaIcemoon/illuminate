@@ -2,9 +2,17 @@ import { dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import { projectFileChannels } from "../src/shared/ipc.js";
 import type { IPCHandlerOptions } from "./ipc-handlers.js";
 import { ProjectFileStore } from "./project-file-store.js";
+import { LocalWorkspace } from "./local-workspace.js";
+import type { LocalChange, LocalSearch } from "../src/shared/localWorkspace.js";
 
 export function registerProjectFileHandlers({ getMainWindow, services }: IPCHandlerOptions) {
   const store = () => new ProjectFileStore(services().store.root);
+  let workspace: {root:string; files:LocalWorkspace} | undefined;
+  function local() {
+    const root = services().store.root;
+    if (!workspace || workspace.root !== root) workspace = { root, files:new LocalWorkspace(store()) };
+    return workspace.files;
+  }
   const trusted = <T extends unknown[], R>(handler: (...args: T) => R) =>
     (event: IpcMainInvokeEvent, ...args: T): R => {
       const window = getMainWindow();
@@ -31,13 +39,13 @@ export function registerProjectFileHandlers({ getMainWindow, services }: IPCHand
     const currentStore = store();
     const existing = await currentStore.getLocalFolder(projectID);
     const window = getMainWindow();
-    if (!window || window.isDestroyed()) return existing;
+    if (!window || window.isDestroyed()) return null;
     const result = await dialog.showOpenDialog(window, {
-      title: "选择项目关联的本地文件夹",
+      title: "选择工作文件夹",
       defaultPath: existing ?? undefined,
       properties: ["openDirectory"],
     });
-    if (result.canceled || window.isDestroyed() || !result.filePaths[0]) return existing;
+    if (result.canceled || window.isDestroyed() || !result.filePaths[0]) return null;
     return currentStore.bindLocalFolder(projectID, result.filePaths[0]);
   }));
   ipcMain.handle(projectFileChannels.unbindLocalFolder, trusted((projectID: string) => store().unbindLocalFolder(projectID)));
@@ -48,4 +56,10 @@ export function registerProjectFileHandlers({ getMainWindow, services }: IPCHand
   }));
   ipcMain.handle(projectFileChannels.listLocal, trusted((projectID: string, directory?: string) => store().listLocal(projectID, directory)));
   ipcMain.handle(projectFileChannels.readLocal, trusted((projectID: string, relativePath: string) => store().readLocal(projectID, relativePath)));
+  ipcMain.handle(projectFileChannels.searchLocal, trusted((id: string, input: LocalSearch) => local().search(id,input)));
+  ipcMain.handle(projectFileChannels.readLocalChunk, trusted((id: string, path: string, offset: number, revision?: string) =>
+    local().readChunk(id,path,offset,revision)));
+  ipcMain.handle(projectFileChannels.prepareLocalChange, trusted((id: string, change: LocalChange) => local().prepare(id,change)));
+  ipcMain.handle(projectFileChannels.resolveLocalChange, trusted((id: string, ticket: string, apply: boolean) =>
+    local().resolve(id,ticket,apply)));
 }

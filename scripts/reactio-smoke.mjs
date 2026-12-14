@@ -261,6 +261,8 @@ async function desktop() {
   }
   try {
     await visible(".conversation-main");
+    assert(await runJS(() => !!document.querySelector(".sidebar-new-conversation button:enabled")),
+      "The first interactive chat frame has the project index needed by legacy drawing links");
     assert.equal(await runJS(() => window.illuminate.app.version()), version);
     await testLegacyDrawing();
     await newConversation();
@@ -316,7 +318,8 @@ async function desktop() {
 
     await newConversation();
     await message("/draw ");
-    await supply('input[aria-label="添加 ChemDraw 图稿"]', "chat-reaction.cdx", reaction);
+    await supply('.conversation-composer input[aria-label="选择对话附件"]', "chat-reaction.cdx", reaction);
+    await until(() => runJS(() => document.querySelector('.conversation-composer .file-chip')?.textContent.includes("chat-reaction.cdx")), "parsed chat attachment");
     await click("发送", ".conversation-composer button");
     await graph();
     await click("打开二维结构", ".reactio-chat-actions button");

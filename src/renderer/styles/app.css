@@ -70,7 +70,7 @@
 
 .primary-button {
   border-color: var(--system-blue);
-  color: #fff;
+  color: light-dark(#fff, #04142D);
   background: var(--system-blue);
 }
 
@@ -99,56 +99,10 @@
 
 .brand-lockup {
   display: flex;
-  min-height: 72px;
-  align-items: center;
-  gap: 11px;
-  padding: 14px 16px 12px;
-}
-
-.brand-mark,
-.boot-mark {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  flex: 0 0 auto;
-  grid-template-columns: repeat(3, 1fr);
-  align-items: end;
-  gap: 3px;
-  padding: 6px;
-  border-radius: 8px;
-  background: var(--system-blue);
-}
-
-.brand-mark span,
-.boot-mark span {
-  display: block;
-  border-radius: 1px;
-  background: #fff;
-}
-
-.brand-mark span:nth-child(1),
-.boot-mark span:nth-child(1) { height: 45%; }
-.brand-mark span:nth-child(2),
-.boot-mark span:nth-child(2) { height: 85%; }
-.brand-mark span:nth-child(3),
-.boot-mark span:nth-child(3) { height: 63%; }
-
-.brand-copy {
-  display: flex;
+  flex: none;
   min-width: 0;
-  flex-direction: column;
-  line-height: 1.28;
-}
-
-.brand-copy strong {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.brand-copy span {
-  color: var(--graphite);
-  font-size: 11px;
+  align-items: center;
+  gap: 10px;
 }
 
 .preview-badge {
@@ -819,24 +773,6 @@
 .chat-empty strong { color: var(--ink); font-size: 13px; }
 .chat-empty p { max-width: 270px; margin: 5px 0 0; font-size: 11px; }
 
-.chat-thinking {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 3px;
-  color: var(--graphite);
-  font-size: 11px;
-}
-
-.chat-thinking span {
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--line-strong);
-  border-top-color: var(--system-blue);
-  border-radius: 50%;
-  animation: status-spin 0.8s linear infinite;
-}
-
 .chat-composer {
   flex: 0 0 auto;
   padding-top: 10px;
@@ -926,7 +862,6 @@
 .status-region[data-kind="success"] .status-region-icon { color: var(--signal-green); }
 .status-region[data-kind="error"] { border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); }
 .status-region[data-kind="error"] .status-region-icon { color: var(--warning); }
-.status-region[data-kind="progress"] .status-region-icon { color: var(--system-blue); animation: status-spin 1s linear infinite; }
 .status-region > span:nth-child(2) { min-width: 0; flex: 1; }
 .status-region button { display: grid; width: 24px; height: 24px; place-items: center; padding: 0; border: 0; border-radius: 4px; color: var(--graphite); background: transparent; }
 .status-region button:hover { background: var(--hover); }
@@ -944,14 +879,16 @@
   background: var(--canvas);
   text-align: center;
 }
-.boot-mark { width: 42px; height: 42px; margin-bottom: 18px; }
-.boot-state[data-kind="loading"] .boot-mark { animation: boot-pulse 1.5s ease-in-out infinite; }
+.boot-state .brand-mark { margin-bottom: 18px; }
+@media (prefers-reduced-motion: no-preference) {
+  .boot-state[data-kind="loading"] { animation: show-loading .16s ease-out .24s both; }
+}
+@keyframes show-loading { from { opacity: 0; } to { opacity: 1; } }
 .boot-state h1 { margin: 0; color: var(--ink); font-size: 18px; font-weight: 650; }
 .boot-state p { max-width: 520px; margin: 7px 0 18px; font-size: 13px; }
 .boot-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .boot-state .boot-recovery-note { margin: 14px 0 0; color: var(--graphite); font-size: 12px; }
 .boot-state .boot-action-error { margin: 14px 0 0; color: var(--warning); }
-@keyframes boot-pulse { 50% { opacity: 0.58; } }
 
 /* Settings */
 
@@ -987,6 +924,11 @@
   border-radius: var(--radius-large);
   background: var(--surface);
   box-shadow: var(--shadow-high);
+}
+
+.settings-window[data-tutorials] {
+  width: min(1120px, 100%);
+  height: min(756px, 100%);
 }
 
 .settings-header {
@@ -1071,18 +1013,20 @@
   .settings-dialog { padding: 8px; }
   .settings-window { height: 100%; border-radius: var(--radius-medium); }
   .settings-layout { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .settings-tabs { display: grid; grid-template-columns: repeat(3, 1fr); padding: 6px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .settings-tabs button { justify-content: center; margin: 0; }
+  .settings-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 6px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .settings-tabs button { justify-content: center; margin: 0; padding-inline: 3px; gap: 5px; }
   .settings-section { padding: 18px; }
   .form-group label { grid-template-columns: 1fr; gap: 5px; }
   .form-group p { margin-left: 0; }
 }
 
+@media (max-width: 480px) {
+  .settings-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skeleton-icon,
-  .skeleton-line,
-  .status-region[data-kind="progress"] .status-region-icon,
-  .boot-state[data-kind="loading"] .boot-mark {
+  .skeleton-line {
     animation: none;
   }
 }
@@ -1386,8 +1330,4 @@
   .notes-footer { align-items: flex-start; flex-direction: column; }
   .notes-actions { width: 100%; }
   .notes-actions .button { flex: 1 1 auto; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chat-thinking span { animation: none; border-color: var(--system-blue); }
 }

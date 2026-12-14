@@ -140,7 +140,7 @@
 .sidebar-l2-chevron {
   flex: 0 0 auto;
   opacity: 0.72;
-  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
+  transition: transform var(--motion-quick) var(--ease-settle), opacity var(--motion-quick) ease;
 }
 
 .sidebar-level2-group[data-open="true"] .sidebar-l2-chevron {
@@ -156,9 +156,9 @@
   visibility: hidden;
   pointer-events: none;
   transition:
-    grid-template-rows 190ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 150ms ease,
-    visibility 190ms ease;
+    grid-template-rows var(--motion-panel) var(--ease-settle),
+    opacity var(--motion-quick) ease,
+    visibility var(--motion-panel) ease;
 }
 
 .sidebar-level3-collapse[data-open="true"] {
@@ -278,9 +278,7 @@
 }
 
 /* Compact Sidebar Mode Safety */
-.illuminate-shell[data-navigation="compact"] .sidebar-level3-collapse,
-.illuminate-shell[data-navigation="compact"] .sidebar-level2-meta,
-.illuminate-shell[data-navigation="compact"] .sidebar-item-label {
+.illuminate-shell[data-navigation="compact"] .illuminate-main-nav .sidebar-item-label {
   display: none;
 }
 

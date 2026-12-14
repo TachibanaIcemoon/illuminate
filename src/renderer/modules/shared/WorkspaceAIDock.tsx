@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -11,7 +12,7 @@ import {
 } from "react";
 import { APP_NAME } from "../../../shared/brand";
 import { CITATION_NAMESPACE } from "../../../shared/citations";
-import type { HplcAPI, HplcUpload } from "../../../shared/hplc/ipc";
+import type { HplcAPI } from "../../../shared/hplc/ipc";
 import type { HplcBatchSummary } from "../../../shared/hplc/types";
 import {
   configurationFor,
@@ -21,14 +22,12 @@ import {
 } from "../../../shared/models";
 import type { ReactionAPI } from "../../../shared/reaction/ipc";
 import type { ReactionProjectSummary } from "../../../shared/reaction/project";
+import { BrandMark } from "../../components/BrandMark";
 import { Icon } from "../../components/Icon";
 import type { WorkspaceID } from "../../components/libraryState";
 import { MarkdownText } from "../../components/MarkdownText";
-import {
-  filesToHplcUploads,
-  isHplcCandidateFileName,
-  readDroppedHplcFiles,
-} from "../../hplc/dropFiles";
+import { useChatFiles } from "../../research/ChatAttachments";
+import type { ConversationFiles } from "../../research/chatFiles";
 import { namespaceTitle, type ProjectAssetSummary } from "../../projects/types";
 import type { ProjectController } from "../../projects/useProjects";
 import {
@@ -39,9 +38,12 @@ import {
   skillDraft,
   type ConversationSkill,
 } from "../../research/conversationSkills";
+import { StudyCard } from "../../research/StudyCard";
+import { WorkspaceFolder } from "../../research/WorkspaceFolder";
+import { isToolMarkup } from "../../ai/researchToolCalls";
+import { OutputCards } from "../../research/OutputCards";
 import { HplcConversationCard } from "../../research/HplcConversationCard";
 import { resolveHplcClient } from "../../research/hplcTools";
-import { ReactioDrawingCard } from "../../research/ReactioDrawingCard";
 import {
   openContextSource,
   ToolActivityView,
@@ -155,14 +157,9 @@ const assetKinds: Record<string, ConversationContext["kind"]> = {
   notes: "file",
 };
 
-function formatUploadBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
-  if (bytes >= 1024) return Math.max(1, Math.round(bytes / 1024)) + " KB";
-  return bytes + " B";
-}
-
 export interface WorkspaceAIDockProps {
   workspace: WorkspaceID;
+  continuation?: { id:string; token:number; sourceID?:string };
   activeFolderID?: string;
   activeFolderName?: string;
   open: boolean;
@@ -182,6 +179,7 @@ export interface WorkspaceAIDockProps {
     id?: string,
     namespace?: string,
     projectID?: string,
+    conversationID?: string,
   ) => void;
   onExpandToMainChat?: (conversationID?: string) => void;
   onOpenSettings?: () => void;
@@ -200,6 +198,7 @@ export interface WorkspaceAIDockProps {
 
 export function WorkspaceAIDock({
   workspace,
+  continuation,
   activeFolderID,
   activeFolderName,
   open,
@@ -214,7 +213,7 @@ export function WorkspaceAIDock({
   reactionAPI,
   externalBusy = false,
   desktopAvailable = true,
-  onNavigate,
+  onNavigate: navigateResult,
   onExpandToMainChat,
   onOpenSettings,
   onOpenSkills,
@@ -239,24 +238,11 @@ export function WorkspaceAIDock({
   const [assets, setAssets] = useState<ProjectAssetSummary[]>([]);
   const [reactionProjects, setReactionProjects] = useState<ReactionProjectSummary[]>([]);
   const [hplcBatches, setHplcBatches] = useState<HplcBatchSummary[]>([]);
-  const [drawingAttachment, setDrawingAttachment] = useState<{
-    projectID: string;
-    file: File;
-  }>();
-  const [hplcAttachment, setHplcAttachment] = useState<{
-    projectID: string;
-    uploads: HplcUpload[];
-    label: string;
-    totalBytes: number;
-  }>();
-
   const dragOriginRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const wasNearBottomRef = useRef(true);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const skillListRef = useRef<HTMLDivElement>(null);
-  const hplcPickerRef = useRef<HTMLInputElement>(null);
-  const drawingPickerRef = useRef<HTMLInputElement>(null);
   const sendingRef = useRef(false);
 
   const projectID = projects.selectedID;
@@ -305,6 +291,27 @@ export function WorkspaceAIDock({
     );
     return matchingContext;
   }, [scopedConvMap, scopeKey, projectConversations, recommendedContext]);
+
+  const onNavigate = (page:WorkspaceID, id?:string, namespace?:string, project?:string) =>
+    navigateResult(page,id,namespace,project ?? projectID,activeConversation?.id);
+  const boundOutput = useRef<number | undefined>(undefined);
+  useEffect(()=>{
+    if (!continuation) return;
+    setDockMode("chat");
+    setShowContextControls(false);
+    setScopedConvMap(prev=>({...prev, [scopeKey]:continuation.id}));
+    wasNearBottomRef.current=true;
+  },[continuation,scopeKey]);
+  useEffect(()=>{
+    if (!continuation?.sourceID || continuation.id!==activeConversation?.id ||
+        continuation.sourceID!==activeContext?.sourceID || controller.busy ||
+        boundOutput.current===continuation.token) return;
+    boundOutput.current=continuation.token;
+    if (contextKey(activeContext)!==contextKey(activeConversation.context)) {
+      void controller.openContext(projectID,activeContext,activeConversation.id)
+        .catch(error=>setIssue(error instanceof Error ? error.message : "无法绑定结果"));
+    }
+  },[continuation,activeConversation,activeContext,projectID,controller.openContext,controller.busy]);
 
   // Reset paper/chat mode when paperAssistant disappears
   useEffect(() => {
@@ -411,35 +418,12 @@ export function WorkspaceAIDock({
     controller.busyConversationID === activeConversation?.id;
 
   const draftInvocation = parseConversationSkill(draft);
-  const activeDrawingFile =
-    drawingAttachment?.projectID === projectID &&
-    (!draftInvocation || draftInvocation.skill.id === "draw")
-      ? drawingAttachment.file
-      : undefined;
-  const activeHplcUploads =
-    hplcAttachment?.projectID === projectID &&
-    (!draftInvocation ||
-      draftInvocation.skill.id === "spectrum" ||
-      draftInvocation.skill.id === "hplc")
-      ? hplcAttachment
-      : undefined;
-
-  const hplcClientAvailable = Boolean(resolveHplcClient(hplcAPI));
-  const direct =
-    Boolean(draftInvocation) &&
-    !activeDrawingFile &&
-    !activeHplcUploads &&
-    isLocalSkillInvocation(draftInvocation!);
-
-  const canSend =
-    (Boolean(draft.trim()) || Boolean(activeHplcUploads)) &&
-    controller.ready &&
-    !projectUnavailable &&
-    (direct ||
-      ((desktopAvailable || (Boolean(activeHplcUploads) && hplcClientAvailable)) &&
-        !controller.busy &&
-        !externalBusy));
-
+  const attachments=useChatFiles(scopeKey+":"+(activeConversation?.id??"new"),setIssue,
+    controller.busy || externalBusy || projectUnavailable || !controller.ready);
+  const direct = !!draftInvocation && !attachments.pending && isLocalSkillInvocation(draftInvocation);
+  const canSubmit=controller.ready && !projectUnavailable && !controller.busy && !externalBusy;
+  const canSend=!attachments.reading && (!!draft.trim() || !!attachments.pending) &&
+    (direct || (canSubmit && (desktopAvailable || (!!attachments.pending && !!resolveHplcClient(hplcAPI)))));
   const slash = /^\/[^\s]*$/.test(draft) && !dismissedSlash;
   const pickerOpen = showSkills || slash;
   const skillOptions = searchConversationSkills(slash ? draft : "");
@@ -597,65 +581,21 @@ export function WorkspaceAIDock({
     });
   };
 
-  const stageHplcUploads = (uploads: HplcUpload[]) => {
-    const matched = uploads.filter((item) => isHplcCandidateFileName(item.path));
-    if (!matched.length) {
-      throw new Error(
-        "未识别到支持的 HPLC 文件（支持 .rar、.zip、.7z、.pdf、.xlsx、.xls、.csv、.png）。",
-      );
-    }
-    const totalBytes = matched.reduce((sum, item) => sum + item.bytes.byteLength, 0);
-    const firstName = matched[0].path.split(/[/\\]/).pop() || matched[0].path;
-    const label =
-      matched.length === 1 ? firstName : `${firstName} 等 ${matched.length} 个文件`;
-    setHplcAttachment({
-      projectID,
-      uploads: matched,
-      label,
-      totalBytes,
-    });
-    composerRef.current?.focus();
-  };
-
   const handleDrop = (event: DragEvent<HTMLElement>) => {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
     setDragOver(false);
-    if (busyHere || projectUnavailable) return;
-    const looseFiles = [...(event.dataTransfer.files ?? [])];
-    if (looseFiles.length === 1 && /\.(?:cdx|cdxml)$/i.test(looseFiles[0].name)) {
-      setDrawingAttachment({ projectID, file: looseFiles[0] });
-      composerRef.current?.focus();
-      return;
-    }
-    const droppedPromise = readDroppedHplcFiles(event.dataTransfer);
-    void runSafely(async () => {
-      const uploads = await droppedPromise;
-      stageHplcUploads(uploads);
-    });
+    attachments.drop(event,!draft.trim() && mode==="workspace" && canSubmit && desktopAvailable
+      ? batch=>sendMessage("",batch) : undefined);
   };
 
-  const sendMessage = (explicitText?: string) => {
+  const sendMessage = (explicitText?: string, automatic?:ConversationFiles) => {
     const textToSend = explicitText ?? draft;
     const invocation = parseConversationSkill(textToSend);
-    const isDirect =
-      Boolean(invocation) &&
-      !activeDrawingFile &&
-      !activeHplcUploads &&
-      isLocalSkillInvocation(invocation!);
-    const readyToSend =
-      (Boolean(textToSend.trim()) || Boolean(activeHplcUploads)) &&
-      controller.ready &&
-      !projectUnavailable &&
-      (isDirect ||
-        ((desktopAvailable || (Boolean(activeHplcUploads) && hplcClientAvailable)) &&
-          !controller.busy &&
-          !externalBusy));
-
+    const files=automatic ?? attachments.pending;
+    const isDirect = !!invocation && !files && isLocalSkillInvocation(invocation);
+    const readyToSend = (!!textToSend.trim() || !!files) &&
+      (isDirect || (canSubmit && (desktopAvailable || (!!files && !!resolveHplcClient(hplcAPI)))));
     if (!readyToSend || sendingRef.current) return;
     sendingRef.current = true;
-    const hplcUploads = activeHplcUploads?.uploads;
-
     void runSafely(async () => {
       try {
         setShowSkills(false);
@@ -674,12 +614,8 @@ export function WorkspaceAIDock({
             await controller.setMode(convID, scratchMode);
           }
         }
-        const finalQuestion = activeDrawingFile
-          ? `${textToSend.trim()} 导入 ${activeDrawingFile.name}`.trim()
-          : textToSend;
-        await controller.send(convID, finalQuestion, activeDrawingFile, hplcUploads);
-        if (activeDrawingFile) setDrawingAttachment(undefined);
-        if (hplcUploads) setHplcAttachment(undefined);
+        await controller.send(convID,textToSend,files);
+        attachments.clear();
       } finally {
         sendingRef.current = false;
       }
@@ -733,34 +669,7 @@ export function WorkspaceAIDock({
     }
   };
 
-  if (!open) {
-    return (
-      <aside
-        className="workspace-ai-dock"
-        data-open="false"
-        aria-label={`右侧 AI 助手已收起（${meta.badge}）`}
-      >
-        <button
-          type="button"
-          className="workspace-ai-dock-rail"
-          onClick={onToggle}
-          title={`展开 AI 助手 · ${meta.badge}（Ctrl+\\）`}
-          aria-expanded="false"
-        >
-          <span className="workspace-ai-dock-rail-icon">
-            {controller.busy ? (
-              <span className="operation-spinner" />
-            ) : (
-              <Icon name="spark" size={15} />
-            )}
-          </span>
-          <span className="workspace-ai-dock-rail-label">
-            AI 助手 · {meta.badge}
-          </span>
-        </button>
-      </aside>
-    );
-  }
+  if (!open) return null;
 
   const contextMismatch =
     Boolean(activeConversation?.messages.length) &&
@@ -772,10 +681,7 @@ export function WorkspaceAIDock({
       data-open="true"
       data-resizing={resizing || undefined}
       aria-label={`AI 助手 · ${meta.badge}`}
-      style={{
-        width: `${width}px`,
-        flex: `0 0 ${width}px`,
-      }}
+      style={{ "--dock-width": `${width}px` } as CSSProperties}
       onDragOver={(event) => {
         if (dockMode === "chat" && event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
@@ -820,7 +726,7 @@ export function WorkspaceAIDock({
           </span>
           <div className="workspace-ai-dock-heading">
             <div className="workspace-ai-dock-heading-row">
-              <strong>AI 助手</strong>
+              <strong>{continuation?.id && continuation.id===activeConversation?.id ? "继续对话" : "AI 助手"}</strong>
               <span className="workspace-ai-dock-module-pill" title={meta.description}>
                 {resolvedFolderName && workspace === "library" && activeFolderID
                   ? `文件夹 · ${resolvedFolderName}`
@@ -924,7 +830,7 @@ export function WorkspaceAIDock({
               }}
             >
               <option value="__new__">
-                ＋ 新对话（{meta.badge} · 开放全部技能）
+                ＋ 新对话
               </option>
               {projectConversations.map((conv) => (
                 <option key={conv.id} value={conv.id}>
@@ -952,7 +858,7 @@ export function WorkspaceAIDock({
             </button>
           </div>
 
-          {contextMismatch && !busyHere && (
+          {contextMismatch && !busyHere && recommendedContext.kind!=="project" && (
             <div className="workspace-ai-dock-context-banner">
               <span title={recommendedContext.title}>
                 当前工作区：{recommendedContext.title}
@@ -1018,7 +924,7 @@ export function WorkspaceAIDock({
                     }
                   }}
                 >
-                  <option value="workspace">工作区内修改（默认）</option>
+                  <option value="workspace">可读写</option>
                   <option value="readOnly">只读</option>
                 </select>
               </label>
@@ -1066,6 +972,14 @@ export function WorkspaceAIDock({
                 <DockMessageCard
                   key={message.id}
                   message={message}
+                  studyCard={<><OutputCards message={message} projectID={projectID} onNavigate={onNavigate}/>
+                    {message.study && <StudyCard message={message}
+                    compact
+                    onDetail={()=>onNavigate("research-runs",message.id,"study",projectID)}
+                    onOpenPaper={id=>onNavigate("library",id,undefined,projectID)}
+                    onDownloads={tab=>onNavigate("literature",undefined,tab??"downloads",projectID)}
+                    onSave={activeConversation.mode === "workspace"
+                      ? () => controller.saveStudy(activeConversation.id, message.id) : undefined} />}</>}
                   status={controller.status}
                   projectID={projectID}
                   hplcAPI={hplcAPI}
@@ -1079,35 +993,20 @@ export function WorkspaceAIDock({
                   onOpenDrawing={(id, ns) =>
                     onNavigate("drawing", id, ns ?? "drawing", projectID)
                   }
-                  onOpenHplcBatch={(batchID) => {
+                  onOpenHplcBatch={(batchID,chart) => {
                     dispatchSkillRouteNavigate({
                       skillId: "spectrum",
                       subpageId: "hplc-analysis",
                     });
-                    onNavigate("spectroscopy", batchID, "hplc", projectID);
+                    onNavigate("spectroscopy", batchID, chart?"curve:"+message.id:"hplc", projectID);
                   }}
                 />
               ))
             ) : (
               <div className="workspace-ai-dock-empty">
-                <div className="workspace-ai-dock-empty-intro">
-                  <strong>
-                    <Icon name="spark" size={15} />
-                    <span>
-                      {meta.badge} · AI 技能助手
-                    </span>
-                  </strong>
-                  <p>
-                    {meta.description}
-                    {" "}已全面放开自然语言技能接口，可直接提问或跨模块调用项目文件、Literature 多源文献检索与期刊分区指标、Preview 本地阅读与知识网络、绘图建模、科学数据、HPLC 曲线与实时终端命令。
-                  </p>
-                </div>
-
                 {meta.quickPrompts.length > 0 && (
-                  <div className="workspace-ai-dock-prompts">
-                    <span className="workspace-ai-dock-prompts-label">
-                      一键快捷指令：
-                    </span>
+                  <details className="workspace-ai-dock-prompts focus-details">
+                    <summary>常用提问</summary>
                     {meta.quickPrompts.slice(0, 4).map((prompt) => (
                       <button
                         key={prompt}
@@ -1127,7 +1026,7 @@ export function WorkspaceAIDock({
                         <span>{prompt}</span>
                       </button>
                     ))}
-                  </div>
+                  </details>
                 )}
               </div>
             )}
@@ -1147,17 +1046,7 @@ export function WorkspaceAIDock({
                 maxLength={30_000}
                 value={draft}
                 aria-label={`${meta.badge} AI 消息输入框`}
-                placeholder={
-                  workspace === "terminal"
-                    ? "用自然语言让 AI 直接在当前终端运行命令或排查报错（或输入 / 选择技能）…"
-                    : workspace === "spectroscopy" || workspace === "hplc"
-                      ? "拖入 RAR/ZIP/PDF/XLSX、多厂商色谱数据或用自然语言生成产率趋势曲线…"
-                      : workspace === "experiment"
-                        ? "输入化学实验研究目标（自动按需编排 Literature / Design / Spectrum / Optimization / Separate）…"
-                      : workspace === "literature"
-                        ? "用自然语言调用 PaperSearch 检索多源文献、核验 DOI、查正文片段或期刊 IF/分区…"
-                        : `在「${meta.badge}」直接用自然语言调用任意技能，或输入 / 选择技能…`
-                }
+                placeholder={workspace === "terminal" ? "询问终端或输入命令…" : "继续提问…"}
                 onChange={(event) => {
                   setDismissedSlash(false);
                   updateDraft(event.target.value);
@@ -1212,7 +1101,7 @@ export function WorkspaceAIDock({
                   aria-label="技能菜单"
                 >
                   <header>
-                    <strong>可用技能（自然语言亦可直接调用）</strong>
+                    <strong>技能</strong>
                     {onOpenSkills && (
                       <button type="button" onClick={onOpenSkills}>
                         全部
@@ -1247,40 +1136,12 @@ export function WorkspaceAIDock({
                         <code>{skill.command}</code>
                       </button>
                     ))}
-                    {!skillOptions.length && <p>没有匹配的斜杠命令，可直接自然语言发送。</p>}
+                    {!skillOptions.length && <p>没有匹配的技能。</p>}
                   </div>
                 </section>
               )}
 
-              {activeDrawingFile && (
-                <div className="workspace-ai-dock-attachment">
-                  <Icon name="drawing" size={13} />
-                  <strong>{activeDrawingFile.name}</strong>
-                  <button
-                    type="button"
-                    aria-label="移除 ChemDraw 附件"
-                    onClick={() => setDrawingAttachment(undefined)}
-                  >
-                    ×
-                  </button>
-                </div>
-              )}
-
-              {activeHplcUploads && (
-                <div className="workspace-ai-dock-attachment">
-                  <Icon name="chart" size={13} />
-                  <strong>{activeHplcUploads.label}</strong>
-                  <span>{formatUploadBytes(activeHplcUploads.totalBytes)}</span>
-                  <button
-                    type="button"
-                    aria-label="移除 HPLC 附件"
-                    onClick={() => setHplcAttachment(undefined)}
-                  >
-                    ×
-                  </button>
-                </div>
-              )}
-
+              {attachments.preview}
               <div className="workspace-ai-dock-toolbar">
                 <button
                   type="button"
@@ -1297,60 +1158,16 @@ export function WorkspaceAIDock({
                   <span>{draftInvocation?.skill.command ?? "技能"}</span>
                 </button>
 
-                <button
-                  type="button"
-                  className="composer-action"
-                  disabled={busyHere || projectUnavailable}
-                  title="附加 HPLC 数据包 (.rar/.zip/.pdf/.xlsx) 或 ChemDraw (.cdx/.cdxml)"
-                  onClick={() =>
-                    workspace === "drawing" || draftInvocation?.skill.id === "draw"
-                      ? drawingPickerRef.current?.click()
-                      : hplcPickerRef.current?.click()
-                  }
-                >
-                  <Icon name="import" size={14} />
-                  <span>
-                    {workspace === "drawing" || draftInvocation?.skill.id === "draw"
-                      ? "CDX"
-                      : "附件"}
-                  </span>
-                </button>
-
-                <input
-                  ref={hplcPickerRef}
-                  type="file"
-                  multiple
-                  hidden
-                  accept=".rar,.zip,.7z,.pdf,.xlsx,.xls,.csv,.png,.cdx,.cdxml"
-                  onChange={(event) => {
-                    const picked = [...(event.currentTarget.files ?? [])];
-                    event.currentTarget.value = "";
-                    if (!picked.length) return;
-                    if (
-                      picked.length === 1 &&
-                      /\.(?:cdx|cdxml)$/i.test(picked[0].name)
-                    ) {
-                      setDrawingAttachment({ projectID, file: picked[0] });
-                      return;
-                    }
-                    void runSafely(async () => {
-                      const uploads = await filesToHplcUploads(picked);
-                      stageHplcUploads(uploads);
-                    });
+                {attachments.button}
+                {desktopAvailable && <WorkspaceFolder
+                  key={projectID} projectID={projectID} projects={projects}
+                  disabled={!canSubmit || attachments.reading} canAttach={mode==="workspace" && !attachments.pending}
+                  onError={setIssue} onAttach={path=>attachments.addLocal(projectID,path)}
+                  onReference={path=>{
+                    updateDraft((draft ? draft.trimEnd()+" " : "")+'@"'+path+'" ');
+                    requestAnimationFrame(()=>composerRef.current?.focus());
                   }}
-                />
-                <input
-                  ref={drawingPickerRef}
-                  type="file"
-                  hidden
-                  accept=".cdx,.cdxml"
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0];
-                    if (file) setDrawingAttachment({ projectID, file });
-                    event.currentTarget.value = "";
-                  }}
-                />
-
+                />}
                 {onOpenSettings && (
                   <button
                     type="button"
@@ -1376,11 +1193,12 @@ export function WorkspaceAIDock({
                 ) : (
                   <button
                     type="submit"
-                    className="button primary-button compact-button"
+                    className="button primary-button compact-button chat-send"
                     disabled={!canSend}
                     title="发送（Enter）"
+                    aria-label="发送"
                   >
-                    发送
+                    <Icon name="send" size={18}/>
                   </button>
                 )}
               </div>
@@ -1391,7 +1209,7 @@ export function WorkspaceAIDock({
 
       {dragOver && (
         <div className="workspace-ai-dock-drop-overlay">
-          松开以将 HPLC 数据包 (.rar / .zip / .pdf / .xlsx) 或 ChemDraw 图稿 (.cdx / .cdxml) 附加到 AI 对话
+          松开以识别并分析数据，或附加文档
         </div>
       )}
     </aside>
@@ -1399,6 +1217,7 @@ export function WorkspaceAIDock({
 }
 
 function DockMessageCard({
+  studyCard,
   message,
   status,
   projectID,
@@ -1408,6 +1227,7 @@ function DockMessageCard({
   onOpenCitation,
   onOpenHplcBatch,
 }: {
+  studyCard?: ReactNode;
   message: ResearchMessage;
   status: string;
   projectID: string;
@@ -1415,7 +1235,7 @@ function DockMessageCard({
   onOpenResearchRun(id: string): void;
   onOpenDrawing(id: string, namespace?: string): void;
   onOpenCitation(id: string): void;
-  onOpenHplcBatch(batchID: string): void;
+  onOpenHplcBatch(batchID: string,chart?:boolean): void;
 }) {
   const skill = message.skillID ? findConversationSkill(message.skillID) : undefined;
   const drawing = message.drawing;
@@ -1424,7 +1244,7 @@ function DockMessageCard({
     <article className="workspace-ai-dock-message" data-role={message.role}>
       <header>
         <strong>{message.role === "user" ? "你" : APP_NAME}</strong>
-        {skill && <code>{skill.command}</code>}
+        {skill && <code title={skill.command}>{skill.title}</code>}
         {message.duration !== undefined && (
           <span>{message.duration.toFixed(1)}s</span>
         )}
@@ -1439,7 +1259,7 @@ function DockMessageCard({
       {Boolean(message.tools?.length) && (
         <div className="research-tools">
           {message.tools!.map((tool) => (
-            <ToolActivityView key={tool.id} tool={tool} />
+            <ToolActivityView key={tool.id} tool={tool} projectID={projectID} />
           ))}
         </div>
       )}
@@ -1451,7 +1271,8 @@ function DockMessageCard({
         </details>
       )}
 
-      {message.content && <MarkdownText text={message.content} />}
+      {message.content && !(message.state==="failed" && isToolMarkup(message.content)) && <MarkdownText text={message.content} />}
+      {studyCard}
 
       {message.hplcBatchResult && (
         <HplcConversationCard
@@ -1474,14 +1295,7 @@ function DockMessageCard({
         </div>
       )}
 
-      {drawing?.namespace === "reactio-draw" ? (
-        <ReactioDrawingCard
-          projectID={projectID}
-          id={drawing.id}
-          title={drawing.title}
-          onOpen={() => onOpenDrawing(drawing.id, drawing.namespace)}
-        />
-      ) : (
+      {drawing?.namespace !== "reactio-draw" && (
         drawing && (
           <div className="research-run-link">
             <span>{drawing.title}</span>
@@ -1514,8 +1328,7 @@ function DockMessageCard({
 
       {message.state === "running" && (
         <p className="research-response-status" role="status">
-          <span className="operation-spinner" />
-          {status || "正在生成回复…"}
+          <BrandMark variant="status-pill" message={status || "正在生成回复…"} />
         </p>
       )}
 

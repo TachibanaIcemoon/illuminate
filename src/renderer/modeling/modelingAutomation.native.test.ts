@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { AtomicModelingService } from "../../../electron/atomic-modeling-service";
 import type { AtomicModelingRequest } from "../../shared/atomic";
 import { executeModelingAutomation } from "./modelingAutomation";
+import { readModelFile, writeModelFile } from "./modelFiles";
 import type { AtomicStructure } from "./types";
 import type { AtomicResponse } from "./engine";
 import type { ChemicalDrawing } from "../chemistry/types";
@@ -11,6 +12,25 @@ import type { ChemicalDrawing } from "../chemistry/types";
 const resources = join(process.cwd(), "resources"), runtimeAvailable = existsSync(join(resources, "atomic-runtime", "python.exe"));
 
 describe.skipIf(!runtimeAvailable)("bundled native modeling automation", () => {
+  it("retains the benzyne ring, triple bond and four hydrogens with and without MMFF",async()=>{
+    const service=new AtomicModelingService(resources);
+    for(const optimize of [true,false]){
+      const response=await service.perform({operation:"molecule",parameters:{smiles:"C1#CC=CC=C1",optimize}}) as unknown as AtomicResponse;
+      const model=response.structure!;
+      expect(model.atoms.map(a=>a.element).sort().join("")).toBe("CCCCCCHHHH");
+      expect(model.bonds.filter(b=>b.order===3)).toHaveLength(1);
+      expect(model.atoms.every(a=>a.position.every(Number.isFinite))).toBe(true);
+      if(optimize)expect(response.report?.converged).toBe("true");
+      const wrongWriter=async()=>{throw Error("MOL and SDF must not go through the ASE writer");};
+      for (const format of ["mol","sdf"] as const) {
+        const exported=await writeModelFile(model,format,wrongWriter);
+        const restored=await readModelFile("test."+format,exported.bytes,wrongWriter);
+        expect(restored.atoms.map(a=>a.element)).toEqual(model.atoms.map(a=>a.element));
+        expect(restored.bonds.map(b=>b.order)).toEqual(model.bonds.map(b=>b.order));
+        restored.atoms.forEach((a,i)=>a.position.forEach((v,j)=>expect(v).toBeCloseTo(model.atoms[i].position[j],4)));
+      }
+    }
+  },30000);
   it("actually constructs a Cu(111) slab and adds a water fragment through the staged agent runner", async () => {
     const service = new AtomicModelingService(resources), projectID = crypto.randomUUID();
     let docs: AtomicStructure[] = [], saves = 0;
