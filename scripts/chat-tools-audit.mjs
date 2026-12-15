@@ -1,0 +1,178 @@
+// Drive the production chat loop and IPC with a deterministic model and synthetic files.
+// External bibliographic responses, the native picker and the download queue are fixtures.
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { setTimeout as pause } from "node:timers/promises";
+import { PDFDocument } from "pdf-lib";
+import XLSX from "xlsx";
+
+export async function audit({run, mock, click, wait, send, fresh, directory, dialog}) {
+  const folder = join(directory,"QA-data");
+  await mkdir(folder);
+  const doc = await PDFDocument.create();
+  doc.setTitle("Probe analysis");
+  doc.addPage().drawText("ILLUMINATE PROBE SAMPLE\nSynthetic document for the research assistant.\nAnother line of sample text for PDF extraction.", {x:35,y:630,size:18});
+  const pdf = join(folder,"probe.pdf");
+  await writeFile(pdf,await doc.save());
+  dialog.showOpenDialog = async()=>({canceled:false,filePaths:[pdf]});
+  const paper = await run(async()=> (await window.illuminate.library.importPDFs()).imported[0]);
+  assert(paper.id);
+  dialog.showOpenDialog = async()=>({canceled:false,filePaths:[folder]});
+  const zip = XLSX.CFB.utils.cfb_new();
+  XLSX.CFB.utils.cfb_add(zip,"_rels/.rels",Buffer.from('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'));
+  XLSX.CFB.utils.cfb_add(zip,"word/document.xml",Buffer.from('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>PROBE WORD</w:t></w:r></w:p></w:body></w:document>'));
+  await writeFile(join(folder,"memo.docx"),XLSX.CFB.write(zip,{type:"buffer",fileType:"zip"}));
+  const files = {
+    "notes.txt":"QA-LOCAL-383",
+    "series.csv":"Time,Yield\n1,20\n2,30\n3,40\n4,50\n",
+    "Raman.csv":"Wavenumber,Absorbance\n100,0.1\n105,0.25\n110,0.3\n115,0.89\n120,0.4\n125,0.3\n130,0.18\n135,0.13\n140,0.08\n145,0.04\n150,0.05",
+    "molecule.xyz":"2\nframe1\nH 0 0 0\nH 0 0 0.74\n2\nframe2\nH 0 0 0\nH 0 0 0.76\n",
+    "density.cube":"sample\nvolume\n 1 0 0 0\n 2 1 0 0\n 2 0 1 0\n 2 0 0 1\n 1 1 0 0 0\n 1 2 3 4 5 6\n 7 8\n",
+    "drawing.cdxml":'<CDXML><page><fragment id="8"><n id="10" p="0 0"/><n id="11" p="36 0" Element="8"/><b id="12" B="10" E="11"/></fragment></page></CDXML>',
+    "Test-01.csv":"Sample,RT (min),Peak Area\nTest-01,1.2,21",
+  };
+  for (const [key,value] of Object.entries(files)) await writeFile(join(folder,key),value);
+  const records = [0,1].map(n=>({id:"record"+n,title:"QA probe "+n,authors:["Test"],year:2024,
+    doi:"10.9999/qaprobe"+n,abstract:"Synthetic metadata",sources:["crossref"],source:"crossref", supplements:[]}));
+  const [{doi,id:recordId}] = records;
+  const papers = records.map(r=>({...r,id:"doi:"+r.doi}));
+  const services = {
+    "literature:search": {records,sourcesUsed:["crossref"]},
+    "literature:verify-dois": {found:records,lookupFailed:[],notFound:[]},
+    "literature:snippets": {items:[{paper:records[0],text:"QA probe",source:"abstract"}]},
+    "literature:metrics": {configured:true,rows:[{journal:"QA",status:"not_found"}]},
+    "literature:citations": {references:[records[1]],citations:[]},
+    "literature:enqueue-download": [{...records[0],taskId:"qa",status:"queued",supplements:[]}],
+    "literature:open-in-preview": {paperId:paper.id,record:records[0]},
+    "citation:search": papers,
+    "research:search": records,
+  };
+  for(const [key,value] of Object.entries(services)) mock(key,async()=>value);
+  mock("citation:expand",async(_,root)=>({root,papers,incoming:true,outgoing:true,limited:false,notices:[],
+    edges:[{from:papers[0].id,to:papers[1].id,evidence:[{source:"Crossref",url:"https://doi.org/"+doi}]}]}));
+  let call, receipt;
+  const catalog = new Set(), passed = new Set(), failures = [];
+  mock("ai:generate", async(_,system,history)=>{
+    if(system.includes("spectrum_agent")) return JSON.stringify({summary:"QA谱图回执",findings:["本地计算结果"],limitations:[]});
+    if(system.includes("意图路由")) return JSON.stringify({kind:"task",skill:"/project"});
+    if(!system.includes("用户当前请求：")) return "{}";
+    for (const match of system.split("modeling_tool {")[0].matchAll(/^([a-z]+(?:_[a-z]+)+) \{/gm)) catalog.add(match[1]);
+    if (system.includes("modeling_tool {")) catalog.add("modeling_tool");
+    if(call) {
+      const request = call;
+      call = undefined;
+      return JSON.stringify(request);
+    }
+    receipt = history.at(-1).content;
+    return "QA 已收到回执";
+  });
+  const test = async (tool,args={},question="核对资料",assertion,expected=tool) => {
+    receipt=undefined;
+    call={action:"tool",tool,arguments:args};
+    try {
+      await fresh();
+      await send("/project "+question);
+      let approved=false;
+      await wait(async()=>{
+        if (!approved && await run(()=>!!document.querySelector(".local-sheet footer .primary-button:enabled"))) {
+          approved=true;
+          await click(".local-sheet footer .primary-button");
+        }
+        return receipt || await run(()=>!!document.querySelector(".conversation-message .research-message-error"));
+      },tool);
+      assert(receipt?.startsWith("工具 "+expected+" 返回实际结果"),String(receipt).slice(0,190));
+      const body=receipt.slice(receipt.indexOf("\n")+1);
+      assert(body.trim() && body !== '{"cancelled":true}');
+      if(assertion) assert.match(body,assertion);
+      let value=body;
+      try { value=JSON.parse(body); } catch { /* text receipt */ }
+      console.log("OK",tool,body.replace(/\s+/g," ").slice(0,78));
+      passed.add(expected);
+      await pause(50);
+      return value;
+    } catch(err) {
+      console.log("FAIL",tool,err.message.slice(0,220));
+      failures.push(tool);
+      return {};
+    }
+  };
+  await test("list_projects");
+  await test("bind_project_local_folder",{},"绑定工作文件夹",/"bound":\s*true/);
+  await test("get_project_local_folder",{},"列出本地目录",/notes\.txt/);
+  await test("list_project_files",{},"列出文件",/memo\.docx/);
+  await test("search_project_files",{query:"QA-LOCAL",inContent:true},"搜索工作目录",/notes\.txt/);
+  await test("read_project_file",{path:"notes.txt"},"读取文件",/QA-LOCAL-383/);
+  await test("create_project_directory",{path:"output"},"创建目录");
+  await test("write_project_file",{path:"output/test.md",content:"QA initial"},"新建文件");
+  await test("edit_project_file",{path:"output/test.md",oldText:"initial",newText:"final"},"修改文件");
+  await test("save_note",{title:"QA note",markdown:"QA saved"},"保存笔记");
+  const lib=await test("create_literature_folder",{name:"QA papers"},"新建文献文件夹");
+  await test("list_literature_folders",{},"列出文献文件夹",/QA papers/);
+  await test("assign_folder_to_project",{folderId:lib.folder?.id ?? "QA papers",linked:false},"解除文献文件夹关联");
+  await test("read_docx",{path:"memo.docx"},"提取文档",/PROBE WORD/);
+  await test("ocr_scan",{path:"probe.pdf",language:"eng",from:1,to:1},"识别扫描件",/PROBE|SAMPLE/i);
+  await test("read_paper",{id:paper.id},"读取论文",/PROBE/);
+  await test("read_knowledge");
+  await test("citation_search",{query:"QA probe"});
+  const graph=await test("citation_expand",{paper:doi});
+  await test("citation_compare",{from:doi,to:papers[1].doi});
+  await test("read_citation_network",{id:graph.network?.id});
+  await test("search_literature",{query:"QA probe"});
+  await test("paper_search_query",{query:"QA probe"});
+  await test("paper_verify_doi",{dois:[doi]});
+  await test("paper_search_snippets",{query:"probe"});
+  await test("paper_journal_metrics",{journals:["QA"]});
+  await test("paper_citations",{doi});
+  await test("paper_download",{items:[{doi}]},"下载这篇论文",/queued/);
+  for (const path of ["series.csv","Raman.csv","molecule.xyz","density.cube","drawing.cdxml"]) await test("analyze_project_file",{path},"分析 "+path);
+  const assets = await test("list_project_assets");
+  const rows=Array.isArray(assets)?assets:assets.entries ?? assets.firstValues ?? [];
+  assert(!rows.some(r=>r.namespace==="conversations"));
+  const filtered = await test("list_project_assets",{namespace:"notes",query:"QA note"});
+  assert.equal(filtered.length,1);
+  const key=ns=>rows.find(r=>r.namespace===ns)?.id || "";
+  await test("inspect_asset",{namespace:"notes",id:key("notes")},"查看笔记",/QA saved/);
+  await test("inspect_asset",{namespace:"citation-network",id:graph.network?.id},"查看引用网络");
+  await test("analyze_data",{id:key("analysis"),mode:"statistics",x:0,ys:[1]});
+  await test("analyze_spectrum",{id:key("spectroscopy"),spectrumIndex:0});
+  await test("spectrum_interpretation",{id:key("spectroscopy"),spectrumIndex:0});
+  await test("analyze_molecule",{id:key("molecules"),mode:"trajectory"});
+  await test("analyze_volume",{id:key("wavefunction"),axis:2});
+  await test("reactio_draw",{smiles:"CO",title:"Methanol"},"绘制结构",/"saved":true/);
+  await test("reactio_import",{path:"drawing.cdxml"},"导入图稿",/"saved":true/);
+  await test("modeling_tool",{tool:"get_capabilities",arguments:{}});
+  await test("list_models",{},"列出三维结构",undefined,"modeling_tool");
+  const h = await test("import_hplc_archive",{path:"Test-01.csv"},"导入色谱文件");
+  await test("list_hplc_batches");
+  await test("read_hplc_batch",{id:h.batchID});
+  await test("inspect_asset",{namespace:"hplc",id:h.batchID});
+  await test("plot_hplc_curve",{id:h.batchID,prompt:"绘制总峰面积",chartKind:"bar",xAxis:"sample"});
+  const rx = await test("create_photoreaction_bo_project",{name:"QA design"},"创建光反应项目");
+  const id=rx.projectId;
+  await test("list_reaction_projects");
+  await test("read_reaction_project",{id});
+  await test("inspect_asset",{namespace:"reaction",id});
+  await test("screen_reaction_conditions",{id,design:"doe",sampleSize:4});
+  await test("rank_reaction_conditions",{id,count:2,objectives:[{metric:"yieldPct",direction:"maximize",weight:1}]});
+  await test("backfill_hplc_to_reaction",{reactionProjectId:id,hplcBatchId:h.batchID},"检查色谱回填");
+  const goal="设计第一轮试验矩阵";
+  await test("experiment_plan_workflow",{goal});
+  await test("design_generate_plan",{objectiveText:goal,method:"latin_hypercube",sampleCount:8});
+  await test("separate_plan_purification",{title:"QA separation",crudeMassMg:150});
+  await test("optimization_recommend_next",{title:"QA next",batchSize:3});
+  await test("experiment_run_workflow",{goal});
+  await test("terminal_open_session",{shell:"cmd"},"打开 CMD 终端");
+  await test("terminal_list_sessions",{},"查看终端会话");
+  await test("terminal_run_command",{shell:"cmd",command:"type notes.txt"},"用 CMD 运行命令 type notes.txt",/QA-LOCAL-383/);
+  await test("terminal_read_output",{},"查看终端输出");
+  await test("create_project",{name:"QA other"},"新建项目");
+  await test("open_workspace",{workspace:"data"},"打开数据分析");
+  await test("paper_open_in_preview",{recordId},"打开论文");
+  const missing=[...catalog].filter(tool=>!passed.has(tool));
+  console.log("CHAT TOOL AUDIT",passed.size,"passed",catalog.size,"advertised",missing,"missing",failures,"failed");
+  assert(catalog.size>=61);
+  assert.deepEqual(missing,[]);
+  assert.deepEqual([...passed].filter(tool=>!catalog.has(tool)),[]);
+  assert.deepEqual(failures,[]);
+}

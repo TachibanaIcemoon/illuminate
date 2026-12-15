@@ -4,7 +4,7 @@ import { HPLC_WORKBOOK_PREVIEW_LIMIT } from "../../shared/hplc/workbook-source";
 const maxRows = 1_000;
 const maxColumns = 64;
 const maxCells = 48_000;
-const percentHeading = /^(?:产率|剩余量|转化率)\s*[（(]%[）)]$/u;
+const percentHeading = /^(?:产率|收率|剩余量|转化率|选择性)\s*[（(][%％][）)]$/u;
 
 export interface PreviewCell {
   address: string;
@@ -14,6 +14,7 @@ export interface PreviewCell {
   columns: number;
   numeric: boolean;
   value?: number;
+  numberFormat?: string;
   percentage?: boolean;
   highlight: boolean;
   fill?: string;
@@ -48,8 +49,13 @@ function previewSheet(name: string, sheet: XLSX.WorkSheet): PreviewSheet {
   if (height > maxRows || width > maxColumns || height * width > maxCells) {
     throw new Error(`工作表「${name}」超出预览大小，请保留要查看的区域后再打开。`);
   }
-  const headingRows = range.s.r === 0 && range.s.c === 0 && height >= 3 && cellText(sheet.A3).trim() === "编号" &&
-    /HPLC.*统计/u.test(cellText(sheet.A1)) ? 3 : 0;
+  const label = /^(?:编号|样品编号|样品名|样品名称|样品|来源文件|文件名|sample(?:[ _]?id|[ _]?name)?|filename)$/iu;
+  const offset = [0,1,2].find(i => i < height && label.test(cellText(sheet[
+    XLSX.utils.encode_cell({r:range.s.r+i,c:range.s.c})]).trim()));
+  const sampleHeader = sheet["!merges"]?.find(({s,e})=>s.c===range.s.c && e.c===s.c && s.r===range.s.r+(offset??-1));
+  const headerEnd = sampleHeader ? sampleHeader.e.r-range.s.r : offset;
+  const threeRows = height>=3 && label.test(cellText(sheet.A3).trim()) && /HPLC.*统计/iu.test(cellText(sheet.A1));
+  const headingRows = threeRows ? 3 : headerEnd === undefined ? 0 : headerEnd + 1;
   const spans = new Map<number, { rows: number; columns: number }>();
   const covered = new Set<number>();
   for (const { s, e } of sheet["!merges"] ?? []) {
@@ -65,14 +71,14 @@ function previewSheet(name: string, sheet: XLSX.WorkSheet): PreviewSheet {
   }
   const widths = Array.from({ length: width }, (_, column) => {
     const c = column + range.s.c;
-    const title = headingRows ? cellText(sheet[XLSX.utils.encode_cell({ r: 2, c })]) : "";
+    const title = headingRows ? cellText(sheet[XLSX.utils.encode_cell({ r: range.s.r+headingRows-1, c })]) : "";
     const headingWidth = Array.from(title).reduce((size, char) => size + (/[^\x20-\x7e]/u.test(char) ? 13 : 7), 20);
     const storedWidth = sheet["!cols"]?.[c]?.wpx;
     return Math.min(300, Math.max(84, headingWidth, typeof storedWidth === "number" ? storedWidth : 110));
   });
   const percentColumns = new Set<number>();
   if (headingRows) for (let col = range.s.c; col <= range.e.c; col++) {
-    if (percentHeading.test(cellText(sheet[XLSX.utils.encode_cell({ r: 2, c: col })]).trim())) percentColumns.add(col);
+    if (percentHeading.test(cellText(sheet[XLSX.utils.encode_cell({ r: range.s.r+headingRows-1, c: col })]).trim())) percentColumns.add(col);
   }
   const rows = Array.from({ length: height }, (_, rowIndex) => {
     const row: PreviewCell[] = [];
@@ -88,7 +94,8 @@ function previewSheet(name: string, sheet: XLSX.WorkSheet): PreviewSheet {
       const percentage = numeric && typeof cell?.z === "string" && /%/u.test(cell.z.replace(/"[^"]*"|\\./gu, ""));
       row.push({
         address, column, text: cellText(cell), ...(spans.get(index) ?? { rows: 1, columns: 1 }), numeric, value, percentage,
-        highlight: value !== undefined && value * (percentage ? 100 : 1) > 100 && (percentage || percentColumns.has(c)),
+        numberFormat: numeric && typeof cell?.z === "string" ? cell.z : undefined,
+        highlight: value !== undefined && (value < 0 || value * (percentage ? 100 : 1) > 100) && (percentage || percentColumns.has(c)),
         fill: cellFill(cell),
       });
     }

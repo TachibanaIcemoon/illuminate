@@ -479,6 +479,7 @@ async function runDesktop() {
         "navigation can expand in a narrow window");
       await openTool("/hplc");
       await workspaceChrome("Spectrum");
+      await click("数据导入", ".hplc-navigation button");
       await found("导入色谱批次", ".hplc-drop");
       assert(await evaluate(() => {
         const name = document.querySelector(".brand-lockup .workspace-title");

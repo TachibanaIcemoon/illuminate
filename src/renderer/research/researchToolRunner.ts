@@ -6,6 +6,7 @@ import type { ProjectController } from "../projects/useProjects";
 import { waitForOperation } from "../ai/operation";
 import { knownKeys } from "../ai/toolContracts";
 import { REACTIO_NAMESPACE, summarizeReactioDrawing, type ReactioDrawing } from "../chemistry/reactioDrawings";
+import { CITATION_NAMESPACE } from "../../shared/citations";
 import { listDocuments, listProjectAssets } from "../workbench/persistence";
 import {
   argumentString,
@@ -18,7 +19,7 @@ import { executeExtendedResearchTool } from "./workspaceAutomation";
 import { interpretSpectrum } from "./spectrumAgent";
 import type { ReviewChange } from "./localFiles";
 import type { ScientificOutput } from "./chatFiles";
-import { checkSkillToolAccess, type ConversationSkill } from "./conversationSkills";
+import { canonicalWorkspace, checkSkillToolAccess, type ConversationSkill } from "./conversationSkills";
 import { executeCitationTool } from "./knowledgeTools";
 import {
   executeLiteratureAgentTool,
@@ -182,13 +183,34 @@ export function createResearchToolRunner({
               hasLocalFolder: !!project.localFolderPath,
             })),
         );
-      case "list_project_assets":
-        return boundedJSON(await listProjectAssets(conversation.projectID));
+      case "list_project_assets": {
+        knownKeys(call.arguments, ["namespace", "query", "offset"]);
+        const { namespace, query, offset = 0 } = call.arguments;
+        if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 ||
+            (namespace !== undefined && typeof namespace !== "string") ||
+            (query !== undefined && typeof query !== "string")) throw Error("资料筛选条件或起始位置无效。");
+        const kind = namespace === "citations" ? CITATION_NAMESPACE : namespace;
+        const phrase = query?.trim().toLowerCase();
+        const rows = (await listProjectAssets(conversation.projectID)).filter(row =>
+          row.namespace !== "conversations" && row.namespace !== "projects" && (!kind || row.namespace === kind) &&
+          (!phrase || row.title.toLowerCase().includes(phrase)));
+        // Avoid summarizeDocument's 30-item array sample swallowing older assets.
+        if (!offset && rows.length <= 30) return boundedJSON(rows);
+        return boundedJSON({ total: rows.length, offset, entries: rows.slice(offset, offset + 30),
+          nextOffset: offset + 30 < rows.length ? offset + 30 : null });
+      }
       case "inspect_asset": {
-        const namespace = argumentString(call, "namespace");
+        const raw = argumentString(call, "namespace");
+        const namespace = raw === "citations" ? CITATION_NAMESPACE : raw;
         const id = argumentString(call, "id");
+        if (namespace === "reaction" || namespace === "hplc") {
+          const { executeSkillAnalysisTool } = await import("./skillAnalysisTools");
+          return executeSkillAnalysisTool({ action: "tool", tool: namespace === "hplc" ? "read_hplc_batch" : "read_reaction_project",
+            arguments: { id } }, conversation, api.reaction, signal, { hplcAPI: api.hplc });
+        }
         if (
           ![
+            CITATION_NAMESPACE,
             "analysis",
             "spectroscopy",
             "drawing",
@@ -253,9 +275,10 @@ export function createResearchToolRunner({
       case "import_hplc_archive":
       case "plot_hplc_curve": {
         const { executeSkillAnalysisTool } = await import("./skillAnalysisTools");
+        const latest = getConversation() ?? conversation;
         return executeSkillAnalysisTool(
           call,
-          getConversation() ?? conversation,
+          conversation.mode === "readOnly" ? { ...latest, mode: "readOnly" } : latest,
           api.reaction,
           signal,
           {
@@ -309,10 +332,7 @@ export function createResearchToolRunner({
             item.id === conversation.projectID && !item.archivedAt,
         );
         if (!project) throw new Error("绑定项目已归档或不可用，未导航。");
-        const requestedWorkspace =
-          typeof call.arguments.workspace === "string"
-            ? call.arguments.workspace.trim()
-            : undefined;
+        const requestedWorkspace = argumentString(call,"workspace");
         if (requestedWorkspace === "literature") {
           if (
             call.arguments.namespace !== undefined &&
@@ -370,7 +390,7 @@ export function createResearchToolRunner({
           );
           return `已向experiment工作区（${subpageId}）提交导航请求；加载结果以工作区实际状态为准。没有运行新的科学分析。`;
         }
-        if (requestedWorkspace === "spectrum") {
+        if (requestedWorkspace === "spectrum" && call.arguments.id === undefined) {
           const subpageId =
             typeof call.arguments.subpage === "string" && call.arguments.subpage.trim()
               ? call.arguments.subpage.trim()
@@ -384,13 +404,10 @@ export function createResearchToolRunner({
           );
           return `已向spectroscopy工作区（${subpageId}）提交导航请求；加载结果以工作区实际状态为准。没有运行新的科学分析。`;
         }
-        const normalizedCall =
-          requestedWorkspace === "preview"
-            ? {
-                ...call,
-                arguments: { ...call.arguments, workspace: "library" },
-              }
-            : call;
+        const normalizedCall: ResearchToolCall = { ...call, arguments: { ...call.arguments,
+          workspace: requestedWorkspace === "spectrum" && call.arguments.namespace === "hplc"
+            ? "hplc" : canonicalWorkspace(requestedWorkspace),
+        } };
         const targetWorkspaceName = String(
           normalizedCall.arguments.workspace ?? "",
         );

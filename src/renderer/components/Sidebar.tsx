@@ -50,7 +50,7 @@ export interface SidebarProps {
   onEditFolder(folderID: string): void;
   onNewConversation(): void;
   onSelectConversation(id: string): void;
-  onEditConversation(conversation: ResearchConversation): void;
+  onEditConversation(conversation: ResearchConversation, kind: "rename" | "move" | "archive"): void;
 }
 
 export function Sidebar({
@@ -121,10 +121,23 @@ export function Sidebar({
     return [defaultProject, ...userProjects];
   }, [projects]);
 
+  const more = useRef<HTMLDivElement>(null);
+  const [menuID, setMenuID] = useState<string>();
   const histories = conversations.filter(conversation =>
-    conversation.messages.length || conversation.draft.trim() ||
+    conversation.customTitle || conversation.messages.length || conversation.draft.trim() ||
     (conversation.id === selectedConversationID && conversation.context)
   );
+  const menuChat = histories.find(c => c.id === menuID);
+  function openMenu(id: string, anchor: HTMLElement) {
+    const popup = more.current;
+    if (!popup) return;
+    const box = anchor.getBoundingClientRect();
+    popup.style.left = Math.max(8, Math.min(box.right - 158, window.innerWidth - 174)) + "px";
+    popup.style.top = Math.max(8, Math.min(box.bottom + 4, window.innerHeight - 144)) + "px";
+    setMenuID(id);
+    popup.showPopover();
+    requestAnimationFrame(() => popup.querySelector("button")?.focus());
+  }
 
   const activeFolder =
     workspace === "library" && activeFolderID
@@ -360,7 +373,10 @@ export function Sidebar({
                 workspace === "research" &&
                 selectedConversationID === conversation.id;
               return (
-                <div className="folder-nav-row" key={conversation.id}>
+                <div className="folder-nav-row" key={conversation.id} onContextMenu={event => {
+                  event.preventDefault();
+                  openMenu(conversation.id, event.currentTarget);
+                }}>
                   <button
                     className="sidebar-nav-item sidebar-conversation-row"
                     type="button"
@@ -383,8 +399,11 @@ export function Sidebar({
                   <button
                     className="icon-button folder-edit nav-label"
                     type="button"
-                    aria-label={"重命名对话 " + displayConvTitle}
-                    onClick={() => onEditConversation(conversation)}
+                    aria-label={"管理对话 " + displayConvTitle}
+                    title="管理对话"
+                    aria-controls="chat-actions"
+                    aria-expanded={menuID === conversation.id}
+                    onClick={event => openMenu(conversation.id, event.currentTarget)}
                   >
                     ···
                   </button>
@@ -394,6 +413,20 @@ export function Sidebar({
           </section>}
         </div>
       </nav>
+      <div id="chat-actions" popover="auto" className="chat-actions-popup" ref={more}
+        role="group" aria-label="管理对话"
+        onToggle={event => { if (event.newState === "closed") setMenuID(undefined); }}>
+        {menuChat && (["rename", "move", "archive"] as const).map(kind => (
+          <button type="button" key={kind} disabled={menuChat.id === busyConversationID}
+            data-danger={kind === "archive"} onClick={() => {
+              more.current?.hidePopover();
+              onEditConversation(menuChat, kind);
+            }}>
+            <Icon name={kind === "rename" ? "note" : kind === "move" ? "folder" : "close"} size={15}/>
+            {kind === "rename" ? "重命名" : kind === "move" ? "移动到项目" : "删除对话"}
+          </button>
+        ))}
+      </div>
       <div className="sidebar-footer">
         <button
           type="button"

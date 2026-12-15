@@ -52,6 +52,7 @@ import {
 import { migrateLegacyConversations, restoreConversationRecords } from "./conversationRecords";
 import {
   listDocuments,
+  moveConversationRecord,
   saveDocument,
 } from "../workbench/persistence";
 import {
@@ -141,6 +142,7 @@ export function useResearchConversations(options: ResearchOptions) {
   optionsRef.current = options;
   const activeRef = useRef<ActiveOperation | undefined>(undefined);
   const writes = useRef(new Map<string, Promise<void>>());
+  const moving = useRef(new Set<string>());
   const pending = useRef(new Map<string, number>());
   const loaded = useRef(false);
   const revision = useRef(0);
@@ -157,6 +159,7 @@ export function useResearchConversations(options: ResearchOptions) {
 
   const persist = useCallback(
     async (next: ResearchConversation) => {
+      if (moving.current.has(next.id)) throw new Error("对话正在移动，请稍后重试。");
       if (!loaded.current)
         throw new Error("对话记录尚未完成读取，消息未发送。");
       replace([
@@ -292,6 +295,7 @@ export function useResearchConversations(options: ResearchOptions) {
         (record) =>
           record.projectID === projectID &&
           !record.archivedAt &&
+          !record.customTitle &&
           contextKey(record.context) === contextKey(context) &&
           !record.messages.length &&
           !record.draft &&
@@ -388,10 +392,29 @@ export function useResearchConversations(options: ResearchOptions) {
       const clean = title.trim();
       if (!record || !clean || clean.length > 100)
         throw new Error("对话标题须为1–100个字符。");
-      await persist({ ...record, title: clean, updatedAt: Date.now() });
+      if (activeRef.current?.conversationID === id) throw new Error("请先停止此对话的回复。");
+      await persist({ ...record, title: clean, customTitle: true, updatedAt: Date.now() });
     },
     [get, persist],
   );
+
+  const move = useCallback(async (id: string, target: string) => {
+    const record = get(id);
+    if (!record || record.archivedAt) throw new Error("找不到此对话。");
+    if (activeRef.current?.conversationID === id) throw new Error("请先停止此对话的回复。");
+    if (moving.current.has(id)) throw new Error("正在移动对话。");
+    if (!optionsRef.current.projects.projects.some(project => project.id === target && !project.archivedAt))
+      throw new Error("目标项目不可用。");
+    moving.current.add(id);
+    try {
+      await writes.current.get(record.projectID + ":" + id);
+      const next = await moveConversationRecord(record, target);
+      replace(records.current.map(item => item.id === id ? next : item));
+      if (id === selectedID) optionsRef.current.projects.select(target);
+    } finally {
+      moving.current.delete(id);
+    }
+  }, [get, replace, selectedID]);
 
   const archive = useCallback(
     async (id: string) => {
@@ -400,7 +423,8 @@ export function useResearchConversations(options: ResearchOptions) {
       if (activeRef.current?.conversationID === id)
         throw new Error("请先停止此对话的回复。");
       await persist({
-        ...record,
+        id: record.id, projectID: record.projectID, createdAt: record.createdAt,
+        title: "", draft: "", mode: "readOnly", messages: [],
         archivedAt: Date.now(),
         updatedAt: Date.now(),
       });
@@ -495,8 +519,9 @@ export function useResearchConversations(options: ResearchOptions) {
         && conversation.context?.kind==="drawing" && conversation.context.namespace==="reactio-draw"
         && refersToPreviousDrawing(topic) ? conversation.context.sourceID : undefined;
       const documentSkill = !hasUploads && (skill?.id === "docx" || skill?.id === "ocr") ? skill.id : undefined;
-      const spectrumSkill = !hasUploads && skill?.id === "spectrum" && skill.defaultSubpage!=="hplc-analysis";
-      const citationTask = (skill?.id==="preview" || !skill) &&
+      const spectrumSkill = !hasUploads && skill?.id === "spectrum" && skill.defaultSubpage!=="hplc-analysis" &&
+        !/HPLC|UPLC|液相|色谱|峰面积|批次/i.test(topic);
+      const citationTask = skill?.command === "/knowledge" || (skill?.id==="preview" || !skill) &&
         /^(?:仅本地\s+|离线\s+|--local\s+)?(?:(?:路径|对比|比较|关联)\s+10\.|引文\s+10\.|引用\s+10\.|(?:读取|查看)当前引用网络)/iu.test(topic);
       const directKnowledge = !hasUploads && citationTask ? localKnowledgeRequest(topic) : undefined;
       const directSkill = hasUploads || !!directDrawing || !!directModel || !!followDrawing || !!documentSkill || spectrumSkill || !!directKnowledge;
@@ -552,7 +577,7 @@ export function useResearchConversations(options: ResearchOptions) {
           ...conversation,
           draft: "",
           updatedAt: Date.now(),
-          title: conversation.messages.length
+          title: conversation.customTitle || conversation.messages.length
             ? conversation.title
             : topic.replace(/\s+/g, " ").slice(0, 60),
           messages: [
@@ -1400,6 +1425,7 @@ export function useResearchConversations(options: ResearchOptions) {
     updateDraft,
     setMode,
     rename,
+    move,
     archive,
     saveStudy,
     send,

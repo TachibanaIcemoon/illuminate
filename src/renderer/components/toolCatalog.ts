@@ -1,7 +1,7 @@
 import type { IconName } from "./Icon";
 import type { WorkspaceID } from "./libraryState";
 import {
-  conversationSkills, findConversationSkill, type ConversationSkill, type ConversationSkillID,
+  conversationSkills, findConversationSkill, toolTitles as names, type ConversationSkill, type ConversationSkillID,
 } from "../research/conversationSkills";
 
 type ToolID = ConversationSkillID | "knowledge";
@@ -13,14 +13,6 @@ export interface ToolEntry {
 
 // The sidebar and search share the same destinations, including the two
 // shortcuts into Spectrum and Preview. Adding a skill also adds a tool.
-const names: Partial<Record<ToolID, string>> = {
-  experiment: "实验工作流", design: "实验设计", separate: "分离纯化", optimization: "条件优化",
-  research: "多智能体调研", reaction: "历史反应项目", literature: "文献检索", preview: "论文阅读",
-  data: "数据分析", spectrum: "光谱与色谱", structure: "结构与轨迹", draw: "分子与反应式绘图",
-  model: "三维建模", wavefunction: "波函数分析", terminal: "终端与文件传输",
-  hplc: "HPLC 批量分析", knowledge: "知识网络",
-};
-
 const icons: Partial<Record<ToolID, IconName>> = {
   research: "spark", design: "grid", reaction: "note", hplc: "chart", ocr: "expand",
 };
@@ -35,11 +27,9 @@ const order: { title: string; ids: ToolID[] }[] = [
 function groupedTools() {
   const available = new Map<ToolID, ConversationSkill>(conversationSkills.map(skill => [skill.id, skill]));
   const hplc = findConversationSkill("hplc");
-  const preview = findConversationSkill("preview");
+  const knowledge = findConversationSkill("knowledge");
   if (hplc) available.set("hplc", { ...hplc, command: "/hplc", title: "HPLC" });
-  if (preview) available.set("knowledge", {
-    ...preview, workspace: "concepts", defaultSubpage: "knowledge-network", title: "知识网络", icon: "network",
-  });
+  if (knowledge) available.set("knowledge", { ...knowledge, icon: "network" });
   const groups = order.map(({ title, ids }) => {
     const tools: ToolEntry[] = [];
     for (const id of ids) {

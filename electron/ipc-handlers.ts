@@ -5,7 +5,9 @@ import { IPC_CHANNELS } from "../src/shared/ipc.js";
 import { windowMenuLabels, type WindowMenuRequest } from "../src/shared/windowMenu.js";
 import type { LibraryData, Preferences, Provider } from "../src/shared/models.js";
 import { configurationFor } from "../src/shared/models.js";
-import { generateAIResponse } from "./ai-service.js";
+import { generateAIResponse, readEnvApiKey } from "./ai-service.js";
+import { armVoice, cancelVoice, transcribeVoice } from "./voice-input.js";
+import { transcribeDeepSeek } from "./deepseek-speech.js";
 import type { ApplicationServices } from "./application-startup.js";
 import { fetchGitHubReadme, searchResearchPapers } from "./research-service.js";
 import { fetchCitationNeighborhood, searchCitationPapers } from "./citation-service.js";
@@ -85,6 +87,15 @@ export function registerIPCHandlers({
       assertTrustedSender(event);
       return handler(event, ...args);
     };
+
+  ipcMain.handle(IPC_CHANNELS.voiceArm, trusted((event, id: string) => armVoice(event.sender, id)));
+  ipcMain.handle(IPC_CHANNELS.voiceTranscribe, trusted((event, id: string, pcm: Uint8Array, engine?: Preferences["voiceEngine"]) =>
+    transcribeVoice(event.sender, id, pcm, engine === "deepseek" ? (audio, signal) =>
+      transcribeDeepSeek(audio, signal, {
+        preferences: async () => (await services().store.load()).preferences,
+        key: async () => (await services().vault.read("deepseek")).trim() || readEnvApiKey("deepseek"),
+      }) : undefined)));
+  ipcMain.handle(IPC_CHANNELS.voiceCancel, trusted((_event, id: string) => cancelVoice(id)));
 
   // A closed or crashed renderer can no longer cancel its own long-running work.
   async function withOwnerCleanup<R>(
@@ -336,6 +347,7 @@ export function registerIPCHandlers({
   return {
     chooseAndImportPDFs,
     dispose() {
+      cancelVoice();
       activeAIController?.abort();
       activeAIController = null;
       try {

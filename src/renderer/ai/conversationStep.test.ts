@@ -15,6 +15,11 @@ function fixture(generate=vi.fn()) {
 }
 
 describe("single-action conversation boundary",()=>{
+  it.each(["list_models","build_model","compute_model","model_transaction","set_cell","select_atoms",
+    "import_project_file","export_project_file"])("routes %s through the validated modeling runner",async tool=>{
+    const args = fixture(vi.fn().mockResolvedValue(JSON.stringify({action:"tool",tool,arguments:{}})));
+    expect(await conversationStep(args)).toEqual({call:{action:"tool",tool:"modeling_tool",arguments:{tool,arguments:{}}}});
+  });
   it("recovers a single announced drawing without a second request or a tool JSON preview",async()=>{
     const args=fixture(vi.fn().mockResolvedValue(announced));
     expect(await conversationStep(args)).toEqual({call:draw});

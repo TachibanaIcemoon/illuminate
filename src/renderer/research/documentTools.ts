@@ -10,7 +10,7 @@ type DocumentSkill = "docx" | "ocr";
 
 export function documentSkillCall(skill: DocumentSkill, topic: string): ResearchToolCall {
   const [rawPath, ...flags] = (" " + topic.trim()).split(/\s+(?=--[a-z])/i);
-  const path = rawPath.trim().replace(/^"([^"]+)"$/, "$1");
+  const path = rawPath.trim().replace(/^@?"([^"]+)"$/, "$1");
   const args: Record<string, unknown> = path ? { path } : {};
   for (const flag of flags) {
     const pageRange = /^--pages\s+(\d+)(?:-(\d+))?\s*$/.exec(flag);

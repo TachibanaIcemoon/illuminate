@@ -1,3 +1,4 @@
+import { VoiceInput } from "../../components/VoiceInput";
 import {
   useCallback,
   useEffect,
@@ -972,7 +973,7 @@ export function WorkspaceAIDock({
                 <DockMessageCard
                   key={message.id}
                   message={message}
-                  studyCard={<><OutputCards message={message} projectID={projectID} onNavigate={onNavigate}/>
+                  studyCard={<><OutputCards message={message} projectID={message.sourceProjectID ?? projectID} onNavigate={onNavigate}/>
                     {message.study && <StudyCard message={message}
                     compact
                     onDetail={()=>onNavigate("research-runs",message.id,"study",projectID)}
@@ -981,17 +982,17 @@ export function WorkspaceAIDock({
                     onSave={activeConversation.mode === "workspace"
                       ? () => controller.saveStudy(activeConversation.id, message.id) : undefined} />}</>}
                   status={controller.status}
-                  projectID={projectID}
+                  projectID={message.sourceProjectID ?? projectID}
                   hplcAPI={hplcAPI}
                   onOpenResearchRun={(msgID) => {
                     if (onOpenResearchRun) onOpenResearchRun(msgID);
                     else onNavigate("research-runs", undefined, undefined, projectID);
                   }}
                   onOpenCitation={(id) =>
-                    onNavigate("concepts", id, CITATION_NAMESPACE, projectID)
+                    onNavigate("concepts", id, CITATION_NAMESPACE, message.sourceProjectID ?? projectID)
                   }
                   onOpenDrawing={(id, ns) =>
-                    onNavigate("drawing", id, ns ?? "drawing", projectID)
+                    onNavigate("drawing", id, ns ?? "drawing", message.sourceProjectID ?? projectID)
                   }
                   onOpenHplcBatch={(batchID,chart) => {
                     dispatchSkillRouteNavigate({
@@ -1143,6 +1144,8 @@ export function WorkspaceAIDock({
 
               {attachments.preview}
               <div className="workspace-ai-dock-toolbar">
+                <VoiceInput input={composerRef} scope={scopeKey + ":" + (activeConversation?.id ?? "")}
+                  voiceKey={preferences.voiceKey} voiceEngine={preferences.voiceEngine} onChange={updateDraft}/>
                 <button
                   type="button"
                   className="composer-action"

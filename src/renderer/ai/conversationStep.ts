@@ -4,6 +4,19 @@ import { waitForOperation } from "./operation";
 import { drawingAfterAnnouncement, isToolMarkup, parseToolCall } from "./researchToolCalls";
 
 type Step = {call:ResearchToolCall} | {answer:string};
+
+// Some providers lift named operations from the modeling specification to
+// top-level calls. Keep the normal modeling validation, scope and write gates.
+const modelOperations = new Set([
+  "list_models", "model_context", "get_capabilities", "build_model", "compute_model", "edit_model",
+  "set_cell", "set_bond", "delete_bond", "add_atom", "set_atom", "delete_atoms", "select_atoms",
+  "transform_atoms", "adjust_measurement", "model_transaction", "import_project_file", "export_project_file",
+]);
+function routed(call: ResearchToolCall): Step {
+  return { call: modelOperations.has(call.tool)
+    ? { action:"tool", tool:"modeling_tool", arguments:{ tool:call.tool, arguments:call.arguments } }
+    : call };
+}
 interface StepOptions {
   ai: IlluminateAPI["ai"];
   system: string;
@@ -37,7 +50,7 @@ export async function conversationStep({ai,system,history,question,signal,progre
   }
   signal.throwIfAborted();
   const call=parseToolCall(output) ?? drawingAfterAnnouncement(output,question);
-  if (call) return {call};
+  if (call) return routed(call);
   if (!output.trim()) throw Error("模型返回了空回复。");
   if (!isToolMarkup(output)) return {answer:output};
 
@@ -52,7 +65,7 @@ export async function conversationStep({ai,system,history,question,signal,progre
   ].join("\n"),history,6000,undefined,"json"),signal);
   signal.throwIfAborted();
   const corrected=parseToolCall(repair);
-  if(corrected)return {call:corrected};
+  if(corrected)return routed(corrected);
   try {
     const response=JSON.parse(repair);
     if (response?.action==="answer" && typeof response.answer==="string" && response.answer.trim()

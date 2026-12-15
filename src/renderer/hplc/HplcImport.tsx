@@ -87,7 +87,7 @@ export function HplcImport({
           <div className="hplc-actions">
             <button type="button" className="button" onClick={onReview}>查看报告解析</button>
             {batch.reports.length > 0 && onPdfStats && <button type="button" className="button" onClick={onPdfStats}>单PDF统计</button>}
-            {batch.reports.length > 0 && onCurves && <button type="button" className="button" onClick={onCurves}>数据曲线</button>}
+            {batch.reports.length > 0 && onCurves && <button type="button" className="button" onClick={onCurves}>批量统计</button>}
             {batch.reports.length > 0 && <button type="button" className="button primary-button" onClick={onStatistics}>查看样品统计表</button>}
           </div>
         </div>

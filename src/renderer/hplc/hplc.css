@@ -155,40 +155,133 @@
   color: var(--system-blue-strong);
   font-weight: 650;
 }
-.hplc-workbook-source {
-  width: fit-content;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
+/* One row of controls for both saved samples and local worksheets. */
+.hplc-content > .hplc-results {
+  max-width: none;
+  margin-bottom: 0;
+  container-type: inline-size;
+  padding: 12px 14px;
 }
-.hplc-content > .hplc-workbook-source { margin: 0 0 8px; }
-.hplc-workbook-source button[aria-pressed="true"] {
-  background: var(--glass-selected);
-  border-color: color-mix(in srgb, var(--system-blue) 32%, transparent);
-  color: var(--system-blue-strong);
-  font-weight: 650;
+.hplc-result-bar, .hplc-source-picker, .hplc-result-actions, .hplc-plot-header, .hplc-plot-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
-.hplc-workbook-source[aria-label="底物剩余量与转化率切换"] {
-  padding: 2px;
-  gap: 2px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--paper) 65%, var(--surface));
+.hplc-result-bar { gap: 8px 12px; margin-bottom: 12px; }
+.hplc-source-picker { flex: 0 1 auto; max-width: 100%; flex-wrap: nowrap; }
+.hplc-source-picker select {
+  width: clamp(202px, 29cqi, 360px);
+  min-width: 0;
+  max-width: 100%;
+  font-weight: 620;
+  color: var(--ink);
+  text-overflow: ellipsis;
 }
-.hplc-workbook-source[aria-label="底物剩余量与转化率切换"] button {
-  min-height: 26px;
-  padding: 2px 9px;
-  border-radius: 7px;
-  font-size: 11.5px;
-  cursor: pointer;
+.hplc-source-picker .hplc-open-sheet, .hplc-result-actions .hplc-excel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
 }
-.hplc-content > .hplc-workbook { max-width: none; margin-bottom: 0; }
-.hplc-workbook-header { margin-bottom: 8px; }
-.hplc-workbook-header h2 { min-width: 0; overflow-wrap: anywhere; }
-.hplc-workbook-tabs { align-items: center; margin-bottom: 9px; }
-.hplc-workbook-viewbar { margin-bottom: 9px; }
-.hplc-workbook-viewbar .hplc-workbook-tabs { margin-bottom: 0; }
-.hplc-workbook-mode { padding-inline: 5px; color: var(--graphite); font-size: 12px; }
+.hplc-source-picker .hplc-open-sheet {
+  padding: 7px 9px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--graphite);
+}
+.hplc-source-picker .hplc-open-sheet:hover { color: var(--system-blue-strong); background: var(--hover); }
+.hplc-result-count { color: var(--graphite); font-size: 12px; font-variant-numeric: tabular-nums; }
+.hplc-id-warning { color:var(--hplc-review-ink); }
+.hplc-results .hplc-workbook-grid tbody [data-different="true"] {
+  background:#fff1cf !important; color:#874700; font-weight:600;
+}
+.hplc-workbook-grid [data-different] svg { margin-right:5px; vertical-align: -2px; }
+.hplc-result-actions { margin-left:auto; gap: 10px; }
+.hplc-more { position:relative; color:var(--graphite); font-size:12px; }
+.hplc-more summary {
+  display:flex; align-items:center; padding:6px 4px; gap:4px; cursor:pointer; list-style:none;
+}
+.hplc-more summary svg { transform: rotate(90deg); }
+.hplc-more[open] summary, .hplc-more summary:hover { color:var(--system-blue-strong); }
+.hplc-more > div {
+  display:grid; position:absolute; inset: calc(100% + 4px) 0 auto auto; z-index:8;
+  min-width: 155px; padding:5px; border:1px solid var(--line); border-radius: 12px;
+  background:var(--surface); box-shadow:var(--content-shadow,0 6px 20px rgb(11 49 96 / 14%));
+}
+.hplc-more button {
+  color:var(--ink); text-align:left; padding:8px; background:transparent; border:0;
+  border-radius:7px; white-space:nowrap; cursor:pointer;
+}
+.hplc-more button:hover { background:var(--hover); }
+.hplc-plot-header { justify-content:space-between; margin:0 0 12px; }
+.hplc-plot-switch { background:var(--paper); padding:3px; gap:2px; border:1px solid var(--line); border-radius:11px; }
+.hplc-plot-switch button {
+  background:transparent; border:0; border-radius:8px; color:var(--graphite); padding:6px 13px;
+  cursor:pointer; font-size:13px; font-weight:550;
+}
+.hplc-plot-switch button[aria-pressed=true] {
+  color:var(--system-blue-strong); background:var(--surface);
+  box-shadow:0 1px 4px rgb(30 63 122 / 13%); font-weight:650;
+}
+.hplc-plot-switch button:disabled {opacity:.48; cursor:default;}
+.hplc-plot-switch button:not(:disabled):hover { color:var(--system-blue-strong); }
+.hplc-smart-plot { margin-bottom:10px; font-size:12px; color:var(--graphite); }
+.hplc-smart-plot summary { width:fit-content; cursor:pointer; color:var(--system-blue-strong); }
+.illuminate-shell[data-focus="result"] .hplc-smart-plot:not(:has(.hplc-nl-card,.hplc-nl-note)) { display:none; }
+.hplc-summary-scroll { overflow:auto; margin-top:14px; border-radius:10px; border:1px solid var(--line); }
+.hplc-summary-scroll :is(th,td):not(:first-child) { text-align:right; }
+.hplc-results .hplc-display-options { align-items:center; gap:6px 14px; font-size:12px; }
+.hplc-results .hplc-display-options select { min-height:28px; font-size:12px; }
+.hplc-results .hplc-workbook-grid { min-width:100%; }
+.hplc-sheet-title {
+  display:block;
+  position:sticky;
+  left:8px;
+  max-width:calc(100cqi - 44px);
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.hplc-workbook .hplc-workbook-grid thead tr:not([data-title]) th { padding:6px 5px; }
+.hplc-workbook-grid tr[data-title] th { overflow:visible; }
+.hplc-open-sheet svg, .hplc-result-actions .hplc-excel svg {flex:none;}
+.hplc-results .hplc-workbook-grid tr[data-title="true"] th {
+  font-size:13px; line-height:1.45; white-space:normal; padding-block:7px; overflow-wrap:anywhere;
+}
+.hplc-results .hplc-workbook-scroll { max-height: max(260px,calc(100dvh - 200px)); }
+.hplc-results .hplc-live-sheet { max-height: max(260px,calc(100dvh - 276px)); }
+.hplc-results .hplc-workbook-grid:not(.hplc-live-grid) tbody tr:nth-child(even) td:not([data-anomaly]):not([data-review]):not([style]) {
+  background: #f6f9fe;
+}
+.hplc-results .hplc-chart-scroll .hplc-trend-svg[data-chart] { display:block; }
+.hplc-results .hplc-trend-controls { gap:8px 13px; }
+.hplc-results .hplc-trend-controls select { min-width:0; }
+.hplc-results .hplc-live-grid thead tr[data-title] th {
+  color:var(--hplc-banner-title) !important; background: var(--hplc-sheet-note-bg) !important; text-align:left;
+}
+.hplc-workspace .hplc-content:has(> .hplc-workbook:only-child) {
+  container-type:size;
+}
+.hplc-workspace .hplc-content > .hplc-workbook:only-child .hplc-workbook-scroll {
+  max-height: max(230px,calc(100cqh - 78px));
+}
+@container (max-width:680px) {
+  .hplc-open-sheet span { display:none; }
+  .hplc-source-picker { flex:1; }
+  .hplc-source-picker select { width:100%; }
+  .hplc-result-count { display:none; }
+  .hplc-result-actions { gap:6px; }
+  .hplc-results .hplc-trend-controls label { max-width:100%; }
+  .hplc-results .hplc-trend-controls select { max-width:min(260px, 65cqi); }
+}
+@container (max-width:434px) {
+  .hplc-result-bar { gap:6px; }
+  .hplc-source-picker { flex-basis:100%; }
+  .hplc-result-count { display:inline; }
+  .hplc-plot-switch button { padding:6px 8px; }
+}
 .hplc-workbook-scroll {
   min-width: 0;
   max-height: clamp(240px, calc(100dvh - 260px), 820px);
@@ -354,17 +447,6 @@
   max-width: none;
   margin-bottom: 0;
 }
-.hplc-worksheet div:has(> .hplc-live-sheet) > .hplc-row {
-  border-color: var(--hplc-sheet-border) !important;
-  background: var(--hplc-banner-bg) !important;
-  color: var(--hplc-sheet-ink) !important;
-}
-.hplc-worksheet div:has(> .hplc-live-sheet) > .hplc-row strong {
-  color: var(--hplc-banner-title) !important;
-}
-.hplc-worksheet div:has(> .hplc-live-sheet) > .hplc-row span:not(.hplc-state) {
-  color: var(--hplc-banner-sub) !important;
-}
 .hplc-live-sheet {
   margin-top: 8px;
   max-height: clamp(220px, calc(100dvh - 320px), 740px);
@@ -390,33 +472,33 @@
   background: var(--hplc-sheet-pinned-head-bg) !important;
   color: var(--hplc-sheet-ink) !important;
 }
-.hplc-live-grid thead tr:first-child th[data-pinned="true"]:not([rowspan]) {
+.hplc-live-grid thead tr:nth-last-child(2) th[data-pinned="true"]:not([rowspan]) {
   background: var(--hplc-sheet-note-bg) !important;
   color: var(--hplc-sheet-note-ink) !important;
 }
-.hplc-live-grid thead tr:first-child th[data-band="0"] {
+.hplc-live-grid thead tr:nth-last-child(2) th[data-band="0"] {
   background: var(--hplc-band-0-head) !important;
   color: var(--hplc-band-0-ink) !important;
 }
-.hplc-live-grid thead tr:nth-child(2) th[data-band="0"] {
+.hplc-live-grid thead tr:last-child th[data-band="0"] {
   background: var(--hplc-band-0-sub) !important;
   color: var(--hplc-band-0-ink) !important;
   border-inline-end: 1px solid color-mix(in srgb, var(--hplc-sheet-border) 65%, transparent);
 }
-.hplc-live-grid thead tr:first-child th[data-band="1"] {
+.hplc-live-grid thead tr:nth-last-child(2) th[data-band="1"] {
   background: var(--hplc-band-1-head) !important;
   color: var(--hplc-band-1-ink) !important;
 }
-.hplc-live-grid thead tr:nth-child(2) th[data-band="1"] {
+.hplc-live-grid thead tr:last-child th[data-band="1"] {
   background: var(--hplc-band-1-sub) !important;
   color: var(--hplc-band-1-ink) !important;
   border-inline-end: 1px solid color-mix(in srgb, var(--hplc-sheet-border) 65%, transparent);
 }
-.hplc-live-grid thead tr:first-child th[data-band="2"] {
+.hplc-live-grid thead tr:nth-last-child(2) th[data-band="2"] {
   background: var(--hplc-band-2-head) !important;
   color: var(--hplc-band-2-ink) !important;
 }
-.hplc-live-grid thead tr:nth-child(2) th[data-band="2"] {
+.hplc-live-grid thead tr:last-child th[data-band="2"] {
   background: var(--hplc-band-2-sub) !important;
   color: var(--hplc-band-2-ink) !important;
   border-inline-end: 1px solid color-mix(in srgb, var(--hplc-sheet-border) 65%, transparent);

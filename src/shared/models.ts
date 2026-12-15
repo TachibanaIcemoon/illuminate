@@ -77,12 +77,16 @@ export interface ProviderConfiguration {
   model: string;
 }
 
+export type VoiceEngine = "windows" | "deepseek";
+
 export interface Preferences {
   provider: Provider;
   configurations: Partial<Record<Provider, ProviderConfiguration>>;
   readerLevel: string;
   outputLanguage: "zh" | "en";
   appearance: "system" | "light" | "dark";
+  voiceKey?: string;
+  voiceEngine?: VoiceEngine;
   blindReviewMode?: boolean;
   blindReviewTerms?: string[];
 }
@@ -125,6 +129,17 @@ export function configurationFor(
   provider: Provider = preferences.provider,
 ): ProviderConfiguration {
   return { ...(preferences.configurations[provider] ?? providerDefaults[provider]) };
+}
+
+/** Never forward a third-party gateway's key to the official speech API. */
+export function hasOfficialDeepSeekEndpoint(preferences: Preferences): boolean {
+  try {
+    const url = new URL(configurationFor(preferences, "deepseek").baseURL);
+    return url.origin === "https://api.deepseek.com" && !url.username && !url.password &&
+      !url.search && !url.hash && /^\/(?:v1\/?)?$/.test(url.pathname);
+  } catch {
+    return false;
+  }
 }
 
 export const emptyLibrary = (): LibraryData => ({
