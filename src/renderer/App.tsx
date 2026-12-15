@@ -5,6 +5,7 @@ import {
   LITERATURE_TAB_IDS,
   type LiteratureTabID,
 } from "../shared/literature/types";
+import { formatExperimentalProtocolCardMarkdown } from "../shared/literature/designHandoff";
 import {
   ILLUMINATE_OPEN_PAPER_AT_PAGE_EVENT,
   ILLUMINATE_PAPER_LOOKUP_NAV_EVENT,
@@ -14,6 +15,7 @@ import {
   type PaperLookupNavigateDetail,
   type PdfSelectionActionDetail,
 } from "../shared/literature/pdfEvents";
+import { consumePendingPdfSelectionAction } from "./pdf/pdfReaderUtils";
 import { nowAsSwiftReferenceDate, type PaperFolder } from "../shared/models";
 import {
   EXPERIMENT_SUBPAGE_IDS,
@@ -178,6 +180,8 @@ export default function App({ slots }: AppProps) {
     });
   const [activeFolderID, setActiveFolderID] = useState<string>();
   const [selectedPaperID, setSelectedPaperID] = useState<string>();
+  const [assistantFocusPaperID, setAssistantFocusPaperID] = useState<string>();
+  const [assistantSyncKey, setAssistantSyncKey] = useState(0);
   const [query, setQuery] = useState("");
   // Opening an assistant for a paper should not crowd the next workspace.
   const [assistantPages, setAssistantPages] = useState<Partial<Record<WorkspaceID, boolean>>>({});
@@ -992,20 +996,77 @@ export default function App({ slots }: AppProps) {
   }, [workspace, selectedPaperID, pendingPdfJump]);
 
   useEffect(() => {
+    setAssistantFocusPaperID(selectedPaperID);
+  }, [selectedPaperID]);
+
+  useEffect(() => {
+    type HandledPdfSelectionEvent = CustomEvent<
+      PdfSelectionActionDetail | undefined
+    > & {
+      __illuminateProtocolHandled?: boolean;
+    };
     const handlePdfSelectionAction = (event: Event) => {
-      const detail = (
-        event as CustomEvent<PdfSelectionActionDetail | undefined>
-      ).detail;
+      const typedEvent = event as HandledPdfSelectionEvent;
+      const detail = typedEvent.detail;
       if (!detail) return;
-      if (
-        detail.paperId &&
-        libraryState.libraryRef.current.papers.some(
-          (item) => item.id === detail.paperId,
-        )
-      ) {
-        setSelectedPaperID((prev) =>
-          prev === detail.paperId ? prev : detail.paperId,
+      const targetPaper = detail.paperId
+        ? libraryState.libraryRef.current.papers.find(
+            (item) => item.id === detail.paperId,
+          )
+        : undefined;
+      const isSplitViewActive =
+        typeof document !== "undefined" &&
+        Boolean(
+          document.querySelector('[data-testid="pdf-split-secondary-pane"]'),
         );
+      if (targetPaper) {
+        setAssistantFocusPaperID(targetPaper.id);
+        if (!isSplitViewActive) {
+          setSelectedPaperID((prev) =>
+            prev === targetPaper.id ? prev : targetPaper.id,
+          );
+        }
+      }
+      if (
+        detail.action === "extract-protocol" &&
+        targetPaper &&
+        detail.text.trim()
+      ) {
+        consumePendingPdfSelectionAction(targetPaper.id);
+        if (!typedEvent.__illuminateProtocolHandled) {
+          typedEvent.__illuminateProtocolHandled = true;
+          if (typeof document !== "undefined") {
+            document.querySelector<HTMLTextAreaElement>("#paper-notes")?.blur();
+          }
+          const freshPaper =
+            libraryState.libraryRef.current.papers.find(
+              (item) => item.id === targetPaper.id,
+            ) ?? targetPaper;
+          const paperTitle =
+            freshPaper.title || freshPaper.filename || "当前论文";
+          const cardMarkdown = formatExperimentalProtocolCardMarkdown({
+            rawText: detail.text,
+            paperTitle,
+            pageNumber: detail.pageNumber,
+          });
+          const baseNotes = freshPaper.notes ?? "";
+          const updatedNotes = baseNotes.trim()
+            ? `${baseNotes.trimEnd()}\n\n${cardMarkdown}`
+            : cardMarkdown;
+          saveNotes(freshPaper.id, updatedNotes);
+        }
+        setAssistantSyncKey((value) => value + 1);
+        setNotice({
+          kind: "success",
+          message: `已提取第 ${detail.pageNumber} 页实验步骤卡至《${targetPaper.title || targetPaper.filename}》研究笔记。`,
+        });
+        if (typeof window !== "undefined") {
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => {
+              document.getElementById("assistant-tab-notes")?.click();
+            });
+          });
+        }
       }
       if (workspace === "library" || workspace === "favorites") {
         setAssistantPages((current) =>
@@ -1016,13 +1077,15 @@ export default function App({ slots }: AppProps) {
     window.addEventListener(
       ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
       handlePdfSelectionAction,
+      true,
     );
     return () =>
       window.removeEventListener(
         ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
         handlePdfSelectionAction,
+        true,
       );
-  }, [libraryState.libraryRef, workspace]);
+  }, [libraryState.libraryRef, saveNotes, setNotice, workspace]);
 
   useEffect(() => {
     const handleProjectEditorRequest = (event: Event) => {
@@ -1143,6 +1206,9 @@ export default function App({ slots }: AppProps) {
   const selectedPaper = library.papers.find(
     (paper) => paper.id === selectedPaperID,
   );
+  const assistantPaper =
+    library.papers.find((paper) => paper.id === assistantFocusPaperID) ??
+    selectedPaper;
 
   const activeFolder = library.folders.find(
     (folder) => folder.id === activeFolderID,
@@ -1199,13 +1265,14 @@ export default function App({ slots }: AppProps) {
 
   const dockActiveContext = useMemo<ConversationContext | undefined>(() => {
     if (workspace === "library" || workspace === "favorites") {
-      const paper = visiblePapers.find((item) => item.id === selectedPaperID);
+      const paper =
+        assistantPaper ?? visiblePapers.find((item) => item.id === selectedPaperID);
       if (paper)
         return { kind: "paper", sourceID: paper.id, title: paper.title };
       return undefined;
     }
     return workspaceContext;
-  }, [workspace, visiblePapers, selectedPaperID, workspaceContext]);
+  }, [workspace, assistantPaper, visiblePapers, selectedPaperID, workspaceContext]);
 
   const newConversation = useCallback(async () => {
     try {
@@ -1943,22 +2010,24 @@ export default function App({ slots }: AppProps) {
             onOpenSkills={() => navigate("skills")}
             onOpenSkill={openSkill}
             onOpenResearchRun={openResearchRun}
+            onSaveNotes={saveNotes}
             paperAssistant={
               paperWorkspace ? (
                 <AssistantPane
-                  paper={selectedPaper}
+                  key={assistantSyncKey}
+                  paper={assistantPaper}
                   streaming={
-                    chatProgress?.paperID === selectedPaper?.id
+                    chatProgress?.paperID === assistantPaper?.id
                       ? chatProgress
                       : undefined
                   }
                   open={true}
                   sending={
-                    task?.kind === "chat" && task.paperID === selectedPaper?.id
+                    task?.kind === "chat" && task.paperID === assistantPaper?.id
                   }
                   analyzing={
                     task?.kind === "analysis" &&
-                    task.paperID === selectedPaper?.id
+                    task.paperID === assistantPaper?.id
                   }
                   busy={!!task || research.busy}
                   desktopAvailable={!!desktopAPI}

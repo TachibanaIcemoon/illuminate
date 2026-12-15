@@ -16,6 +16,7 @@ export interface PdfJumpToPageDetail {
 
 export type PdfSelectionLookupAction =
   | "quote-to-note"
+  | "extract-protocol"
   | "ask-explain"
   | "ask-translate";
 

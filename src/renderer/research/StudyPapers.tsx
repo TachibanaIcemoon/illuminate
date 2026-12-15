@@ -32,6 +32,7 @@ const citationOptions: ReadonlyArray<{ value: CitationStyle; label: string }> = 
   { value: "apa", label: "APA" },
   { value: "bibtex", label: "BibTeX" },
   { value: "ris", label: "RIS" },
+  { value: "csljson", label: "CSL-JSON" },
 ];
 const preprintProviders = new Set(["techrxiv", "biorxiv", "osf", "chemrxiv"]);
 

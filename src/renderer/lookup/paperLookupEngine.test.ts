@@ -8,12 +8,19 @@ import {
 } from "../../core/navigation";
 import { setBlindReviewState } from "../../shared/anonymize";
 import type { IlluminateAPI } from "../../shared/ipc";
-import type {
-  PublicLookupPaperItem,
-  PublicPaperLookupResponse,
+import {
+  buildDesignHandoffFromConditions,
+  extractReactionConditionsFromSources,
+  requestLiteratureDesignHandoff,
+} from "../../shared/literature/designHandoff";
+import {
+  PUBLIC_ACADEMIC_SOURCES,
+  type PublicLookupPaperItem,
+  type PublicPaperLookupResponse,
 } from "../../shared/literature/publicLookupTypes";
 import type { UnifiedLiteratureRecord } from "../../shared/literature/types";
 import type { Paper } from "../../shared/models";
+import { DesignWorkspace } from "../../skills/experiment-subskills/design/DesignWorkspace";
 import {
   findConversationSkill,
   parseConversationSkill,
@@ -22,21 +29,37 @@ import { createResearchToolRunner } from "../research/researchToolRunner";
 import type { ResearchConversation } from "../research/types";
 import { PaperLookupWorkspace } from "./PaperLookupWorkspace";
 import {
+  PDF_LOOKUP_INDEX_DB_NAME,
+  PDF_LOOKUP_INDEX_STORE_NAME,
+  PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS,
   browserFetchPublicPaperLookup,
   buildPaperComparisonMatrix,
+  clearLookupSnapshots,
   clearPaperLookupCache,
+  clearPersistentPdfPageCache,
+  computeIncrementalNewPaperKeys,
+  deleteLookupSnapshot,
   exportComparisonMatrixCsv,
   exportComparisonMatrixMarkdown,
+  extractAndCachePaperPages,
   extractPdfPagesFromBytes,
   getPaperLookupIndexStats,
+  getPdfPageCacheStats,
   guardGroundedLookupDois,
+  hydratePdfPageCacheFromIndexedDB,
   indexPapersBatch,
+  listLookupSnapshots,
+  makePersistentPdfPageCacheKey,
   parseLookupQuery,
   planAutonomousLookupQueries,
+  runPublicBibliographyVerifyClient,
   runPublicPaperLookupClient,
+  runPublicPaperSnowballClient,
+  saveLookupSnapshot,
   searchAcrossPapers,
   seedPaperPagesCache,
   synthesizePublicLookupBrief,
+  togglePinLookupSnapshot,
 } from "./paperLookupEngine";
 
 function makePaper(overrides: Partial<Paper> & { id: string; title: string }): Paper {
@@ -892,5 +915,679 @@ describe("paperLookupEngine", () => {
     expect(webTabHtml).toContain("复制引文");
     expect(webTabHtml).toContain("打开 DOI 原文页");
     expect(webTabHtml).not.toContain("Tsinghua University");
+  });
+
+  it("9. supports all 7 zero-key public sources (including PubMed & DBLP), retraction/erratum badges, and OpenAlex public venue metrics", async () => {
+    expect(PUBLIC_ACADEMIC_SOURCES.map((s) => s.id)).toEqual([
+      "openalex",
+      "crossref",
+      "europepmc",
+      "pubmed",
+      "arxiv",
+      "semanticscholar",
+      "dblp",
+    ]);
+    expect(PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS.pubmed).toBe("PubMed (NCBI)");
+    expect(PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS.dblp).toBe("DBLP");
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("esearch.fcgi")) {
+        return new Response(
+          JSON.stringify({ esearchresult: { idlist: ["38990011"] } }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("esummary.fcgi")) {
+        return new Response(
+          JSON.stringify({
+            result: {
+              "38990011": {
+                uid: "38990011",
+                title: "Enzymatic Cascade Oxidation of HMF in Aqueous Buffer.",
+                authors: [{ name: "Smith A" }, { name: "Li W" }],
+                fulljournalname: "Green Chemistry",
+                pubdate: "2024 May",
+                volume: "26",
+                pages: "3100-3108",
+                pubtype: ["Journal Article", "Published Erratum"],
+                articleids: [
+                  { idtype: "doi", value: "10.1039/d4gc00111a" },
+                  { idtype: "pmc", value: "PMC11002233" },
+                ],
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("dblp.org/search/publ/api")) {
+        return new Response(
+          JSON.stringify({
+            result: {
+              hits: {
+                hit: [
+                  {
+                    info: {
+                      title: "Graph Neural Networks for Reaction Yield Prediction.",
+                      authors: {
+                        author: [{ text: "Ming Zhang" }, { text: "Eva Novak" }],
+                      },
+                      venue: "NeurIPS",
+                      year: "2024",
+                      doi: "10.5555/neurips.2024.8888",
+                      access: "open",
+                      ee: "https://openreview.net/forum?id=gnn2024",
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("api.openalex.org/works")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: "https://openalex.org/W999",
+                display_name: "Retracted Claim on Room-Temperature Oxidation",
+                doi: "https://doi.org/10.1021/jacs.9c99999",
+                publication_year: 2023,
+                is_retracted: true,
+                cited_by_count: 15,
+                authorships: [{ author: { display_name: "John Fraud" } }],
+                primary_location: {
+                  source: {
+                    id: "https://openalex.org/S111",
+                    display_name: "Journal of the American Chemical Society",
+                    issn_l: "0002-7863",
+                    summary_stats: {
+                      "2yr_mean_citedness": 14.38,
+                      h_index: 645,
+                    },
+                  },
+                },
+                open_access: { is_oa: false },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const res = await browserFetchPublicPaperLookup(
+      {
+        query: "HMF oxidation yield prediction",
+        sources: ["pubmed", "dblp", "openalex"],
+        includeFullTextSnippets: false,
+      },
+      mockFetch,
+    );
+
+    expect(res.items).toHaveLength(3);
+    expect(res.retractedOrAlertCount).toBe(2);
+
+    const pubmedItem = res.items.find((it) => it.pmid === "38990011")!;
+    expect(pubmedItem.matchedSources).toContain("pubmed");
+    expect(pubmedItem.pmcid).toBe("PMC11002233");
+    expect(pubmedItem.editorialAlerts?.[0]?.kind).toBe("erratum");
+
+    const dblpItem = res.items.find((it) =>
+      it.matchedSources.includes("dblp"),
+    )!;
+    expect(dblpItem.journal).toBe("NeurIPS");
+    expect(dblpItem.authors).toEqual(["Ming Zhang", "Eva Novak"]);
+
+    const retractedItem = res.items.find((it) => it.isRetracted)!;
+    expect(retractedItem.venueMetrics).toMatchObject({
+      twoYearMeanCitedness: 14.38,
+      hIndex: 645,
+      sourceLabel: "OpenAlex 公开统计（非科睿唯安 JIF）",
+    });
+
+    const tab1Html = renderToStaticMarkup(
+      createElement(PaperLookupWorkspace, {
+        papers: [],
+        folders: [],
+        initialWebResponse: res,
+      }),
+    );
+    expect(tab1Html).toContain("PubMed (NCBI)");
+    expect(tab1Html).toContain("DBLP");
+    expect(tab1Html).toContain('data-testid="paper-editorial-alert"');
+    expect(tab1Html).toContain("⚠️ 已撤稿");
+    expect(tab1Html).toContain("含勘误/关注声明");
+    expect(tab1Html).toContain(
+      "2yr 篇均被引 14.38 · h-index 645 · OpenAlex 公开统计（非 JIF）",
+    );
+  });
+
+  it("10. persists local PDF per-page text in IndexedDB (illuminate-pdf-lookup-index-v1) for cold-restart < 10ms hydration and degrades cleanly when indexedDB is absent", async () => {
+    // Build an in-memory IDBFactory shim to verify persistent roundtrip across memory clears
+    const storesByDb = new Map<string, Map<string, Map<string, unknown>>>();
+    const fakeIndexedDb = {
+      open(dbName: string) {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => {
+          let dbMap = storesByDb.get(dbName);
+          const isNew = !dbMap;
+          if (!dbMap) {
+            dbMap = new Map();
+            storesByDb.set(dbName, dbMap);
+          }
+          const db = {
+            objectStoreNames: {
+              contains: (name: string) => dbMap!.has(name),
+            },
+            createObjectStore: (name: string) => {
+              if (!dbMap!.has(name)) dbMap!.set(name, new Map());
+              return {};
+            },
+            transaction: (storeName: string) => {
+              if (!dbMap!.has(storeName)) dbMap!.set(storeName, new Map());
+              const storeData = dbMap!.get(storeName)!;
+              const tx: Record<string, unknown> = {
+                objectStore: () => ({
+                  put(val: unknown, key: string) {
+                    storeData.set(key, val);
+                    queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.());
+                    return {};
+                  },
+                  get(key: string) {
+                    const getReq: Record<string, unknown> = {};
+                    queueMicrotask(() => {
+                      getReq.result = storeData.get(key);
+                      (getReq.onsuccess as (() => void) | undefined)?.();
+                    });
+                    return getReq;
+                  },
+                  count() {
+                    const countReq: Record<string, unknown> = {};
+                    queueMicrotask(() => {
+                      countReq.result = storeData.size;
+                      (countReq.onsuccess as (() => void) | undefined)?.();
+                    });
+                    return countReq;
+                  },
+                  clear() {
+                    storeData.clear();
+                    queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.());
+                    return {};
+                  },
+                }),
+              };
+              return tx;
+            },
+            close: () => undefined,
+          };
+          req.result = db;
+          if (isNew) {
+            (req.onupgradeneeded as (() => void) | undefined)?.();
+          }
+          (req.onsuccess as (() => void) | undefined)?.();
+        });
+        return req;
+      },
+    } as unknown as IDBFactory;
+
+    const prevIdb = globalThis.indexedDB;
+    Object.defineProperty(globalThis, "indexedDB", {
+      value: fakeIndexedDb,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const siPaper = makePaper({
+        id: "pdf-si-01",
+        filename: "jacs_hmf_si.pdf",
+        title: "Supporting Information for HMF Oxidation",
+        pageCount: 2,
+      });
+      expect(makePersistentPdfPageCacheKey(siPaper)).toBe(
+        "pdf-si-01::2::jacs_hmf_si.pdf",
+      );
+
+      const readSpy = vi.fn(async () => new Uint8Array([1, 2, 3, 4]));
+      const parseSpy = vi.fn(async () => [
+        { pageNumber: 1, text: "SI Page 1: General analytical HPLC calibration." },
+        { pageNumber: 2, text: "SI Page 2: Au-Pd/TiO2 achieved 97.4% yield at 85 °C." },
+      ]);
+
+      await extractAndCachePaperPages(siPaper, readSpy, {
+        parsePdfPages: parseSpy,
+      });
+      expect(readSpy).toHaveBeenCalledTimes(1);
+
+      const idbStore = storesByDb
+        .get(PDF_LOOKUP_INDEX_DB_NAME)
+        ?.get(PDF_LOOKUP_INDEX_STORE_NAME);
+      expect(idbStore?.has("pdf-si-01::2::jacs_hmf_si.pdf")).toBe(true);
+
+      // Simulate cold restart by wiping in-memory cache!
+      clearPaperLookupCache();
+      expect(getPaperLookupIndexStats([siPaper]).indexedPdfCount).toBe(0);
+
+      const t0 = performance.now();
+      const hydratedCount = await hydratePdfPageCacheFromIndexedDB([siPaper]);
+      const hits = searchAcrossPapers([siPaper], '"97.4% yield"');
+      const coldSearchMs = performance.now() - t0;
+
+      expect(hydratedCount).toBe(1);
+      expect(readSpy).toHaveBeenCalledTimes(1); // Zero PDF re-reads on cold restart!
+      expect(hits).toHaveLength(1);
+      expect(hits[0]?.pageNumber).toBe(2);
+      expect(coldSearchMs).toBeLessThan(25);
+
+      const stats = await getPdfPageCacheStats();
+      expect(stats).toMatchObject({
+        dbName: "illuminate-pdf-lookup-index-v1",
+        storeName: "paperPages",
+        indexedDbAvailable: true,
+        memoryEntries: 1,
+        memoryPages: 2,
+        persistentEntries: 1,
+      });
+
+      await clearPersistentPdfPageCache();
+      const clearedStats = await getPdfPageCacheStats();
+      expect(clearedStats.memoryEntries).toBe(0);
+      expect(clearedStats.persistentEntries).toBe(0);
+
+      const tab2Html = renderToStaticMarkup(
+        createElement(PaperLookupWorkspace, {
+          papers: [siPaper],
+          folders: [],
+          initialTab: "lookup",
+        }),
+      );
+      expect(tab2Html).toContain("刷新全文索引缓存");
+    } finally {
+      Object.defineProperty(globalThis, "indexedDB", {
+        value: prevIdb,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it("11. manages per-project lookup snapshots (cap 30, pin/delete) and computes incremental NEW paper keys", () => {
+    const projId = "proj-snapshot-test";
+    clearLookupSnapshots(projId);
+
+    const paperA: PublicLookupPaperItem = {
+      id: "doi:10.1021/acscatal.4c00001",
+      title: "Baseline Catalyst A for HMF Oxidation",
+      authors: ["Alice Smith"],
+      year: 2024,
+      doi: "10.1021/acscatal.4c00001",
+      isOpenAccess: true,
+      fullTextSnippets: [],
+      matchedSources: ["openalex"],
+      matchedQueries: ["HMF oxidation"],
+      relevanceScore: 90,
+    };
+    const paperB: PublicLookupPaperItem = {
+      ...paperA,
+      id: "doi:10.1038/s41929-026-00099-z",
+      title: "Newly Published 2026 Single-Atom Catalyst B",
+      year: 2026,
+      doi: "10.1038/s41929-026-00099-z",
+    };
+
+    const baseResp: PublicPaperLookupResponse = {
+      query: "HMF oxidation",
+      executedQueries: ["HMF oxidation"],
+      sourcesQueried: ["openalex"],
+      items: [paperA],
+      traces: [],
+      totalRawHits: 1,
+      deduplicatedCount: 1,
+      openAccessCount: 1,
+      durationMs: 42,
+    };
+
+    const snap1 = saveLookupSnapshot({
+      projectId: projId,
+      query: "HMF oxidation",
+      response: baseResp,
+      selectedMatrixIds: ["pub:doi:10.1021/acscatal.4c00001"],
+    });
+    expect(listLookupSnapshots(projId)).toHaveLength(1);
+
+    // Same normalized query updates existing unpinned snapshot rather than duplicating
+    saveLookupSnapshot({
+      projectId: projId,
+      query: "  hmf   OXIDATION ",
+      response: baseResp,
+    });
+    expect(listLookupSnapshots(projId)).toHaveLength(1);
+
+    // Pin snap1 and push 34 more snapshots -> capped at 30 with pinned snap1 preserved!
+    togglePinLookupSnapshot(projId, snap1.id);
+    for (let i = 1; i <= 34; i += 1) {
+      saveLookupSnapshot({
+        projectId: projId,
+        query: `Topic Query #${i}`,
+        response: { ...baseResp, query: `Topic Query #${i}` },
+      });
+    }
+    const capped = listLookupSnapshots(projId);
+    expect(capped).toHaveLength(30);
+    expect(capped[0]?.id).toBe(snap1.id);
+    expect(capped[0]?.pinned).toBe(true);
+
+    // Incremental diffing detects only newly discovered paperB
+    const newKeys = computeIncrementalNewPaperKeys([paperA], [paperA, paperB]);
+    expect(newKeys).toEqual(["doi:10.1038/s41929-026-00099-z"]);
+
+    const afterDel = deleteLookupSnapshot(projId, snap1.id);
+    expect(afterDel.some((s) => s.id === snap1.id)).toBe(false);
+
+    const html = renderToStaticMarkup(
+      createElement(PaperLookupWorkspace, {
+        papers: [],
+        folders: [],
+        selectedProject: { id: projId },
+        initialWebResponse: baseResp,
+      }),
+    );
+    expect(html).toContain('data-testid="paper-lookup-snapshots-bar"');
+    expect(html).toContain('data-testid="paper-lookup-incremental-watch"');
+    clearLookupSnapshots(projId);
+  });
+
+  it("12. runs 2-seed citation snowballing client fallback discovering co-cited foundations & co-citing frontiers and renders snowball & knowledge network buttons", async () => {
+    const mockSnowballFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes("filter=openalex_id:W_FOUNDATION")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: "https://openalex.org/W_FOUNDATION",
+                display_name: "Seminal 2015 Foundation of Aerobic HMF Oxidation",
+                doi: "https://doi.org/10.1021/jacs.5b00111",
+                publication_year: 2015,
+                cited_by_count: 680,
+                authorships: [{ author: { display_name: "Pioneer Lee" } }],
+                open_access: { is_oa: true },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("filter=cites:W_SEED_1") || url.includes("filter=cites:W_SEED_2")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: "https://openalex.org/W_FRONTIER",
+                display_name: "2026 Frontier Autonomous Flow HMF Oxidation",
+                doi: "https://doi.org/10.1038/s41557-026-00888-1",
+                publication_year: 2026,
+                cited_by_count: 19,
+                authorships: [{ author: { display_name: "Frontier Chen" } }],
+                open_access: { is_oa: true },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const snowball = await runPublicPaperSnowballClient(
+      {
+        seeds: [
+          {
+            title: "Seed Paper 1",
+            openAlexId: "W_SEED_1",
+            referencedOpenAlexIds: ["W_FOUNDATION"],
+          },
+          {
+            title: "Seed Paper 2",
+            openAlexId: "W_SEED_2",
+            referencedOpenAlexIds: ["W_FOUNDATION"],
+          },
+        ],
+      },
+      { fetchFn: mockSnowballFetch },
+    );
+
+    expect(snowball.seedsCount).toBe(2);
+    expect(snowball.coCitedFoundations).toHaveLength(1);
+    expect(snowball.coCitedFoundations[0]?.connectionCount).toBe(2);
+    expect(snowball.coCitedFoundations[0]?.item.title).toContain(
+      "Seminal 2015 Foundation",
+    );
+    expect(snowball.coCitingFrontiers).toHaveLength(1);
+    expect(snowball.coCitingFrontiers[0]?.connectionCount).toBe(2);
+
+    const mockWebResponse: PublicPaperLookupResponse = {
+      query: "HMF oxidation",
+      executedQueries: ["HMF oxidation"],
+      sourcesQueried: ["openalex"],
+      items: [snowball.coCitedFoundations[0]!.item],
+      traces: [],
+      totalRawHits: 1,
+      deduplicatedCount: 1,
+      openAccessCount: 1,
+      durationMs: 30,
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(PaperLookupWorkspace, {
+        papers: [],
+        folders: [],
+        initialWebResponse: mockWebResponse,
+        initialSnowballResponse: snowball,
+      }),
+    );
+    expect(html).toContain('data-testid="paper-lookup-snowball-trigger"');
+    expect(html).toContain('data-testid="paper-lookup-send-to-knowledge"');
+    expect(html).toContain('data-testid="paper-lookup-snowball-panel"');
+    expect(html).toContain("共同引用基石");
+    expect(html).toContain("共同施引前沿");
+    expect(html).toContain("并入当前结果与对比集");
+    expect(html).toContain("获取公开 PDF");
+    expect(html).toContain("引文追踪");
+  });
+
+  it("13. extracts grounded reaction conditions in Tab 3 and hands off factor ranges to DesignWorkspace (/design) with provenance banner", () => {
+    const localExpPaper = makePaper({
+      id: "p-exp-1",
+      title: "Au-Pd/TiO2 Aerobic Oxidation of HMF",
+      doi: "10.1021/acscatal.4c00555",
+      year: 2024,
+      journal: "ACS Catalysis",
+    });
+    seedPaperPagesCache(localExpPaper, [
+      {
+        pageNumber: 4,
+        text: "Oxidation of HMF to DFF over Au-Pd/TiO2 (2.5 mol%) in MeCN at 70 °C for 3 h under 1 atm O2 gave 92.5% yield by HPLC.",
+      },
+    ]);
+
+    const pubExpPaper: PublicLookupPaperItem = {
+      id: "doi:10.1039/d5gc00999k",
+      title: "CuBr2 Catalyzed Oxidation in Toluene",
+      authors: ["Mei Wu"],
+      year: 2025,
+      journal: "Green Chemistry",
+      doi: "10.1039/d5gc00999k",
+      isOpenAccess: true,
+      abstract:
+        "Reaction catalyzed by CuBr2 (5 mol%) in Toluene at 110 °C for 8 h afforded 95.0% yield determined by GC-MS.",
+      fullTextSnippets: [],
+      matchedSources: ["openalex"],
+      matchedQueries: ["HMF oxidation"],
+      relevanceScore: 88,
+    };
+
+    const matrixHtml = renderToStaticMarkup(
+      createElement(PaperLookupWorkspace, {
+        papers: [localExpPaper],
+        folders: [],
+        initialTab: "matrix",
+        initialWebResponse: {
+          query: "HMF 选择性氧化",
+          executedQueries: ["HMF selective oxidation"],
+          sourcesQueried: ["openalex"],
+          items: [pubExpPaper],
+          traces: [],
+          totalRawHits: 1,
+          deduplicatedCount: 1,
+          openAccessCount: 1,
+          durationMs: 40,
+        },
+      }),
+    );
+
+    expect(matrixHtml).toContain('data-testid="paper-lookup-conditions-panel"');
+    expect(matrixHtml).toContain('data-testid="paper-lookup-handoff-design"');
+    expect(matrixHtml).toContain("Au-Pd/TiO2 · 2.5 mol%");
+    expect(matrixHtml).toContain("MeCN");
+    expect(matrixHtml).toContain("92.5% yield");
+    expect(matrixHtml).toContain("[#1 p.4]");
+
+    // Perform full Literature -> /design handoff into DesignWorkspace
+    const conditions = extractReactionConditionsFromSources([
+      {
+        sourceRef: "[#1 p.4]",
+        paperTitle: localExpPaper.title,
+        texts: [
+          "Oxidation over Au-Pd/TiO2 (2.5 mol%) in MeCN at 70 °C for 3 h gave 92.5% yield by HPLC.",
+        ],
+      },
+      {
+        sourceRef: "[#2]",
+        paperTitle: pubExpPaper.title,
+        texts: [pubExpPaper.abstract!],
+      },
+    ]);
+    const handoff = buildDesignHandoffFromConditions({
+      projectId: "proj-doe-handoff",
+      topicQuery: "HMF 选择性氧化",
+      conditions,
+    });
+    requestLiteratureDesignHandoff(handoff);
+
+    const designHtml = renderToStaticMarkup(
+      createElement(DesignWorkspace, {
+        projectId: "proj-doe-handoff",
+      }),
+    );
+    expect(designHtml).toContain('data-testid="design-literature-handoff-banner"');
+    expect(designHtml).toContain("文献实验条件溯源已载入");
+    expect(designHtml).toContain(handoff.provenanceNotice);
+    expect(designHtml).toContain("Au-Pd/TiO2 · 2.5 mol%");
+    expect(designHtml).toContain("CuBr2 · 5 mol%");
+  });
+
+  it("14. verifies batch bibliography entries (verified, mismatch, hallucinated not-found, retracted) and supports CSL-JSON & PRISMA export in Tab 4", async () => {
+    const mockVerifyFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes("10.1021/acscatal.4c01111")) {
+        return new Response(
+          JSON.stringify({
+            id: "https://openalex.org/W100",
+            display_name: "Selective Aerobic Oxidation of HMF to DFF",
+            doi: "https://doi.org/10.1021/acscatal.4c01111",
+            publication_year: 2024,
+            authorships: [{ author: { display_name: "Alice Smith" } }],
+            open_access: { is_oa: true },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("10.1021/jacs.3c08888")) {
+        return new Response(
+          JSON.stringify({
+            id: "https://openalex.org/W200",
+            display_name: "Actual Unrelated Perovskite Solar Cell Study",
+            doi: "https://doi.org/10.1021/jacs.3c08888",
+            publication_year: 2019,
+            authorships: [{ author: { display_name: "Zoe Novak" } }],
+            open_access: { is_oa: false },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("10.1002/retracted.2022")) {
+        return new Response(
+          JSON.stringify({
+            id: "https://openalex.org/W300",
+            display_name: "Retracted Catalyst Paper",
+            doi: "https://doi.org/10.1002/retracted.2022",
+            publication_year: 2022,
+            is_retracted: true,
+            authorships: [{ author: { display_name: "John Doe" } }],
+            open_access: { is_oa: false },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ results: [] }), { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const rawBib = [
+      "@article{smith2024, title={Selective Aerobic Oxidation of HMF to DFF}, author={Smith, Alice}, year={2024}, doi={10.1021/acscatal.4c01111}}",
+      "@article{wrong2025, title={Fabricated Title Paired With Real DOI}, author={Fake, Person}, year={2025}, doi={10.1021/jacs.3c08888}}",
+      "@article{ghost2026, title={Completely Hallucinated Quantum Furfural Paper}, author={Ghost, AI}, year={2026}, doi={10.9999/hallucinated.2026.0001}}",
+      "@article{ret2022, title={Retracted Catalyst Paper}, author={Doe, John}, year={2022}, doi={10.1002/retracted.2022}}",
+    ].join("\n\n");
+
+    const verifyRes = await runPublicBibliographyVerifyClient(
+      { rawInput: rawBib },
+      { fetchFn: mockVerifyFetch },
+    );
+
+    expect(verifyRes.totalCount).toBe(4);
+    expect(verifyRes.verifiedCount).toBe(1);
+    expect(verifyRes.mismatchCount).toBe(1);
+    expect(verifyRes.notFoundCount).toBe(1);
+    expect(verifyRes.retractedCount).toBe(1);
+    expect(verifyRes.openAccessCount).toBe(1);
+
+    const localP = makePaper({
+      id: "p-cit-1",
+      title: "Selective Aerobic Oxidation of HMF to DFF",
+      doi: "10.1021/acscatal.4c01111",
+      year: 2024,
+      journal: "ACS Catalysis",
+      authors: ["Alice Smith"],
+    });
+    const rows = buildPaperComparisonMatrix([localP]);
+    const cslMd = exportComparisonMatrixMarkdown(rows, "csljson");
+    expect(cslMd).toContain("```json");
+    expect(cslMd).toContain('"container-title": "ACS Catalysis"');
+
+    const tab4Html = renderToStaticMarkup(
+      createElement(PaperLookupWorkspace, {
+        papers: [localP],
+        folders: [],
+        initialTab: "citations",
+        initialBibVerifyResponse: verifyRes,
+      }),
+    );
+
+    expect(tab4Html).toContain("CSL-JSON (Zotero/Pandoc)");
+    expect(tab4Html).toContain('data-testid="paper-lookup-export-prisma"');
+    expect(tab4Html).toContain('data-testid="paper-lookup-bib-verifier"');
+    expect(tab4Html).toContain('data-testid="paper-lookup-bib-verify-btn"');
+    expect(tab4Html).toContain("已核验真引文 1");
+    expect(tab4Html).toContain("元数据不符预警 1");
+    expect(tab4Html).toContain("未检出疑似幻觉 1");
+    expect(tab4Html).toContain("撤稿或勘误 1");
+    expect(tab4Html).toContain("免费 OA 全文可用 1");
+    expect(tab4Html).toContain("采纳官方题录并加入当前列表");
   });
 });

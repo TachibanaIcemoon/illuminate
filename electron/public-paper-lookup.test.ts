@@ -9,17 +9,24 @@ import { PaperSearchAdapter } from "./paper-search-adapter.js";
 import {
   PUBLIC_LOOKUP_USER_AGENT,
   buildArxivQueryUrl,
+  buildDblpQueryUrl,
   buildEuropePmcQueryString,
+  buildPubmedEsearchUrl,
+  computeBibliographyTitleSimilarity,
   deduplicateAndFusePublicItems,
   extractEuropePmcJatsSnippets,
   fetchPublicPaperPdf,
   parseArxivAtomXml,
   parseCrossrefWorksPayload,
+  parseDblpSearchPayload,
   parseEuropePmcSearchPayload,
   parseOpenAlexWorksPayload,
+  parsePubmedEfetchXml,
   parseSemanticScholarSearchPayload,
   reconstructOpenAlexAbstract,
+  runPublicBibliographyVerification,
   runPublicPaperLookup,
+  runPublicPaperSnowball,
   stripJatsAndHtmlMarkup,
 } from "./public-paper-lookup.js";
 
@@ -533,8 +540,10 @@ describe("public-paper-lookup zero-key academic API parsers and fusion engine", 
       "openalex",
       "crossref",
       "europepmc",
+      "pubmed",
       "arxiv",
       "semanticscholar",
+      "dblp",
     ]);
 
     const s2Traces = lookupRes.traces.filter((t) => t.source === "semanticscholar");
@@ -762,6 +771,787 @@ describe("public-paper-lookup zero-key academic API parsers and fusion engine", 
     expect(fallbackCitations.references?.papers).toHaveLength(1);
     expect(fallbackCitations.citations?.papers).toHaveLength(1);
 
+    // Verify LiteratureStore.publicSnowball and publicVerifyBibliography cross-reference localPreviewPaperId & localPdfPath
+    const storeSnowball = await litStore.publicSnowball({
+      seeds: [
+        {
+          title: "Autonomous Furfural Valorization Follow-up",
+          openAlexId: "W333444",
+          referencedOpenAlexIds: ["W778899"],
+        },
+      ],
+    });
+    expect(storeSnowball.seedsCount).toBe(1);
+
+    const storeVerify = await litStore.publicVerifyBibliography({
+      rawInput: "10.48550/arxiv.2405.12345",
+    });
+    expect(storeVerify.verifiedCount).toBe(1);
+    expect(storeVerify.results[0].verdict).toBe("verified");
+    expect(storeVerify.results[0].matchedPaper?.localPreviewPaperId).toBe(
+      fetchedPdf.previewPaperId,
+    );
+    expect(storeVerify.results[0].matchedPaper?.localPdfPath).toBe(fetchedPdf.pdfPath);
+
     litStore.dispose();
+  });
+
+  it("parses PubMed efetch XML (structured AbstractText snippets + PMCID OA PDF) and DBLP JSON while respecting query coalescing & CJK skips", async () => {
+    // 1. PubMed ESearch URL builder: DOI [lid], PMID [uid], mindate/maxdate + datetype=pdat, and pure-CJK skip
+    expect(
+      buildPubmedEsearchUrl("10.1038/s41467-024-54457-x", {
+        displayDoiQuery: "10.1038/s41467-024-54457-x",
+        perQueryLimit: 8,
+      }),
+    ).toContain(encodeURIComponent("10.1038/s41467-024-54457-x[lid]"));
+    expect(
+      buildPubmedEsearchUrl("PMID: 39578459", {
+        perQueryLimit: 5,
+      }),
+    ).toContain(encodeURIComponent("39578459[uid]"));
+    const datedPubmedUrl = buildPubmedEsearchUrl("HMF oxidation catalyst", {
+      perQueryLimit: 10,
+      yearFrom: 2022,
+      yearTo: 2025,
+    })!;
+    expect(datedPubmedUrl).toContain("datetype=pdat");
+    expect(datedPubmedUrl).toContain("mindate=2022");
+    expect(datedPubmedUrl).toContain("maxdate=2025");
+    expect(
+      buildPubmedEsearchUrl("查阅单原子催化剂生物质转化", {
+        perQueryLimit: 8,
+      }),
+    ).toBeUndefined();
+
+    // 2. PubMed EFetch XML parser including labeled METHODS/RESULTS snippets and ignoring <ReferenceList> IDs
+    const pubmedXml = `<?xml version="1.0"?>
+      <PubmedArticleSet>
+        <PubmedArticle>
+          <MedlineCitation Status="MEDLINE">
+            <PMID Version="1">39578459</PMID>
+            <Article>
+              <Journal>
+                <ISSN IssnType="Electronic">2041-1723</ISSN>
+                <JournalIssue>
+                  <Volume>15</Volume>
+                  <Issue>1</Issue>
+                  <PubDate><Year>2024</Year></PubDate>
+                </JournalIssue>
+                <Title>Nature Communications</Title>
+              </Journal>
+              <ArticleTitle>Selective Oxidation of HMF to DFF over Ru/CeO2 Catalysts.</ArticleTitle>
+              <Pagination><MedlinePgn>10211-10224</MedlinePgn></Pagination>
+              <Abstract>
+                <AbstractText Label="METHODS">HMF (1.0 mmol) and Ru/CeO2 (40 mg) were stirred in toluene at 110 °C under 0.5 MPa O2 for 4 h.</AbstractText>
+                <AbstractText Label="RESULTS">The catalyst achieved 98.2% conversion and 96.4% DFF selectivity over 6 cycles.</AbstractText>
+              </Abstract>
+              <AuthorList>
+                <Author><LastName>Ruan</LastName><ForeName>Yuan</ForeName></Author>
+                <Author><LastName>Lu</LastName><ForeName>Chen</ForeName></Author>
+              </AuthorList>
+            </Article>
+          </MedlineCitation>
+          <PubmedData>
+            <ArticleIdList>
+              <ArticleId IdType="pubmed">39578459</ArticleId>
+              <ArticleId IdType="pmc">PMC11585555</ArticleId>
+              <ArticleId IdType="doi">10.1038/s41467-024-54457-x</ArticleId>
+            </ArticleIdList>
+            <ReferenceList>
+              <Reference>
+                <ArticleIdList>
+                  <ArticleId IdType="pubmed">12345678</ArticleId>
+                  <ArticleId IdType="doi">10.1000/should-be-ignored</ArticleId>
+                </ArticleIdList>
+              </Reference>
+            </ReferenceList>
+          </PubmedData>
+        </PubmedArticle>
+      </PubmedArticleSet>`;
+
+    const pubmedItems = parsePubmedEfetchXml(pubmedXml, "HMF DFF Ru");
+    expect(pubmedItems).toHaveLength(1);
+    expect(pubmedItems[0]).toMatchObject({
+      title: "Selective Oxidation of HMF to DFF over Ru/CeO2 Catalysts",
+      authors: ["Yuan Ruan", "Chen Lu"],
+      journal: "Nature Communications",
+      issn: "2041-1723",
+      volume: "15",
+      issue: "1",
+      pages: "10211-10224",
+      year: 2024,
+      doi: "10.1038/s41467-024-54457-x",
+      pmid: "39578459",
+      pmcid: "PMC11585555",
+      isOpenAccess: true,
+      openAccessPdfUrl:
+        "https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC11585555&blobtype=pdf",
+      matchedSources: ["pubmed"],
+    });
+    expect(pubmedItems[0].fullTextSnippets).toEqual([
+      {
+        section: "METHODS",
+        text: "HMF (1.0 mmol) and Ru/CeO2 (40 mg) were stirred in toluene at 110 °C under 0.5 MPa O2 for 4 h.",
+        source: "pubmed-abstract",
+      },
+      {
+        section: "RESULTS",
+        text: "The catalyst achieved 98.2% conversion and 96.4% DFF selectivity over 6 cycles.",
+        source: "pubmed-abstract",
+      },
+    ]);
+
+    // 3. DBLP URL builder & JSON parser (object + array authors, trailing period strip, access === "open", pure-CJK skip)
+    expect(buildDblpQueryUrl("查阅图神经网络分子性质预测", undefined, 10)).toBeUndefined();
+    expect(buildDblpQueryUrl("equivariant graph neural network catalysis", undefined, 10)).toContain(
+      "https://dblp.org/search/publ/api?q=",
+    );
+
+    const dblpItems = parseDblpSearchPayload(
+      {
+        result: {
+          hits: {
+            hit: [
+              {
+                info: {
+                  title: "Equivariant Graph Neural Potentials for Heterogeneous Catalysis.",
+                  authors: {
+                    author: [{ text: "Kaiwen Chen" }, "Sophia Patel"],
+                  },
+                  venue: "ICML",
+                  year: "2024",
+                  volume: "235",
+                  number: "2",
+                  pages: "1450-1464",
+                  doi: "10.5555/icml.2024.1450",
+                  ee: "https://proceedings.mlr.press/v235/chen24a.html",
+                  access: "open",
+                },
+              },
+              {
+                info: {
+                  title: "Single Author DBLP Object Format.",
+                  authors: {
+                    author: { text: "Ada Lovelace" },
+                  },
+                  venue: "J. Comput. Chem.",
+                  year: "2023",
+                  access: "closed",
+                },
+              },
+            ],
+          },
+        },
+      },
+      "equivariant catalysis",
+    );
+    expect(dblpItems).toHaveLength(2);
+    expect(dblpItems[0]).toMatchObject({
+      title: "Equivariant Graph Neural Potentials for Heterogeneous Catalysis",
+      authors: ["Kaiwen Chen", "Sophia Patel"],
+      journal: "ICML",
+      year: 2024,
+      volume: "235",
+      issue: "2",
+      pages: "1450-1464",
+      doi: "10.5555/icml.2024.1450",
+      url: "https://proceedings.mlr.press/v235/chen24a.html",
+      isOpenAccess: true,
+      matchedSources: ["dblp"],
+    });
+    expect(dblpItems[1]).toMatchObject({
+      title: "Single Author DBLP Object Format",
+      authors: ["Ada Lovelace"],
+      isOpenAccess: false,
+    });
+
+    // 4. Verify PubMed coalesces 4 expanded queries to <= 2 esearch sub-queries + 1 batched efetch call, and DBLP skips pure-CJK
+    let esearchCalls = 0;
+    let efetchCalls = 0;
+    let dblpCalls = 0;
+    const coalescedFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/esearch.fcgi")) {
+        esearchCalls += 1;
+        return Response.json({ esearchresult: { idlist: ["39578459"] } });
+      }
+      if (url.includes("/efetch.fcgi")) {
+        efetchCalls += 1;
+        return new Response(pubmedXml, { status: 200 });
+      }
+      if (url.startsWith("https://dblp.org/")) {
+        dblpCalls += 1;
+        return Response.json({ result: { hits: { hit: [] } } });
+      }
+      return Response.json({});
+    });
+
+    const coalescedRes = await runPublicPaperLookup(
+      {
+        query: "查阅钙钛矿催化",
+        expandedQueries: [
+          "HMF oxidation catalyst",
+          "Ru CeO2 DFF selectivity",
+          "furfural aerobic oxidation",
+        ],
+        sources: ["pubmed", "dblp"],
+        includeFullTextSnippets: false,
+        includeVenueMetrics: false,
+      },
+      { fetchImpl: coalescedFetch },
+    );
+
+    expect(esearchCalls).toBe(2);
+    expect(efetchCalls).toBe(1);
+    // Pure-CJK primary query skipped on DBLP; only the 3 English queries hit DBLP
+    expect(dblpCalls).toBe(3);
+    expect(coalescedRes.items).toHaveLength(1);
+    expect(coalescedRes.items[0].pmid).toBe("39578459");
+  });
+
+  it("flags retractions & editorial alerts across sources and enriches OpenAlex public venue metrics fail-softly", async () => {
+    const oaRetracted = parseOpenAlexWorksPayload({
+      results: [
+        {
+          id: "https://openalex.org/W2741809807",
+          doi: "https://doi.org/10.1016/j.fake.2022.09.001",
+          display_name: "Fabricated Room-Temperature Superconducting Catalyst",
+          publication_year: 2022,
+          is_retracted: true,
+          referenced_works: [
+            "https://openalex.org/W100001",
+            "https://openalex.org/W100002",
+          ],
+          primary_location: {
+            source: {
+              id: "https://openalex.org/S137773608",
+              display_name: "Nature Communications",
+              issn_l: "2041-1723",
+            },
+          },
+        },
+      ],
+    });
+    expect(oaRetracted[0].isRetracted).toBe(true);
+    expect(oaRetracted[0].openAlexId).toBe("W2741809807");
+    expect(oaRetracted[0].issn).toBe("2041-1723");
+    expect(oaRetracted[0].referencedOpenAlexIds).toEqual(["W100001", "W100002"]);
+    expect(oaRetracted[0].editorialAlerts).toEqual([
+      {
+        kind: "retracted",
+        label: "OpenAlex 标记已撤稿",
+        source: "openalex",
+      },
+    ]);
+
+    const crAlerts = parseCrossrefWorksPayload({
+      message: {
+        items: [
+          {
+            DOI: "10.1016/j.fake.2022.09.001",
+            title: ["Fabricated Room-Temperature Superconducting Catalyst"],
+            ISSN: ["2041-1723"],
+            relation: {
+              "is-retracted-by": [{ "id-type": "doi", id: "10.1016/j.fake.2023.01.999" }],
+            },
+          },
+          {
+            DOI: "10.1021/jacs.4c05555",
+            title: ["Corrected Photocatalytic Quantum Yield Measurement"],
+            ISSN: ["0002-7863"],
+            "update-to": [
+              {
+                type: "erratum",
+                DOI: "10.1021/jacs.4c09999",
+                updated: { "date-parts": [[2024, 9, 10]] },
+              },
+            ],
+          },
+          {
+            DOI: "10.1002/anie.202300001",
+            title: ["RETRACTED: Unreproducible Electrocatalytic N2 Reduction"],
+          },
+        ],
+      },
+    });
+
+    expect(crAlerts[0].isRetracted).toBe(true);
+    expect(crAlerts[1].isRetracted).toBeUndefined();
+    expect(crAlerts[1].editorialAlerts?.[0]).toMatchObject({
+      kind: "erratum",
+      source: "crossref",
+      updatedDoi: "10.1021/jacs.4c09999",
+      updatedAt: "2024-09-10",
+    });
+    expect(crAlerts[2].isRetracted).toBe(true);
+
+    // Fuse OpenAlex + Crossref retraction & metadata
+    const fused = deduplicateAndFusePublicItems([...oaRetracted, ...crAlerts]);
+    expect(fused).toHaveLength(3);
+    expect(fused[0].isRetracted).toBe(true);
+    expect(fused[0].editorialAlerts).toHaveLength(2);
+    expect(fused[0].openAlexId).toBe("W2741809807");
+
+    // End-to-end lookup with OpenAlex /sources venue metrics enrichment
+    let venueSourcesCalls = 0;
+    const venueFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("https://api.openalex.org/works")) {
+        return Response.json({
+          results: [
+            {
+              id: "https://openalex.org/W2741809807",
+              doi: "https://doi.org/10.1016/j.fake.2022.09.001",
+              display_name: "Fabricated Room-Temperature Superconducting Catalyst",
+              publication_year: 2022,
+              is_retracted: true,
+              primary_location: {
+                source: {
+                  id: "https://openalex.org/S137773608",
+                  display_name: "Nature Communications",
+                  issn_l: "2041-1723",
+                },
+              },
+            },
+          ],
+        });
+      }
+      if (url.startsWith("https://api.openalex.org/sources")) {
+        venueSourcesCalls += 1;
+        expect(decodeURIComponent(url)).toContain("ids.openalex:S137773608");
+        return Response.json({
+          results: [
+            {
+              id: "https://openalex.org/S137773608",
+              issn_l: "2041-1723",
+              issn: ["2041-1723"],
+              display_name: "Nature Communications",
+              works_count: 98500,
+              cited_by_count: 4920000,
+              is_oa: true,
+              summary_stats: {
+                "2yr_mean_citedness": 15.412,
+                h_index: 542,
+              },
+            },
+          ],
+        });
+      }
+      return Response.json({});
+    });
+
+    const enrichedRes = await runPublicPaperLookup(
+      {
+        query: "Superconducting Catalyst",
+        sources: ["openalex"],
+      },
+      { fetchImpl: venueFetch },
+    );
+
+    expect(venueSourcesCalls).toBe(1);
+    expect(enrichedRes.retractedOrAlertCount).toBe(1);
+    expect(enrichedRes.items[0].venueMetrics).toEqual({
+      sourceId: "S137773608",
+      issn: "2041-1723",
+      displayName: "Nature Communications",
+      twoYearMeanCitedness: 15.412,
+      hIndex: 542,
+      worksCount: 98500,
+      citedByCount: 4920000,
+      isOa: true,
+      sourceLabel: "OpenAlex 公开统计（非科睿唯安 JIF）",
+    });
+
+    // Fail-soft check: if /sources times out, lookup still succeeds cleanly
+    const timeoutVenueFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("https://api.openalex.org/sources")) {
+        const err = new Error("The operation was aborted due to timeout");
+        err.name = "TimeoutError";
+        throw err;
+      }
+      return Response.json({
+        results: [
+          {
+            id: "https://openalex.org/W998877",
+            display_name: "Resilient Lookup Paper",
+            publication_year: 2024,
+            primary_location: {
+              source: { id: "https://openalex.org/S137773608", display_name: "Nature Communications" },
+            },
+          },
+        ],
+      });
+    });
+
+    const failSoftRes = await runPublicPaperLookup(
+      { query: "Resilient Lookup", sources: ["openalex"] },
+      { fetchImpl: timeoutVenueFetch },
+    );
+    expect(failSoftRes.items).toHaveLength(1);
+    expect(failSoftRes.items[0].venueMetrics).toBeUndefined();
+  });
+
+  it("computes multi-seed citation snowballing coCitedFoundations & coCitingFrontiers and falls back to OpenCitations COCI", async () => {
+    const snowballFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = decodeURIComponent(String(input));
+
+      // Seed 2 resolved via DOI (Seed 1 uses preloaded openAlexId + referencedOpenAlexIds fast-path!)
+      if (url.includes("/works/https://doi.org/10.1021/acscatal.4c00002")) {
+        return Response.json({
+          id: "https://openalex.org/W2002",
+          doi: "https://doi.org/10.1021/acscatal.4c00002",
+          display_name: "Seed Paper Two on Pt-Ru Bimetallic HMF Oxidation",
+          referenced_works: [
+            "https://openalex.org/W9001",
+            "https://openalex.org/W9003",
+          ],
+        });
+      }
+
+      // Batched referenced works fetch
+      if (url.includes("filter=openalex:")) {
+        return Response.json({
+          results: [
+            {
+              id: "https://openalex.org/W9001",
+              doi: "https://doi.org/10.1126/science.1111111",
+              display_name: "Seminal Biomass Furfural Valorization Review",
+              publication_year: 2018,
+              cited_by_count: 1850,
+              authorships: [{ author: { display_name: "G. Huber" } }],
+            },
+            {
+              id: "https://openalex.org/W9002",
+              doi: "https://doi.org/10.1021/jacs.2020.222",
+              display_name: "Single-Atom CeO2 Support Characterization",
+              publication_year: 2020,
+              cited_by_count: 420,
+              authorships: [{ author: { display_name: "T. Zhang" } }],
+            },
+            {
+              id: "https://openalex.org/W9003",
+              doi: "https://doi.org/10.1016/j.jcat.2021.333",
+              display_name: "Bimetallic Alloy d-Band Center Scaling",
+              publication_year: 2021,
+              cited_by_count: 310,
+              authorships: [{ author: { display_name: "J. Norskov" } }],
+            },
+          ],
+        });
+      }
+
+      // Batched citing works fetch
+      if (url.includes("filter=cites:W2001|W2002")) {
+        return Response.json({
+          results: [
+            {
+              id: "https://openalex.org/W8001",
+              doi: "https://doi.org/10.1038/s41929-025-00888-x",
+              display_name: "2025 Frontier Autonomous Furanic Oxidation Platform",
+              publication_year: 2025,
+              cited_by_count: 48,
+              referenced_works: [
+                "https://openalex.org/W2001",
+                "https://openalex.org/W2002",
+              ],
+              authorships: [{ author: { display_name: "H. Cronin" } }],
+            },
+            {
+              id: "https://openalex.org/W8002",
+              doi: "https://doi.org/10.1021/acscatal.5c00111",
+              display_name: "Follow-up Study Citing Only Seed One",
+              publication_year: 2025,
+              cited_by_count: 12,
+              referenced_works: ["https://openalex.org/W2001"],
+              authorships: [{ author: { display_name: "M. Rossi" } }],
+            },
+          ],
+        });
+      }
+
+      return new Response("Not Found", { status: 404 });
+    });
+
+    const snow = await runPublicPaperSnowball(
+      {
+        seeds: [
+          {
+            title: "Seed Paper One on Ru1/CeO2",
+            openAlexId: "W2001",
+            referencedOpenAlexIds: ["W9001", "W9002"],
+          },
+          {
+            title: "Seed Paper Two on Pt-Ru",
+            doi: "10.1021/acscatal.4c00002",
+          },
+        ],
+        limitPerDirection: 10,
+      },
+      { fetchImpl: snowballFetch },
+    );
+
+    expect(snow.seedsCount).toBe(2);
+    expect(snow.sourcesUsed).toContain("openalex");
+
+    // W9001 is referenced by BOTH seeds -> coCitedFoundations
+    expect(snow.coCitedFoundations).toHaveLength(1);
+    expect(snow.coCitedFoundations[0]).toMatchObject({
+      relation: "co_cited_foundation",
+      connectionCount: 2,
+      connectedSeedTitles: ["Seed Paper One on Ru1/CeO2", "Seed Paper Two on Pt-Ru"],
+    });
+    expect(snow.coCitedFoundations[0].item.openAlexId).toBe("W9001");
+
+    // W8001 cites BOTH seeds -> coCitingFrontiers
+    expect(snow.coCitingFrontiers).toHaveLength(1);
+    expect(snow.coCitingFrontiers[0]).toMatchObject({
+      relation: "co_citing_frontier",
+      connectionCount: 2,
+      connectedSeedTitles: ["Seed Paper One on Ru1/CeO2", "Seed Paper Two on Pt-Ru"],
+    });
+    expect(snow.coCitingFrontiers[0].item.openAlexId).toBe("W8001");
+
+    expect(snow.references).toHaveLength(3);
+    expect(snow.references[0].item.openAlexId).toBe("W9001");
+    expect(snow.citations).toHaveLength(2);
+    expect(snow.citations[0].item.openAlexId).toBe("W8001");
+
+    // OpenCitations COCI fallback when OpenAlex returns 404 for a DOI seed
+    const cociFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("https://api.openalex.org/works/https://doi.org/")) {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (url.startsWith("https://opencitations.net/index/coci/api/v1/references/")) {
+        return Response.json([{ citing: "10.9999/unindexed-seed", cited: "10.1021/ref-from-coci" }]);
+      }
+      if (url.startsWith("https://opencitations.net/index/coci/api/v1/citations/")) {
+        return Response.json([{ citing: "10.1038/citer-from-coci", cited: "10.9999/unindexed-seed" }]);
+      }
+      if (url.startsWith("https://api.crossref.org/works/10.1021%2Fref-from-coci")) {
+        return Response.json({
+          message: {
+            DOI: "10.1021/ref-from-coci",
+            title: ["COCI Resolved Reference Paper"],
+            issued: { "date-parts": [[2021]] },
+          },
+        });
+      }
+      if (url.startsWith("https://api.crossref.org/works/10.1038%2Fciter-from-coci")) {
+        return Response.json({
+          message: {
+            DOI: "10.1038/citer-from-coci",
+            title: ["COCI Resolved Citing Paper"],
+            issued: { "date-parts": [[2025]] },
+          },
+        });
+      }
+      return Response.json({ results: [] });
+    });
+
+    const cociSnow = await runPublicPaperSnowball(
+      { seeds: [{ title: "Unindexed Seed", doi: "10.9999/unindexed-seed" }] },
+      { fetchImpl: cociFetch },
+    );
+    expect(cociSnow.sourcesUsed).toContain("opencitations");
+    expect(cociSnow.references[0]?.item.title).toBe("COCI Resolved Reference Paper");
+    expect(cociSnow.citations[0]?.item.title).toBe("COCI Resolved Citing Paper");
+  });
+
+  it("verifies batch bibliographies and catches fake hallucinated DOIs, title-DOI mismatches, retractions, and missing OA fields", async () => {
+    expect(
+      computeBibliographyTitleSimilarity(
+        "Selective Oxidation of HMF to DFF over Ru/CeO2 Catalysts",
+        "Selective oxidation of HMF to DFF over Ru/CeO2 catalysts",
+      ),
+    ).toBe(1);
+    expect(
+      computeBibliographyTitleSimilarity(
+        "Selective Oxidation of HMF to DFF over Ru/CeO2 Catalysts",
+        "Laparoscopic Appendectomy Outcomes in Pediatric Emergency Surgery",
+      ),
+    ).toBeLessThan(0.35);
+
+    const bibInput = [
+      // 1. Valid BibTeX entry -> verified
+      `@article{ruan2024hmf,
+        title = {Selective Oxidation of HMF to DFF over Ru/CeO2 Catalysts},
+        author = {Ruan, Yuan and Lu, Chen},
+        journal = {Nature Communications},
+        year = {2024},
+        doi = {10.1038/s41467-024-54457-x}
+      }`,
+      // 2. AI-hallucinated non-existent DOI -> unverified_not_found
+      `@article{fake2024ai,
+        title = {Autonomous Quantum Catalyst for Instant CO2 To Diamond Conversion},
+        author = {Smith, John},
+        year = {2024},
+        doi = {10.1038/s41586-024-99999-z}
+      }`,
+      // 3. Real DOI swapped onto wrong fabricated title + 4-year year delta -> metadata_mismatch
+      `@article{swapped2024,
+        title = {Deep Reinforcement Learning for Perovskite Crystallization Control},
+        author = {Lee, K.},
+        year = {2024},
+        doi = {10.1126/science.real2019}
+      }`,
+      // 4. Retracted DOI -> retracted_or_erratum
+      `@article{retracted2022,
+        title = {Fabricated Room-Temperature Superconducting Catalyst},
+        author = { Dias, R. },
+        year = {2022},
+        doi = {10.1016/j.fake.2022.09.001}
+      }`,
+    ].join("\n\n");
+
+    const verifyFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = decodeURIComponent(String(input));
+
+      // Entry 1: valid OA paper
+      if (url.includes("10.1038/s41467-024-54457-x")) {
+        if (url.startsWith("https://api.crossref.org/")) {
+          return Response.json({
+            message: {
+              DOI: "10.1038/s41467-024-54457-x",
+              title: ["Selective Oxidation of HMF to DFF over Ru/CeO2 Catalysts"],
+              "container-title": ["Nature Communications"],
+              issued: { "date-parts": [[2024]] },
+              volume: "15",
+              issue: "1",
+              page: "10211-10224",
+            },
+          });
+        }
+        return Response.json({
+          id: "https://openalex.org/W4390011223",
+          doi: "https://doi.org/10.1038/s41467-024-54457-x",
+          display_name: "Selective Oxidation of HMF to DFF over Ru/CeO2 Catalysts",
+          publication_year: 2024,
+          open_access: {
+            is_oa: true,
+            oa_url: "https://www.nature.com/articles/s41467-024-54457-x.pdf",
+          },
+        });
+      }
+
+      // Entry 2: fake hallucinated DOI -> 404 everywhere
+      if (url.includes("10.1038/s41586-024-99999-z")) {
+        if (url.includes("esearch.fcgi")) {
+          return Response.json({ esearchresult: { idlist: [] } });
+        }
+        return new Response("Not Found", { status: 404 });
+      }
+
+      // Entry 3: DOI exists, but belongs to a 2019 clinical surgery paper!
+      if (url.includes("10.1126/science.real2019")) {
+        return Response.json({
+          message: {
+            DOI: "10.1126/science.real2019",
+            title: ["Surgical Outcomes of Pediatric Appendectomy in Rural Hospitals"],
+            issued: { "date-parts": [[2019]] },
+          },
+        });
+      }
+
+      // Entry 4: Retracted paper
+      if (url.includes("10.1016/j.fake.2022.09.001")) {
+        if (url.startsWith("https://api.openalex.org/")) {
+          return Response.json({
+            id: "https://openalex.org/W2741809807",
+            doi: "https://doi.org/10.1016/j.fake.2022.09.001",
+            display_name: "Fabricated Room-Temperature Superconducting Catalyst",
+            publication_year: 2022,
+            is_retracted: true,
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }
+
+      // Entry 5 (title-only query without DOI): completes DOI, volume, pages, and OA PDF URL
+      if (url.includes("Aerobic Oxidation of 5-Hydroxymethylfurfural to 2,5-Diformylfuran")) {
+        if (url.startsWith("https://api.crossref.org/")) {
+          return Response.json({
+            message: {
+              items: [
+                {
+                  DOI: "10.1021/acscatal.4c01234",
+                  title: ["Aerobic Oxidation of 5-Hydroxymethylfurfural to 2,5-Diformylfuran"],
+                  "container-title": ["ACS Catalysis"],
+                  issued: { "date-parts": [[2024]] },
+                  volume: "14",
+                  issue: "12",
+                  page: "8890-8902",
+                },
+              ],
+            },
+          });
+        }
+        return Response.json({
+          results: [
+            {
+              id: "https://openalex.org/W55667788",
+              doi: "https://doi.org/10.1021/acscatal.4c01234",
+              display_name: "Aerobic Oxidation of 5-Hydroxymethylfurfural to 2,5-Diformylfuran",
+              publication_year: 2024,
+              best_oa_location: {
+                is_oa: true,
+                pdf_url: "https://pubs.acs.org/doi/pdf/10.1021/acscatal.4c01234.pdf",
+              },
+            },
+          ],
+        });
+      }
+
+      return new Response("Not Found", { status: 404 });
+    });
+
+    const batchRes = await runPublicBibliographyVerification(
+      { rawInput: bibInput },
+      { fetchImpl: verifyFetch },
+    );
+
+    expect(batchRes.totalCount).toBe(4);
+    expect(batchRes.verifiedCount).toBe(1);
+    expect(batchRes.notFoundCount).toBe(1);
+    expect(batchRes.mismatchCount).toBe(1);
+    expect(batchRes.retractedCount).toBe(1);
+    expect(batchRes.openAccessCount).toBe(1);
+
+    expect(batchRes.results[0].verdict).toBe("verified");
+    expect(batchRes.results[0].matchedPaper?.pages).toBe("10211-10224");
+
+    expect(batchRes.results[1].verdict).toBe("unverified_not_found");
+    expect(batchRes.results[1].issues[0]).toContain("10.1038/s41586-024-99999-z");
+
+    expect(batchRes.results[2].verdict).toBe("metadata_mismatch");
+    expect(batchRes.results[2].issues.length).toBeGreaterThanOrEqual(2);
+
+    expect(batchRes.results[3].verdict).toBe("retracted_or_erratum");
+    expect(batchRes.results[3].matchedPaper?.isRetracted).toBe(true);
+
+    // Also verify title-only candidate without DOI completes missing DOI, volume, issue, pages, and OA PDF URL
+    const titleOnlyRes = await runPublicBibliographyVerification(
+      {
+        candidates: [
+          {
+            rawText:
+              "Zhang, M. (2024). Aerobic Oxidation of 5-Hydroxymethylfurfural to 2,5-Diformylfuran. ACS Catalysis.",
+            parsedTitle: "Aerobic Oxidation of 5-Hydroxymethylfurfural to 2,5-Diformylfuran",
+            parsedYear: 2024,
+          },
+        ],
+      },
+      { fetchImpl: verifyFetch },
+    );
+    expect(titleOnlyRes.verifiedCount).toBe(1);
+    expect(titleOnlyRes.results[0].matchedPaper).toMatchObject({
+      doi: "10.1021/acscatal.4c01234",
+      volume: "14",
+      issue: "12",
+      pages: "8890-8902",
+      isOpenAccess: true,
+      openAccessPdfUrl: "https://pubs.acs.org/doi/pdf/10.1021/acscatal.4c01234.pdf",
+    });
   });
 });

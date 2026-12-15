@@ -17,8 +17,10 @@ import {
   type LiteratureZoteroExportRequest,
   type LiteratureZoteroSaveRequest,
   type OpenInPreviewRequest,
+  type PublicBibliographyVerifyRequest,
   type PublicPaperFetchPdfRequest,
   type PublicPaperLookupRequest,
+  type PublicPaperSnowballRequest,
   type SchoolSetupRequest,
 } from "../src/shared/literature/types.js";
 import type { IPCHandlerOptions } from "./ipc-handlers.js";
@@ -268,6 +270,31 @@ export function registerLiteratureHandlers({
         throw new Error("公开开放全文 PDF 拉取参数无效。");
       }
       return getLiteratureStore().publicFetchPdf(request);
+    },
+  );
+
+  handle(
+    literatureChannels.publicSnowball,
+    (_event, request: PublicPaperSnowballRequest) => {
+      if (!request || typeof request !== "object" || !Array.isArray(request.seeds)) {
+        throw new Error("公开引文滚雪球追踪参数无效。");
+      }
+      return getLiteratureStore().publicSnowball(request);
+    },
+  );
+
+  handle(
+    literatureChannels.publicVerifyBibliography,
+    (_event, request: PublicBibliographyVerifyRequest) => {
+      if (
+        !request ||
+        typeof request !== "object" ||
+        (request.rawInput !== undefined && typeof request.rawInput !== "string") ||
+        (request.candidates !== undefined && !Array.isArray(request.candidates))
+      ) {
+        throw new Error("批量引文核验请求参数无效。");
+      }
+      return getLiteratureStore().publicVerifyBibliography(request);
     },
   );
 

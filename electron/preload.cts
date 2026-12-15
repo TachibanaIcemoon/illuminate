@@ -60,6 +60,8 @@ const literatureChannelMap = {
   search: "literature:search",
   publicLookup: "literature:public-lookup",
   publicFetchPdf: "literature:public-fetch-pdf",
+  publicSnowball: "literature:public-snowball",
+  publicVerifyBibliography: "literature:public-verify-bibliography",
   verifyDois: "literature:verify-dois",
   snippets: "literature:snippets",
   metrics: "literature:metrics",
@@ -146,6 +148,9 @@ const api: IlluminateAPI = {
     search: (request) => ipcRenderer.invoke(literatureChannelMap.search, request),
     publicLookup: (request) => ipcRenderer.invoke(literatureChannelMap.publicLookup, request),
     publicFetchPdf: (request) => ipcRenderer.invoke(literatureChannelMap.publicFetchPdf, request),
+    publicSnowball: (request) => ipcRenderer.invoke(literatureChannelMap.publicSnowball, request),
+    publicVerifyBibliography: (request) =>
+      ipcRenderer.invoke(literatureChannelMap.publicVerifyBibliography, request),
     verifyDois: (dois) => ipcRenderer.invoke(literatureChannelMap.verifyDois, dois),
     snippets: (request) => ipcRenderer.invoke(literatureChannelMap.snippets, request),
     metrics: (request) => ipcRenderer.invoke(literatureChannelMap.metrics, request),

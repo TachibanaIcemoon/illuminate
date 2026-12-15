@@ -2,8 +2,10 @@ export type PublicAcademicSourceID =
   | "openalex"
   | "crossref"
   | "europepmc"
+  | "pubmed"
   | "arxiv"
-  | "semanticscholar";
+  | "semanticscholar"
+  | "dblp";
 
 export const PUBLIC_ACADEMIC_SOURCES: ReadonlyArray<{
   readonly id: PublicAcademicSourceID;
@@ -30,6 +32,12 @@ export const PUBLIC_ACADEMIC_SOURCES: ReadonlyArray<{
     requiresApiKey: false,
   },
   {
+    id: "pubmed",
+    label: "PubMed (NCBI)",
+    endpoint: "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+    requiresApiKey: false,
+  },
+  {
     id: "arxiv",
     label: "arXiv",
     endpoint: "https://export.arxiv.org/api/query",
@@ -41,12 +49,43 @@ export const PUBLIC_ACADEMIC_SOURCES: ReadonlyArray<{
     endpoint: "https://api.semanticscholar.org/graph/v1/paper/search",
     requiresApiKey: false,
   },
+  {
+    id: "dblp",
+    label: "DBLP",
+    endpoint: "https://dblp.org/search/publ/api",
+    requiresApiKey: false,
+  },
 ] as const;
 
 export interface PublicFullTextSnippet {
   readonly section: string;
   readonly text: string;
-  readonly source: "europepmc-xml" | "abstract" | "openalex-abstract";
+  readonly source:
+    | "europepmc-xml"
+    | "abstract"
+    | "openalex-abstract"
+    | "pubmed-abstract";
+}
+
+export interface PublicEditorialAlert {
+  readonly kind: "retracted" | "withdrawn" | "erratum" | "concern";
+  readonly label: string;
+  readonly source: PublicAcademicSourceID;
+  readonly updatedDoi?: string;
+  readonly updatedAt?: string;
+}
+
+export interface PublicVenueMetrics {
+  readonly sourceId?: string;
+  readonly issn?: string;
+  readonly displayName?: string;
+  /** OpenAlex 2-year mean citedness (public proxy; explicitly NOT Clarivate JIF). */
+  readonly twoYearMeanCitedness?: number;
+  readonly hIndex?: number;
+  readonly worksCount?: number;
+  readonly citedByCount?: number;
+  readonly isOa?: boolean;
+  readonly sourceLabel: "OpenAlex 公开统计（非科睿唯安 JIF）";
 }
 
 export interface PublicLookupPaperItem {
@@ -55,6 +94,7 @@ export interface PublicLookupPaperItem {
   readonly authors: string[];
   readonly year?: number;
   readonly journal?: string;
+  readonly issn?: string;
   readonly volume?: string;
   readonly issue?: string;
   readonly pages?: string;
@@ -62,10 +102,15 @@ export interface PublicLookupPaperItem {
   readonly pmcid?: string;
   readonly pmid?: string;
   readonly arxivId?: string;
+  readonly openAlexId?: string;
   readonly url?: string;
   readonly openAccessPdfUrl?: string;
   readonly isOpenAccess: boolean;
   readonly isPreprint?: boolean;
+  readonly isRetracted?: boolean;
+  readonly editorialAlerts?: PublicEditorialAlert[];
+  readonly venueMetrics?: PublicVenueMetrics;
+  readonly referencedOpenAlexIds?: string[];
   readonly citationCount?: number;
   readonly abstract?: string;
   readonly fullTextSnippets: PublicFullTextSnippet[];
@@ -91,7 +136,7 @@ export interface PublicPaperLookupRequest {
   readonly query: string;
   /** Optional multi-angle expanded queries (from AI or deterministic planner). */
   readonly expandedQueries?: readonly string[];
-  /** Public sources to query concurrently; defaults to all 5 public sources. */
+  /** Public sources to query concurrently; defaults to all 7 public sources. */
   readonly sources?: readonly PublicAcademicSourceID[];
   readonly limit?: number;
   readonly yearFrom?: number;
@@ -99,6 +144,8 @@ export interface PublicPaperLookupRequest {
   readonly openAccessOnly?: boolean;
   /** Whether to fetch Europe PMC Open-Access full-text JATS XML snippets for top OA hits (default true). */
   readonly includeFullTextSnippets?: boolean;
+  /** Whether to enrich top journals with public OpenAlex venue metrics (default true). */
+  readonly includeVenueMetrics?: boolean;
 }
 
 export interface PublicPaperLookupResponse {
@@ -110,6 +157,7 @@ export interface PublicPaperLookupResponse {
   readonly totalRawHits: number;
   readonly deduplicatedCount: number;
   readonly openAccessCount: number;
+  readonly retractedOrAlertCount?: number;
   readonly durationMs: number;
 }
 
@@ -137,4 +185,104 @@ export interface PublicPaperFetchPdfResult {
   readonly alreadyInPreview?: boolean;
   readonly error?: string;
   readonly landingUrl?: string;
+}
+
+export interface PublicSnowballSeed {
+  readonly id?: string;
+  readonly title: string;
+  readonly doi?: string;
+  readonly openAlexId?: string;
+  readonly pmid?: string;
+  readonly arxivId?: string;
+  readonly referencedOpenAlexIds?: readonly string[];
+}
+
+export interface PublicPaperSnowballRequest {
+  readonly seeds: readonly PublicSnowballSeed[];
+  readonly limitPerDirection?: number;
+}
+
+export type PublicSnowballRelation =
+  | "reference"
+  | "citation"
+  | "co_cited_foundation"
+  | "co_citing_frontier";
+
+export interface PublicSnowballNode {
+  readonly item: PublicLookupPaperItem;
+  readonly relation: PublicSnowballRelation;
+  readonly connectedSeedTitles: string[];
+  readonly connectionCount: number;
+}
+
+export interface PublicPaperSnowballResponse {
+  readonly seedsCount: number;
+  readonly references: PublicSnowballNode[];
+  readonly citations: PublicSnowballNode[];
+  readonly coCitedFoundations: PublicSnowballNode[];
+  readonly coCitingFrontiers: PublicSnowballNode[];
+  readonly sourcesUsed: string[];
+  readonly durationMs: number;
+}
+
+export interface PublicBibliographyCandidate {
+  readonly rawText: string;
+  readonly parsedTitle?: string;
+  readonly parsedDoi?: string;
+  readonly parsedAuthors?: readonly string[];
+  readonly parsedYear?: number;
+  readonly parsedJournal?: string;
+}
+
+export interface PublicBibliographyVerifyRequest {
+  readonly rawInput?: string;
+  readonly candidates?: readonly PublicBibliographyCandidate[];
+}
+
+export type BibliographyVerificationVerdict =
+  | "verified"
+  | "retracted_or_erratum"
+  | "metadata_mismatch"
+  | "unverified_not_found";
+
+export interface PublicBibliographyVerifyItemResult {
+  readonly index: number;
+  readonly candidate: PublicBibliographyCandidate;
+  readonly verdict: BibliographyVerificationVerdict;
+  readonly verdictLabel: string;
+  readonly issues: string[];
+  readonly matchedPaper?: PublicLookupPaperItem;
+}
+
+export interface PublicBibliographyVerifyResponse {
+  readonly totalCount: number;
+  readonly verifiedCount: number;
+  readonly mismatchCount: number;
+  readonly notFoundCount: number;
+  readonly retractedCount: number;
+  readonly openAccessCount: number;
+  readonly results: PublicBibliographyVerifyItemResult[];
+  readonly durationMs: number;
+}
+
+export interface ExtractedReactionConditionRow {
+  readonly sourceRef: string;
+  readonly paperTitle: string;
+  readonly doi?: string;
+  readonly paperId?: string;
+  readonly pageNumber?: number;
+  readonly substrateToProduct?: string;
+  readonly catalyst?: string;
+  readonly catalystLoading?: string;
+  readonly catalystLoadingMolPercent?: number;
+  readonly solvent?: string;
+  readonly temperatureC?: number;
+  readonly temperatureRaw?: string;
+  readonly timeHours?: number;
+  readonly timeRaw?: string;
+  readonly lightWavelengthNm?: number;
+  readonly lightOrOxidant?: string;
+  readonly analyticalMethod?: string;
+  readonly yieldOrSelectivity?: string;
+  readonly evidenceSnippet: string;
 }

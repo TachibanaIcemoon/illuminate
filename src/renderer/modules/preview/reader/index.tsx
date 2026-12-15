@@ -541,6 +541,24 @@ export function PreviewReaderWorkspace({
               <button
                 type="button"
                 className="preview-linkage-jump-btn"
+                data-testid="preview-linkage-split-btn"
+                title="正文与补充材料 (SI) 或同篇跨页双栏同屏对照阅读"
+                onClick={() => {
+                  if (typeof window !== "undefined") {
+                    window.dispatchEvent(
+                      new CustomEvent("illuminate:pdf-toggle-split", {
+                        detail: { open: true },
+                      }),
+                    );
+                  }
+                }}
+              >
+                <Icon name="panel" size={12} />
+                <span>双栏对照阅读</span>
+              </button>
+              <button
+                type="button"
+                className="preview-linkage-jump-btn"
                 onClick={handleOpenLiterature}
               >
                 <Icon name="search" size={12} />
@@ -570,6 +588,16 @@ export function PreviewReaderWorkspace({
               >
                 <LazyPdfReader
                   paper={selectedPaper}
+                  companionPapers={papers}
+                  defaultSplitPaperId={
+                    linkage?.supplementPdfs.find(
+                      (p) => p.id !== selectedPaper.id,
+                    )?.id ??
+                    (linkage?.mainPaper &&
+                    linkage.mainPaper.id !== selectedPaper.id
+                      ? linkage.mainPaper.id
+                      : undefined)
+                  }
                   className="workspace-pdf-reader"
                   onPageChange={(pageIndex, pageCount) =>
                     onPageChange(selectedPaper.id, pageIndex, pageCount)

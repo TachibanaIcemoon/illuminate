@@ -15,10 +15,17 @@ import {
 import type { IlluminateAPI } from "../../shared/ipc";
 import {
   CITATION_STYLE_LABELS,
+  buildPrismaLookupReviewMarkdown,
   formatAcademicCitation,
   formatAcademicCitationBatch,
   type CitationStyle,
 } from "../../shared/literature/citationFormatter";
+import {
+  buildDesignHandoffFromConditions,
+  extractReactionConditionsFromSources,
+  requestLiteratureDesignHandoff,
+  type ConditionExtractionSourceInput,
+} from "../../shared/literature/designHandoff";
 import {
   dispatchOpenPaperAtPage,
   type PaperLookupNavigateDetail,
@@ -26,9 +33,15 @@ import {
 import {
   PUBLIC_ACADEMIC_SOURCES,
   type PublicAcademicSourceID,
+  type PublicBibliographyVerifyResponse,
+  type PublicEditorialAlert,
   type PublicLookupPaperItem,
   type PublicPaperLookupResponse,
+  type PublicPaperSnowballResponse,
+  type PublicSnowballNode,
+  type PublicSnowballSeed,
   type PublicSourceTraceEntry,
+  type PublicVenueMetrics,
 } from "../../shared/literature/publicLookupTypes";
 import type {
   LiteratureAPI,
@@ -46,28 +59,45 @@ import {
   WorkspaceModuleShell,
   type WorkspaceModuleChromeProps,
 } from "../modules/shared/WorkspaceProjectBar";
-import { DEFAULT_PROJECT_ID } from "../projects/types";
+import {
+  DEFAULT_PROJECT_ID,
+  requestKnowledgeNetworkSelection,
+} from "../projects/types";
 import { saveResearchNote } from "../research/context";
 import { downloadText } from "../utils/download";
 import {
   PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS,
   buildDeterministicPublicLookupBrief,
   buildPaperComparisonMatrix,
+  clearPersistentPdfPageCache,
   comparisonRowToCitationInput,
+  computeIncrementalNewPaperKeys,
+  deleteLookupSnapshot,
   exportComparisonMatrixCsv,
   exportComparisonMatrixMarkdown,
   findMatchingLocalPaperForLookupItem,
+  getCachedPaperPages,
   getPaperLookupIndexStats,
+  getPdfPageCacheStats,
   hasConfiguredAiProvider,
+  hydratePdfPageCacheFromIndexedDB,
   indexPapersBatch,
+  listLookupSnapshots,
+  makeLookupPaperKey,
   planAutonomousLookupQueries,
   publicLookupItemToCitationInput,
   resolvePaperMetadata,
+  runPublicBibliographyVerifyClient,
   runPublicPaperLookupClient,
+  runPublicPaperSnowballClient,
+  saveLookupSnapshot,
   searchAcrossPapers,
   synthesizePublicLookupBrief,
+  togglePinLookupSnapshot,
+  type PaperLookupSnapshot,
   type PaperPassageHit,
   type PaperPassageSourceKind,
+  type PdfPageCacheStats,
   type PublicLiteratureCapableAPI,
 } from "./paperLookupEngine";
 import "./paper-lookup.css";
@@ -82,6 +112,7 @@ export interface PaperLookupWorkspaceProps extends WorkspaceModuleChromeProps {
   readonly papers: readonly Paper[];
   readonly folders: readonly PaperFolder[];
   readonly selectedPaper?: Paper;
+  readonly selectedProject?: { readonly id: string; readonly name?: string };
   readonly desktopAvailable?: boolean;
   readonly pdf?: Pick<IlluminateAPI["pdf"], "read">;
   readonly literature?: LiteratureAPI & PublicLiteratureCapableAPI;
@@ -90,7 +121,10 @@ export interface PaperLookupWorkspaceProps extends WorkspaceModuleChromeProps {
   readonly initialTab?: PaperLookupTabID;
   readonly initialWebQuery?: string;
   readonly initialWebResponse?: PublicPaperLookupResponse;
+  readonly initialSnowballResponse?: PublicPaperSnowballResponse;
+  readonly initialBibVerifyResponse?: PublicBibliographyVerifyResponse;
   readonly navigationRequest?: PaperLookupNavigateDetail;
+  readonly onNavigateWorkspace?: (workspace: string, subpage?: string) => void;
   readonly onOpenSettings?: () => void;
   readonly onSaveNotes?: (paperID: string, notes: string) => void;
   readonly onOpenPaper?: (paperID: string) => void;
@@ -137,6 +171,7 @@ const CITATION_STYLES: readonly CitationStyle[] = [
   "apa",
   "bibtex",
   "ris",
+  "csljson",
 ];
 
 const SOURCE_KIND_LABELS: Readonly<Record<PaperPassageSourceKind, string>> = {
@@ -203,10 +238,78 @@ function renderKeywordHighlightedText(
   );
 }
 
+function EditorialAlertBadge({
+  isRetracted,
+  editorialAlerts,
+}: {
+  readonly isRetracted?: boolean;
+  readonly editorialAlerts?: readonly PublicEditorialAlert[];
+}): ReactNode {
+  const retracted =
+    Boolean(isRetracted) ||
+    Boolean(
+      editorialAlerts?.some(
+        (a) => a.kind === "retracted" || a.kind === "withdrawn",
+      ),
+    );
+  if (retracted) {
+    const tip =
+      editorialAlerts?.map((a) => a.label).join("；") ||
+      "官方公开文献库标记该论文已被撤稿";
+    return (
+      <span
+        data-testid="paper-editorial-alert"
+        className="paper-lookup-badge paper-lookup-badge--retracted"
+        title={tip}
+      >
+        ⚠️ 已撤稿
+      </span>
+    );
+  }
+  if (editorialAlerts && editorialAlerts.length > 0) {
+    const tip = editorialAlerts.map((a) => a.label).join("；");
+    return (
+      <span
+        data-testid="paper-editorial-alert"
+        className="paper-lookup-badge paper-lookup-badge--erratum"
+        title={tip}
+      >
+        含勘误/关注声明
+      </span>
+    );
+  }
+  return null;
+}
+
+function VenueMetricsBadge({
+  venueMetrics,
+}: {
+  readonly venueMetrics?: PublicVenueMetrics;
+}): ReactNode {
+  if (!venueMetrics) return null;
+  const parts: string[] = [];
+  if (typeof venueMetrics.twoYearMeanCitedness === "number") {
+    parts.push(`2yr 篇均被引 ${venueMetrics.twoYearMeanCitedness.toFixed(2)}`);
+  }
+  if (typeof venueMetrics.hIndex === "number") {
+    parts.push(`h-index ${venueMetrics.hIndex}`);
+  }
+  parts.push("OpenAlex 公开统计（非 JIF）");
+  return (
+    <span
+      className="paper-lookup-badge paper-lookup-badge--venue"
+      title={venueMetrics.sourceLabel}
+    >
+      {parts.join(" · ")}
+    </span>
+  );
+}
+
 export function PaperLookupWorkspace({
   papers,
   folders,
   selectedPaper,
+  selectedProject,
   desktopAvailable = true,
   pdf,
   literature,
@@ -215,7 +318,10 @@ export function PaperLookupWorkspace({
   initialTab = "web-lookup",
   initialWebQuery = "",
   initialWebResponse,
+  initialSnowballResponse,
+  initialBibVerifyResponse,
   navigationRequest,
+  onNavigateWorkspace,
   onOpenSettings,
   onSaveNotes,
   onOpenPaper,
@@ -343,7 +449,70 @@ export function PaperLookupWorkspace({
   const autoIndexedIdsRef = useRef<string>("");
 
   const effectiveProjectID =
-    chrome.projects?.selectedID ?? chrome.projectID ?? DEFAULT_PROJECT_ID;
+    selectedProject?.id ??
+    chrome.projects?.selected?.id ??
+    chrome.projects?.selectedID ??
+    chrome.projectID ??
+    DEFAULT_PROJECT_ID;
+
+  // Project Lookup History Snapshots & Incremental Watch State
+  const [lookupSnapshots, setLookupSnapshots] = useState<PaperLookupSnapshot[]>(
+    () => listLookupSnapshots(effectiveProjectID),
+  );
+  const [activeSnapshotId, setActiveSnapshotId] = useState<string | null>(null);
+  const [incrementalWatching, setIncrementalWatching] =
+    useState<boolean>(false);
+  const [incrementalNewKeys, setIncrementalNewKeys] = useState<string[]>([]);
+
+  // Citation Snowballing Drawer State
+  const [snowballOpen, setSnowballOpen] = useState<boolean>(
+    Boolean(initialSnowballResponse),
+  );
+  const [snowballLoading, setSnowballLoading] = useState<boolean>(false);
+  const [snowballResponse, setSnowballResponse] =
+    useState<PublicPaperSnowballResponse | null>(
+      initialSnowballResponse ?? null,
+    );
+  const [snowballSeedTitles, setSnowballSeedTitles] = useState<string[]>([]);
+
+  // Persistent IndexedDB PDF Cache Stats
+  const [pdfCacheStats, setPdfCacheStats] = useState<PdfPageCacheStats | null>(
+    null,
+  );
+
+  // Batch Bibliography Verifier State (Tab 4)
+  const [bibRawInput, setBibRawInput] = useState<string>("");
+  const [bibVerifying, setBibVerifying] = useState<boolean>(false);
+  const [bibVerifyResponse, setBibVerifyResponse] =
+    useState<PublicBibliographyVerifyResponse | null>(
+      initialBibVerifyResponse ?? null,
+    );
+  const bibFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setLookupSnapshots(listLookupSnapshots(effectiveProjectID));
+    setActiveSnapshotId(null);
+    setIncrementalNewKeys([]);
+  }, [effectiveProjectID]);
+
+  // Hydrate persistent IndexedDB PDF page cache immediately on cold restart (< 10 ms)
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const hydrated = await hydratePdfPageCacheFromIndexedDB(papers);
+      if (cancelled) return;
+      if (hydrated > 0) {
+        setIndexTick((v) => v + 1);
+      }
+      const stats = await getPdfPageCacheStats();
+      if (!cancelled) {
+        setPdfCacheStats(stats);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [papers, indexTick]);
 
   // Keep matrix selection valid as library papers load or change, preserving `pub:` public items!
   useEffect(() => {
@@ -587,6 +756,16 @@ export function PaperLookupWorkspace({
             return next;
           });
         }
+
+        const savedSnap = saveLookupSnapshot({
+          projectId: effectiveProjectID,
+          query: targetGoal,
+          response,
+          selectedMatrixIds,
+        });
+        setActiveSnapshotId(savedSnap.id);
+        setLookupSnapshots(listLookupSnapshots(effectiveProjectID));
+        setIncrementalNewKeys([]);
 
         setWebStageLabel("步骤 4/4：正在生成带真实引文与 DOI 校验的查阅综述…");
         const deterministicBrief = buildDeterministicPublicLookupBrief(
@@ -1240,19 +1419,589 @@ export function PaperLookupWorkspace({
         ? "bib"
         : citationStyle === "ris"
           ? "ris"
-          : "txt";
+          : citationStyle === "csljson"
+            ? "json"
+            : "txt";
     const mime =
       citationStyle === "bibtex"
         ? "application/x-bibtex;charset=utf-8"
         : citationStyle === "ris"
           ? "application/x-research-info-systems;charset=utf-8"
-          : "text/plain;charset=utf-8";
+          : citationStyle === "csljson"
+            ? "application/json;charset=utf-8"
+            : "text/plain;charset=utf-8";
     downloadText(
       `illuminate-citations-${citationStyle}.${ext}`,
       formattedBibliography,
       mime,
     );
   }, [citationStyle, formattedBibliography]);
+
+  const handleForceRefreshPdfCache = useCallback(async () => {
+    await clearPersistentPdfPageCache();
+    const stats = await getPdfPageCacheStats();
+    setPdfCacheStats(stats);
+    await runFullTextIndex(true);
+  }, [runFullTextIndex]);
+
+  const handleRestoreSnapshot = useCallback((snap: PaperLookupSnapshot) => {
+    setActiveSnapshotId(snap.id);
+    setWebQuery(snap.query);
+    setWebPlannedQueries(snap.response.executedQueries);
+    setWebResponse(snap.response);
+    setWebSynthesisMarkdown(
+      buildDeterministicPublicLookupBrief(snap.query, snap.response.items),
+    );
+    setWebSynthesisUsedAI(false);
+    setIncrementalNewKeys([]);
+    setPinnedPublicItems((prev) => {
+      const next = { ...prev };
+      for (const it of snap.response.items) {
+        next[it.id] = it;
+      }
+      return next;
+    });
+    if (snap.selectedMatrixIds.length > 0) {
+      setSelectedMatrixIds([...snap.selectedMatrixIds]);
+    }
+    setFeedbackBanner(
+      `已恢复历史查阅快照《${snap.query}》（共 ${snap.response.items.length} 篇文献）。`,
+    );
+  }, []);
+
+  const handleTogglePinSnapshot = useCallback(
+    (snapshotId: string) => {
+      const next = togglePinLookupSnapshot(effectiveProjectID, snapshotId);
+      setLookupSnapshots(next);
+    },
+    [effectiveProjectID],
+  );
+
+  const handleDeleteSnapshot = useCallback(
+    (snapshotId: string) => {
+      const next = deleteLookupSnapshot(effectiveProjectID, snapshotId);
+      setLookupSnapshots(next);
+      if (activeSnapshotId === snapshotId) {
+        setActiveSnapshotId(null);
+      }
+    },
+    [activeSnapshotId, effectiveProjectID],
+  );
+
+  const handleRunIncrementalWatch = useCallback(
+    async (explicitSnap?: PaperLookupSnapshot) => {
+      const targetSnap =
+        explicitSnap ??
+        lookupSnapshots.find((s) => s.id === activeSnapshotId) ??
+        lookupSnapshots[0];
+      const targetQuery = (
+        targetSnap?.query ??
+        webResponse?.query ??
+        webQuery
+      ).trim();
+      if (!targetQuery) {
+        setFeedbackBanner("请先执行一次查阅或选择一条历史快照后再进行增量查新。");
+        return;
+      }
+
+      const baseline: ReadonlyArray<PublicLookupPaperItem | string> = targetSnap
+        ? [...targetSnap.seenPaperKeys, ...targetSnap.response.items]
+        : (webResponse?.items ?? []);
+
+      setIncrementalWatching(true);
+      try {
+        const freshResponse = await runPublicPaperLookupClient(
+          {
+            query: targetQuery,
+            expandedQueries:
+              targetSnap?.response.executedQueries ??
+              (webPlannedQueries.length > 0 ? webPlannedQueries : undefined),
+            sources: enabledSources,
+            openAccessOnly: webOpenAccessOnly,
+            yearFrom: parsedWebYearFrom,
+            yearTo: parsedWebYearTo,
+            limit: 18,
+            includeFullTextSnippets: true,
+          },
+          {
+            literature: literature as PublicLiteratureCapableAPI | undefined,
+            localPapers: papers,
+            literatureRecords,
+          },
+        );
+
+        const newKeys = computeIncrementalNewPaperKeys(
+          baseline,
+          freshResponse.items,
+        );
+        setIncrementalNewKeys(newKeys);
+        setWebQuery(targetQuery);
+        setWebResponse(freshResponse);
+        setWebPlannedQueries(freshResponse.executedQueries);
+        setWebSynthesisMarkdown(
+          buildDeterministicPublicLookupBrief(targetQuery, freshResponse.items),
+        );
+        setPinnedPublicItems((prev) => {
+          const next = { ...prev };
+          for (const it of freshResponse.items) {
+            next[it.id] = it;
+          }
+          return next;
+        });
+
+        const updatedSnap = saveLookupSnapshot({
+          projectId: effectiveProjectID,
+          snapshotId: targetSnap?.id,
+          query: targetQuery,
+          response: freshResponse,
+          selectedMatrixIds,
+          lastNewCount: newKeys.length,
+        });
+        setActiveSnapshotId(updatedSnap.id);
+        setLookupSnapshots(listLookupSnapshots(effectiveProjectID));
+        setFeedbackBanner(
+          newKeys.length > 0
+            ? `增量查新完成：新发现 ${newKeys.length} 篇文献（已在卡片标记 NEW）！`
+            : "增量查新完成：当前课题暂无新增发表文献，题录已同步至最新状态。",
+        );
+      } catch (cause) {
+        setFeedbackBanner(
+          cause instanceof Error
+            ? `增量查新出错：${cause.message}`
+            : "增量查新未完成，请检查网络连接。",
+        );
+      } finally {
+        setIncrementalWatching(false);
+      }
+    },
+    [
+      activeSnapshotId,
+      effectiveProjectID,
+      enabledSources,
+      literature,
+      literatureRecords,
+      lookupSnapshots,
+      papers,
+      parsedWebYearFrom,
+      parsedWebYearTo,
+      selectedMatrixIds,
+      webOpenAccessOnly,
+      webPlannedQueries,
+      webQuery,
+      webResponse,
+    ],
+  );
+
+  const incrementalNewKeySet = useMemo(
+    () => new Set(incrementalNewKeys),
+    [incrementalNewKeys],
+  );
+
+  // Active seeds for Snowballing toolbar trigger
+  const selectedSnowballSeeds = useMemo<PublicSnowballSeed[]>(() => {
+    const seeds: PublicSnowballSeed[] = [];
+    const seen = new Set<string>();
+    for (const matId of selectedMatrixIds) {
+      if (matId.startsWith("pub:")) {
+        const pubId = matId.slice(4);
+        const found = allKnownPublicItems.find((it) => it.id === pubId);
+        if (found && !seen.has(found.title)) {
+          seen.add(found.title);
+          seeds.push({
+            id: found.id,
+            title: found.title,
+            doi: found.doi,
+            openAlexId: found.openAlexId,
+            pmid: found.pmid,
+            arxivId: found.arxivId,
+            referencedOpenAlexIds: found.referencedOpenAlexIds,
+          });
+        }
+      } else {
+        const localPaper = papers.find((p) => p.id === matId);
+        if (localPaper) {
+          const meta = resolvePaperMetadata(localPaper, literatureRecords);
+          const matchedPub = allKnownPublicItems.find(
+            (it) =>
+              it.localPreviewPaperId === localPaper.id ||
+              (meta.doi && it.doi === meta.doi),
+          );
+          if (!seen.has(meta.title)) {
+            seen.add(meta.title);
+            seeds.push({
+              id: localPaper.id,
+              title: meta.title,
+              doi: meta.doi,
+              openAlexId: matchedPub?.openAlexId,
+              pmid: matchedPub?.pmid,
+              arxivId: matchedPub?.arxivId,
+              referencedOpenAlexIds: matchedPub?.referencedOpenAlexIds,
+            });
+          }
+        }
+      }
+    }
+    if (seeds.length > 0) return seeds.slice(0, 6);
+    return (webResponse?.items ?? []).slice(0, 3).map((it) => ({
+      id: it.id,
+      title: it.title,
+      doi: it.doi,
+      openAlexId: it.openAlexId,
+      pmid: it.pmid,
+      arxivId: it.arxivId,
+      referencedOpenAlexIds: it.referencedOpenAlexIds,
+    }));
+  }, [allKnownPublicItems, literatureRecords, papers, selectedMatrixIds, webResponse]);
+
+  const handleRunSnowball = useCallback(
+    async (seeds: readonly PublicSnowballSeed[]) => {
+      if (seeds.length === 0) {
+        setFeedbackBanner("请先检索或勾选至少 1 篇种子文献再执行引文滚雪球追踪。");
+        return;
+      }
+      setSnowballOpen(true);
+      setSnowballLoading(true);
+      setSnowballSeedTitles(seeds.map((s) => s.title));
+      try {
+        const res = await runPublicPaperSnowballClient(
+          {
+            seeds,
+            limitPerDirection: 8,
+          },
+          {
+            literature: literature as PublicLiteratureCapableAPI | undefined,
+            localPapers: papers,
+            literatureRecords,
+          },
+        );
+        setSnowballResponse(res);
+      } catch (cause) {
+        setFeedbackBanner(
+          cause instanceof Error
+            ? `引文追踪失败：${cause.message}`
+            : "引文滚雪球追踪未完成。",
+        );
+      } finally {
+        setSnowballLoading(false);
+      }
+    },
+    [literature, literatureRecords, papers],
+  );
+
+  const handleMergeDiscoveredPaper = useCallback(
+    (item: PublicLookupPaperItem) => {
+      setPinnedPublicItems((prev) => ({ ...prev, [item.id]: item }));
+      setWebResponse((prev) => {
+        if (!prev) return prev;
+        const exists = prev.items.some(
+          (existing) =>
+            existing.id === item.id ||
+            (existing.doi && item.doi && existing.doi === item.doi),
+        );
+        if (exists) return prev;
+        const nextItems = [...prev.items, item];
+        return {
+          ...prev,
+          items: nextItems,
+          deduplicatedCount: prev.deduplicatedCount + 1,
+          openAccessCount: prev.openAccessCount + (item.isOpenAccess ? 1 : 0),
+        };
+      });
+      const resolvedLocal =
+        fetchedPreviewMap[item.id] ??
+        item.localPreviewPaperId ??
+        findMatchingLocalPaperForLookupItem(item, papers, literatureRecords)?.id;
+      const matrixKey = resolvedLocal ?? `pub:${item.id}`;
+      setSelectedMatrixIds((prev) => {
+        if (prev.includes(matrixKey) || prev.includes(`pub:${item.id}`)) {
+          return prev;
+        }
+        if (prev.length >= 8) {
+          return [...prev.slice(1), matrixKey];
+        }
+        return [...prev, matrixKey];
+      });
+      setFeedbackBanner(`已将《${scrub(item.title)}》并入当前检索结果与横向对比集。`);
+    },
+    [fetchedPreviewMap, literatureRecords, papers, scrub],
+  );
+
+  const handleSendToKnowledgeNetwork = useCallback(() => {
+    const localIdSet = new Set<string>();
+    for (const matId of selectedMatrixIds) {
+      if (!matId.startsWith("pub:") && !matId.startsWith("lit:")) {
+        if (papers.some((p) => p.id === matId)) {
+          localIdSet.add(matId);
+        }
+      } else if (matId.startsWith("pub:")) {
+        const pub = allKnownPublicItems.find((it) => it.id === matId.slice(4));
+        if (pub) {
+          const loc =
+            fetchedPreviewMap[pub.id] ??
+            pub.localPreviewPaperId ??
+            findMatchingLocalPaperForLookupItem(pub, papers, literatureRecords)?.id;
+          if (loc) localIdSet.add(loc);
+        }
+      }
+    }
+    for (const item of webResponse?.items ?? []) {
+      const loc =
+        fetchedPreviewMap[item.id] ??
+        item.localPreviewPaperId ??
+        findMatchingLocalPaperForLookupItem(item, papers, literatureRecords)?.id;
+      if (loc) localIdSet.add(loc);
+    }
+    if (localIdSet.size === 0) {
+      for (const p of papers.slice(0, 6)) {
+        localIdSet.add(p.id);
+      }
+    }
+    const paperIDs = [...localIdSet];
+    requestKnowledgeNetworkSelection({
+      paperIDs,
+      mode: "citations",
+      autoAnalyze: true,
+    });
+    if (onNavigateWorkspace) {
+      onNavigateWorkspace("concepts");
+    } else if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("illuminate:skill-route-navigate", {
+          detail: { skillId: "preview", subpageId: "knowledge-network" },
+        }),
+      );
+    }
+  }, [
+    allKnownPublicItems,
+    fetchedPreviewMap,
+    literatureRecords,
+    onNavigateWorkspace,
+    papers,
+    selectedMatrixIds,
+    webResponse?.items,
+  ]);
+
+  // Tab 3: Structured Reaction Condition Extraction -> /design Handoff
+  const extractedReactionConditions = useMemo(() => {
+    void indexTick;
+    if (matrixRows.length === 0) return [];
+    const sources: ConditionExtractionSourceInput[] = [];
+
+    matrixRows.forEach((row, rIdx) => {
+      const refNum = rIdx + 1;
+      if (row.sourceType === "paper") {
+        const paperObj = papers.find((p) => p.id === row.paperId);
+        const cachedPages = paperObj ? (getCachedPaperPages(paperObj) ?? []) : [];
+        let addedPageSource = false;
+        if (cachedPages.length > 0) {
+          const perPageRows = extractReactionConditionsFromSources(
+            cachedPages.map((pg) => ({
+              sourceRef: `[#${refNum} p.${pg.pageNumber}]`,
+              paperTitle: row.title,
+              doi: row.doi,
+              paperId: row.paperId,
+              pageNumber: pg.pageNumber,
+              texts: [pg.text],
+            })),
+          );
+          for (const matchedPage of perPageRows.slice(0, 2)) {
+            const pgText =
+              cachedPages.find((p) => p.pageNumber === matchedPage.pageNumber)
+                ?.text ?? matchedPage.evidenceSnippet;
+            sources.push({
+              sourceRef: matchedPage.sourceRef,
+              paperTitle: row.title,
+              doi: row.doi,
+              paperId: row.paperId,
+              pageNumber: matchedPage.pageNumber,
+              texts: [pgText],
+            });
+            addedPageSource = true;
+          }
+        }
+        if (!addedPageSource) {
+          sources.push({
+            sourceRef: row.coreSummaryPage
+              ? `[#${refNum} p.${row.coreSummaryPage}]`
+              : `[#${refNum}]`,
+            paperTitle: row.title,
+            doi: row.doi,
+            paperId: row.paperId,
+            pageNumber: row.coreSummaryPage,
+            texts: [
+              paperObj?.analysis?.summary ?? "",
+              paperObj?.notes ?? "",
+              row.coreSummary,
+              ...row.detectedMetricItems.map((m) => m.expression),
+            ],
+          });
+        }
+        return;
+      }
+
+      if (row.sourceType === "public-lookup") {
+        const pubItem = allKnownPublicItems.find(
+          (it) =>
+            `pub:${it.id}` === row.paperId ||
+            it.localPreviewPaperId === row.paperId ||
+            (row.doi && it.doi === row.doi),
+        );
+        sources.push({
+          sourceRef: `[#${refNum}]`,
+          paperTitle: row.title,
+          doi: row.doi,
+          texts: pubItem
+            ? [
+                ...pubItem.fullTextSnippets.map((s) => s.text),
+                pubItem.abstract ?? "",
+              ]
+            : [row.coreSummary],
+        });
+        return;
+      }
+
+      sources.push({
+        sourceRef: `[#${refNum}]`,
+        paperTitle: row.title,
+        doi: row.doi,
+        texts: [row.coreSummary],
+      });
+    });
+
+    return extractReactionConditionsFromSources(sources);
+  }, [allKnownPublicItems, indexTick, matrixRows, papers]);
+
+  const handleHandoffConditionsToDesign = useCallback(() => {
+    const topicQuery =
+      webResponse?.query ||
+      webQuery.trim() ||
+      query.trim() ||
+      matrixRows[0]?.title ||
+      "文献反应条件筛选";
+    const handoff = buildDesignHandoffFromConditions({
+      projectId: effectiveProjectID,
+      topicQuery,
+      conditions: extractedReactionConditions,
+    });
+    requestLiteratureDesignHandoff(handoff);
+    if (onNavigateWorkspace) {
+      onNavigateWorkspace("experiment", "design");
+    } else if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("illuminate:skill-route-navigate", {
+          detail: { skillId: "experiment", subpageId: "design" },
+        }),
+      );
+    }
+  }, [
+    effectiveProjectID,
+    extractedReactionConditions,
+    matrixRows,
+    onNavigateWorkspace,
+    query,
+    webQuery,
+    webResponse?.query,
+  ]);
+
+  // Tab 4: PRISMA Review Report Export & Batch Bibliography Verifier
+  const handleExportPrismaReview = useCallback(() => {
+    const topic =
+      webResponse?.query ||
+      webQuery.trim() ||
+      query.trim() ||
+      matrixRows[0]?.title ||
+      "文献检索与证据综述";
+    const traces = webResponse?.traces ?? [];
+    const selectedPapers = matrixRows.map((row) => ({
+      ...comparisonRowToCitationInput(row),
+      isOpenAccess:
+        row.sourceType === "paper" || row.bookmarksAndNotes.includes("OA"),
+      isRetracted: row.isRetracted,
+      summaryPoint: row.coreSummary,
+    }));
+    const prismaMd = buildPrismaLookupReviewMarkdown({
+      query: topic,
+      executedQueries:
+        webResponse?.executedQueries ??
+        (webPlannedQueries.length > 0 ? webPlannedQueries : [topic]),
+      traces,
+      totalRawHits: webResponse?.totalRawHits ?? matrixRows.length,
+      deduplicatedCount: webResponse?.deduplicatedCount ?? matrixRows.length,
+      openAccessCount:
+        webResponse?.openAccessCount ??
+        selectedPapers.filter((p) => p.isOpenAccess).length,
+      retractedOrAlertCount:
+        webResponse?.retractedOrAlertCount ??
+        matrixRows.filter(
+          (r) => r.isRetracted || (r.editorialAlerts?.length ?? 0) > 0,
+        ).length,
+      selectedPapers,
+      synthesisMarkdown:
+        webSynthesisMarkdown.trim() || aiSynthesisText.trim() || undefined,
+      comparisonMarkdownTable:
+        matrixRows.length > 0
+          ? exportComparisonMatrixMarkdown(matrixRows, citationStyle)
+          : undefined,
+      citationStyle,
+    });
+    downloadText(
+      "PRISMA-文献检索综述初稿.md",
+      prismaMd,
+      "text/markdown;charset=utf-8",
+    );
+    setFeedbackBanner("已导出 PRISMA 规范检索方法学与证据综述初稿 (.md)。");
+  }, [
+    aiSynthesisText,
+    citationStyle,
+    matrixRows,
+    query,
+    webPlannedQueries,
+    webQuery,
+    webResponse,
+    webSynthesisMarkdown,
+  ]);
+
+  const handleRunBibVerify = useCallback(async () => {
+    if (!bibRawInput.trim()) {
+      setFeedbackBanner("请粘贴 DOI 列表、BibTeX、RIS 或参考文献条目后再开始核验。");
+      return;
+    }
+    setBibVerifying(true);
+    try {
+      const res = await runPublicBibliographyVerifyClient(
+        { rawInput: bibRawInput },
+        {
+          literature: literature as PublicLiteratureCapableAPI | undefined,
+          localPapers: papers,
+          literatureRecords,
+        },
+      );
+      setBibVerifyResponse(res);
+      setFeedbackBanner(
+        `已完成 ${res.totalCount} 条引文公开库逐条核验：真引文 ${res.verifiedCount} 条，不符预警 ${res.mismatchCount} 条，疑似幻觉 ${res.notFoundCount} 条。`,
+      );
+    } catch (cause) {
+      setFeedbackBanner(
+        cause instanceof Error ? `引文核验出错：${cause.message}` : "引文核验失败。",
+      );
+    } finally {
+      setBibVerifying(false);
+    }
+  }, [bibRawInput, literature, literatureRecords, papers]);
+
+  const handleBibFilePicked = useCallback(
+    async (file: File | undefined) => {
+      if (!file) return;
+      try {
+        const text = await file.text();
+        setBibRawInput(text);
+        setFeedbackBanner(`已载入引文文件《${file.name}》，点击「公开库逐条核验」即可开始核查。`);
+      } catch {
+        setFeedbackBanner("读取引文文件失败，请确认文件为 UTF-8 编码的 .bib / .ris / .txt。");
+      }
+    },
+    [],
+  );
 
   return (
     <WorkspaceModuleShell
@@ -1271,8 +2020,8 @@ export function PaperLookupWorkspace({
             <div className="paper-lookup-brand-copy">
               <h1>论文查阅（论文查阅台）</h1>
               <p>
-                五大免密钥公开学术接口自主多路查阅 · Europe PMC 开放全文片段 ·
-                本地 PDF 跨篇页码精读 · 横向对比与标准引文
+                七大免密钥公开学术接口自主多路查阅 · Europe PMC 开放全文片段 ·
+                本地 PDF 持久化全文检索 · 实验条件提取与引文核验
               </p>
             </div>
           </div>
@@ -1341,18 +2090,22 @@ export function PaperLookupWorkspace({
             <span
               className="paper-lookup-index-pill"
               role="status"
-              title="五大公开接口免密钥直连 + 本地 PDF 逐页全文内存缓存"
+              title="七大公开接口免密钥直连 + 本地 PDF 逐页全文 IndexedDB 持久化缓存"
             >
               <span
                 className="paper-lookup-index-dot"
-                data-busy={indexing || webSearching ? "true" : "false"}
+                data-busy={
+                  indexing || webSearching || incrementalWatching
+                    ? "true"
+                    : "false"
+                }
               />
               <span>
-                {webSearching
-                  ? "正在并发检索 5 大公开学术库…"
+                {webSearching || incrementalWatching
+                  ? `正在并发检索 ${enabledSources.length} 大公开学术库…`
                   : indexing
                     ? `正在索引 ${indexProgress.done}/${indexProgress.total} 篇 PDF…`
-                    : `5 大公开源就绪 · 本地已索引 ${indexStats.indexedPdfCount}/${indexStats.totalPapers} 篇 PDF`}
+                    : `7 大公开源就绪 · 本地已索引 ${indexStats.indexedPdfCount}/${indexStats.totalPapers} 篇 PDF`}
               </span>
             </span>
             {activeTab === "lookup" && (
@@ -1360,10 +2113,10 @@ export function PaperLookupWorkspace({
                 type="button"
                 className="paper-lookup-action-btn"
                 disabled={indexing || papers.length === 0}
-                onClick={() => void runFullTextIndex(true)}
+                onClick={() => void handleForceRefreshPdfCache()}
               >
                 <Icon name="refresh" size={13} />
-                <span>建立/刷新全文索引</span>
+                <span>刷新全文索引缓存</span>
               </button>
             )}
           </div>
@@ -1421,7 +2174,7 @@ export function PaperLookupWorkspace({
                       type="search"
                       className="paper-lookup-search-input"
                       aria-label="公开学术接口全网查阅输入框"
-                      placeholder="输入课题、科学问题、关键词或 DOI，AI 自动拆解多路检索词并并发查阅 5 大公开学术库…"
+                      placeholder="输入课题、科学问题、关键词或 DOI，AI 自动拆解多路检索词并并发查阅 7 大公开学术库…"
                       value={webQuery}
                       onChange={(e) => setWebQuery(e.target.value)}
                     />
@@ -1596,7 +2349,7 @@ export function PaperLookupWorkspace({
 
                     <div className="paper-lookup-trace-step">
                       <span className="paper-lookup-trace-step-num">
-                        Step 2 · 五源并发公开接口状态
+                        Step 2 · 七源并发公开接口状态
                       </span>
                       <div className="paper-lookup-trace-sources">
                         {sourceTraceSummary
@@ -1636,6 +2389,17 @@ export function PaperLookupWorkspace({
                           开放全文 (OA){" "}
                           <strong>{webResponse?.openAccessCount ?? 0}</strong>{" "}
                           篇
+                          {typeof webResponse?.retractedOrAlertCount ===
+                            "number" &&
+                          webResponse.retractedOrAlertCount > 0 ? (
+                            <>
+                              {" · "}撤稿/勘误预警{" "}
+                              <strong>
+                                {webResponse.retractedOrAlertCount}
+                              </strong>{" "}
+                              篇
+                            </>
+                          ) : null}
                         </span>
                       </div>
                     </div>
@@ -1657,19 +2421,110 @@ export function PaperLookupWorkspace({
                 </section>
               )}
 
+              {/* Project Lookup History Snapshots & Incremental Watch Bar */}
+              <section
+                className="paper-lookup-snapshots-bar"
+                data-testid="paper-lookup-snapshots-bar"
+                aria-label="查阅历史快照与增量查新"
+              >
+                <div className="paper-lookup-snapshot-list">
+                  <span className="paper-lookup-chip-label">
+                    <Icon name="book" size={12} /> 查阅历史快照与增量查新：
+                  </span>
+                  {lookupSnapshots.length === 0 ? (
+                    <span
+                      style={{ fontSize: 11.5, color: "var(--graphite)" }}
+                    >
+                      执行全网查阅后将按项目自动保存快照，支持重启秒开与一键增量查新
+                    </span>
+                  ) : (
+                    lookupSnapshots.slice(0, 10).map((snap) => (
+                      <span
+                        key={snap.id}
+                        className="paper-lookup-snapshot-pill"
+                        data-active={
+                          activeSnapshotId === snap.id ? "true" : undefined
+                        }
+                        data-pinned={snap.pinned ? "true" : undefined}
+                      >
+                        <button
+                          type="button"
+                          className="paper-lookup-snapshot-restore"
+                          title={`恢复快照：${scrub(snap.query)}（${snap.response.items.length} 篇）`}
+                          onClick={() => handleRestoreSnapshot(snap)}
+                        >
+                          {snap.pinned && <span aria-hidden="true">📌</span>}
+                          <span className="paper-lookup-snapshot-restore-text">
+                            {scrub(snap.query)}
+                          </span>
+                          <span className="paper-lookup-tab-count">
+                            {snap.response.items.length}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="paper-lookup-snapshot-icon-btn"
+                          aria-label={snap.pinned ? "取消置顶快照" : "置顶快照"}
+                          title={snap.pinned ? "取消置顶" : "置顶保留"}
+                          onClick={() => handleTogglePinSnapshot(snap.id)}
+                        >
+                          ★
+                        </button>
+                        <button
+                          type="button"
+                          className="paper-lookup-snapshot-icon-btn"
+                          aria-label="删除快照"
+                          title="删除该快照"
+                          onClick={() => handleDeleteSnapshot(snap.id)}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))
+                  )}
+                </div>
+
+                <div className="paper-lookup-matrix-actions">
+                  {incrementalNewKeys.length > 0 && (
+                    <span className="paper-lookup-badge paper-lookup-badge--new">
+                      NEW +{incrementalNewKeys.length} 篇新发现
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="paper-lookup-incremental-watch"
+                    className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                    disabled={
+                      incrementalWatching ||
+                      webSearching ||
+                      (lookupSnapshots.length === 0 &&
+                        !webResponse &&
+                        !webQuery.trim())
+                    }
+                    onClick={() => void handleRunIncrementalWatch()}
+                  >
+                    <Icon name="refresh" size={13} />
+                    <span>
+                      {incrementalWatching ? "正在增量查新…" : "增量查新"}
+                    </span>
+                  </button>
+                </div>
+              </section>
+
               {/* Empty Welcome State before first search */}
               {!webResponse && !webSearching && (
                 <div className="paper-lookup-empty">
                   <Icon name="search" size={28} />
                   <strong>
-                    优先调用五大公开学术接口，像 AI 一样自主多路查阅全网真实论文
+                    优先调用七大公开学术接口，像 AI 一样自主多路查阅全网真实论文
                   </strong>
                   <p>
                     无需配置任何商业 API Key 或外部 CLI，输入任意课题、科学问题或
                     DOI，即可并发检索 <code>OpenAlex</code>、
                     <code>Crossref</code>、<code>Europe PMC</code>、
-                    <code>arXiv</code> 与 <code>Semantic Scholar</code>
-                    ，自动提取开放全文原文段落、生成零幻觉引文综述，并一键拉取公开
+                    <code>PubMed (NCBI)</code>、<code>arXiv</code>、
+                    <code>Semantic Scholar</code> 与 <code>DBLP</code>
+                    ，自动识别撤稿/勘误与期刊公开指标、提取开放全文段落，并一键拉取公开
                     OA PDF 进入阅读器精读。
                   </p>
                 </div>
@@ -1790,6 +2645,503 @@ export function PaperLookupWorkspace({
                     </div>
                   ) : (
                     <>
+                      {/* Selection & Citation Graph Workflow Toolbar */}
+                      <div
+                        className="paper-lookup-workflow-bar"
+                        aria-label="引文图谱追踪与知识网络联动栏"
+                      >
+                        <div className="paper-lookup-hit-title-group">
+                          <Icon name="network" size={15} />
+                          <span style={{ fontSize: 12.5 }}>
+                            已选对比集 <strong>{selectedMatrixIds.length}</strong>{" "}
+                            篇 · 可追踪参考文献与施引前沿，或一键送入知识网络图谱
+                          </span>
+                        </div>
+
+                        <div className="paper-lookup-matrix-actions">
+                          <button
+                            type="button"
+                            data-testid="paper-lookup-snowball-trigger"
+                            className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                            disabled={
+                              snowballLoading ||
+                              selectedSnowballSeeds.length === 0
+                            }
+                            onClick={() =>
+                              void handleRunSnowball(selectedSnowballSeeds)
+                            }
+                          >
+                            <Icon name="network" size={13} />
+                            <span>
+                              {snowballLoading
+                                ? "正在追踪引文网络…"
+                                : `引文滚雪球追踪 (${selectedSnowballSeeds.length})`}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid="paper-lookup-send-to-knowledge"
+                            className="paper-lookup-action-btn"
+                            onClick={handleSendToKnowledgeNetwork}
+                          >
+                            <Icon name="spark" size={13} />
+                            <span>送入知识网络 (/knowledge)</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Collapsible Citation Snowballing Drawer Panel */}
+                      {snowballOpen && (
+                        <section
+                          className="paper-lookup-snowball-panel"
+                          data-testid="paper-lookup-snowball-panel"
+                          aria-label="引文滚雪球追踪面板"
+                        >
+                          <div className="paper-lookup-ai-card-header">
+                            <div className="paper-lookup-hit-title-group">
+                              <Icon name="network" size={15} />
+                              <strong>
+                                引文滚雪球追踪（基于{" "}
+                                {snowballResponse?.seedsCount ??
+                                  snowballSeedTitles.length}{" "}
+                                篇种子文献）
+                              </strong>
+                              {snowballResponse && (
+                                <span className="paper-lookup-badge paper-lookup-badge--source">
+                                  {snowballResponse.sourcesUsed.join(" + ") ||
+                                    "OpenAlex"}{" "}
+                                  · {snowballResponse.durationMs} ms
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              className="paper-lookup-action-btn"
+                              onClick={() => setSnowballOpen(false)}
+                            >
+                              <Icon name="close" size={12} />
+                              <span>收起面板</span>
+                            </button>
+                          </div>
+
+                          {snowballLoading ? (
+                            <div
+                              style={{
+                                fontSize: 12.5,
+                                color: "var(--system-blue-strong)",
+                              }}
+                            >
+                              正在从公开引文图谱解析双向参考文献、最新施引前沿与共同引用基石…
+                            </div>
+                          ) : snowballResponse ? (
+                            <div className="paper-lookup-snowball-grid">
+                              {snowballResponse.seedsCount >= 2 && (
+                                <>
+                                  <div className="paper-lookup-snowball-col">
+                                    <div className="paper-lookup-snowball-col-header">
+                                      <span>
+                                        共同引用基石（
+                                        {
+                                          snowballResponse.coCitedFoundations
+                                            .length
+                                        }
+                                        ）
+                                      </span>
+                                      <small>多篇种子共同参考</small>
+                                    </div>
+                                    {snowballResponse.coCitedFoundations
+                                      .length === 0 ? (
+                                      <span
+                                        style={{
+                                          fontSize: 12,
+                                          color: "var(--graphite)",
+                                        }}
+                                      >
+                                        当前种子集暂无重叠共同参考文献
+                                      </span>
+                                    ) : (
+                                      snowballResponse.coCitedFoundations.map(
+                                        (node: PublicSnowballNode) => (
+                                          <div
+                                            key={`cocited-${node.item.id}`}
+                                            className="paper-lookup-snowball-item"
+                                          >
+                                            <div className="paper-lookup-hit-title-group">
+                                              <strong>
+                                                {scrub(node.item.title)}
+                                              </strong>
+                                              <span className="paper-lookup-badge paper-lookup-badge--page">
+                                                关联 {node.connectionCount} 篇种子
+                                              </span>
+                                              <EditorialAlertBadge
+                                                isRetracted={
+                                                  node.item.isRetracted
+                                                }
+                                                editorialAlerts={
+                                                  node.item.editorialAlerts
+                                                }
+                                              />
+                                              <VenueMetricsBadge
+                                                venueMetrics={
+                                                  node.item.venueMetrics
+                                                }
+                                              />
+                                            </div>
+                                            <div className="paper-lookup-web-meta-line">
+                                              <span>
+                                                {node.item.authors
+                                                  .slice(0, 3)
+                                                  .join(", ") || "作者待核"}
+                                              </span>
+                                              {node.item.journal && (
+                                                <span>
+                                                  · {scrub(node.item.journal)}
+                                                </span>
+                                              )}
+                                              {node.item.year && (
+                                                <span>· {node.item.year}</span>
+                                              )}
+                                              {typeof node.item.citationCount ===
+                                                "number" && (
+                                                <span>
+                                                  · 被引 {node.item.citationCount}
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div className="paper-lookup-hit-actions">
+                                              <button
+                                                type="button"
+                                                className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                                                onClick={() =>
+                                                  handleMergeDiscoveredPaper(
+                                                    node.item,
+                                                  )
+                                                }
+                                              >
+                                                <Icon name="grid" size={12} />
+                                                <span>并入当前结果与对比集</span>
+                                              </button>
+                                              <button
+                                                type="button"
+                                                className="paper-lookup-action-btn"
+                                                onClick={() =>
+                                                  void handleFetchPublicPdfAndRead(
+                                                    node.item,
+                                                  )
+                                                }
+                                              >
+                                                <Icon name="import" size={12} />
+                                                <span>获取公开 PDF</span>
+                                              </button>
+                                            </div>
+                                          </div>
+                                        ),
+                                      )
+                                    )}
+                                  </div>
+
+                                  <div className="paper-lookup-snowball-col">
+                                    <div className="paper-lookup-snowball-col-header">
+                                      <span>
+                                        共同施引前沿（
+                                        {
+                                          snowballResponse.coCitingFrontiers
+                                            .length
+                                        }
+                                        ）
+                                      </span>
+                                      <small>同时引用多篇种子的新进展</small>
+                                    </div>
+                                    {snowballResponse.coCitingFrontiers
+                                      .length === 0 ? (
+                                      <span
+                                        style={{
+                                          fontSize: 12,
+                                          color: "var(--graphite)",
+                                        }}
+                                      >
+                                        当前种子集暂无共同施引前沿论文
+                                      </span>
+                                    ) : (
+                                      snowballResponse.coCitingFrontiers.map(
+                                        (node: PublicSnowballNode) => (
+                                          <div
+                                            key={`cociting-${node.item.id}`}
+                                            className="paper-lookup-snowball-item"
+                                          >
+                                            <div className="paper-lookup-hit-title-group">
+                                              <strong>
+                                                {scrub(node.item.title)}
+                                              </strong>
+                                              <span className="paper-lookup-badge paper-lookup-badge--page">
+                                                共引 {node.connectionCount} 篇种子
+                                              </span>
+                                              <EditorialAlertBadge
+                                                isRetracted={
+                                                  node.item.isRetracted
+                                                }
+                                                editorialAlerts={
+                                                  node.item.editorialAlerts
+                                                }
+                                              />
+                                              <VenueMetricsBadge
+                                                venueMetrics={
+                                                  node.item.venueMetrics
+                                                }
+                                              />
+                                            </div>
+                                            <div className="paper-lookup-web-meta-line">
+                                              <span>
+                                                {node.item.authors
+                                                  .slice(0, 3)
+                                                  .join(", ") || "作者待核"}
+                                              </span>
+                                              {node.item.journal && (
+                                                <span>
+                                                  · {scrub(node.item.journal)}
+                                                </span>
+                                              )}
+                                              {node.item.year && (
+                                                <span>· {node.item.year}</span>
+                                              )}
+                                              {typeof node.item.citationCount ===
+                                                "number" && (
+                                                <span>
+                                                  · 被引 {node.item.citationCount}
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div className="paper-lookup-hit-actions">
+                                              <button
+                                                type="button"
+                                                className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                                                onClick={() =>
+                                                  handleMergeDiscoveredPaper(
+                                                    node.item,
+                                                  )
+                                                }
+                                              >
+                                                <Icon name="grid" size={12} />
+                                                <span>并入当前结果与对比集</span>
+                                              </button>
+                                              <button
+                                                type="button"
+                                                className="paper-lookup-action-btn"
+                                                onClick={() =>
+                                                  void handleFetchPublicPdfAndRead(
+                                                    node.item,
+                                                  )
+                                                }
+                                              >
+                                                <Icon name="import" size={12} />
+                                                <span>获取公开 PDF</span>
+                                              </button>
+                                            </div>
+                                          </div>
+                                        ),
+                                      )
+                                    )}
+                                  </div>
+                                </>
+                              )}
+
+                              <div className="paper-lookup-snowball-col">
+                                <div className="paper-lookup-snowball-col-header">
+                                  <span>
+                                    核心参考文献（
+                                    {snowballResponse.references.length}）
+                                  </span>
+                                  <small>向上溯源理论基础</small>
+                                </div>
+                                {snowballResponse.references.length === 0 ? (
+                                  <span
+                                    style={{
+                                      fontSize: 12,
+                                      color: "var(--graphite)",
+                                    }}
+                                  >
+                                    公开库暂未公开该文献的参考文献清单
+                                  </span>
+                                ) : (
+                                  snowballResponse.references.map(
+                                    (node: PublicSnowballNode) => (
+                                      <div
+                                        key={`ref-${node.item.id}`}
+                                        className="paper-lookup-snowball-item"
+                                      >
+                                        <div className="paper-lookup-hit-title-group">
+                                          <strong>
+                                            {scrub(node.item.title)}
+                                          </strong>
+                                          {node.item.isOpenAccess && (
+                                            <span className="paper-lookup-badge paper-lookup-badge--oa">
+                                              OA
+                                            </span>
+                                          )}
+                                          <EditorialAlertBadge
+                                            isRetracted={node.item.isRetracted}
+                                            editorialAlerts={
+                                              node.item.editorialAlerts
+                                            }
+                                          />
+                                          <VenueMetricsBadge
+                                            venueMetrics={node.item.venueMetrics}
+                                          />
+                                        </div>
+                                        <div className="paper-lookup-web-meta-line">
+                                          <span>
+                                            {node.item.authors
+                                              .slice(0, 3)
+                                              .join(", ") || "作者待核"}
+                                          </span>
+                                          {node.item.journal && (
+                                            <span>
+                                              · {scrub(node.item.journal)}
+                                            </span>
+                                          )}
+                                          {node.item.year && (
+                                            <span>· {node.item.year}</span>
+                                          )}
+                                          {typeof node.item.citationCount ===
+                                            "number" && (
+                                            <span>
+                                              · 被引 {node.item.citationCount}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="paper-lookup-hit-actions">
+                                          <button
+                                            type="button"
+                                            className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                                            onClick={() =>
+                                              handleMergeDiscoveredPaper(
+                                                node.item,
+                                              )
+                                            }
+                                          >
+                                            <Icon name="grid" size={12} />
+                                            <span>并入当前结果与对比集</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="paper-lookup-action-btn"
+                                            onClick={() =>
+                                              void handleFetchPublicPdfAndRead(
+                                                node.item,
+                                              )
+                                            }
+                                          >
+                                            <Icon name="import" size={12} />
+                                            <span>获取公开 PDF</span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ),
+                                  )
+                                )}
+                              </div>
+
+                              <div className="paper-lookup-snowball-col">
+                                <div className="paper-lookup-snowball-col-header">
+                                  <span>
+                                    最新施引文献（
+                                    {snowballResponse.citations.length}）
+                                  </span>
+                                  <small>向下追踪后续演进</small>
+                                </div>
+                                {snowballResponse.citations.length === 0 ? (
+                                  <span
+                                    style={{
+                                      fontSize: 12,
+                                      color: "var(--graphite)",
+                                    }}
+                                  >
+                                    暂无公开施引文献记录
+                                  </span>
+                                ) : (
+                                  snowballResponse.citations.map(
+                                    (node: PublicSnowballNode) => (
+                                      <div
+                                        key={`cit-${node.item.id}`}
+                                        className="paper-lookup-snowball-item"
+                                      >
+                                        <div className="paper-lookup-hit-title-group">
+                                          <strong>
+                                            {scrub(node.item.title)}
+                                          </strong>
+                                          {node.item.isOpenAccess && (
+                                            <span className="paper-lookup-badge paper-lookup-badge--oa">
+                                              OA
+                                            </span>
+                                          )}
+                                          <EditorialAlertBadge
+                                            isRetracted={node.item.isRetracted}
+                                            editorialAlerts={
+                                              node.item.editorialAlerts
+                                            }
+                                          />
+                                          <VenueMetricsBadge
+                                            venueMetrics={node.item.venueMetrics}
+                                          />
+                                        </div>
+                                        <div className="paper-lookup-web-meta-line">
+                                          <span>
+                                            {node.item.authors
+                                              .slice(0, 3)
+                                              .join(", ") || "作者待核"}
+                                          </span>
+                                          {node.item.journal && (
+                                            <span>
+                                              · {scrub(node.item.journal)}
+                                            </span>
+                                          )}
+                                          {node.item.year && (
+                                            <span>· {node.item.year}</span>
+                                          )}
+                                          {typeof node.item.citationCount ===
+                                            "number" && (
+                                            <span>
+                                              · 被引 {node.item.citationCount}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="paper-lookup-hit-actions">
+                                          <button
+                                            type="button"
+                                            className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                                            onClick={() =>
+                                              handleMergeDiscoveredPaper(
+                                                node.item,
+                                              )
+                                            }
+                                          >
+                                            <Icon name="grid" size={12} />
+                                            <span>并入当前结果与对比集</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="paper-lookup-action-btn"
+                                            onClick={() =>
+                                              void handleFetchPublicPdfAndRead(
+                                                node.item,
+                                              )
+                                            }
+                                          >
+                                            <Icon name="import" size={12} />
+                                            <span>获取公开 PDF</span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ),
+                                  )
+                                )}
+                              </div>
+                            </div>
+                          ) : null}
+                        </section>
+                      )}
+
                       <div className="paper-lookup-results-header">
                         <span>
                           共融合去重{" "}
@@ -1883,21 +3235,45 @@ export function PaperLookupWorkspace({
                               : abstractText;
                           const safeExternalUrl =
                             buildSafeExternalPaperUrl(item);
+                          const isNewIncremental = incrementalNewKeySet.has(
+                            makeLookupPaperKey(item),
+                          );
+                          const isRetractedItem =
+                            Boolean(item.isRetracted) ||
+                            Boolean(
+                              item.editorialAlerts?.some(
+                                (a) =>
+                                  a.kind === "retracted" ||
+                                  a.kind === "withdrawn",
+                              ),
+                            );
 
                           return (
                             <article
                               key={item.id}
                               id={`paper-lookup-web-card-${rankNum}`}
                               className="paper-lookup-hit-card paper-lookup-web-card"
+                              data-retracted={
+                                isRetractedItem ? "true" : undefined
+                              }
                             >
                               <div className="paper-lookup-hit-top">
                                 <div className="paper-lookup-hit-title-group">
                                   <span className="paper-lookup-badge paper-lookup-badge--page">
                                     [#{rankNum}]
                                   </span>
+                                  {isNewIncremental && (
+                                    <span className="paper-lookup-badge paper-lookup-badge--new">
+                                      NEW
+                                    </span>
+                                  )}
                                   <strong className="paper-lookup-hit-title">
                                     {scrub(item.title)}
                                   </strong>
+                                  <EditorialAlertBadge
+                                    isRetracted={item.isRetracted}
+                                    editorialAlerts={item.editorialAlerts}
+                                  />
                                   {item.isOpenAccess && (
                                     <span className="paper-lookup-badge paper-lookup-badge--oa">
                                       公开全文 OA
@@ -1968,6 +3344,9 @@ export function PaperLookupWorkspace({
                                     arXiv:{item.arxivId}
                                   </span>
                                 )}
+                                <VenueMetricsBadge
+                                  venueMetrics={item.venueMetrics}
+                                />
                               </div>
 
                               {/* Europe PMC Open-Access Verbatim Full-Text Body Snippets */}
@@ -2084,6 +3463,29 @@ export function PaperLookupWorkspace({
                                       ? "已加入对比矩阵"
                                       : "加入对比矩阵"}
                                   </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  className="paper-lookup-action-btn"
+                                  disabled={snowballLoading}
+                                  onClick={() =>
+                                    void handleRunSnowball([
+                                      {
+                                        id: item.id,
+                                        title: item.title,
+                                        doi: item.doi,
+                                        openAlexId: item.openAlexId,
+                                        pmid: item.pmid,
+                                        arxivId: item.arxivId,
+                                        referencedOpenAlexIds:
+                                          item.referencedOpenAlexIds,
+                                      },
+                                    ])
+                                  }
+                                >
+                                  <Icon name="network" size={13} />
+                                  <span>引文追踪</span>
                                 </button>
 
                                 <button
@@ -2211,6 +3613,29 @@ export function PaperLookupWorkspace({
                         : ""}
                     </span>
                   </label>
+
+                  <span
+                    className="paper-lookup-idb-pill"
+                    role="status"
+                    title="IndexedDB illuminate-pdf-lookup-index-v1 持久化逐页缓存"
+                  >
+                    <Icon name="check" size={12} />
+                    <span>
+                      {pdfCacheStats?.indexedDbAvailable
+                        ? `持久化缓存 ${pdfCacheStats.persistentEntries} 篇 · 内存就绪 ${indexStats.indexedPdfCount}/${indexStats.totalPapers} 篇 (${indexStats.totalIndexedPages} 页)`
+                        : `内存缓存就绪 ${indexStats.indexedPdfCount}/${indexStats.totalPapers} 篇 (${indexStats.totalIndexedPages} 页)`}
+                    </span>
+                  </span>
+
+                  <button
+                    type="button"
+                    className="paper-lookup-action-btn"
+                    disabled={indexing || papers.length === 0}
+                    onClick={() => void handleForceRefreshPdfCache()}
+                  >
+                    <Icon name="refresh" size={13} />
+                    <span>刷新全文索引缓存</span>
+                  </button>
 
                   {onImport && (
                     <button
@@ -2808,9 +4233,15 @@ export function PaperLookupWorkspace({
                                   gap: 5,
                                 }}
                               >
-                                <strong style={{ fontSize: 13 }}>
-                                  {scrub(row.title)}
-                                </strong>
+                                <div className="paper-lookup-hit-title-group">
+                                  <strong style={{ fontSize: 13 }}>
+                                    {scrub(row.title)}
+                                  </strong>
+                                  <EditorialAlertBadge
+                                    isRetracted={row.isRetracted}
+                                    editorialAlerts={row.editorialAlerts}
+                                  />
+                                </div>
                                 <span
                                   style={{
                                     fontSize: 11.5,
@@ -2821,6 +4252,9 @@ export function PaperLookupWorkspace({
                                   {row.journal ? ` · ${scrub(row.journal)}` : ""}
                                   {row.year ? ` (${row.year})` : ""}
                                 </span>
+                                <VenueMetricsBadge
+                                  venueMetrics={row.venueMetrics}
+                                />
                                 {row.doi && (
                                   <span
                                     className="paper-lookup-badge paper-lookup-badge--doi"
@@ -3002,6 +4436,119 @@ export function PaperLookupWorkspace({
                       </tbody>
                     </table>
                   </div>
+
+                  {/* Reaction Condition Extraction Table -> 1-Click /design Experiment Design Handoff */}
+                  <section
+                    className="paper-lookup-conditions-panel"
+                    data-testid="paper-lookup-conditions-panel"
+                    aria-label="文献反应条件结构化提取与实验设计联动"
+                  >
+                    <div className="paper-lookup-ai-card-header">
+                      <div className="paper-lookup-hit-title-group">
+                        <Icon name="flask" size={15} />
+                        <strong>文献反应条件结构化提取与实验设计联动</strong>
+                        <span className="paper-lookup-badge paper-lookup-badge--source">
+                          检出 {extractedReactionConditions.length} 条可溯源实验条件
+                          · 未提及项标 —（零伪造）
+                        </span>
+                      </div>
+
+                      <div className="paper-lookup-matrix-actions">
+                        <button
+                          type="button"
+                          data-testid="paper-lookup-handoff-design"
+                          className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                          onClick={handleHandoffConditionsToDesign}
+                        >
+                          <Icon name="flask" size={13} />
+                          <span>提取因子范围至实验设计 (/design)</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {extractedReactionConditions.length === 0 ? (
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          color: "var(--graphite)",
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        当前对比文献的公开摘要或已缓存页中暂未检出显式反应条件（温度、时间、溶剂、催化剂或产率），绝不伪造任何实验数值。您仍可点击右上角「提取因子范围至实验设计
+                        (/design)」载入待人工核定的基础实验骨架，或先拉取公开 OA PDF
+                        全文后再提取。
+                      </div>
+                    ) : (
+                      <div className="paper-lookup-table-wrap">
+                        <table className="paper-lookup-table">
+                          <thead>
+                            <tr>
+                              <th>溯源角标</th>
+                              <th>催化剂与用量</th>
+                              <th>溶剂</th>
+                              <th>温度</th>
+                              <th>时间</th>
+                              <th>气氛 / 光源</th>
+                              <th>检测方法</th>
+                              <th>产率 / 选择性</th>
+                              <th>原文证据句</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {extractedReactionConditions.map((cond, cIdx) => (
+                              <tr key={`${cond.sourceRef}-${cIdx}`}>
+                                <td style={{ whiteSpace: "nowrap" }}>
+                                  {cond.paperId && cond.pageNumber ? (
+                                    <button
+                                      type="button"
+                                      className="paper-lookup-page-jump"
+                                      title={`跳转至《${scrub(cond.paperTitle)}》第 ${cond.pageNumber} 页`}
+                                      onClick={() =>
+                                        handleOpenLocalPaperReader(
+                                          cond.paperId!,
+                                          cond.pageNumber!,
+                                        )
+                                      }
+                                    >
+                                      {cond.sourceRef}
+                                    </button>
+                                  ) : (
+                                    <span className="paper-lookup-badge paper-lookup-badge--page">
+                                      {cond.sourceRef}
+                                    </span>
+                                  )}
+                                </td>
+                                <td>
+                                  {[cond.catalyst, cond.catalystLoading]
+                                    .filter(Boolean)
+                                    .join(" · ") || "—"}
+                                </td>
+                                <td>{cond.solvent ?? "—"}</td>
+                                <td>{cond.temperatureRaw ?? "—"}</td>
+                                <td>{cond.timeRaw ?? "—"}</td>
+                                <td>{cond.lightOrOxidant ?? "—"}</td>
+                                <td>{cond.analyticalMethod ?? "—"}</td>
+                                <td>
+                                  {cond.yieldOrSelectivity ? (
+                                    <span className="paper-lookup-metric-pill">
+                                      {scrub(cond.yieldOrSelectivity)}
+                                    </span>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </td>
+                                <td className="paper-lookup-conditions-evidence">
+                                  {cond.evidenceSnippet
+                                    ? scrub(cond.evidenceSnippet)
+                                    : "—"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
                 </>
               )}
             </>
@@ -3061,9 +4608,20 @@ export function PaperLookupWorkspace({
                           ? ".bib"
                           : citationStyle === "ris"
                             ? ".ris"
-                            : ".txt"}
+                            : citationStyle === "csljson"
+                              ? "CSL-JSON (.json)"
+                              : ".txt"}
                         )
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="paper-lookup-export-prisma"
+                      className="paper-lookup-action-btn"
+                      onClick={handleExportPrismaReview}
+                    >
+                      <Icon name="document" size={13} />
+                      <span>导出 PRISMA 检索综述初稿 (.md)</span>
                     </button>
                   </div>
                 </div>
@@ -3119,6 +4677,13 @@ export function PaperLookupWorkspace({
                               <strong>
                                 [{idx + 1}] {scrub(row.title)}
                               </strong>
+                              <EditorialAlertBadge
+                                isRetracted={row.isRetracted}
+                                editorialAlerts={row.editorialAlerts}
+                              />
+                              <VenueMetricsBadge
+                                venueMetrics={row.venueMetrics}
+                              />
                               {missingFields.length === 0 ? (
                                 <span
                                   className="paper-lookup-badge paper-lookup-badge--doi"
@@ -3166,6 +4731,229 @@ export function PaperLookupWorkspace({
                               </button>
                             </div>
                           </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </section>
+
+              {/* Batch .bib / .ris / DOI Bibliography Verifier & OA Enrichment */}
+              <section
+                className="paper-lookup-verifier-panel"
+                data-testid="paper-lookup-bib-verifier"
+                aria-label="批量引文核验打假与 OA 补全器"
+              >
+                <div className="paper-lookup-matrix-toolbar">
+                  <div className="paper-lookup-hit-title-group">
+                    <Icon name="check" size={15} />
+                    <strong>批量引文核验打假与 OA 补全器</strong>
+                    <span className="paper-lookup-badge paper-lookup-badge--source">
+                      支持 DOI 列表 · BibTeX (.bib) · RIS (.ris) · 稿件参考文献表
+                    </span>
+                  </div>
+
+                  <div className="paper-lookup-matrix-actions">
+                    <input
+                      ref={bibFileInputRef}
+                      type="file"
+                      accept=".bib,.ris,.txt,text/plain"
+                      style={{ display: "none" }}
+                      aria-label="上传引文文件 (.bib/.ris/.txt)"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        void handleBibFilePicked(file);
+                        e.target.value = "";
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="paper-lookup-action-btn"
+                      onClick={() => bibFileInputRef.current?.click()}
+                    >
+                      <Icon name="import" size={13} />
+                      <span>导入 .bib / .ris / .txt 文件</span>
+                    </button>
+                    {bibRawInput && (
+                      <button
+                        type="button"
+                        className="paper-lookup-action-btn"
+                        onClick={() => {
+                          setBibRawInput("");
+                          setBibVerifyResponse(null);
+                        }}
+                      >
+                        <Icon name="close" size={12} />
+                        <span>清空输入</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="paper-lookup-bib-verify-btn"
+                      className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                      disabled={bibVerifying || !bibRawInput.trim()}
+                      onClick={() => void handleRunBibVerify()}
+                    >
+                      <Icon name="search" size={13} />
+                      <span>
+                        {bibVerifying ? "正在逐条核验…" : "公开库逐条核验"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <textarea
+                  className="paper-lookup-verifier-textarea"
+                  aria-label="批量引文核验输入框"
+                  placeholder="在此粘贴论文初稿或 AI 生成的参考文献列表（支持纯 DOI、BibTeX @article{...}、RIS TY  - ... 或 [1] 作者. 标题. 期刊...），逐条连接 Crossref / OpenAlex / PubMed 核查真伪、撤稿状态与免费 OA 全文…"
+                  value={bibRawInput}
+                  onChange={(e) => setBibRawInput(e.target.value)}
+                />
+
+                {bibVerifyResponse && (
+                  <>
+                    <div
+                      className="paper-lookup-verifier-summary"
+                      role="status"
+                      aria-label="批量引文核验统计汇总"
+                    >
+                      <span className="paper-lookup-badge paper-lookup-badge--doi">
+                        已核验真引文 {bibVerifyResponse.verifiedCount}
+                      </span>
+                      <span className="paper-lookup-badge paper-lookup-badge--erratum">
+                        元数据不符预警 {bibVerifyResponse.mismatchCount}
+                      </span>
+                      <span className="paper-lookup-badge paper-lookup-badge--retracted">
+                        未检出疑似幻觉 {bibVerifyResponse.notFoundCount}
+                      </span>
+                      <span className="paper-lookup-badge paper-lookup-badge--retracted">
+                        撤稿或勘误 {bibVerifyResponse.retractedCount}
+                      </span>
+                      <span className="paper-lookup-badge paper-lookup-badge--oa">
+                        免费 OA 全文可用 {bibVerifyResponse.openAccessCount}
+                      </span>
+                      <span
+                        style={{ fontSize: 11.5, color: "var(--graphite)" }}
+                      >
+                        共核验 {bibVerifyResponse.totalCount} 条 · 耗时{" "}
+                        {bibVerifyResponse.durationMs} ms
+                      </span>
+                    </div>
+
+                    <div className="paper-lookup-hit-list">
+                      {bibVerifyResponse.results.map((entry) => {
+                        const matched = entry.matchedPaper;
+                        return (
+                          <article
+                            key={`verify-${entry.index}`}
+                            className="paper-lookup-verifier-card"
+                            data-verdict={entry.verdict}
+                          >
+                            <div className="paper-lookup-hit-top">
+                              <div className="paper-lookup-hit-title-group">
+                                <span className="paper-lookup-badge paper-lookup-badge--page">
+                                  [#{entry.index + 1}]
+                                </span>
+                                <span
+                                  className={`paper-lookup-badge ${
+                                    entry.verdict === "verified"
+                                      ? "paper-lookup-badge--doi"
+                                      : entry.verdict === "metadata_mismatch"
+                                        ? "paper-lookup-badge--erratum"
+                                        : "paper-lookup-badge--retracted"
+                                  }`}
+                                >
+                                  {entry.verdictLabel}
+                                </span>
+                                {matched && (
+                                  <>
+                                    <EditorialAlertBadge
+                                      isRetracted={matched.isRetracted}
+                                      editorialAlerts={matched.editorialAlerts}
+                                    />
+                                    {matched.isOpenAccess && (
+                                      <span className="paper-lookup-badge paper-lookup-badge--oa">
+                                        免费 OA 全文可用
+                                      </span>
+                                    )}
+                                    <VenueMetricsBadge
+                                      venueMetrics={matched.venueMetrics}
+                                    />
+                                  </>
+                                )}
+                              </div>
+
+                              {matched && (
+                                <div className="paper-lookup-matrix-actions">
+                                  <button
+                                    type="button"
+                                    className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                                    onClick={() =>
+                                      handleMergeDiscoveredPaper(matched)
+                                    }
+                                  >
+                                    <Icon name="check" size={12} />
+                                    <span>采纳官方题录并加入当前列表</span>
+                                  </button>
+                                  {matched.isOpenAccess && (
+                                    <button
+                                      type="button"
+                                      className="paper-lookup-action-btn"
+                                      onClick={() =>
+                                        void handleFetchPublicPdfAndRead(
+                                          matched,
+                                        )
+                                      }
+                                    >
+                                      <Icon name="import" size={12} />
+                                      <span>获取公开 PDF</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                color: "var(--graphite)",
+                                fontFamily:
+                                  "Cascadia Mono, Consolas, ui-monospace, monospace",
+                              }}
+                            >
+                              原始输入：{scrub(entry.candidate.rawText)}
+                            </div>
+
+                            {entry.issues.length > 0 && (
+                              <ul className="paper-lookup-verifier-issues">
+                                {entry.issues.map((iss, iIdx) => (
+                                  <li key={iIdx}>{scrub(iss)}</li>
+                                ))}
+                              </ul>
+                            )}
+
+                            {matched && (
+                              <div className="paper-lookup-web-meta-line">
+                                <strong>
+                                  官方题录：{scrub(matched.title)}
+                                </strong>
+                                {matched.authors.length > 0 && (
+                                  <span>
+                                    · {scrub(matched.authors.slice(0, 4).join(", "))}
+                                  </span>
+                                )}
+                                {matched.journal && (
+                                  <span>· {scrub(matched.journal)}</span>
+                                )}
+                                {matched.year && <span>· {matched.year}</span>}
+                                {matched.doi && (
+                                  <span className="paper-lookup-badge paper-lookup-badge--doi">
+                                    DOI: {matched.doi}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </article>
                         );
                       })}
                     </div>

@@ -24,9 +24,12 @@ import {
   ILLUMINATE_PDF_JUMP_EVENT,
   dispatchPdfSelectionAction,
   type PdfJumpToPageDetail,
+  type PdfSelectionLookupAction,
 } from "../../shared/literature/pdfEvents";
 import type { Paper } from "../../shared/models";
 import {
+  ILLUMINATE_PDF_TOGGLE_SPLIT_EVENT,
+  SAME_PAPER_SPLIT_ID,
   buildSearchMatchSnippets,
   calculateFitWidthScale,
   clampPageNumber,
@@ -38,8 +41,11 @@ import {
   findPdfTextMatches,
   normalizeBookmarkPageIndexes,
   normalizeRotation,
+  resolveInitialSplitTargetId,
+  resolveSplitCompanionChoices,
   stepPdfZoom,
   stepSearchMatchIndex,
+  type PdfToggleSplitDetail,
 } from "./pdfReaderUtils";
 import "./PdfReader.css";
 
@@ -107,6 +113,18 @@ export interface PdfReaderProps {
    * page count. The initial restored page is not reported as a new change.
    */
   onPageChange?: (pageIndex: number, pageCount: number) => void;
+  companionPapers?: readonly Paper[];
+  defaultSplitPaperId?: string;
+  initialSplitOpen?: boolean;
+  isSecondarySplitPane?: boolean;
+  /**
+   * Optional 1-based starting page used when secondary split pane opens
+   * "__same_paper__" so it starts on Math.min(pageCount, currentPage + 1)
+   * without overwriting paper.lastPage.
+   */
+  initialPageOverride?: number;
+  /** Primary pane paper ID when rendered inside the secondary split pane. */
+  primarySplitPaperId?: string;
 }
 
 const isTextItem = (item: unknown): item is { str: string; hasEOL?: boolean } =>
@@ -279,6 +297,12 @@ export function PdfReader({
   bookmarks,
   onToggleBookmark,
   onPageChange,
+  companionPapers,
+  defaultSplitPaperId,
+  initialSplitOpen = false,
+  isSecondarySplitPane = false,
+  initialPageOverride,
+  primarySplitPaperId,
 }: PdfReaderProps) {
   const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>("loading");
@@ -309,6 +333,87 @@ export function PdfReader({
   const [annotationAction, setAnnotationAction] =
     useState<AnnotationAction | null>(null);
   const [annotationNotice, setAnnotationNotice] = useState("");
+  const [splitOpen, setSplitOpen] = useState<boolean>(() =>
+    Boolean(!isSecondarySplitPane && initialSplitOpen),
+  );
+
+  const companionChoices = useMemo(
+    () =>
+      isSecondarySplitPane
+        ? []
+        : resolveSplitCompanionChoices(
+            paper,
+            companionPapers ?? [],
+            defaultSplitPaperId,
+          ),
+    [companionPapers, defaultSplitPaperId, isSecondarySplitPane, paper],
+  );
+  const defaultSplitTarget = useMemo(
+    () => resolveInitialSplitTargetId(companionChoices, defaultSplitPaperId),
+    [companionChoices, defaultSplitPaperId],
+  );
+  const [splitTargetId, setSplitTargetId] = useState<string>(
+    () => defaultSplitTarget,
+  );
+  const prevPrimarySplitSeedRef = useRef(
+    `${paper.id}::${defaultSplitPaperId ?? ""}`,
+  );
+  useEffect(() => {
+    if (isSecondarySplitPane) {
+      return;
+    }
+    const nextSeed = `${paper.id}::${defaultSplitPaperId ?? ""}`;
+    if (prevPrimarySplitSeedRef.current !== nextSeed) {
+      prevPrimarySplitSeedRef.current = nextSeed;
+      setSplitTargetId(defaultSplitTarget);
+    }
+  }, [defaultSplitPaperId, defaultSplitTarget, isSecondarySplitPane, paper.id]);
+
+  useEffect(() => {
+    if (isSecondarySplitPane) {
+      return;
+    }
+    const handleToggleSplit = (event: Event) => {
+      const detail = (
+        event as CustomEvent<PdfToggleSplitDetail | undefined>
+      ).detail;
+      if (detail?.targetPaperId) {
+        setSplitTargetId(detail.targetPaperId);
+      } else {
+        setSplitTargetId((current) =>
+          companionChoices.some((choice) => choice.id === current)
+            ? current
+            : defaultSplitTarget,
+        );
+      }
+      setSplitOpen((prev) =>
+        typeof detail?.open === "boolean" ? detail.open : !prev,
+      );
+    };
+    window.addEventListener(ILLUMINATE_PDF_TOGGLE_SPLIT_EVENT, handleToggleSplit);
+    return () => {
+      window.removeEventListener(
+        ILLUMINATE_PDF_TOGGLE_SPLIT_EVENT,
+        handleToggleSplit,
+      );
+    };
+  }, [companionChoices, defaultSplitTarget, isSecondarySplitPane]);
+
+  const activeSplitChoice = useMemo(() => {
+    if (isSecondarySplitPane || companionChoices.length === 0) {
+      return null;
+    }
+    return (
+      companionChoices.find((choice) => choice.id === splitTargetId) ??
+      companionChoices.find((choice) => choice.id === defaultSplitTarget) ??
+      companionChoices[0] ??
+      null
+    );
+  }, [companionChoices, defaultSplitTarget, isSecondarySplitPane, splitTargetId]);
+
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const initialPageOverrideRef = useRef(initialPageOverride);
+  initialPageOverrideRef.current = initialPageOverride;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
@@ -389,7 +494,18 @@ export function PdfReader({
   useEffect(() => {
     const handleExternalJump = (event: Event) => {
       const detail = (event as CustomEvent<PdfJumpToPageDetail>).detail;
-      if (!detail || (detail.paperId && detail.paperId !== paper.id)) {
+      if (!detail) {
+        return;
+      }
+      if (isSecondarySplitPane) {
+        if (
+          !detail.paperId ||
+          detail.paperId !== paper.id ||
+          (primarySplitPaperId && detail.paperId === primarySplitPaperId)
+        ) {
+          return;
+        }
+      } else if (detail.paperId && detail.paperId !== paper.id) {
         return;
       }
       if (!Number.isFinite(detail.pageNumber)) {
@@ -426,7 +542,14 @@ export function PdfReader({
     return () => {
       window.removeEventListener(ILLUMINATE_PDF_JUMP_EVENT, handleExternalJump);
     };
-  }, [jumpFromNavigation, pageCount, paper.id, pdfDocument]);
+  }, [
+    isSecondarySplitPane,
+    jumpFromNavigation,
+    pageCount,
+    paper.id,
+    pdfDocument,
+    primarySplitPaperId,
+  ]);
 
   useEffect(() => {
     let disposed = false;
@@ -497,10 +620,13 @@ export function PdfReader({
           pendingExternalJumpRef.current?.paperId === paper.id
             ? pendingExternalJumpRef.current
             : null;
+        const overrideStart = initialPageOverrideRef.current;
         const restoredPage = clampPageNumber(
           activeExternalJump?.pageNumber ??
             reloadRequest?.pageNumber ??
-            paper.lastPage + 1,
+            (typeof overrideStart === "number" && Number.isFinite(overrideStart)
+              ? overrideStart
+              : paper.lastPage + 1),
           loadedDocument.numPages,
         );
         if (activeExternalJump && !activeExternalJump.searchQuery) {
@@ -584,22 +710,7 @@ export function PdfReader({
   }, [pageNumber]);
 
   useEffect(() => {
-    const focusSearch = (event: globalThis.KeyboardEvent) => {
-      if (event.ctrlKey && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        searchInputRef.current?.focus();
-      } else if (event.key === "Escape") {
-        setNavigationOpen(false);
-        setPendingHighlight(null);
-      }
-    };
-
-    window.addEventListener("keydown", focusSearch);
-    return () => window.removeEventListener("keydown", focusSearch);
-  }, []);
-
-  useEffect(() => {
-    if (!pdfDocument) {
+    if (!pdfDocument || isSecondarySplitPane) {
       return;
     }
 
@@ -610,7 +721,7 @@ export function PdfReader({
 
     lastReportedPageRef.current = reportKey;
     onPageChange?.(pageNumber - 1, pdfDocument.numPages);
-  }, [onPageChange, pageNumber, paper.id, pdfDocument]);
+  }, [isSecondarySplitPane, onPageChange, pageNumber, paper.id, pdfDocument]);
 
   useEffect(() => {
     const workspace = workspaceRef.current;
@@ -874,7 +985,7 @@ export function PdfReader({
     const surfaceWidth = surfaceRect.right - surfaceRect.left;
     const surfaceHeight = surfaceRect.bottom - surfaceRect.top;
     const preferredLeft = (selectionLeft + selectionRight) / 2 - surfaceRect.left;
-    const halfToolbar = Math.min(196, Math.max(74, Math.floor(surfaceWidth / 2) - 8));
+    const halfToolbar = Math.min(236, Math.max(74, Math.floor(surfaceWidth / 2) - 8));
     const left = Math.min(
       Math.max(halfToolbar, preferredLeft),
       Math.max(halfToolbar, surfaceWidth - halfToolbar),
@@ -911,11 +1022,16 @@ export function PdfReader({
         selection &&
         !selection.isCollapsed &&
         selection.anchorNode &&
-        selection.focusNode &&
-        textLayer.contains(selection.anchorNode) &&
-        textLayer.contains(selection.focusNode)
+        selection.focusNode
       ) {
-        scheduleCapture();
+        if (
+          textLayer.contains(selection.anchorNode) &&
+          textLayer.contains(selection.focusNode)
+        ) {
+          scheduleCapture();
+        } else {
+          setPendingHighlight(null);
+        }
       }
     };
 
@@ -1117,41 +1233,114 @@ export function PdfReader({
     jumpFromNavigation(targetPage);
   };
 
-  const quoteSelectionToNotes = () => {
-    if (!pendingHighlight) {
-      return;
-    }
-    const targetPage = pendingHighlight.pageIndex + 1;
-    const detail = {
-      paperId: paper.id,
-      pageNumber: targetPage,
-      text: pendingHighlight.text,
-      action: "quote-to-note" as const,
-    };
-    enqueuePendingPdfSelectionAction(detail);
-    dispatchPdfSelectionAction(detail);
-    setAnnotationNotice("已将第 " + targetPage + " 页摘录追加入研究笔记。");
-    setPendingHighlight(null);
-    window.getSelection()?.removeAllRanges();
-  };
+  const triggerSelectionLookupAction = useCallback(
+    (action: PdfSelectionLookupAction): boolean => {
+      if (attachment || annotationAction !== null) {
+        return false;
+      }
+      let targetPage = pageNumber;
+      let selectedText = "";
+      if (pendingHighlight) {
+        targetPage = pendingHighlight.pageIndex + 1;
+        selectedText = pendingHighlight.text.trim();
+      } else {
+        const selection = window.getSelection();
+        const textLayer = textLayerContainerRef.current;
+        if (
+          selection &&
+          !selection.isCollapsed &&
+          selection.anchorNode &&
+          selection.focusNode &&
+          textLayer &&
+          textLayer.contains(selection.anchorNode) &&
+          textLayer.contains(selection.focusNode)
+        ) {
+          selectedText = selection.toString().trim().slice(0, 20_000);
+          targetPage = pageNumber;
+        }
+      }
+      if (!selectedText) {
+        return false;
+      }
 
-  const explainSelectionInChat = () => {
-    if (!pendingHighlight) {
-      return;
-    }
-    const targetPage = pendingHighlight.pageIndex + 1;
-    const detail = {
-      paperId: paper.id,
-      pageNumber: targetPage,
-      text: pendingHighlight.text,
-      action: "ask-explain" as const,
+      const detail = {
+        paperId: paper.id,
+        pageNumber: targetPage,
+        text: selectedText,
+        action,
+      };
+      enqueuePendingPdfSelectionAction(detail);
+      dispatchPdfSelectionAction(detail);
+      if (action === "quote-to-note") {
+        setAnnotationNotice(`已将第 ${targetPage} 页摘录追加入研究笔记。`);
+      } else if (action === "extract-protocol") {
+        setAnnotationNotice(`已提取第 ${targetPage} 页实验步骤卡至研究笔记。`);
+      } else if (action === "ask-translate") {
+        setAnnotationNotice("已发送选中段落至研究助手进行中译。");
+      } else {
+        setAnnotationNotice("已发送选中段落至研究助手进行解读。");
+      }
+      setPendingHighlight(null);
+      window.getSelection()?.removeAllRanges();
+      return true;
+    },
+    [annotationAction, attachment, pageNumber, paper.id, pendingHighlight],
+  );
+
+  useEffect(() => {
+    const handleKeyShortcuts = (event: globalThis.KeyboardEvent) => {
+      if (
+        !attachment &&
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey
+      ) {
+        const key = event.key.toLowerCase();
+        if (key === "q" && triggerSelectionLookupAction("quote-to-note")) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (key === "p" && triggerSelectionLookupAction("extract-protocol")) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (key === "e" && triggerSelectionLookupAction("ask-explain")) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+      }
+
+      if (
+        event.ctrlKey &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "f"
+      ) {
+        if (sectionRef.current?.contains(document.activeElement)) {
+          event.preventDefault();
+          searchInputRef.current?.focus();
+          return;
+        }
+        const activeInsideAnyReader =
+          document.activeElement instanceof Element &&
+          Boolean(document.activeElement.closest(".pdf-reader"));
+        if (!isSecondarySplitPane && !activeInsideAnyReader) {
+          event.preventDefault();
+          searchInputRef.current?.focus();
+          return;
+        }
+      } else if (event.key === "Escape") {
+        setNavigationOpen(false);
+        setPendingHighlight(null);
+      }
     };
-    enqueuePendingPdfSelectionAction(detail);
-    dispatchPdfSelectionAction(detail);
-    setAnnotationNotice("已发送选中段落至研究助手对话。");
-    setPendingHighlight(null);
-    window.getSelection()?.removeAllRanges();
-  };
+
+    window.addEventListener("keydown", handleKeyShortcuts);
+    return () => window.removeEventListener("keydown", handleKeyShortcuts);
+  }, [attachment, isSecondarySplitPane, triggerSelectionLookupAction]);
 
   const copySelectionCitation = async () => {
     if (!pendingHighlight) {
@@ -1262,7 +1451,25 @@ export function PdfReader({
     }
   };
 
-  const rootClassName = ["pdf-reader", className].filter(Boolean).join(" ");
+  const paneDomId = isSecondarySplitPane ? `${paper.id}-split` : paper.id;
+  const rootClassName = [
+    "pdf-reader",
+    isSecondarySplitPane ? "pdf-reader--secondary-pane" : "",
+    isSecondarySplitPane ? className : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const hostClassName = [
+    splitOpen ? "pdf-split-container" : "pdf-split-host",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const isSamePaperSplit = activeSplitChoice?.id === SAME_PAPER_SPLIT_ID;
+  const resolvedTargetPaper = activeSplitChoice?.paper ?? paper;
+  const splitTargetKey = activeSplitChoice
+    ? `split-${paper.id}-${activeSplitChoice.id}`
+    : `split-${paper.id}-same`;
   const isIndexing = indexStatus === "indexing";
   const searchReady = indexStatus === "ready";
   const searchStatus = isIndexing
@@ -1275,10 +1482,11 @@ export function PdfReader({
         ? "搜索不可用"
         : "";
 
-  return (
+  const readerSection = (
     <section
+      ref={sectionRef}
       className={rootClassName}
-      aria-label={`${paper.title || paper.filename} PDF 阅读器`}
+      aria-label={`${paper.title || paper.filename} PDF 阅读器${isSecondarySplitPane ? "（对照视图）" : ""}`}
     >
       <div className="pdf-reader__toolbar" aria-label="PDF 工具栏">
         <div className="pdf-reader__tool-group" aria-label="翻页">
@@ -1335,7 +1543,7 @@ export function PdfReader({
             className={`pdf-reader__button${navigationOpen ? " is-active" : ""}`}
             type="button"
             aria-expanded={navigationOpen}
-            aria-controls={`pdf-navigation-${paper.id}`}
+            aria-controls={`pdf-navigation-${paneDomId}`}
             onClick={() => setNavigationOpen((value) => !value)}
             disabled={!pdfDocument}
           >
@@ -1390,44 +1598,64 @@ export function PdfReader({
 
         <div className="pdf-reader__separator" aria-hidden="true" />
 
-        {!attachment && <div className="pdf-reader__tool-group" aria-label="PDF 批注与文件">
-          <button
-            className="pdf-reader__button"
-            type="button"
-            title="仅清除由 illuminate 添加的高亮"
-            onClick={() => void removeApplicationHighlights()}
-            disabled={!pdfDocument || annotationAction !== null}
-          >
-            清除高亮
-          </button>
-          <button
-            className="pdf-reader__button"
-            type="button"
-            onClick={() => void exportAnnotatedPdf()}
-            disabled={!pdfDocument || annotationAction !== null}
-          >
-            导出 PDF
-          </button>
-          <button
-            className="pdf-reader__button"
-            type="button"
-            title="在系统默认 PDF 阅读器中打开，可继续打印"
-            onClick={() => void openInSystemReader()}
-            disabled={!pdfDocument || annotationAction !== null}
-          >
-            外部打开
-          </button>
-        </div>}
+        {!attachment && (
+          <div className="pdf-reader__tool-group" aria-label="PDF 批注与文件">
+            <button
+              className="pdf-reader__button"
+              type="button"
+              title="仅清除由 illuminate 添加的高亮"
+              onClick={() => void removeApplicationHighlights()}
+              disabled={!pdfDocument || annotationAction !== null}
+            >
+              清除高亮
+            </button>
+            <button
+              className="pdf-reader__button"
+              type="button"
+              onClick={() => void exportAnnotatedPdf()}
+              disabled={!pdfDocument || annotationAction !== null}
+            >
+              导出 PDF
+            </button>
+            <button
+              className="pdf-reader__button"
+              type="button"
+              title="在系统默认 PDF 阅读器中打开，可继续打印"
+              onClick={() => void openInSystemReader()}
+              disabled={!pdfDocument || annotationAction !== null}
+            >
+              外部打开
+            </button>
+          </div>
+        )}
+
+        {!isSecondarySplitPane && !attachment && (
+          <>
+            <div className="pdf-reader__separator" aria-hidden="true" />
+            <div className="pdf-reader__tool-group" aria-label="双栏同屏对照">
+              <button
+                className={`pdf-reader__button pdf-reader__split-toggle${splitOpen ? " is-active" : ""}`}
+                type="button"
+                data-testid="pdf-split-toggle"
+                aria-pressed={splitOpen}
+                title="正文与补充材料 (SI) 或同篇跨页双栏同屏对照"
+                onClick={() => setSplitOpen((prev) => !prev)}
+              >
+                双栏对照
+              </button>
+            </div>
+          </>
+        )}
 
         <div className="pdf-reader__separator pdf-reader__separator--search" aria-hidden="true" />
 
         <div className="pdf-reader__search" role="search">
-          <label className="pdf-reader__visually-hidden" htmlFor={`pdf-search-${paper.id}`}>
+          <label className="pdf-reader__visually-hidden" htmlFor={`pdf-search-${paneDomId}`}>
             在论文中搜索
           </label>
           <input
             ref={searchInputRef}
-            id={`pdf-search-${paper.id}`}
+            id={`pdf-search-${paneDomId}`}
             type="search"
             value={searchQuery}
             placeholder="搜索论文"
@@ -1474,7 +1702,7 @@ export function PdfReader({
 
       {navigationOpen && pdfDocument && (
         <aside
-          id={`pdf-navigation-${paper.id}`}
+          id={`pdf-navigation-${paneDomId}`}
           className="pdf-reader__navigation"
           aria-label="论文导航"
         >
@@ -1492,9 +1720,9 @@ export function PdfReader({
 
           <section
             className="pdf-reader__navigation-section"
-            aria-labelledby={`pdf-bookmarks-title-${paper.id}`}
+            aria-labelledby={`pdf-bookmarks-title-${paneDomId}`}
           >
-            <h2 id={`pdf-bookmarks-title-${paper.id}`}>书签</h2>
+            <h2 id={`pdf-bookmarks-title-${paneDomId}`}>书签</h2>
             {normalizedBookmarks.length === 0 ? (
               <p>当前论文还没有书签。</p>
             ) : (
@@ -1530,10 +1758,10 @@ export function PdfReader({
           {searchQuery.trim() && searchMatches.length > 0 && searchSnippets.length > 0 && (
             <section
               className="pdf-reader__navigation-section"
-              aria-labelledby={`pdf-search-preview-title-${paper.id}`}
+              aria-labelledby={`pdf-search-preview-title-${paneDomId}`}
             >
               <div className="pdf-reader__navigation-section-head">
-                <h2 id={`pdf-search-preview-title-${paper.id}`}>搜索命中预览</h2>
+                <h2 id={`pdf-search-preview-title-${paneDomId}`}>搜索命中预览</h2>
                 <span className="pdf-reader__nav-pill">{searchMatches.length} 处</span>
               </div>
               <ul className="pdf-reader__navigation-list pdf-reader__snippet-list">
@@ -1566,10 +1794,10 @@ export function PdfReader({
           {indexStatus === "ready" && detectedSections.length > 0 && (
             <section
               className="pdf-reader__navigation-section"
-              aria-labelledby={`pdf-smart-sections-title-${paper.id}`}
+              aria-labelledby={`pdf-smart-sections-title-${paneDomId}`}
             >
               <div className="pdf-reader__navigation-section-head">
-                <h2 id={`pdf-smart-sections-title-${paper.id}`}>智能章节速览</h2>
+                <h2 id={`pdf-smart-sections-title-${paneDomId}`}>智能章节速览</h2>
                 {outlineEntries.length === 0 && (
                   <span className="pdf-reader__nav-pill">自动识别</span>
                 )}
@@ -1599,9 +1827,9 @@ export function PdfReader({
 
           <section
             className="pdf-reader__navigation-section"
-            aria-labelledby={`pdf-outline-title-${paper.id}`}
+            aria-labelledby={`pdf-outline-title-${paneDomId}`}
           >
-            <h2 id={`pdf-outline-title-${paper.id}`}>文档目录</h2>
+            <h2 id={`pdf-outline-title-${paneDomId}`}>文档目录</h2>
             {outlineStatus === "loading" && <p role="status">正在读取目录…</p>}
             {outlineStatus === "error" && <p>无法读取此 PDF 的目录。</p>}
             {outlineStatus === "ready" && outlineEntries.length === 0 && (
@@ -1710,24 +1938,47 @@ export function PdfReader({
                   <button
                     className="pdf-reader__selection-action"
                     type="button"
-                    title="将选中段落带页码追加到研究笔记"
-                    onClick={quoteSelectionToNotes}
+                    data-testid="pdf-selection-quote-to-note"
+                    title="将选中段落带页码追加到研究笔记 (Ctrl+Shift+Q)"
+                    onClick={() => triggerSelectionLookupAction("quote-to-note")}
                     disabled={annotationAction !== null}
                   >
                     摘录笔记
                   </button>
                   <button
-                    className="pdf-reader__selection-action"
+                    className="pdf-reader__selection-action pdf-reader__selection-action--protocol"
                     type="button"
-                    title="发送选中段落到研究助手进行解读与中译"
-                    onClick={explainSelectionInChat}
+                    data-testid="pdf-selection-extract-protocol"
+                    title="提取实验条件与投料步骤卡至研究笔记 (Ctrl+Shift+P)"
+                    onClick={() => triggerSelectionLookupAction("extract-protocol")}
                     disabled={annotationAction !== null}
                   >
-                    解读/中译
+                    实验卡片
                   </button>
                   <button
                     className="pdf-reader__selection-action"
                     type="button"
+                    data-testid="pdf-selection-ask-explain"
+                    title="发送选中段落到研究助手进行解读 (Ctrl+Shift+E)"
+                    onClick={() => triggerSelectionLookupAction("ask-explain")}
+                    disabled={annotationAction !== null}
+                  >
+                    解读
+                  </button>
+                  <button
+                    className="pdf-reader__selection-action"
+                    type="button"
+                    data-testid="pdf-selection-ask-translate"
+                    title="发送选中段落到研究助手进行中译"
+                    onClick={() => triggerSelectionLookupAction("ask-translate")}
+                    disabled={annotationAction !== null}
+                  >
+                    中译
+                  </button>
+                  <button
+                    className="pdf-reader__selection-action"
+                    type="button"
+                    data-testid="pdf-selection-copy-citation"
                     title="复制带论文标题与页码的原文引用"
                     onClick={() => void copySelectionCitation()}
                     disabled={annotationAction !== null}
@@ -1760,6 +2011,60 @@ export function PdfReader({
         )}
       </div>
     </section>
+  );
+
+  if (isSecondarySplitPane) {
+    return readerSection;
+  }
+
+  return (
+    <div className={hostClassName}>
+      {readerSection}
+      {splitOpen && activeSplitChoice && (
+        <div
+          className="pdf-split-secondary-pane"
+          data-testid="pdf-split-secondary-pane"
+        >
+          <header className="pdf-split-secondary-header">
+            <span className="pdf-split-secondary-badge">对照视图</span>
+            <select
+              className="pdf-split-target-select"
+              aria-label="选择对照文档"
+              data-testid="pdf-split-target-select"
+              value={activeSplitChoice.id}
+              onChange={(event) => setSplitTargetId(event.target.value)}
+            >
+              {companionChoices.map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {choice.label}
+                </option>
+              ))}
+            </select>
+            <button
+              className="pdf-reader__button pdf-split-close-btn"
+              type="button"
+              data-testid="pdf-split-close"
+              onClick={() => setSplitOpen(false)}
+            >
+              关闭双栏
+            </button>
+          </header>
+          <div className="pdf-split-secondary-body">
+            <PdfReader
+              key={splitTargetKey}
+              paper={resolvedTargetPaper}
+              isSecondarySplitPane={true}
+              primarySplitPaperId={paper.id}
+              initialPageOverride={
+                isSamePaperSplit
+                  ? Math.min(Math.max(1, pageCount), pageNumber + 1)
+                  : undefined
+              }
+            />
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 import { isApplicationBrand } from "../../shared/legacy-format";

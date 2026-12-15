@@ -4,27 +4,44 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { IlluminateAPI } from "../../shared/ipc";
 import {
   CITATION_STYLE_LABELS,
+  cleanDoiString,
   formatAcademicCitation,
   formatAcademicCitationBatch,
+  parseRawBibliographyInput,
   type CitationSourceInput,
   type CitationStyle,
 } from "../../shared/literature/citationFormatter";
 import {
   PUBLIC_ACADEMIC_SOURCES,
+  type BibliographyVerificationVerdict,
   type PublicAcademicSourceID,
+  type PublicBibliographyCandidate,
+  type PublicBibliographyVerifyItemResult,
+  type PublicBibliographyVerifyRequest,
+  type PublicBibliographyVerifyResponse,
+  type PublicEditorialAlert,
   type PublicFullTextSnippet,
   type PublicLookupPaperItem,
   type PublicPaperFetchPdfRequest,
   type PublicPaperFetchPdfResult,
   type PublicPaperLookupRequest,
   type PublicPaperLookupResponse,
+  type PublicPaperSnowballRequest,
+  type PublicPaperSnowballResponse,
+  type PublicSnowballNode,
   type PublicSourceTraceEntry,
+  type PublicVenueMetrics,
 } from "../../shared/literature/publicLookupTypes";
 import type {
   LiteratureAPI,
   UnifiedLiteratureRecord,
 } from "../../shared/literature/types";
 import type { Paper } from "../../shared/models";
+import { projectStorageKey } from "../projects/types";
+import {
+  clearBrandedStorage,
+  readBrandedStorage,
+} from "../workbench/brandStorage";
 
 export interface IndexedPdfPage {
   /** 1-based PDF page number. */
@@ -116,6 +133,9 @@ export interface PaperComparisonRow {
   readonly bookmarksAndNotes: string;
   readonly indexedPageCount: number;
   readonly sourceType: "paper" | "literature-record" | "public-lookup";
+  readonly isRetracted?: boolean;
+  readonly editorialAlerts?: readonly PublicEditorialAlert[];
+  readonly venueMetrics?: PublicVenueMetrics;
 }
 
 export interface ParsedLookupQuery {
@@ -141,11 +161,51 @@ export interface PaperLookupIndexStats {
   readonly totalIndexedPages: number;
 }
 
+export interface PdfPageCacheStats {
+  readonly dbName: string;
+  readonly storeName: string;
+  readonly indexedDbAvailable: boolean;
+  readonly memoryEntries: number;
+  readonly memoryPages: number;
+  readonly persistentEntries: number;
+  readonly totalChars: number;
+}
+
+export const PDF_LOOKUP_INDEX_DB_NAME = "illuminate-pdf-lookup-index-v1" as const;
+export const PDF_LOOKUP_INDEX_STORE_NAME = "paperPages" as const;
+
+type CacheablePaperRef = Pick<Paper, "id" | "pageCount"> & {
+  readonly filename?: string;
+};
+
+interface PersistedPdfPagesRecord {
+  readonly paperId: string;
+  readonly persistentKey: string;
+  readonly pageCount: number;
+  readonly filename: string;
+  readonly pages: readonly IndexedPdfPage[];
+  readonly totalChars: number;
+  readonly indexedAt: number;
+}
+
 // ============================================================================
-// In-Memory Per-Page PDF Full-Text Cache (`${paper.id}:${paper.pageCount}`)
+// Persistent IndexedDB + In-Memory Per-Page PDF Full-Text Cache
 // ============================================================================
 
 const pdfPageCache = new Map<string, IndexedPaperEntry>();
+
+function hasIndexedDbSupport(): boolean {
+  try {
+    return (
+      typeof globalThis !== "undefined" &&
+      typeof globalThis.indexedDB !== "undefined" &&
+      globalThis.indexedDB !== null &&
+      typeof globalThis.indexedDB.open === "function"
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function makePaperCacheKey(paper: Pick<Paper, "id" | "pageCount">): string {
   const safeCount =
@@ -155,8 +215,219 @@ export function makePaperCacheKey(paper: Pick<Paper, "id" | "pageCount">): strin
   return `${paper.id}:${safeCount}`;
 }
 
+export function makePersistentPdfPageCacheKey(paper: CacheablePaperRef): string {
+  const safeCount =
+    typeof paper.pageCount === "number" && Number.isFinite(paper.pageCount) && paper.pageCount > 0
+      ? Math.floor(paper.pageCount)
+      : 0;
+  const safeFilename = (paper.filename ?? "").trim();
+  return `${paper.id}::${safeCount}::${safeFilename}`;
+}
+
+function openPdfLookupIndexedDb(): Promise<IDBDatabase | undefined> {
+  if (!hasIndexedDbSupport()) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    try {
+      const req = globalThis.indexedDB.open(PDF_LOOKUP_INDEX_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(PDF_LOOKUP_INDEX_STORE_NAME)) {
+          db.createObjectStore(PDF_LOOKUP_INDEX_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(undefined);
+      req.onblocked = () => resolve(undefined);
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
+
+async function readPersistedPdfPages(
+  paper: CacheablePaperRef,
+): Promise<PersistedPdfPagesRecord | undefined> {
+  const db = await openPdfLookupIndexedDb();
+  if (!db) return undefined;
+  const exactKey = makePersistentPdfPageCacheKey(paper);
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(PDF_LOOKUP_INDEX_STORE_NAME, "readonly");
+      const store = tx.objectStore(PDF_LOOKUP_INDEX_STORE_NAME);
+      const getReq = store.get(exactKey);
+      getReq.onsuccess = () => {
+        const val = getReq.result as PersistedPdfPagesRecord | undefined;
+        db.close();
+        if (val && Array.isArray(val.pages) && val.pages.length > 0) {
+          resolve(val);
+        } else {
+          resolve(undefined);
+        }
+      };
+      getReq.onerror = () => {
+        db.close();
+        resolve(undefined);
+      };
+    } catch {
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
+      resolve(undefined);
+    }
+  });
+}
+
+async function writePersistedPdfPages(
+  paper: CacheablePaperRef,
+  entry: IndexedPaperEntry,
+): Promise<void> {
+  const db = await openPdfLookupIndexedDb();
+  if (!db) return;
+  const effectivePageCount =
+    typeof paper.pageCount === "number" && paper.pageCount > 0
+      ? Math.floor(paper.pageCount)
+      : entry.pages.length;
+  const persistentKey = makePersistentPdfPageCacheKey({
+    id: paper.id,
+    pageCount: effectivePageCount,
+    filename: paper.filename,
+  });
+  const record: PersistedPdfPagesRecord = {
+    paperId: paper.id,
+    persistentKey,
+    pageCount: effectivePageCount,
+    filename: (paper.filename ?? "").trim(),
+    pages: entry.pages,
+    totalChars: entry.totalChars,
+    indexedAt: entry.indexedAt,
+  };
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(PDF_LOOKUP_INDEX_STORE_NAME, "readwrite");
+      const store = tx.objectStore(PDF_LOOKUP_INDEX_STORE_NAME);
+      store.put(record, persistentKey);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
+      resolve();
+    }
+  });
+}
+
 export function clearPaperLookupCache(): void {
   pdfPageCache.clear();
+}
+
+export async function clearPersistentPdfPageCache(): Promise<void> {
+  pdfPageCache.clear();
+  const db = await openPdfLookupIndexedDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(PDF_LOOKUP_INDEX_STORE_NAME, "readwrite");
+      tx.objectStore(PDF_LOOKUP_INDEX_STORE_NAME).clear();
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
+      resolve();
+    }
+  });
+}
+
+export async function getPdfPageCacheStats(): Promise<PdfPageCacheStats> {
+  let memoryPages = 0;
+  let totalChars = 0;
+  for (const entry of pdfPageCache.values()) {
+    memoryPages += entry.pages.length;
+    totalChars += entry.totalChars;
+  }
+  const indexedDbAvailable = hasIndexedDbSupport();
+  let persistentEntries = 0;
+  if (indexedDbAvailable) {
+    const db = await openPdfLookupIndexedDb();
+    if (db) {
+      persistentEntries = await new Promise<number>((resolve) => {
+        try {
+          const tx = db.transaction(PDF_LOOKUP_INDEX_STORE_NAME, "readonly");
+          const countReq = tx.objectStore(PDF_LOOKUP_INDEX_STORE_NAME).count();
+          countReq.onsuccess = () => {
+            db.close();
+            resolve(typeof countReq.result === "number" ? countReq.result : 0);
+          };
+          countReq.onerror = () => {
+            db.close();
+            resolve(0);
+          };
+        } catch {
+          try {
+            db.close();
+          } catch {
+            /* ignore */
+          }
+          resolve(0);
+        }
+      });
+    }
+  }
+  return {
+    dbName: PDF_LOOKUP_INDEX_DB_NAME,
+    storeName: PDF_LOOKUP_INDEX_STORE_NAME,
+    indexedDbAvailable,
+    memoryEntries: pdfPageCache.size,
+    memoryPages,
+    persistentEntries,
+    totalChars,
+  };
+}
+
+export async function hydratePdfPageCacheFromIndexedDB(
+  papers: readonly CacheablePaperRef[],
+): Promise<number> {
+  if (!hasIndexedDbSupport() || papers.length === 0) return 0;
+  let hydrated = 0;
+  for (const paper of papers) {
+    if (getCachedPaperEntry(paper)) continue;
+    const persisted = await readPersistedPdfPages(paper);
+    if (persisted && persisted.pages.length > 0) {
+      seedPaperPagesCache(
+        {
+          id: paper.id,
+          pageCount: paper.pageCount > 0 ? paper.pageCount : persisted.pages.length,
+        },
+        persisted.pages,
+      );
+      hydrated += 1;
+    }
+  }
+  return hydrated;
 }
 
 export function getCachedPaperEntry(
@@ -294,7 +565,7 @@ export async function extractPdfPagesFromBytes(
 }
 
 export async function indexPaperPdfPages(
-  paper: Pick<Paper, "id" | "pageCount">,
+  paper: CacheablePaperRef,
   readPdfBytes: (paperId: string) => Promise<Uint8Array>,
   options: Omit<IndexPapersOptions, "maxPapers" | "onProgress"> = {},
 ): Promise<IndexedPaperEntry | undefined> {
@@ -302,6 +573,17 @@ export async function indexPaperPdfPages(
   if (!options.forceRefresh) {
     const existing = getCachedPaperEntry(paper);
     if (existing) return existing;
+    const persisted = await readPersistedPdfPages(paper);
+    options.signal?.throwIfAborted();
+    if (persisted && persisted.pages.length > 0) {
+      return seedPaperPagesCache(
+        {
+          id: paper.id,
+          pageCount: paper.pageCount > 0 ? paper.pageCount : persisted.pages.length,
+        },
+        persisted.pages,
+      );
+    }
   }
   const bytes = await readPdfBytes(paper.id);
   options.signal?.throwIfAborted();
@@ -311,21 +593,35 @@ export async function indexPaperPdfPages(
   const parser = options.parsePdfPages ?? extractPdfPagesFromBytes;
   const pages = await parser(bytes, options.signal);
   options.signal?.throwIfAborted();
-  return seedPaperPagesCache(
+  const effectivePageCount =
+    paper.pageCount > 0 ? paper.pageCount : pages.length;
+  const seeded = seedPaperPagesCache(
     {
       id: paper.id,
-      pageCount: paper.pageCount > 0 ? paper.pageCount : pages.length,
+      pageCount: effectivePageCount,
     },
     pages,
   );
+  await writePersistedPdfPages(
+    {
+      id: paper.id,
+      pageCount: effectivePageCount,
+      filename: paper.filename,
+    },
+    seeded,
+  );
+  return seeded;
 }
 
+export const extractAndCachePaperPages = indexPaperPdfPages;
+
 /**
- * Indexes up to `options.maxPapers` (default 25) local PDFs and caches their per-page text.
+ * Indexes up to `options.maxPapers` (default 25) local PDFs and caches their per-page text
+ * in both in-memory `Map` and persistent IndexedDB (`illuminate-pdf-lookup-index-v1`).
  * Individual PDF failures (e.g. missing file or unreadable bytes) are caught cleanly so batch indexing never aborts.
  */
 export async function indexPapersBatch(
-  papers: readonly Pick<Paper, "id" | "pageCount">[],
+  papers: readonly CacheablePaperRef[],
   readPdfBytes: (paperId: string) => Promise<Uint8Array>,
   options: IndexPapersOptions = {},
 ): Promise<{
@@ -1195,8 +1491,22 @@ export const PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS: Readonly<
   openalex: "OpenAlex",
   crossref: "Crossref",
   europepmc: "Europe PMC",
+  pubmed: "PubMed (NCBI)",
   arxiv: "arXiv",
   semanticscholar: "S2",
+  dblp: "DBLP",
+};
+
+export const PUBLIC_ACADEMIC_SOURCE_LABELS: Readonly<
+  Record<PublicAcademicSourceID, string>
+> = {
+  openalex: "OpenAlex",
+  crossref: "Crossref",
+  europepmc: "Europe PMC",
+  pubmed: "PubMed (NCBI)",
+  arxiv: "arXiv",
+  semanticscholar: "Semantic Scholar",
+  dblp: "DBLP",
 };
 
 /**
@@ -1303,6 +1613,12 @@ export function buildPaperComparisonMatrix(
     const bookmarksAndNotes =
       [bookmarkLabel, notesPreview].filter(Boolean).join(" ｜ ") || "暂无书签与笔记";
 
+    const matchedPubForPaper = options.publicLookupItems?.find(
+      (pub) =>
+        pub.localPreviewPaperId === paper.id ||
+        (meta.doi && normalizeDoi(pub.doi) === normalizeDoi(meta.doi)),
+    );
+
     rows.push({
       paperId: paper.id,
       title: meta.title,
@@ -1324,6 +1640,13 @@ export function buildPaperComparisonMatrix(
       bookmarksAndNotes,
       indexedPageCount: cachedPages.length,
       sourceType: "paper",
+      ...(matchedPubForPaper?.isRetracted ? { isRetracted: true } : {}),
+      ...(matchedPubForPaper?.editorialAlerts?.length
+        ? { editorialAlerts: matchedPubForPaper.editorialAlerts }
+        : {}),
+      ...(matchedPubForPaper?.venueMetrics
+        ? { venueMetrics: matchedPubForPaper.venueMetrics }
+        : {}),
     });
   }
 
@@ -1466,6 +1789,11 @@ export function buildPaperComparisonMatrix(
           .join(" ｜ "),
         indexedPageCount: 0,
         sourceType: "public-lookup",
+        ...(pubItem.isRetracted ? { isRetracted: true } : {}),
+        ...(pubItem.editorialAlerts?.length
+          ? { editorialAlerts: pubItem.editorialAlerts }
+          : {}),
+        ...(pubItem.venueMetrics ? { venueMetrics: pubItem.venueMetrics } : {}),
       });
     }
   }
@@ -1542,8 +1870,13 @@ export function exportComparisonMatrixMarkdown(
       rows.map(comparisonRowToCitationInput),
       citationStyle,
     );
-    if (citationStyle === "bibtex" || citationStyle === "ris") {
-      lines.push(`\`\`\`${citationStyle}`);
+    if (
+      citationStyle === "bibtex" ||
+      citationStyle === "ris" ||
+      citationStyle === "csljson"
+    ) {
+      const fenceLang = citationStyle === "csljson" ? "json" : citationStyle;
+      lines.push(`\`\`\`${fenceLang}`);
       lines.push(formattedBatch);
       lines.push("```");
     } else {
@@ -1619,6 +1952,12 @@ export type PublicLiteratureCapableAPI = Partial<LiteratureAPI> & {
   publicFetchPdf?: (
     request: PublicPaperFetchPdfRequest,
   ) => Promise<PublicPaperFetchPdfResult>;
+  publicSnowball?: (
+    request: PublicPaperSnowballRequest,
+  ) => Promise<PublicPaperSnowballResponse>;
+  publicVerifyBibliography?: (
+    request: PublicBibliographyVerifyRequest,
+  ) => Promise<PublicBibliographyVerifyResponse>;
 };
 
 const STANDALONE_DOI_REGEX =
@@ -2401,6 +2740,7 @@ interface RawPartialPaper {
   authors: string[];
   year?: number;
   journal?: string;
+  issn?: string;
   volume?: string;
   issue?: string;
   pages?: string;
@@ -2408,13 +2748,148 @@ interface RawPartialPaper {
   pmcid?: string;
   pmid?: string;
   arxivId?: string;
+  openAlexId?: string;
+  referencedOpenAlexIds?: string[];
   url?: string;
   openAccessPdfUrl?: string;
   isOpenAccess: boolean;
   isPreprint?: boolean;
+  isRetracted?: boolean;
+  editorialAlerts?: PublicEditorialAlert[];
+  venueMetrics?: PublicVenueMetrics;
   citationCount?: number;
   abstract?: string;
   fullTextSnippets?: PublicFullTextSnippet[];
+}
+
+function parseOpenAlexWorkToPartial(
+  w: Record<string, unknown>,
+  query: string,
+): RawPartialPaper | undefined {
+  const title = String(w.display_name ?? w.title ?? "").trim();
+  if (!title) return undefined;
+  const doi = normalizeDoi(typeof w.doi === "string" ? w.doi : undefined);
+  const rawId = typeof w.id === "string" ? w.id.trim() : "";
+  const openAlexId = rawId
+    ? rawId.replace(/^https?:\/\/openalex\.org\//i, "")
+    : undefined;
+  const referencedOpenAlexIds = Array.isArray(w.referenced_works)
+    ? (w.referenced_works as unknown[])
+        .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        .slice(0, 40)
+        .map((x) => x.replace(/^https?:\/\/openalex\.org\//i, ""))
+    : undefined;
+  const authorships = Array.isArray(w.authorships)
+    ? (w.authorships as Array<Record<string, unknown>>)
+    : [];
+  const authors = authorships
+    .map((a) =>
+      String(
+        (a.author as Record<string, unknown> | undefined)?.display_name ?? "",
+      ).trim(),
+    )
+    .filter(Boolean);
+  const primaryLoc = w.primary_location as Record<string, unknown> | undefined;
+  const srcObj = primaryLoc?.source as Record<string, unknown> | undefined;
+  const biblio = w.biblio as Record<string, unknown> | undefined;
+  const oaObj = w.open_access as Record<string, unknown> | undefined;
+  const bestOa = w.best_oa_location as Record<string, unknown> | undefined;
+  const idsObj = w.ids as Record<string, unknown> | undefined;
+  const firstPage = typeof biblio?.first_page === "string" ? biblio.first_page : "";
+  const lastPage = typeof biblio?.last_page === "string" ? biblio.last_page : "";
+  const pdfCandidate =
+    typeof bestOa?.pdf_url === "string" && bestOa.pdf_url.startsWith("https://")
+      ? bestOa.pdf_url
+      : undefined;
+  const rawPmc = typeof idsObj?.pmcid === "string" ? idsObj.pmcid : "";
+  const pmcidMatch = rawPmc.match(/(PMC\d+)/i);
+  const rawPmid = typeof idsObj?.pmid === "string" ? idsObj.pmid : "";
+  const pmidMatch = rawPmid.match(/(\d{4,10})\/?$/);
+  const abstract = reconstructOpenAlexAbstract(
+    w.abstract_inverted_index as Record<string, unknown> | undefined,
+  );
+
+  const isRetracted = Boolean(w.is_retracted === true);
+  const editorialAlerts: PublicEditorialAlert[] = [];
+  if (isRetracted) {
+    editorialAlerts.push({
+      kind: "retracted",
+      label: "OpenAlex 标记该论文已撤稿",
+      source: "openalex",
+    });
+  } else if (/^(?:retracted|retraction\s*[:\s-])/i.test(title)) {
+    editorialAlerts.push({
+      kind: "retracted",
+      label: "题名含撤稿标记",
+      source: "openalex",
+    });
+  } else if (/^(?:erratum|corrigendum|correction\s+to)\b/i.test(title)) {
+    editorialAlerts.push({
+      kind: "erratum",
+      label: "题名含勘误/更正声明",
+      source: "openalex",
+    });
+  }
+
+  let venueMetrics: PublicVenueMetrics | undefined;
+  const summaryStats = srcObj?.summary_stats as
+    | Record<string, unknown>
+    | undefined;
+  const twoYr =
+    typeof summaryStats?.["2yr_mean_citedness"] === "number"
+      ? Math.round(summaryStats["2yr_mean_citedness"] * 100) / 100
+      : undefined;
+  const hIndex =
+    typeof summaryStats?.h_index === "number" ? summaryStats.h_index : undefined;
+  if (twoYr !== undefined || hIndex !== undefined) {
+    venueMetrics = {
+      ...(typeof srcObj?.id === "string" ? { sourceId: srcObj.id } : {}),
+      ...(typeof srcObj?.issn_l === "string" ? { issn: srcObj.issn_l } : {}),
+      ...(typeof srcObj?.display_name === "string"
+        ? { displayName: srcObj.display_name }
+        : {}),
+      ...(twoYr !== undefined ? { twoYearMeanCitedness: twoYr } : {}),
+      ...(hIndex !== undefined ? { hIndex } : {}),
+      ...(typeof srcObj?.works_count === "number"
+        ? { worksCount: srcObj.works_count }
+        : {}),
+      ...(typeof srcObj?.cited_by_count === "number"
+        ? { citedByCount: srcObj.cited_by_count }
+        : {}),
+      ...(typeof srcObj?.is_oa === "boolean" ? { isOa: srcObj.is_oa } : {}),
+      sourceLabel: "OpenAlex 公开统计（非科睿唯安 JIF）",
+    };
+  }
+
+  return {
+    source: "openalex",
+    query,
+    title,
+    authors,
+    year: typeof w.publication_year === "number" ? w.publication_year : undefined,
+    journal: typeof srcObj?.display_name === "string" ? srcObj.display_name : undefined,
+    issn: typeof srcObj?.issn_l === "string" ? srcObj.issn_l : undefined,
+    volume: typeof biblio?.volume === "string" ? biblio.volume : undefined,
+    issue: typeof biblio?.issue === "string" ? biblio.issue : undefined,
+    pages: firstPage
+      ? lastPage && lastPage !== firstPage
+        ? `${firstPage}-${lastPage}`
+        : firstPage
+      : undefined,
+    doi,
+    pmcid: pmcidMatch ? pmcidMatch[1]!.toUpperCase() : undefined,
+    pmid: pmidMatch ? pmidMatch[1] : undefined,
+    openAlexId,
+    referencedOpenAlexIds,
+    url: doi ? `https://doi.org/${doi}` : rawId || undefined,
+    openAccessPdfUrl: pdfCandidate,
+    isOpenAccess: Boolean(oaObj?.is_oa || pdfCandidate),
+    isRetracted: isRetracted || editorialAlerts.some((a) => a.kind === "retracted"),
+    ...(editorialAlerts.length > 0 ? { editorialAlerts } : {}),
+    ...(venueMetrics ? { venueMetrics } : {}),
+    citationCount: typeof w.cited_by_count === "number" ? w.cited_by_count : undefined,
+    abstract,
+  };
 }
 
 async function querySinglePublicSourceBrowser(
@@ -2455,49 +2930,8 @@ async function querySinglePublicSourceBrowser(
           : [];
       const items: RawPartialPaper[] = [];
       for (const w of works) {
-        const title = String(w.display_name ?? w.title ?? "").trim();
-        if (!title) continue;
-        const doi = normalizeDoi(typeof w.doi === "string" ? w.doi : undefined);
-        const authorships = Array.isArray(w.authorships) ? (w.authorships as Array<Record<string, unknown>>) : [];
-        const authors = authorships
-          .map((a) => String((a.author as Record<string, unknown> | undefined)?.display_name ?? "").trim())
-          .filter(Boolean);
-        const primaryLoc = w.primary_location as Record<string, unknown> | undefined;
-        const srcObj = primaryLoc?.source as Record<string, unknown> | undefined;
-        const biblio = w.biblio as Record<string, unknown> | undefined;
-        const oaObj = w.open_access as Record<string, unknown> | undefined;
-        const bestOa = w.best_oa_location as Record<string, unknown> | undefined;
-        const idsObj = w.ids as Record<string, unknown> | undefined;
-        const firstPage = typeof biblio?.first_page === "string" ? biblio.first_page : "";
-        const lastPage = typeof biblio?.last_page === "string" ? biblio.last_page : "";
-        const pdfCandidate =
-          typeof bestOa?.pdf_url === "string" && bestOa.pdf_url.startsWith("https://")
-            ? bestOa.pdf_url
-            : undefined;
-        const rawPmc = typeof idsObj?.pmcid === "string" ? idsObj.pmcid : "";
-        const pmcidMatch = rawPmc.match(/(PMC\d+)/i);
-        const abstract = reconstructOpenAlexAbstract(
-          w.abstract_inverted_index as Record<string, unknown> | undefined,
-        );
-
-        items.push({
-          source,
-          query,
-          title,
-          authors,
-          year: typeof w.publication_year === "number" ? w.publication_year : undefined,
-          journal: typeof srcObj?.display_name === "string" ? srcObj.display_name : undefined,
-          volume: typeof biblio?.volume === "string" ? biblio.volume : undefined,
-          issue: typeof biblio?.issue === "string" ? biblio.issue : undefined,
-          pages: firstPage ? (lastPage && lastPage !== firstPage ? `${firstPage}-${lastPage}` : firstPage) : undefined,
-          doi,
-          pmcid: pmcidMatch ? pmcidMatch[1]!.toUpperCase() : undefined,
-          url: doi ? `https://doi.org/${doi}` : typeof w.id === "string" ? w.id : undefined,
-          openAccessPdfUrl: pdfCandidate,
-          isOpenAccess: Boolean(oaObj?.is_oa || pdfCandidate),
-          citationCount: typeof w.cited_by_count === "number" ? w.cited_by_count : undefined,
-          abstract,
-        });
+        const parsed = parseOpenAlexWorkToPartial(w, query);
+        if (parsed) items.push(parsed);
       }
       return {
         items,
@@ -2550,6 +2984,42 @@ async function querySinglePublicSourceBrowser(
             l.URL.startsWith("https://"),
         );
         const abstract = stripXmlAndHtmlTags(typeof w.abstract === "string" ? w.abstract : undefined) || undefined;
+        const editorialAlerts: PublicEditorialAlert[] = [];
+        const updateTo = Array.isArray(w["update-to"])
+          ? (w["update-to"] as Array<Record<string, unknown>>)
+          : [];
+        const updatedBy = Array.isArray(w["updated-by"])
+          ? (w["updated-by"] as Array<Record<string, unknown>>)
+          : [];
+        for (const upd of [...updateTo, ...updatedBy]) {
+          const updType = String(upd.type ?? upd.label ?? "").toLowerCase();
+          const updDoi = normalizeDoi(typeof upd.DOI === "string" ? upd.DOI : undefined);
+          if (/retract|withdraw/.test(updType)) {
+            editorialAlerts.push({
+              kind: updType.includes("withdraw") ? "withdrawn" : "retracted",
+              label: String(upd.label ?? "Crossref 撤稿声明"),
+              source: "crossref",
+              ...(updDoi ? { updatedDoi: updDoi } : {}),
+            });
+          } else if (/errat|correct|corrigend/.test(updType)) {
+            editorialAlerts.push({
+              kind: "erratum",
+              label: String(upd.label ?? "Crossref 勘误/更正声明"),
+              source: "crossref",
+              ...(updDoi ? { updatedDoi: updDoi } : {}),
+            });
+          } else if (/concern/.test(updType)) {
+            editorialAlerts.push({
+              kind: "concern",
+              label: String(upd.label ?? "Crossref 关注声明"),
+              source: "crossref",
+              ...(updDoi ? { updatedDoi: updDoi } : {}),
+            });
+          }
+        }
+        const isRetracted = editorialAlerts.some(
+          (a) => a.kind === "retracted" || a.kind === "withdrawn",
+        );
 
         items.push({
           source,
@@ -2565,6 +3035,8 @@ async function querySinglePublicSourceBrowser(
           url: doi ? `https://doi.org/${doi}` : typeof w.URL === "string" ? w.URL : undefined,
           openAccessPdfUrl: typeof pdfLink?.URL === "string" ? pdfLink.URL : undefined,
           isOpenAccess: Boolean(pdfLink?.URL),
+          ...(isRetracted ? { isRetracted: true } : {}),
+          ...(editorialAlerts.length > 0 ? { editorialAlerts } : {}),
           citationCount: typeof w["is-referenced-by-count"] === "number" ? w["is-referenced-by-count"] : undefined,
           abstract,
         });
@@ -2722,6 +3194,286 @@ async function querySinglePublicSourceBrowser(
       };
     }
 
+    if (source === "pubmed") {
+      const term = standaloneDoi ? `${standaloneDoi}[DOI]` : query;
+      const esearchUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=${perSourceLimit}&term=${encodeURIComponent(term)}`;
+      const searchRes = await fetchWithTimeout(fetchFn, esearchUrl);
+      if (searchRes.status === 429) {
+        return {
+          items: [],
+          trace: {
+            source,
+            query,
+            status: "rate_limited",
+            count: 0,
+            durationMs: Date.now() - t0,
+            message: "HTTP 429",
+          },
+        };
+      }
+      if (!searchRes.ok) {
+        return {
+          items: [],
+          trace: {
+            source,
+            query,
+            status: "error",
+            count: 0,
+            durationMs: Date.now() - t0,
+            message: `HTTP ${searchRes.status}`,
+          },
+        };
+      }
+      const searchJson = (await searchRes.json()) as {
+        esearchresult?: { idlist?: string[] };
+      };
+      const idList = (searchJson.esearchresult?.idlist ?? [])
+        .map((id) => String(id).trim())
+        .filter((id) => /^\d+$/.test(id))
+        .slice(0, perSourceLimit);
+      if (idList.length === 0) {
+        return {
+          items: [],
+          trace: {
+            source,
+            query,
+            status: "ok",
+            count: 0,
+            durationMs: Date.now() - t0,
+          },
+        };
+      }
+      const summaryUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${encodeURIComponent(idList.join(","))}`;
+      const sumRes = await fetchWithTimeout(fetchFn, summaryUrl);
+      if (!sumRes.ok) {
+        return {
+          items: [],
+          trace: {
+            source,
+            query,
+            status: sumRes.status === 429 ? "rate_limited" : "error",
+            count: 0,
+            durationMs: Date.now() - t0,
+            message: `HTTP ${sumRes.status}`,
+          },
+        };
+      }
+      const sumJson = (await sumRes.json()) as {
+        result?: Record<string, unknown>;
+      };
+      const resultObj = sumJson.result ?? {};
+      const items: RawPartialPaper[] = [];
+      for (const pmid of idList) {
+        const rec = resultObj[pmid] as Record<string, unknown> | undefined;
+        if (!rec || typeof rec !== "object") continue;
+        const title = stripXmlAndHtmlTags(
+          typeof rec.title === "string" ? rec.title : "",
+        ).replace(/\.$/, "");
+        if (!title) continue;
+        const rawAuthors = Array.isArray(rec.authors)
+          ? (rec.authors as Array<Record<string, unknown>>)
+          : [];
+        const authors = rawAuthors
+          .map((a) => String(a.name ?? "").trim())
+          .filter(Boolean);
+        const articleIds = Array.isArray(rec.articleids)
+          ? (rec.articleids as Array<Record<string, unknown>>)
+          : [];
+        const doiEntry = articleIds.find(
+          (aid) => String(aid.idtype ?? "").toLowerCase() === "doi",
+        );
+        const pmcEntry = articleIds.find(
+          (aid) => String(aid.idtype ?? "").toLowerCase() === "pmc",
+        );
+        const doi = normalizeDoi(
+          typeof doiEntry?.value === "string" ? doiEntry.value : undefined,
+        );
+        const rawPmcVal =
+          typeof pmcEntry?.value === "string" ? pmcEntry.value.trim() : "";
+        const pmcid = /^PMC\d+$/i.test(rawPmcVal)
+          ? rawPmcVal.toUpperCase()
+          : /^\d+$/.test(rawPmcVal)
+            ? `PMC${rawPmcVal}`
+            : undefined;
+        const pubDate = typeof rec.pubdate === "string" ? rec.pubdate : "";
+        const yearMatch = pubDate.match(/\b(19\d{2}|20\d{2})\b/);
+        const pubTypes = Array.isArray(rec.pubtype)
+          ? (rec.pubtype as unknown[]).map((x) => String(x).toLowerCase())
+          : [];
+        const editorialAlerts: PublicEditorialAlert[] = [];
+        let isRetracted = false;
+        if (pubTypes.some((pt) => pt.includes("retracted") || pt.includes("retraction"))) {
+          isRetracted = true;
+          editorialAlerts.push({
+            kind: "retracted",
+            label: "PubMed 撤稿标记",
+            source: "pubmed",
+          });
+        } else if (pubTypes.some((pt) => pt.includes("erratum"))) {
+          editorialAlerts.push({
+            kind: "erratum",
+            label: "PubMed 勘误声明",
+            source: "pubmed",
+          });
+        } else if (pubTypes.some((pt) => pt.includes("concern"))) {
+          editorialAlerts.push({
+            kind: "concern",
+            label: "PubMed 关注声明",
+            source: "pubmed",
+          });
+        }
+
+        const journal =
+          (typeof rec.fulljournalname === "string" && rec.fulljournalname.trim()) ||
+          (typeof rec.source === "string" && rec.source.trim()) ||
+          undefined;
+
+        items.push({
+          source,
+          query,
+          title,
+          authors,
+          year: yearMatch ? Number(yearMatch[1]) : undefined,
+          journal,
+          volume: typeof rec.volume === "string" && rec.volume ? rec.volume : undefined,
+          issue: typeof rec.issue === "string" && rec.issue ? rec.issue : undefined,
+          pages: typeof rec.pages === "string" && rec.pages ? rec.pages : undefined,
+          doi,
+          pmcid,
+          pmid,
+          url: doi
+            ? `https://doi.org/${doi}`
+            : `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,
+          openAccessPdfUrl: pmcid
+            ? `https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmcid}&blobtype=pdf`
+            : undefined,
+          isOpenAccess: Boolean(pmcid),
+          ...(isRetracted ? { isRetracted: true } : {}),
+          ...(editorialAlerts.length > 0 ? { editorialAlerts } : {}),
+        });
+      }
+      return {
+        items,
+        trace: {
+          source,
+          query,
+          status: "ok",
+          count: items.length,
+          durationMs: Date.now() - t0,
+        },
+      };
+    }
+
+    if (source === "dblp") {
+      const dblpQuery = standaloneDoi ?? query;
+      const dblpUrl = `https://dblp.org/search/publ/api?q=${encodeURIComponent(dblpQuery)}&h=${perSourceLimit}&format=json`;
+      const dblpRes = await fetchWithTimeout(fetchFn, dblpUrl);
+      if (dblpRes.status === 429) {
+        return {
+          items: [],
+          trace: {
+            source,
+            query,
+            status: "rate_limited",
+            count: 0,
+            durationMs: Date.now() - t0,
+            message: "HTTP 429",
+          },
+        };
+      }
+      if (!dblpRes.ok) {
+        return {
+          items: [],
+          trace: {
+            source,
+            query,
+            status: "error",
+            count: 0,
+            durationMs: Date.now() - t0,
+            message: `HTTP ${dblpRes.status}`,
+          },
+        };
+      }
+      const dblpJson = (await dblpRes.json()) as {
+        result?: {
+          hits?: {
+            hit?: Array<{ info?: Record<string, unknown> }>;
+          };
+        };
+      };
+      const hits = dblpJson.result?.hits?.hit ?? [];
+      const items: RawPartialPaper[] = [];
+      for (const hit of hits) {
+        const info = hit.info;
+        if (!info || typeof info !== "object") continue;
+        const title = stripXmlAndHtmlTags(
+          typeof info.title === "string" ? info.title : "",
+        ).replace(/\.$/, "");
+        if (!title) continue;
+        const rawAuthorField = (
+          info.authors as { author?: unknown } | undefined
+        )?.author;
+        const rawAuthorList = Array.isArray(rawAuthorField)
+          ? rawAuthorField
+          : rawAuthorField
+            ? [rawAuthorField]
+            : [];
+        const authors = rawAuthorList
+          .map((a) => {
+            if (typeof a === "string") return a.trim();
+            if (a && typeof a === "object" && "text" in a) {
+              return String((a as { text?: unknown }).text ?? "").trim();
+            }
+            return "";
+          })
+          .filter(Boolean);
+        const doi = normalizeDoi(
+          typeof info.doi === "string" ? info.doi : undefined,
+        );
+        const yearNum = Number(info.year);
+        const venueRaw = info.venue;
+        const journal = Array.isArray(venueRaw)
+          ? venueRaw.map((v) => String(v)).join(" / ")
+          : typeof venueRaw === "string" && venueRaw.trim()
+            ? venueRaw.trim()
+            : undefined;
+        const eeRaw = Array.isArray(info.ee) ? info.ee[0] : info.ee;
+        const eeUrl =
+          typeof eeRaw === "string" && eeRaw.startsWith("https://")
+            ? eeRaw
+            : typeof info.url === "string" && info.url.startsWith("https://")
+              ? info.url
+              : undefined;
+        const isOa =
+          String(info.access ?? "").toLowerCase() === "open" ||
+          Boolean(eeUrl && /arxiv\.org|openreview\.net/i.test(eeUrl));
+
+        items.push({
+          source,
+          query,
+          title,
+          authors,
+          year: Number.isInteger(yearNum) && yearNum > 1900 ? yearNum : undefined,
+          journal,
+          volume: typeof info.volume === "string" ? info.volume : undefined,
+          pages: typeof info.pages === "string" ? info.pages : undefined,
+          doi,
+          url: doi ? `https://doi.org/${doi}` : eeUrl,
+          isOpenAccess: isOa,
+        });
+      }
+      return {
+        items,
+        trace: {
+          source,
+          query,
+          status: "ok",
+          count: items.length,
+          durationMs: Date.now() - t0,
+        },
+      };
+    }
+
     // Semantic Scholar
     const s2Url = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(query)}&limit=${perSourceLimit}&fields=title,abstract,year,venue,authors,citationCount,isOpenAccess,openAccessPdf,externalIds`;
     const s2Res = await fetchWithTimeout(fetchFn, s2Url);
@@ -2868,6 +3620,7 @@ export async function browserFetchPublicPaperLookup(
     authors: string[];
     year?: number;
     journal?: string;
+    issn?: string;
     volume?: string;
     issue?: string;
     pages?: string;
@@ -2875,10 +3628,15 @@ export async function browserFetchPublicPaperLookup(
     pmcid?: string;
     pmid?: string;
     arxivId?: string;
+    openAlexId?: string;
+    referencedOpenAlexIds?: string[];
     url?: string;
     openAccessPdfUrl?: string;
     isOpenAccess: boolean;
     isPreprint?: boolean;
+    isRetracted?: boolean;
+    editorialAlerts: PublicEditorialAlert[];
+    venueMetrics?: PublicVenueMetrics;
     citationCount?: number;
     abstract?: string;
     fullTextSnippets: PublicFullTextSnippet[];
@@ -2909,15 +3667,37 @@ export async function browserFetchPublicPaperLookup(
       if (!existing.journal || existing.journal === "arXiv Preprint") {
         existing.journal = raw.journal ?? existing.journal;
       }
+      existing.issn ??= raw.issn;
       existing.volume ??= raw.volume;
       existing.issue ??= raw.issue;
       existing.pages ??= raw.pages;
       existing.pmcid ??= raw.pmcid;
       existing.pmid ??= raw.pmid;
       existing.arxivId ??= raw.arxivId;
+      existing.openAlexId ??= raw.openAlexId;
+      if (
+        raw.referencedOpenAlexIds?.length &&
+        (!existing.referencedOpenAlexIds ||
+          raw.referencedOpenAlexIds.length > existing.referencedOpenAlexIds.length)
+      ) {
+        existing.referencedOpenAlexIds = raw.referencedOpenAlexIds;
+      }
       existing.url ??= raw.url;
       existing.openAccessPdfUrl ??= raw.openAccessPdfUrl;
       existing.isOpenAccess = existing.isOpenAccess || raw.isOpenAccess;
+      if (raw.isRetracted) existing.isRetracted = true;
+      if (raw.editorialAlerts?.length) {
+        for (const alert of raw.editorialAlerts) {
+          if (
+            !existing.editorialAlerts.some(
+              (a) => a.kind === alert.kind && a.source === alert.source,
+            )
+          ) {
+            existing.editorialAlerts.push(alert);
+          }
+        }
+      }
+      existing.venueMetrics ??= raw.venueMetrics;
       if (raw.isPreprint !== undefined) {
         existing.isPreprint = Boolean(existing.isPreprint && raw.isPreprint);
       }
@@ -2939,11 +3719,14 @@ export async function browserFetchPublicPaperLookup(
           ? `doi:${doiKey}`
           : raw.arxivId
             ? `arxiv:${raw.arxivId}`
-            : `title:${titleKey.slice(0, 40) || fusedList.length + 1}`,
+            : raw.pmid
+              ? `pmid:${raw.pmid}`
+              : `title:${titleKey.slice(0, 40) || fusedList.length + 1}`,
         title: raw.title,
         authors: raw.authors,
         year: raw.year,
         journal: raw.journal,
+        issn: raw.issn,
         volume: raw.volume,
         issue: raw.issue,
         pages: raw.pages,
@@ -2951,10 +3734,15 @@ export async function browserFetchPublicPaperLookup(
         pmcid: raw.pmcid,
         pmid: raw.pmid,
         arxivId: raw.arxivId,
+        openAlexId: raw.openAlexId,
+        referencedOpenAlexIds: raw.referencedOpenAlexIds,
         url: raw.url,
         openAccessPdfUrl: raw.openAccessPdfUrl,
         isOpenAccess: raw.isOpenAccess,
         isPreprint: raw.isPreprint,
+        isRetracted: raw.isRetracted,
+        editorialAlerts: [...(raw.editorialAlerts ?? [])],
+        venueMetrics: raw.venueMetrics,
         citationCount: raw.citationCount,
         abstract: raw.abstract,
         fullTextSnippets: [...(raw.fullTextSnippets ?? [])],
@@ -3060,6 +3848,7 @@ export async function browserFetchPublicPaperLookup(
       authors: item.authors,
       ...(item.year !== undefined ? { year: item.year } : {}),
       ...(item.journal ? { journal: item.journal } : {}),
+      ...(item.issn ? { issn: item.issn } : {}),
       ...(item.volume ? { volume: item.volume } : {}),
       ...(item.issue ? { issue: item.issue } : {}),
       ...(item.pages ? { pages: item.pages } : {}),
@@ -3067,10 +3856,19 @@ export async function browserFetchPublicPaperLookup(
       ...(item.pmcid ? { pmcid: item.pmcid } : {}),
       ...(item.pmid ? { pmid: item.pmid } : {}),
       ...(item.arxivId ? { arxivId: item.arxivId } : {}),
+      ...(item.openAlexId ? { openAlexId: item.openAlexId } : {}),
+      ...(item.referencedOpenAlexIds?.length
+        ? { referencedOpenAlexIds: item.referencedOpenAlexIds }
+        : {}),
       ...(item.url ? { url: item.url } : {}),
       ...(item.openAccessPdfUrl ? { openAccessPdfUrl: item.openAccessPdfUrl } : {}),
       isOpenAccess: item.isOpenAccess,
       ...(item.isPreprint ? { isPreprint: true } : {}),
+      ...(item.isRetracted ? { isRetracted: true } : {}),
+      ...(item.editorialAlerts.length > 0
+        ? { editorialAlerts: item.editorialAlerts }
+        : {}),
+      ...(item.venueMetrics ? { venueMetrics: item.venueMetrics } : {}),
       ...(item.citationCount !== undefined ? { citationCount: item.citationCount } : {}),
       ...(item.abstract ? { abstract: item.abstract } : {}),
       fullTextSnippets: snippets,
@@ -3088,6 +3886,9 @@ export async function browserFetchPublicPaperLookup(
 
   const limit = Math.max(1, request.limit ?? 18);
   const finalItems = scoredItems.slice(0, limit);
+  const retractedOrAlertCount = finalItems.filter(
+    (it) => it.isRetracted || (it.editorialAlerts && it.editorialAlerts.length > 0),
+  ).length;
 
   return {
     query: request.query,
@@ -3098,6 +3899,7 @@ export async function browserFetchPublicPaperLookup(
     totalRawHits: rawPartials.length,
     deduplicatedCount: filtered.length,
     openAccessCount: filtered.filter((it) => it.isOpenAccess).length,
+    retractedOrAlertCount,
     durationMs: Date.now() - startedAt,
   };
 }
@@ -3147,5 +3949,831 @@ export async function runPublicPaperLookupClient(
   return {
     ...response,
     items: enrichedItems,
+  };
+}
+
+// ============================================================================
+// Project Lookup History Snapshots & Incremental Watch (`NEW` Diffing)
+// ============================================================================
+
+export const MAX_LOOKUP_SNAPSHOTS_PER_PROJECT = 30;
+
+export interface PaperLookupSnapshot {
+  readonly id: string;
+  readonly projectId: string;
+  readonly query: string;
+  readonly normalizedQuery: string;
+  readonly response: PublicPaperLookupResponse;
+  readonly selectedMatrixIds: readonly string[];
+  readonly seenPaperKeys: readonly string[];
+  readonly pinned: boolean;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly lastNewCount?: number;
+}
+
+const fallbackSnapshotMemoryStore = new Map<string, string>();
+
+function snapshotStorageKey(projectId: string): string {
+  return projectStorageKey(
+    `paper-lookup-snapshots.${(projectId || "default-workspace").trim()}`,
+  );
+}
+
+function readRawSnapshotListJson(projectId: string): string | null {
+  const key = snapshotStorageKey(projectId);
+  try {
+    if (typeof localStorage !== "undefined" && localStorage !== null) {
+      return readBrandedStorage(localStorage, key);
+    }
+  } catch {
+    /* fallback to memory */
+  }
+  return fallbackSnapshotMemoryStore.get(key) ?? null;
+}
+
+function writeRawSnapshotListJson(
+  projectId: string,
+  snapshots: readonly PaperLookupSnapshot[],
+): void {
+  const key = snapshotStorageKey(projectId);
+  const serialized = JSON.stringify(snapshots);
+  fallbackSnapshotMemoryStore.set(key, serialized);
+  try {
+    if (typeof localStorage !== "undefined" && localStorage !== null) {
+      if (snapshots.length === 0) {
+        clearBrandedStorage(localStorage, key);
+      } else {
+        localStorage.setItem(key, serialized);
+      }
+    }
+  } catch {
+    /* keep in-memory copy if storage quota reached */
+  }
+}
+
+export function normalizeLookupQueryKey(query: string): string {
+  return query.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function makeLookupPaperKey(
+  item: Pick<PublicLookupPaperItem, "id" | "doi" | "title" | "arxivId" | "pmid">,
+): string {
+  const doi = normalizeDoi(item.doi);
+  if (doi) return `doi:${doi}`;
+  if (item.arxivId) {
+    return `arxiv:${item.arxivId.replace(/v\d+$/i, "").toLowerCase()}`;
+  }
+  if (item.pmid) {
+    return `pmid:${item.pmid.trim()}`;
+  }
+  const titleKey = normalizeTitleKey(item.title);
+  if (titleKey.length >= 6) return `title:${titleKey}`;
+  return `id:${item.id}`;
+}
+
+export function computeIncrementalNewPaperKeys(
+  previousItems: ReadonlyArray<
+    | Pick<PublicLookupPaperItem, "id" | "doi" | "title" | "arxivId" | "pmid">
+    | string
+  >,
+  nextItems: ReadonlyArray<
+    Pick<PublicLookupPaperItem, "id" | "doi" | "title" | "arxivId" | "pmid">
+  >,
+): string[] {
+  const seenKeys = new Set<string>();
+  const seenDois = new Set<string>();
+  const seenTitles = new Set<string>();
+
+  for (const prev of previousItems) {
+    if (typeof prev === "string") {
+      const trimmed = prev.trim();
+      if (!trimmed) continue;
+      seenKeys.add(trimmed);
+      if (trimmed.startsWith("doi:")) {
+        seenDois.add(trimmed.slice(4));
+      } else if (trimmed.startsWith("title:")) {
+        seenTitles.add(trimmed.slice(6));
+      }
+      continue;
+    }
+    seenKeys.add(makeLookupPaperKey(prev));
+    seenKeys.add(prev.id);
+    const d = normalizeDoi(prev.doi);
+    if (d) seenDois.add(d);
+    const t = normalizeTitleKey(prev.title);
+    if (t.length >= 8) seenTitles.add(t);
+  }
+
+  const newKeys: string[] = [];
+  for (const next of nextItems) {
+    const key = makeLookupPaperKey(next);
+    const d = normalizeDoi(next.doi);
+    const t = normalizeTitleKey(next.title);
+    const alreadySeen =
+      seenKeys.has(key) ||
+      seenKeys.has(next.id) ||
+      Boolean(d && seenDois.has(d)) ||
+      Boolean(t.length >= 8 && seenTitles.has(t));
+    if (!alreadySeen && !newKeys.includes(key)) {
+      newKeys.push(key);
+    }
+  }
+  return newKeys;
+}
+
+function sortAndTrimSnapshots(
+  list: readonly PaperLookupSnapshot[],
+): PaperLookupSnapshot[] {
+  const pinned = list
+    .filter((s) => s.pinned)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const unpinned = list
+    .filter((s) => !s.pinned)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  return [...pinned, ...unpinned].slice(0, MAX_LOOKUP_SNAPSHOTS_PER_PROJECT);
+}
+
+export function listLookupSnapshots(projectId: string): PaperLookupSnapshot[] {
+  const raw = readRawSnapshotListJson(projectId);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed.filter(
+      (item): item is PaperLookupSnapshot =>
+        Boolean(
+          item &&
+            typeof item === "object" &&
+            typeof (item as PaperLookupSnapshot).id === "string" &&
+            typeof (item as PaperLookupSnapshot).query === "string" &&
+            (item as PaperLookupSnapshot).response &&
+            Array.isArray((item as PaperLookupSnapshot).response.items),
+        ),
+    );
+    return sortAndTrimSnapshots(valid);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLookupSnapshot(input: {
+  readonly projectId: string;
+  readonly query: string;
+  readonly response: PublicPaperLookupResponse;
+  readonly selectedMatrixIds?: readonly string[];
+  readonly pinned?: boolean;
+  readonly snapshotId?: string;
+  readonly lastNewCount?: number;
+}): PaperLookupSnapshot {
+  const projectId = (input.projectId || "default-workspace").trim();
+  const cleanQuery = input.query.trim() || input.response.query.trim();
+  const normalizedQuery = normalizeLookupQueryKey(cleanQuery);
+  const existing = listLookupSnapshots(projectId);
+  const now = Date.now();
+
+  const incomingKeys = input.response.items.map(makeLookupPaperKey);
+
+  const matchIdx = input.snapshotId
+    ? existing.findIndex((s) => s.id === input.snapshotId)
+    : existing.findIndex(
+        (s) => !s.pinned && s.normalizedQuery === normalizedQuery,
+      );
+
+  let saved: PaperLookupSnapshot;
+  let nextList: PaperLookupSnapshot[];
+
+  if (matchIdx !== -1) {
+    const prev = existing[matchIdx]!;
+    const mergedKeys = [...new Set([...prev.seenPaperKeys, ...incomingKeys])];
+    saved = {
+      ...prev,
+      query: cleanQuery,
+      normalizedQuery,
+      response: input.response,
+      selectedMatrixIds:
+        input.selectedMatrixIds ?? prev.selectedMatrixIds,
+      seenPaperKeys: mergedKeys,
+      pinned: input.pinned ?? prev.pinned,
+      updatedAt: now,
+      ...(input.lastNewCount !== undefined
+        ? { lastNewCount: input.lastNewCount }
+        : {}),
+    };
+    nextList = [
+      saved,
+      ...existing.filter((_, idx) => idx !== matchIdx),
+    ];
+  } else {
+    saved = {
+      id:
+        input.snapshotId ??
+        `snap-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      projectId,
+      query: cleanQuery,
+      normalizedQuery,
+      response: input.response,
+      selectedMatrixIds: [...(input.selectedMatrixIds ?? [])],
+      seenPaperKeys: [...new Set(incomingKeys)],
+      pinned: Boolean(input.pinned),
+      createdAt: now,
+      updatedAt: now,
+      ...(input.lastNewCount !== undefined
+        ? { lastNewCount: input.lastNewCount }
+        : {}),
+    };
+    nextList = [saved, ...existing];
+  }
+
+  const trimmed = sortAndTrimSnapshots(nextList);
+  writeRawSnapshotListJson(projectId, trimmed);
+  return saved;
+}
+
+export function togglePinLookupSnapshot(
+  projectId: string,
+  snapshotId: string,
+): PaperLookupSnapshot[] {
+  const existing = listLookupSnapshots(projectId);
+  const updated = existing.map((snap) =>
+    snap.id === snapshotId
+      ? { ...snap, pinned: !snap.pinned, updatedAt: Date.now() }
+      : snap,
+  );
+  const sorted = sortAndTrimSnapshots(updated);
+  writeRawSnapshotListJson(projectId, sorted);
+  return sorted;
+}
+
+export function deleteLookupSnapshot(
+  projectId: string,
+  snapshotId: string,
+): PaperLookupSnapshot[] {
+  const existing = listLookupSnapshots(projectId);
+  const filtered = existing.filter((snap) => snap.id !== snapshotId);
+  writeRawSnapshotListJson(projectId, filtered);
+  return filtered;
+}
+
+export function clearLookupSnapshots(projectId?: string): void {
+  if (projectId) {
+    writeRawSnapshotListJson(projectId, []);
+    fallbackSnapshotMemoryStore.delete(snapshotStorageKey(projectId));
+    return;
+  }
+  fallbackSnapshotMemoryStore.clear();
+}
+
+// ============================================================================
+// Client Fallbacks: Citation Snowballing & Batch Bibliography Verification
+// ============================================================================
+
+function partialToLookupPaperItem(raw: RawPartialPaper): PublicLookupPaperItem {
+  const doiKey = normalizeDoi(raw.doi);
+  const titleKey = normalizeTitleKey(raw.title);
+  const snippets: PublicFullTextSnippet[] =
+    raw.fullTextSnippets && raw.fullTextSnippets.length > 0
+      ? raw.fullTextSnippets
+      : raw.abstract
+        ? [
+            {
+              section: "Abstract",
+              text:
+                raw.abstract.length > 360
+                  ? `${raw.abstract.slice(0, 360).trim()}…`
+                  : raw.abstract,
+              source:
+                raw.source === "openalex" ? "openalex-abstract" : "abstract",
+            },
+          ]
+        : [];
+  return {
+    id: doiKey
+      ? `doi:${doiKey}`
+      : raw.openAlexId
+        ? `oa:${raw.openAlexId}`
+        : `title:${titleKey.slice(0, 40) || "item"}`,
+    title: raw.title,
+    authors: raw.authors,
+    ...(raw.year !== undefined ? { year: raw.year } : {}),
+    ...(raw.journal ? { journal: raw.journal } : {}),
+    ...(raw.issn ? { issn: raw.issn } : {}),
+    ...(raw.volume ? { volume: raw.volume } : {}),
+    ...(raw.issue ? { issue: raw.issue } : {}),
+    ...(raw.pages ? { pages: raw.pages } : {}),
+    ...(doiKey ? { doi: doiKey } : {}),
+    ...(raw.pmcid ? { pmcid: raw.pmcid } : {}),
+    ...(raw.pmid ? { pmid: raw.pmid } : {}),
+    ...(raw.arxivId ? { arxivId: raw.arxivId } : {}),
+    ...(raw.openAlexId ? { openAlexId: raw.openAlexId } : {}),
+    ...(raw.referencedOpenAlexIds?.length
+      ? { referencedOpenAlexIds: raw.referencedOpenAlexIds }
+      : {}),
+    ...(raw.url ? { url: raw.url } : {}),
+    ...(raw.openAccessPdfUrl ? { openAccessPdfUrl: raw.openAccessPdfUrl } : {}),
+    isOpenAccess: raw.isOpenAccess,
+    ...(raw.isPreprint ? { isPreprint: true } : {}),
+    ...(raw.isRetracted ? { isRetracted: true } : {}),
+    ...(raw.editorialAlerts?.length
+      ? { editorialAlerts: raw.editorialAlerts }
+      : {}),
+    ...(raw.venueMetrics ? { venueMetrics: raw.venueMetrics } : {}),
+    ...(raw.citationCount !== undefined
+      ? { citationCount: raw.citationCount }
+      : {}),
+    ...(raw.abstract ? { abstract: raw.abstract } : {}),
+    fullTextSnippets: snippets,
+    matchedSources: [raw.source],
+    matchedQueries: [raw.query],
+    relevanceScore: Math.round(
+      (20 + Math.min(24, Math.log10((raw.citationCount ?? 0) + 1) * 8)) * 10,
+    ) / 10,
+  };
+}
+
+export async function browserFetchPublicSnowball(
+  request: PublicPaperSnowballRequest,
+  fetchFn: typeof fetch | undefined = typeof globalThis.fetch === "function"
+    ? globalThis.fetch.bind(globalThis)
+    : undefined,
+): Promise<PublicPaperSnowballResponse> {
+  const startedAt = Date.now();
+  const limitPerDirection = Math.min(20, Math.max(4, request.limitPerDirection ?? 10));
+  const seeds = request.seeds.slice(0, 8);
+
+  if (!fetchFn || seeds.length === 0) {
+    return {
+      seedsCount: seeds.length,
+      references: [],
+      citations: [],
+      coCitedFoundations: [],
+      coCitingFrontiers: [],
+      sourcesUsed: [],
+      durationMs: Date.now() - startedAt,
+    };
+  }
+
+  interface ResolvedSeed {
+    readonly title: string;
+    readonly openAlexId: string;
+    readonly referencedIds: readonly string[];
+  }
+
+  const resolvedSeeds: ResolvedSeed[] = [];
+  await Promise.allSettled(
+    seeds.map(async (seed) => {
+      const cleanId = seed.openAlexId
+        ?.trim()
+        .replace(/^https?:\/\/openalex\.org\//i, "");
+      if (cleanId && seed.referencedOpenAlexIds && seed.referencedOpenAlexIds.length > 0) {
+        resolvedSeeds.push({
+          title: seed.title,
+          openAlexId: cleanId,
+          referencedIds: seed.referencedOpenAlexIds.map((r) =>
+            r.replace(/^https?:\/\/openalex\.org\//i, ""),
+          ),
+        });
+        return;
+      }
+      const cleanDoi = normalizeDoi(seed.doi);
+      const url = cleanId
+        ? `https://api.openalex.org/works/${encodeURIComponent(cleanId)}`
+        : cleanDoi
+          ? `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(cleanDoi)}`
+          : `https://api.openalex.org/works?search=${encodeURIComponent(seed.title)}&per-page=1`;
+      const res = await fetchWithTimeout(fetchFn, url, 7_500);
+      if (!res.ok) return;
+      const json = (await res.json()) as Record<string, unknown>;
+      const work = Array.isArray(json.results)
+        ? (json.results[0] as Record<string, unknown> | undefined)
+        : json.id
+          ? json
+          : undefined;
+      if (!work) return;
+      const parsed = parseOpenAlexWorkToPartial(work, seed.title);
+      if (parsed?.openAlexId) {
+        resolvedSeeds.push({
+          title: seed.title || parsed.title,
+          openAlexId: parsed.openAlexId,
+          referencedIds: parsed.referencedOpenAlexIds ?? [],
+        });
+      }
+    }),
+  );
+
+  const seedDoiSet = new Set(
+    seeds.map((s) => normalizeDoi(s.doi)).filter((d): d is string => Boolean(d)),
+  );
+  const seedOaIdSet = new Set(resolvedSeeds.map((s) => s.openAlexId));
+
+  const refMap = new Map<
+    string,
+    { item: PublicLookupPaperItem; seedTitles: Set<string> }
+  >();
+  const citMap = new Map<
+    string,
+    { item: PublicLookupPaperItem; seedTitles: Set<string> }
+  >();
+
+  await Promise.allSettled(
+    resolvedSeeds.map(async (seed) => {
+      const refIds = seed.referencedIds
+        .filter((id) => !seedOaIdSet.has(id))
+        .slice(0, limitPerDirection);
+      const tasks: Promise<void>[] = [];
+
+      if (refIds.length > 0) {
+        tasks.push(
+          (async () => {
+            const refUrl = `https://api.openalex.org/works?filter=openalex_id:${encodeURIComponent(refIds.join("|"))}&per-page=${limitPerDirection}`;
+            const res = await fetchWithTimeout(fetchFn, refUrl, 7_500);
+            if (!res.ok) return;
+            const data = (await res.json()) as {
+              results?: Array<Record<string, unknown>>;
+            };
+            for (const w of data.results ?? []) {
+              const raw = parseOpenAlexWorkToPartial(w, seed.title);
+              if (!raw) continue;
+              const item = partialToLookupPaperItem(raw);
+              if (
+                (item.doi && seedDoiSet.has(item.doi)) ||
+                (item.openAlexId && seedOaIdSet.has(item.openAlexId))
+              ) {
+                continue;
+              }
+              const key = makeLookupPaperKey(item);
+              const existing = refMap.get(key);
+              if (existing) {
+                existing.seedTitles.add(seed.title);
+              } else {
+                refMap.set(key, {
+                  item,
+                  seedTitles: new Set([seed.title]),
+                });
+              }
+            }
+          })(),
+        );
+      }
+
+      tasks.push(
+        (async () => {
+          const citUrl = `https://api.openalex.org/works?filter=cites:${encodeURIComponent(seed.openAlexId)}&sort=cited_by_count:desc&per-page=${limitPerDirection}`;
+          const res = await fetchWithTimeout(fetchFn, citUrl, 7_500);
+          if (!res.ok) return;
+          const data = (await res.json()) as {
+            results?: Array<Record<string, unknown>>;
+          };
+          for (const w of data.results ?? []) {
+            const raw = parseOpenAlexWorkToPartial(w, seed.title);
+            if (!raw) continue;
+            const item = partialToLookupPaperItem(raw);
+            if (
+              (item.doi && seedDoiSet.has(item.doi)) ||
+              (item.openAlexId && seedOaIdSet.has(item.openAlexId))
+            ) {
+              continue;
+            }
+            const key = makeLookupPaperKey(item);
+            const existing = citMap.get(key);
+            if (existing) {
+              existing.seedTitles.add(seed.title);
+            } else {
+              citMap.set(key, {
+                item,
+                seedTitles: new Set([seed.title]),
+              });
+            }
+          }
+        })(),
+      );
+
+      await Promise.allSettled(tasks);
+    }),
+  );
+
+  const toNodes = (
+    entries: Iterable<{ item: PublicLookupPaperItem; seedTitles: Set<string> }>,
+    relation: PublicSnowballNode["relation"],
+    minConnections = 1,
+  ): PublicSnowballNode[] => {
+    const out: PublicSnowballNode[] = [];
+    for (const entry of entries) {
+      if (entry.seedTitles.size < minConnections) continue;
+      out.push({
+        item: entry.item,
+        relation,
+        connectedSeedTitles: [...entry.seedTitles],
+        connectionCount: entry.seedTitles.size,
+      });
+    }
+    out.sort(
+      (a, b) =>
+        b.connectionCount - a.connectionCount ||
+        (b.item.citationCount ?? 0) - (a.item.citationCount ?? 0) ||
+        (b.item.year ?? 0) - (a.item.year ?? 0),
+    );
+    return out.slice(0, limitPerDirection);
+  };
+
+  return {
+    seedsCount: seeds.length,
+    coCitedFoundations:
+      seeds.length >= 2
+        ? toNodes(refMap.values(), "co_cited_foundation", 2)
+        : [],
+    coCitingFrontiers:
+      seeds.length >= 2
+        ? toNodes(citMap.values(), "co_citing_frontier", 2)
+        : [],
+    references: toNodes(refMap.values(), "reference", 1),
+    citations: toNodes(citMap.values(), "citation", 1),
+    sourcesUsed: resolvedSeeds.length > 0 ? ["OpenAlex"] : [],
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+export async function runPublicPaperSnowballClient(
+  request: PublicPaperSnowballRequest,
+  options: {
+    readonly literature?: PublicLiteratureCapableAPI;
+    readonly localPapers?: readonly Paper[];
+    readonly literatureRecords?: readonly UnifiedLiteratureRecord[];
+    readonly fetchFn?: typeof fetch;
+  } = {},
+): Promise<PublicPaperSnowballResponse> {
+  const lit =
+    options.literature ??
+    (typeof window !== "undefined"
+      ? (window.illuminate?.literature as PublicLiteratureCapableAPI | undefined)
+      : undefined);
+
+  const response =
+    typeof lit?.publicSnowball === "function"
+      ? await lit.publicSnowball(request)
+      : await browserFetchPublicSnowball(request, options.fetchFn);
+
+  if (!options.localPapers || options.localPapers.length === 0) {
+    return response;
+  }
+
+  const enrichNodes = (nodes: readonly PublicSnowballNode[]) =>
+    nodes.map((node) => {
+      if (node.item.localPreviewPaperId) return node;
+      const matched = findMatchingLocalPaperForLookupItem(
+        node.item,
+        options.localPapers!,
+        options.literatureRecords,
+      );
+      return matched
+        ? {
+            ...node,
+            item: { ...node.item, localPreviewPaperId: matched.id },
+          }
+        : node;
+    });
+
+  return {
+    ...response,
+    references: enrichNodes(response.references),
+    citations: enrichNodes(response.citations),
+    coCitedFoundations: enrichNodes(response.coCitedFoundations),
+    coCitingFrontiers: enrichNodes(response.coCitingFrontiers),
+  };
+}
+
+function computeTitleTokenSimilarity(a: string, b: string): number {
+  const tokenize = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fff]+/gu, " ")
+      .split(/\s+/)
+      .filter((t) => t.length >= 2 && !DOMAIN_STOPWORDS.has(t));
+  const tokA = new Set(tokenize(a));
+  const tokB = new Set(tokenize(b));
+  if (tokA.size === 0 || tokB.size === 0) {
+    const na = normalizeTitleKey(a);
+    const nb = normalizeTitleKey(b);
+    return na && nb && (na.includes(nb) || nb.includes(na)) ? 0.9 : 0;
+  }
+  let inter = 0;
+  for (const t of tokA) {
+    if (tokB.has(t)) inter += 1;
+  }
+  return (2 * inter) / (tokA.size + tokB.size);
+}
+
+function extractFirstAuthorSurname(author: string): string {
+  const clean = author.replace(/[.,]/g, " ").trim().toLowerCase();
+  if (!clean) return "";
+  if (/[\u4e00-\u9fff]/u.test(clean)) return clean.replace(/\s+/g, "");
+  const parts = clean.split(/\s+/).filter((p) => p.length >= 2);
+  return parts[0] ?? clean;
+}
+
+export async function browserVerifyPublicBibliography(
+  request: PublicBibliographyVerifyRequest,
+  fetchFn: typeof fetch | undefined = typeof globalThis.fetch === "function"
+    ? globalThis.fetch.bind(globalThis)
+    : undefined,
+): Promise<PublicBibliographyVerifyResponse> {
+  const startedAt = Date.now();
+  const candidates: readonly PublicBibliographyCandidate[] =
+    request.candidates && request.candidates.length > 0
+      ? request.candidates
+      : parseRawBibliographyInput(request.rawInput ?? "");
+
+  if (candidates.length === 0) {
+    return {
+      totalCount: 0,
+      verifiedCount: 0,
+      mismatchCount: 0,
+      notFoundCount: 0,
+      retractedCount: 0,
+      openAccessCount: 0,
+      results: [],
+      durationMs: Date.now() - startedAt,
+    };
+  }
+
+  const results: PublicBibliographyVerifyItemResult[] = [];
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const cand = candidates[i]!;
+    const cleanDoi = normalizeDoi(cleanDoiString(cand.parsedDoi));
+    const lookupQuery =
+      cleanDoi ?? cand.parsedTitle ?? cand.rawText.slice(0, 140);
+
+    const lookupRes = await browserFetchPublicPaperLookup(
+      {
+        query: lookupQuery,
+        sources: ["openalex", "crossref", "pubmed"],
+        limit: 5,
+        includeFullTextSnippets: false,
+      },
+      fetchFn,
+    );
+
+    let matched: PublicLookupPaperItem | undefined;
+    if (cleanDoi) {
+      matched = lookupRes.items.find(
+        (it) => normalizeDoi(it.doi) === cleanDoi,
+      );
+    }
+    if (!matched && cand.parsedTitle) {
+      let bestSim = 0;
+      for (const it of lookupRes.items) {
+        const sim = computeTitleTokenSimilarity(cand.parsedTitle, it.title);
+        if (sim > bestSim) {
+          bestSim = sim;
+          matched = it;
+        }
+      }
+      if (bestSim < 0.52) {
+        matched = undefined;
+      }
+    }
+
+    const issues: string[] = [];
+    let verdict: BibliographyVerificationVerdict;
+    let verdictLabel: string;
+
+    if (!matched) {
+      verdict = "unverified_not_found";
+      verdictLabel = "未检出疑似幻觉";
+      issues.push(
+        cleanDoi
+          ? `公开学术库未检出 DOI (${cleanDoi})，疑似虚构或拼写错误引文`
+          : "OpenAlex / Crossref / PubMed 均未检出匹配题录，疑似幻觉引文",
+      );
+    } else {
+      if (
+        cleanDoi &&
+        normalizeDoi(matched.doi) &&
+        normalizeDoi(matched.doi) !== cleanDoi
+      ) {
+        issues.push(
+          `输入 DOI (${cleanDoi}) 未命中，标题实际对应官方 DOI (${matched.doi})`,
+        );
+      }
+      if (cand.parsedTitle) {
+        const sim = computeTitleTokenSimilarity(cand.parsedTitle, matched.title);
+        if (sim < 0.48) {
+          issues.push(
+            `DOI 对应官方标题《${matched.title}》与输入标题不符（疑似张冠李戴）`,
+          );
+        }
+      }
+      if (
+        cand.parsedYear !== undefined &&
+        matched.year !== undefined &&
+        Math.abs(cand.parsedYear - matched.year) > 1
+      ) {
+        issues.push(
+          `年份不符：输入为 ${cand.parsedYear} 年，官方登记为 ${matched.year} 年`,
+        );
+      }
+      if (cand.parsedAuthors?.length && matched.authors.length > 0) {
+        const candToken = extractFirstAuthorSurname(cand.parsedAuthors[0]!);
+        const officialAuthorsLower = matched.authors.join(" ").toLowerCase();
+        if (candToken.length >= 2 && !officialAuthorsLower.includes(candToken)) {
+          issues.push(
+            `作者不符：输入首作者“${cand.parsedAuthors[0]}”未出现在官方作者列表（${matched.authors.slice(0, 3).join(", ")}）`,
+          );
+        }
+      }
+
+      const hasEditorialAlert = Boolean(
+        matched.isRetracted ||
+          (matched.editorialAlerts && matched.editorialAlerts.length > 0),
+      );
+
+      if (hasEditorialAlert) {
+        verdict = "retracted_or_erratum";
+        verdictLabel = matched.isRetracted ? "已撤稿预警" : "撤稿或勘误";
+        issues.unshift(
+          matched.isRetracted
+            ? "⚠️ 官方公开库标记该论文已被撤稿 (Retracted)"
+            : `含勘误或关注声明：${matched.editorialAlerts?.map((a) => a.label).join("；")}`,
+        );
+      } else if (issues.length > 0) {
+        verdict = "metadata_mismatch";
+        verdictLabel = "元数据不符预警";
+      } else {
+        verdict = "verified";
+        verdictLabel = "已核验真引文";
+      }
+    }
+
+    results.push({
+      index: i + 1,
+      candidate: cand,
+      verdict,
+      verdictLabel,
+      issues,
+      ...(matched ? { matchedPaper: matched } : {}),
+    });
+  }
+
+  return {
+    totalCount: results.length,
+    verifiedCount: results.filter((r) => r.verdict === "verified").length,
+    mismatchCount: results.filter((r) => r.verdict === "metadata_mismatch")
+      .length,
+    notFoundCount: results.filter((r) => r.verdict === "unverified_not_found")
+      .length,
+    retractedCount: results.filter((r) => r.verdict === "retracted_or_erratum")
+      .length,
+    openAccessCount: results.filter((r) => r.matchedPaper?.isOpenAccess).length,
+    results,
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+export async function runPublicBibliographyVerifyClient(
+  request: PublicBibliographyVerifyRequest,
+  options: {
+    readonly literature?: PublicLiteratureCapableAPI;
+    readonly localPapers?: readonly Paper[];
+    readonly literatureRecords?: readonly UnifiedLiteratureRecord[];
+    readonly fetchFn?: typeof fetch;
+  } = {},
+): Promise<PublicBibliographyVerifyResponse> {
+  const lit =
+    options.literature ??
+    (typeof window !== "undefined"
+      ? (window.illuminate?.literature as PublicLiteratureCapableAPI | undefined)
+      : undefined);
+
+  const response =
+    typeof lit?.publicVerifyBibliography === "function"
+      ? await lit.publicVerifyBibliography(request)
+      : await browserVerifyPublicBibliography(request, options.fetchFn);
+
+  if (!options.localPapers || options.localPapers.length === 0) {
+    return response;
+  }
+
+  return {
+    ...response,
+    results: response.results.map((entry) => {
+      if (!entry.matchedPaper || entry.matchedPaper.localPreviewPaperId) {
+        return entry;
+      }
+      const matchedLocal = findMatchingLocalPaperForLookupItem(
+        entry.matchedPaper,
+        options.localPapers!,
+        options.literatureRecords,
+      );
+      return matchedLocal
+        ? {
+            ...entry,
+            matchedPaper: {
+              ...entry.matchedPaper,
+              localPreviewPaperId: matchedLocal.id,
+            },
+          }
+        : entry;
+    }),
   };
 }

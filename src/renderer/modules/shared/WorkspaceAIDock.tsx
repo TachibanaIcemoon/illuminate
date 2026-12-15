@@ -12,11 +12,15 @@ import {
 } from "react";
 import { APP_NAME } from "../../../shared/brand";
 import { CITATION_NAMESPACE } from "../../../shared/citations";
+import { formatExperimentalProtocolCardMarkdown } from "../../../shared/literature/designHandoff";
 import {
   ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
   type PdfSelectionActionDetail,
 } from "../../../shared/literature/pdfEvents";
-import { enqueuePendingPdfSelectionAction } from "../../pdf/pdfReaderUtils";
+import {
+  consumePendingPdfSelectionAction,
+  enqueuePendingPdfSelectionAction,
+} from "../../pdf/pdfReaderUtils";
 import type { HplcAPI } from "../../../shared/hplc/ipc";
 import type { HplcBatchSummary } from "../../../shared/hplc/types";
 import {
@@ -197,6 +201,7 @@ export interface WorkspaceAIDockProps {
   onOpenResearchRun?: (messageID: string) => void;
   /** Optional slot for existing PDF reading assistant (overview, mindmap, review, notes) */
   paperAssistant?: ReactNode;
+  onSaveNotes?: (paperID: string, notes: string) => void;
   defaultWidth?: number;
   onWidthChange?: (width: number) => void;
 }
@@ -225,12 +230,14 @@ export function WorkspaceAIDock({
   onOpenSkill,
   onOpenResearchRun,
   paperAssistant,
+  onSaveNotes,
   defaultWidth = DEFAULT_AI_DOCK_WIDTH,
   onWidthChange,
 }: WorkspaceAIDockProps) {
   const [width, setWidth] = useState<number>(() => readPersistedAIDockWidth(defaultWidth));
   const [resizing, setResizing] = useState(false);
   const [dockMode, setDockMode] = useState<WorkspaceAIDockMode>("chat");
+  const [protocolNotice, setProtocolNotice] = useState("");
   const [scopedConvMap, setScopedConvMap] = useState<Record<string, string>>({});
   const [scratchDrafts, setScratchDrafts] = useState<Record<string, string>>({});
   const [scratchMode, setScratchMode] = useState<ResearchAgentMode>("workspace");
@@ -331,11 +338,56 @@ export function WorkspaceAIDock({
   paperAssistantMountedRef.current = paperAssistantMounted;
 
   useEffect(() => {
+    if (!protocolNotice) return;
+    const timer = window.setTimeout(() => {
+      setProtocolNotice("");
+    }, 4_000);
+    return () => window.clearTimeout(timer);
+  }, [protocolNotice]);
+
+  useEffect(() => {
+    type HandledPdfSelectionEvent = CustomEvent<
+      PdfSelectionActionDetail | undefined
+    > & {
+      __illuminateProtocolHandled?: boolean;
+    };
     const handlePdfSelectionAction = (event: Event) => {
-      const detail = (
-        event as CustomEvent<PdfSelectionActionDetail | undefined>
-      ).detail;
+      const typedEvent = event as HandledPdfSelectionEvent;
+      const detail = typedEvent.detail;
       if (!detail) return;
+      if (detail.action === "extract-protocol") {
+        consumePendingPdfSelectionAction(detail.paperId);
+        const targetPaper = papers.find((item) => item.id === detail.paperId);
+        if (
+          !typedEvent.__illuminateProtocolHandled &&
+          onSaveNotes &&
+          targetPaper &&
+          detail.text.trim()
+        ) {
+          typedEvent.__illuminateProtocolHandled = true;
+          const cardMarkdown = formatExperimentalProtocolCardMarkdown({
+            rawText: detail.text,
+            paperTitle: targetPaper.title || targetPaper.filename || "当前论文",
+            pageNumber: detail.pageNumber,
+          });
+          const baseNotes = targetPaper.notes ?? "";
+          const updatedNotes = baseNotes.trim()
+            ? `${baseNotes.trimEnd()}\n\n${cardMarkdown}`
+            : cardMarkdown;
+          onSaveNotes(targetPaper.id, updatedNotes);
+        }
+        setProtocolNotice(
+          `已提取第 ${detail.pageNumber} 页实验步骤卡至研究笔记`,
+        );
+        if (
+          paperAssistant ||
+          workspace === "library" ||
+          workspace === "favorites"
+        ) {
+          setDockMode("paper");
+        }
+        return;
+      }
       if (
         paperAssistant ||
         workspace === "library" ||
@@ -356,7 +408,7 @@ export function WorkspaceAIDock({
         ILLUMINATE_PDF_SELECTION_ACTION_EVENT,
         handlePdfSelectionAction,
       );
-  }, [paperAssistant, workspace]);
+  }, [onSaveNotes, paperAssistant, papers, workspace]);
 
   // Sync CSS custom property & callback for outer layout consumers
   useEffect(() => {
@@ -848,6 +900,24 @@ export function WorkspaceAIDock({
           >
             <Icon name="document" size={13} />
             <span>论文导读与笔记</span>
+          </button>
+        </div>
+      )}
+
+      {protocolNotice && (
+        <div
+          className="workspace-ai-dock-context-banner"
+          data-testid="ai-dock-protocol-notice"
+          role="status"
+          aria-live="polite"
+        >
+          <span>{protocolNotice}</span>
+          <button
+            type="button"
+            aria-label="关闭实验步骤卡提示"
+            onClick={() => setProtocolNotice("")}
+          >
+            关闭
           </button>
         </div>
       )}

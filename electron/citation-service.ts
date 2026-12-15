@@ -2,6 +2,9 @@ import {
   CITATION_NEIGHBOR_LIMIT, citationIdentifier, citationTitleKey, mergeCitationGraphs, mergeCitationPapers,
   type CitationEvidence, type CitationGraph, type CitationNeighborhood, type CitationPaper,
 } from "../src/shared/citations.js";
+import { createDesktopPublicFetch } from "./public-paper-lookup.js";
+
+const defaultPublicFetch = createDesktopPublicFetch();
 
 const semanticBase = "https://api.semanticscholar.org/graph/v1/paper";
 const crossrefBase = "https://api.crossref.org/works";
@@ -110,7 +113,7 @@ async function request(url: URL, fetchImpl: typeof fetch): Promise<Record<string
   }
 }
 
-export async function searchCitationPapers(queryValue: unknown, fetchImpl: typeof fetch = fetch): Promise<CitationPaper[]> {
+export async function searchCitationPapers(queryValue: unknown, fetchImpl: typeof fetch = defaultPublicFetch): Promise<CitationPaper[]> {
   if (typeof queryValue !== "string" || !queryValue.trim() || queryValue.length > 500) throw new Error("请输入不超过 500 字的论文标题、关键词、DOI 或 arXiv 编号。");
   const query = queryValue.trim();
   const identifier = citationIdentifier(query);
@@ -142,7 +145,7 @@ export async function searchCitationPapers(queryValue: unknown, fetchImpl: typeo
     Number(citationTitleKey(b.title) === key) - Number(citationTitleKey(a.title) === key)).slice(0, 12);
 }
 
-export async function fetchCitationNeighborhood(value: unknown, fetchImpl: typeof fetch = fetch): Promise<CitationNeighborhood> {
+export async function fetchCitationNeighborhood(value: unknown, fetchImpl: typeof fetch = defaultPublicFetch): Promise<CitationNeighborhood> {
   const identifier = typeof value === "string" && value.length <= 250 ? citationIdentifier(value) : undefined;
   if (!identifier) throw new Error("引文网络需要真实的 DOI、arXiv 编号或检索得到的论文标识。");
   const endpoint = semanticURL(identifier);

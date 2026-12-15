@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { articleProvider } from "../src/shared/literature/articleProvider.js";
+import { parseRawBibliographyInput } from "../src/shared/literature/citationFormatter.js";
 import {
   cleanDisplayDoi,
   deduplicateSearchRecords,
@@ -12,6 +13,7 @@ import {
 } from "../src/shared/literature/dedup.js";
 import {
   PUBLIC_ACADEMIC_SOURCES,
+  type BibliographyVerificationVerdict,
   type LiteratureCitationItem,
   type LiteratureCitationList,
   type LiteratureCitationLookupRequest,
@@ -22,13 +24,24 @@ import {
   type LiteratureSnippetResponse,
   type LiteratureSupplementItem,
   type PublicAcademicSourceID,
+  type PublicBibliographyCandidate,
+  type PublicBibliographyVerifyItemResult,
+  type PublicBibliographyVerifyRequest,
+  type PublicBibliographyVerifyResponse,
+  type PublicEditorialAlert,
   type PublicFullTextSnippet,
   type PublicLookupPaperItem,
   type PublicPaperFetchPdfRequest,
   type PublicPaperFetchPdfResult,
   type PublicPaperLookupRequest,
   type PublicPaperLookupResponse,
+  type PublicPaperSnowballRequest,
+  type PublicPaperSnowballResponse,
+  type PublicSnowballNode,
+  type PublicSnowballRelation,
+  type PublicSnowballSeed,
   type PublicSourceTraceEntry,
+  type PublicVenueMetrics,
   type UnifiedLiteratureRecord,
 } from "../src/shared/literature/types.js";
 import type { LibraryData, Paper } from "../src/shared/models.js";
@@ -81,12 +94,24 @@ export function createDesktopPublicFetch(overrideFetch?: typeof fetch): typeof f
 const SOURCE_TIMEOUT_MS = 10_000;
 const EUROPE_PMC_TIMEOUT_MS = 6_500;
 const FULLTEXT_XML_TIMEOUT_MS = 4_500;
+const VENUE_METRICS_TIMEOUT_MS = 3_500;
 const MAX_API_PAYLOAD_BYTES = 4 * 1024 * 1024;
 const MAX_FULLTEXT_XML_BYTES = 3 * 1024 * 1024;
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
 const MAX_INVERTED_ABSTRACT_POS = 12_000;
 const VALID_PMCID_PATTERN = /^PMC[1-9]\d{1,11}$/;
 const ARXIV_ID_EXTRACT_PATTERN = /(\d{4}\.\d{4,5}(?:v[1-9]\d*)?)/i;
+
+const openAlexVenueSourceHints = new Map<string, string>();
+
+function rememberOpenAlexVenueSourceHint(key: string, sourceId: string): void {
+  if (!key || !sourceId) return;
+  if (openAlexVenueSourceHints.size >= 2_000) {
+    const oldest = openAlexVenueSourceHints.keys().next().value;
+    if (oldest !== undefined) openAlexVenueSourceHints.delete(oldest);
+  }
+  openAlexVenueSourceHints.set(key, sourceId);
+}
 
 const ALL_PUBLIC_SOURCE_IDS: readonly PublicAcademicSourceID[] = PUBLIC_ACADEMIC_SOURCES.map(
   (entry) => entry.id,
@@ -247,6 +272,64 @@ export function normalizeArxivIdValue(raw: unknown): string | undefined {
     .trim();
   const match = /^(\d{4}\.\d{4,5}(?:v[1-9]\d*)?)$/i.exec(cleaned);
   return match ? match[1] : undefined;
+}
+
+export function normalizeOpenAlexWorkId(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\/openalex\.org\//i, "")
+    .replace(/^openalex\s*:\s*/i, "")
+    .trim();
+  return /^W[1-9]\d*$/i.test(cleaned) ? cleaned.toUpperCase() : undefined;
+}
+
+function normalizeOpenAlexSourceId(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\/openalex\.org\//i, "")
+    .replace(/^openalex\s*:\s*/i, "")
+    .trim();
+  return /^S[1-9]\d*$/i.test(cleaned) ? cleaned.toUpperCase() : undefined;
+}
+
+export function normalizeIssnValue(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = raw.trim().replace(/^ISSN\s*:?\s*/i, "").trim();
+  const match = /^(\d{4})-?(\d{3}[\dXx])$/.exec(cleaned);
+  return match ? `${match[1]}-${match[2].toUpperCase()}` : undefined;
+}
+
+function detectTitleRetractionAlert(
+  title: string,
+  source: PublicAcademicSourceID,
+): PublicEditorialAlert | undefined {
+  const trimmed = title.trim();
+  if (/^(?:retracted\s*:|\[retracted(?:\s+article)?\])/i.test(trimmed)) {
+    return {
+      kind: "retracted",
+      label: "标题标记已撤稿",
+      source,
+    };
+  }
+  return undefined;
+}
+
+function mergeEditorialAlerts(
+  existing?: readonly PublicEditorialAlert[],
+  incoming?: readonly PublicEditorialAlert[],
+): PublicEditorialAlert[] {
+  const out: PublicEditorialAlert[] = [];
+  const seen = new Set<string>();
+  for (const alert of [...(existing ?? []), ...(incoming ?? [])]) {
+    const key = `${alert.kind}::${alert.source}::${normalizeDoi(alert.updatedDoi)}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(alert);
+    }
+  }
+  return out;
 }
 
 function baseArxivId(arxivId?: string): string | undefined {
@@ -501,6 +584,47 @@ function parseSingleOpenAlexWork(
   const primaryLoc = asRecord(work.primary_location);
   const primarySource = asRecord(primaryLoc?.source);
   const journal = stripJatsAndHtmlMarkup(primarySource?.display_name) || undefined;
+  const sourceId = normalizeOpenAlexSourceId(primarySource?.id);
+  const sourceIssns = Array.isArray(primarySource?.issn) ? primarySource.issn : [];
+  const issn =
+    normalizeIssnValue(primarySource?.issn_l) ??
+    sourceIssns.map((val) => normalizeIssnValue(val)).find((val): val is string => Boolean(val));
+
+  const workId = typeof work.id === "string" && work.id.trim() ? work.id.trim() : undefined;
+  const openAlexId = normalizeOpenAlexWorkId(workId ?? ids?.openalex);
+  if (sourceId) {
+    if (openAlexId) rememberOpenAlexVenueSourceHint(`work:${openAlexId}`, sourceId);
+    if (issn) rememberOpenAlexVenueSourceHint(`issn:${issn}`, sourceId);
+    if (journal) rememberOpenAlexVenueSourceHint(`journal:${journal.toLowerCase()}`, sourceId);
+  }
+
+  const rawRefWorks = Array.isArray(work.referenced_works) ? work.referenced_works : [];
+  const referencedOpenAlexIds: string[] = [];
+  for (const refEntry of rawRefWorks) {
+    const shortRef = normalizeOpenAlexWorkId(refEntry);
+    if (shortRef && !referencedOpenAlexIds.includes(shortRef)) {
+      referencedOpenAlexIds.push(shortRef);
+      if (referencedOpenAlexIds.length >= 40) break;
+    }
+  }
+
+  const editorialAlerts: PublicEditorialAlert[] = [];
+  let isRetracted = false;
+  if (work.is_retracted === true) {
+    isRetracted = true;
+    editorialAlerts.push({
+      kind: "retracted",
+      label: "OpenAlex 标记已撤稿",
+      source: "openalex",
+    });
+  }
+  const titleAlert = detectTitleRetractionAlert(title, "openalex");
+  if (titleAlert) {
+    isRetracted = true;
+    if (!editorialAlerts.some((a) => a.kind === "retracted")) {
+      editorialAlerts.push(titleAlert);
+    }
+  }
 
   const biblio = asRecord(work.biblio);
   const volume = typeof biblio?.volume === "string" && biblio.volume.trim() ? biblio.volume.trim() : undefined;
@@ -528,17 +652,17 @@ function parseSingleOpenAlexWork(
     bestOaLoc?.version === "submittedVersion" ||
     Boolean(arxivId && isArxivCanonicalDoi(doi));
 
-  const workId = typeof work.id === "string" && work.id.trim() ? work.id.trim() : undefined;
   const url = doi
     ? `https://doi.org/${doi}`
     : cleanHttpsUrl(primaryLoc?.landing_page_url) ?? cleanHttpsUrl(workId);
 
   return {
-    id: doi ? `doi:${normalizeDoi(doi)}` : `openalex:${workId ?? randomUUID()}`,
+    id: doi ? `doi:${normalizeDoi(doi)}` : `openalex:${openAlexId ?? workId ?? randomUUID()}`,
     title,
     authors,
     ...(year !== undefined ? { year } : {}),
     ...(journal ? { journal } : {}),
+    ...(issn ? { issn } : {}),
     ...(volume ? { volume } : {}),
     ...(issue ? { issue } : {}),
     ...(pages ? { pages } : {}),
@@ -546,10 +670,14 @@ function parseSingleOpenAlexWork(
     ...(pmcid ? { pmcid } : {}),
     ...(pmid ? { pmid } : {}),
     ...(arxivId ? { arxivId } : {}),
+    ...(openAlexId ? { openAlexId } : {}),
     ...(url ? { url } : {}),
     ...(openAccessPdfUrl ? { openAccessPdfUrl } : {}),
     isOpenAccess,
     ...(isPreprint ? { isPreprint: true } : {}),
+    ...(isRetracted ? { isRetracted: true } : {}),
+    ...(editorialAlerts.length > 0 ? { editorialAlerts } : {}),
+    ...(referencedOpenAlexIds.length > 0 ? { referencedOpenAlexIds } : {}),
     ...(citationCount !== undefined ? { citationCount } : {}),
     ...(abstract ? { abstract } : {}),
     fullTextSnippets: [],
@@ -608,6 +736,117 @@ function parseSingleCrossrefWork(
 
   const containers = Array.isArray(item["container-title"]) ? item["container-title"] : [];
   const journal = stripJatsAndHtmlMarkup(containers[0]) || undefined;
+  const rawIssns = Array.isArray(item.ISSN) ? item.ISSN : [];
+  const issn = rawIssns
+    .map((val) => normalizeIssnValue(val))
+    .find((val): val is string => Boolean(val));
+
+  const extractCrossrefDateIso = (field: unknown): string | undefined => {
+    const obj = asRecord(field);
+    if (!obj) return undefined;
+    if (typeof obj["date-time"] === "string" && /^\d{4}-\d{2}-\d{2}/.test(obj["date-time"])) {
+      return obj["date-time"].slice(0, 10);
+    }
+    const parts = Array.isArray(obj["date-parts"]) ? obj["date-parts"] : undefined;
+    const firstPart = Array.isArray(parts?.[0]) ? parts[0] : undefined;
+    const y = parseValidYear(firstPart?.[0]);
+    if (!y) return undefined;
+    const m = typeof firstPart?.[1] === "number" && firstPart[1] >= 1 && firstPart[1] <= 12
+      ? String(Math.trunc(firstPart[1])).padStart(2, "0")
+      : undefined;
+    const d = typeof firstPart?.[2] === "number" && firstPart[2] >= 1 && firstPart[2] <= 31
+      ? String(Math.trunc(firstPart[2])).padStart(2, "0")
+      : undefined;
+    return m && d ? `${y}-${m}-${d}` : m ? `${y}-${m}` : String(y);
+  };
+
+  let isRetracted = false;
+  const rawAlerts: PublicEditorialAlert[] = [];
+  const updateRecords = [
+    ...(Array.isArray(item["update-to"]) ? item["update-to"] : []),
+    ...(Array.isArray(item["updated-by"]) ? item["updated-by"] : []),
+  ];
+  for (const rawUpd of updateRecords) {
+    const upd = asRecord(rawUpd);
+    if (!upd) continue;
+    const rawType = (typeof upd.type === "string" ? upd.type : "")
+      .trim()
+      .toLowerCase()
+      .replace(/_/g, "-");
+    if (!rawType) continue;
+    const updatedDoi = cleanDisplayDoi(typeof upd.DOI === "string" ? upd.DOI : undefined) || undefined;
+    const updatedAt = extractCrossrefDateIso(upd.updated);
+    if (rawType === "retraction" || rawType.includes("retract")) {
+      isRetracted = true;
+      rawAlerts.push({
+        kind: "retracted",
+        label: "Crossref 标记已撤稿",
+        source: "crossref",
+        ...(updatedDoi ? { updatedDoi } : {}),
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    } else if (rawType === "withdrawal" || rawType.includes("withdraw")) {
+      isRetracted = true;
+      rawAlerts.push({
+        kind: "withdrawn",
+        label: "Crossref 标记已撤回",
+        source: "crossref",
+        ...(updatedDoi ? { updatedDoi } : {}),
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    } else if (
+      rawType === "correction" ||
+      rawType === "erratum" ||
+      rawType === "corrigendum"
+    ) {
+      rawAlerts.push({
+        kind: "erratum",
+        label: "Crossref 勘误/更正声明",
+        source: "crossref",
+        ...(updatedDoi ? { updatedDoi } : {}),
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    } else if (rawType === "expression-of-concern" || rawType.includes("concern")) {
+      rawAlerts.push({
+        kind: "concern",
+        label: "Crossref 学术关注声明",
+        source: "crossref",
+        ...(updatedDoi ? { updatedDoi } : {}),
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    }
+  }
+
+  const relation = asRecord(item.relation);
+  const retractedByRaw = relation?.["is-retracted-by"];
+  const retractedByList = Array.isArray(retractedByRaw)
+    ? retractedByRaw
+    : retractedByRaw
+      ? [retractedByRaw]
+      : [];
+  for (const relEntry of retractedByList) {
+    const relObj = asRecord(relEntry);
+    if (!relObj) continue;
+    const updatedDoi =
+      cleanDisplayDoi(typeof relObj.id === "string" ? relObj.id : undefined) || undefined;
+    isRetracted = true;
+    rawAlerts.push({
+      kind: "retracted",
+      label: "Crossref 标记已撤稿",
+      source: "crossref",
+      ...(updatedDoi ? { updatedDoi } : {}),
+    });
+  }
+
+  const displayTitle = title || doi || "Untitled";
+  const titleAlert = detectTitleRetractionAlert(displayTitle, "crossref");
+  if (titleAlert) {
+    isRetracted = true;
+    if (!rawAlerts.some((a) => a.kind === "retracted")) {
+      rawAlerts.push(titleAlert);
+    }
+  }
+  const editorialAlerts = mergeEditorialAlerts(undefined, rawAlerts);
 
   const extractCrossrefYear = (field: unknown): number | undefined => {
     const obj = asRecord(field);
@@ -655,10 +894,11 @@ function parseSingleCrossrefWork(
 
   return {
     id: doi ? `doi:${normalizeDoi(doi)}` : `crossref:${randomUUID()}`,
-    title: title || doi || "Untitled",
+    title: displayTitle,
     authors,
     ...(year !== undefined ? { year } : {}),
     ...(journal ? { journal } : {}),
+    ...(issn ? { issn } : {}),
     ...(volume ? { volume } : {}),
     ...(issue ? { issue } : {}),
     ...(pages ? { pages } : {}),
@@ -668,6 +908,8 @@ function parseSingleCrossrefWork(
     ...(pdfLinkUrl ? { openAccessPdfUrl: pdfLinkUrl } : {}),
     isOpenAccess,
     ...(isPreprint ? { isPreprint: true } : {}),
+    ...(isRetracted ? { isRetracted: true } : {}),
+    ...(editorialAlerts.length > 0 ? { editorialAlerts } : {}),
     ...(citationCount !== undefined ? { citationCount } : {}),
     ...(abstract ? { abstract } : {}),
     fullTextSnippets: [],
@@ -755,6 +997,10 @@ export function parseEuropePmcSearchPayload(
     const journal =
       stripJatsAndHtmlMarkup(journalObj?.title ?? entry.journalTitle ?? entry.bookOrReportDetails) ||
       undefined;
+    const issn =
+      normalizeIssnValue(journalObj?.issn) ??
+      normalizeIssnValue(journalObj?.essn) ??
+      normalizeIssnValue(entry.journalIssn);
     const volume =
       typeof journalInfo?.volume === "string" && journalInfo.volume.trim()
         ? journalInfo.volume.trim()
@@ -806,6 +1052,7 @@ export function parseEuropePmcSearchPayload(
           ? `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`
           : undefined;
 
+    const titleAlert = detectTitleRetractionAlert(title, "europepmc");
     items.push({
       id: doi
         ? `doi:${normalizeDoi(doi)}`
@@ -816,6 +1063,7 @@ export function parseEuropePmcSearchPayload(
       authors,
       ...(year !== undefined ? { year } : {}),
       ...(journal ? { journal } : {}),
+      ...(issn ? { issn } : {}),
       ...(volume ? { volume } : {}),
       ...(issue ? { issue } : {}),
       ...(pages ? { pages } : {}),
@@ -826,6 +1074,7 @@ export function parseEuropePmcSearchPayload(
       ...(oaPdfUrl ? { openAccessPdfUrl: oaPdfUrl } : {}),
       isOpenAccess,
       ...(isPreprint ? { isPreprint: true } : {}),
+      ...(titleAlert ? { isRetracted: true, editorialAlerts: [titleAlert] } : {}),
       ...(citationCount !== undefined ? { citationCount } : {}),
       ...(abstract ? { abstract } : {}),
       fullTextSnippets: [],
@@ -1120,6 +1369,7 @@ export function parseArxivAtomXml(
 
     const openAccessPdfUrl = `https://arxiv.org/pdf/${arxivId}`;
     const url = `https://arxiv.org/abs/${arxivId}`;
+    const titleAlert = detectTitleRetractionAlert(title, "arxiv");
 
     items.push({
       id: `arxiv:${baseId.toLowerCase()}`,
@@ -1133,6 +1383,7 @@ export function parseArxivAtomXml(
       openAccessPdfUrl,
       isOpenAccess: true,
       isPreprint: true,
+      ...(titleAlert ? { isRetracted: true, editorialAlerts: [titleAlert] } : {}),
       ...(abstract ? { abstract } : {}),
       fullTextSnippets: [],
       matchedSources: ["arxiv"],
@@ -1207,6 +1458,7 @@ export function parseSemanticScholarSearchPayload(
           ? `https://www.semanticscholar.org/paper/${encodeURIComponent(paperId)}`
           : undefined;
 
+    const titleAlert = detectTitleRetractionAlert(title, "semanticscholar");
     items.push({
       id: effectiveDoi
         ? `doi:${normalizeDoi(effectiveDoi)}`
@@ -1225,6 +1477,7 @@ export function parseSemanticScholarSearchPayload(
       ...(openAccessPdfUrl ? { openAccessPdfUrl } : {}),
       isOpenAccess,
       ...(isPreprint ? { isPreprint: true } : {}),
+      ...(titleAlert ? { isRetracted: true, editorialAlerts: [titleAlert] } : {}),
       ...(citationCount !== undefined ? { citationCount } : {}),
       ...(abstract ? { abstract } : {}),
       fullTextSnippets: [],
@@ -1235,6 +1488,466 @@ export function parseSemanticScholarSearchPayload(
   }
 
   return items;
+}
+
+/**
+ * Deterministically parses NCBI PubMed `efetch.fcgi?db=pubmed&retmode=xml` `<PubmedArticle>` records,
+ * including structured `<AbstractText Label="METHODS|RESULTS|...">` snippets, `<ArticleIdList>`,
+ * `<JournalIssue>`, `<ISSN>`, `<MedlinePgn>`, PMCID OA PDF links, and retraction notices.
+ */
+export function parsePubmedEfetchXml(
+  xml: string,
+  matchedQuery = "",
+): PublicLookupPaperItem[] {
+  if (typeof xml !== "string" || !xml.trim()) return [];
+  const items: PublicLookupPaperItem[] = [];
+  const articleRegex = /<PubmedArticle\b[^>]*>([\s\S]*?)<\/PubmedArticle\s*>/gi;
+
+  let articleMatch: RegExpExecArray | null;
+  while ((articleMatch = articleRegex.exec(xml)) !== null) {
+    const pubmedBlock = articleMatch[1] ?? "";
+    const medlineBlock =
+      /<MedlineCitation\b[^>]*>([\s\S]*?)<\/MedlineCitation\s*>/i.exec(pubmedBlock)?.[1] ??
+      pubmedBlock;
+    const articleInner =
+      /<Article\b[^>]*>([\s\S]*?)<\/Article\s*>/i.exec(medlineBlock)?.[1] ?? medlineBlock;
+    const rawPubmedData =
+      /<PubmedData\b[^>]*>([\s\S]*?)<\/PubmedData\s*>/i.exec(pubmedBlock)?.[1] ?? "";
+    // Strip <ReferenceList> so its child <ArticleIdList> nodes never shadow the article's own IDs
+    const pubmedData = rawPubmedData.replace(
+      /<ReferenceList\b[\s\S]*?<\/ReferenceList\s*>/gi,
+      " ",
+    );
+
+    const rawTitle =
+      /<ArticleTitle\b[^>]*>([\s\S]*?)<\/ArticleTitle\s*>/i.exec(articleInner)?.[1] ?? "";
+    const title = stripJatsAndHtmlMarkup(rawTitle).replace(/\.$/, "").trim();
+
+    // Extract ArticleIdList (doi, pmc, pubmed) + MedlineCitation / ELocationID fallbacks
+    let doi: string | undefined;
+    let pmcid: string | undefined;
+    let pmid: string | undefined = normalizePmidValue(
+      /<PMID\b[^>]*>([\s\S]*?)<\/PMID\s*>/i.exec(medlineBlock)?.[1],
+    );
+
+    const idListBlock =
+      /<ArticleIdList\b[^>]*>([\s\S]*?)<\/ArticleIdList\s*>/i.exec(pubmedData)?.[1] ?? "";
+    const idTagRegex =
+      /<ArticleId\b[^>]*\bIdType\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/ArticleId\s*>/gi;
+    let idMatch: RegExpExecArray | null;
+    while ((idMatch = idTagRegex.exec(idListBlock)) !== null) {
+      const idType = (idMatch[1] ?? "").trim().toLowerCase();
+      const idVal = decodeXmlAndHtmlEntities(idMatch[2] ?? "").trim();
+      if (!idVal) continue;
+      if (idType === "doi" && !doi) {
+        doi = cleanDisplayDoi(idVal) || undefined;
+      } else if ((idType === "pmc" || idType === "pmcid") && !pmcid) {
+        pmcid = normalizePmcidValue(idVal);
+      } else if (idType === "pubmed" && !pmid) {
+        pmid = normalizePmidValue(idVal);
+      }
+    }
+
+    if (!doi) {
+      const elocDoi =
+        /<ELocationID\b[^>]*\bEIdType\s*=\s*["']doi["'][^>]*>([\s\S]*?)<\/ELocationID\s*>/i.exec(
+          articleInner,
+        )?.[1];
+      if (elocDoi) {
+        doi = cleanDisplayDoi(decodeXmlAndHtmlEntities(elocDoi)) || undefined;
+      }
+    }
+
+    if (!title && !doi && !pmid) continue;
+
+    // Abstract & labeled fullTextSnippets
+    const abstractBlock =
+      /<Abstract\b[^>]*>([\s\S]*?)<\/Abstract\s*>/i.exec(articleInner)?.[1] ?? "";
+    const abstractParts: string[] = [];
+    const fullTextSnippets: PublicFullTextSnippet[] = [];
+    const absTextRegex = /<AbstractText\b([^>]*)>([\s\S]*?)<\/AbstractText\s*>/gi;
+    let absMatch: RegExpExecArray | null;
+    while ((absMatch = absTextRegex.exec(abstractBlock)) !== null) {
+      const attrs = absMatch[1] ?? "";
+      const labelRaw =
+        /\bLabel\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ??
+        /\bNlmCategory\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1];
+      const label = labelRaw ? stripJatsAndHtmlMarkup(labelRaw) : "";
+      const sectionText = stripJatsAndHtmlMarkup(absMatch[2] ?? "");
+      if (!sectionText) continue;
+      if (label && label.toUpperCase() !== "UNASSIGNED") {
+        abstractParts.push(`${label}: ${sectionText}`);
+        fullTextSnippets.push({
+          section: label,
+          text: sectionText,
+          source: "pubmed-abstract",
+        });
+      } else {
+        abstractParts.push(sectionText);
+      }
+    }
+    const abstract = abstractParts.join(" ").trim() || undefined;
+
+    // Authors
+    const authors: string[] = [];
+    const seenAuthors = new Set<string>();
+    const authorListBlock =
+      /<AuthorList\b[^>]*>([\s\S]*?)<\/AuthorList\s*>/i.exec(articleInner)?.[1] ?? "";
+    const authorRegex = /<Author\b[^>]*>([\s\S]*?)<\/Author\s*>/gi;
+    let authMatch: RegExpExecArray | null;
+    while ((authMatch = authorRegex.exec(authorListBlock)) !== null) {
+      const aBlock = authMatch[1] ?? "";
+      const lastName = stripJatsAndHtmlMarkup(
+        /<LastName\b[^>]*>([\s\S]*?)<\/LastName\s*>/i.exec(aBlock)?.[1],
+      );
+      const foreName = stripJatsAndHtmlMarkup(
+        /<(?:ForeName|FirstName)\b[^>]*>([\s\S]*?)<\/(?:ForeName|FirstName)\s*>/i.exec(aBlock)?.[1],
+      );
+      const initials = stripJatsAndHtmlMarkup(
+        /<Initials\b[^>]*>([\s\S]*?)<\/Initials\s*>/i.exec(aBlock)?.[1],
+      );
+      const collective = stripJatsAndHtmlMarkup(
+        /<CollectiveName\b[^>]*>([\s\S]*?)<\/CollectiveName\s*>/i.exec(aBlock)?.[1],
+      );
+      const fullName =
+        [foreName || initials, lastName].filter(Boolean).join(" ").trim() || collective;
+      if (fullName && !seenAuthors.has(fullName.toLowerCase())) {
+        seenAuthors.add(fullName.toLowerCase());
+        authors.push(fullName);
+      }
+    }
+
+    // Journal, ISSN, JournalIssue (Volume, Issue, PubDate), MedlinePgn
+    const journalBlock =
+      /<Journal\b[^>]*>([\s\S]*?)<\/Journal\s*>/i.exec(articleInner)?.[1] ?? "";
+    const journal =
+      stripJatsAndHtmlMarkup(
+        /<Title\b[^>]*>([\s\S]*?)<\/Title\s*>/i.exec(journalBlock)?.[1] ??
+          /<ISOAbbreviation\b[^>]*>([\s\S]*?)<\/ISOAbbreviation\s*>/i.exec(journalBlock)?.[1],
+      ) || undefined;
+    const issn =
+      normalizeIssnValue(/<ISSN\b[^>]*>([\s\S]*?)<\/ISSN\s*>/i.exec(journalBlock)?.[1]) ??
+      normalizeIssnValue(
+        /<ISSNLinking\b[^>]*>([\s\S]*?)<\/ISSNLinking\s*>/i.exec(medlineBlock)?.[1],
+      );
+
+    const journalIssueBlock =
+      /<JournalIssue\b[^>]*>([\s\S]*?)<\/JournalIssue\s*>/i.exec(journalBlock)?.[1] ?? "";
+    const volume =
+      stripJatsAndHtmlMarkup(/<Volume\b[^>]*>([\s\S]*?)<\/Volume\s*>/i.exec(journalIssueBlock)?.[1]) ||
+      undefined;
+    const issue =
+      stripJatsAndHtmlMarkup(/<Issue\b[^>]*>([\s\S]*?)<\/Issue\s*>/i.exec(journalIssueBlock)?.[1]) ||
+      undefined;
+    const pubDateBlock =
+      /<PubDate\b[^>]*>([\s\S]*?)<\/PubDate\s*>/i.exec(journalIssueBlock)?.[1] ?? "";
+    const year =
+      parseValidYear(/<Year\b[^>]*>([\s\S]*?)<\/Year\s*>/i.exec(pubDateBlock)?.[1]) ??
+      parseValidYear(
+        /<MedlineDate\b[^>]*>([\s\S]*?)<\/MedlineDate\s*>/i.exec(pubDateBlock)?.[1],
+      ) ??
+      parseValidYear(
+        /<ArticleDate\b[^>]*>[\s\S]*?<Year\b[^>]*>([\s\S]*?)<\/Year\s*>[\s\S]*?<\/ArticleDate\s*>/i.exec(
+          articleInner,
+        )?.[1],
+      );
+
+    const pages =
+      stripJatsAndHtmlMarkup(
+        /<MedlinePgn\b[^>]*>([\s\S]*?)<\/MedlinePgn\s*>/i.exec(articleInner)?.[1],
+      ) || undefined;
+
+    // Retraction & editorial alerts in PubMed
+    let isRetracted = false;
+    const alerts: PublicEditorialAlert[] = [];
+    if (
+      /<PublicationType\b[^>]*>\s*Retracted Publication\s*<\/PublicationType\s*>/i.test(
+        articleInner,
+      ) ||
+      /<CommentsCorrections\b[^>]*\bRefType\s*=\s*["']RetractionIn["']/i.test(medlineBlock)
+    ) {
+      isRetracted = true;
+      alerts.push({
+        kind: "retracted",
+        label: "PubMed 标记已撤稿",
+        source: "pubmed",
+      });
+    }
+    const displayTitle = title || doi || (pmid ? `PMID:${pmid}` : "Untitled");
+    const titleAlert = detectTitleRetractionAlert(displayTitle, "pubmed");
+    if (titleAlert) {
+      isRetracted = true;
+      if (!alerts.some((a) => a.kind === "retracted")) {
+        alerts.push(titleAlert);
+      }
+    }
+
+    const isOpenAccess = Boolean(pmcid);
+    const openAccessPdfUrl = pmcid
+      ? `https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmcid}&blobtype=pdf`
+      : undefined;
+    const url = doi
+      ? `https://doi.org/${doi}`
+      : pmcid
+        ? `https://europepmc.org/article/PMC/${pmcid.replace(/^PMC/i, "")}`
+        : pmid
+          ? `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`
+          : undefined;
+
+    items.push({
+      id: doi
+        ? `doi:${normalizeDoi(doi)}`
+        : pmcid
+          ? `pmcid:${pmcid}`
+          : pmid
+            ? `pmid:${pmid}`
+            : `pubmed:${randomUUID()}`,
+      title: displayTitle,
+      authors,
+      ...(year !== undefined ? { year } : {}),
+      ...(journal ? { journal } : {}),
+      ...(issn ? { issn } : {}),
+      ...(volume ? { volume } : {}),
+      ...(issue ? { issue } : {}),
+      ...(pages ? { pages } : {}),
+      ...(doi ? { doi } : {}),
+      ...(pmcid ? { pmcid } : {}),
+      ...(pmid ? { pmid } : {}),
+      ...(url ? { url } : {}),
+      ...(openAccessPdfUrl ? { openAccessPdfUrl } : {}),
+      isOpenAccess,
+      ...(isRetracted ? { isRetracted: true } : {}),
+      ...(alerts.length > 0 ? { editorialAlerts: alerts } : {}),
+      fullTextSnippets,
+      matchedSources: ["pubmed"],
+      matchedQueries: matchedQuery ? [matchedQuery] : [],
+      relevanceScore: 0,
+    });
+  }
+
+  return items;
+}
+
+export function buildPubmedEsearchUrl(
+  query: string,
+  options: {
+    displayDoiQuery?: string;
+    perQueryLimit: number;
+    yearFrom?: number;
+    yearTo?: number;
+    hasEnglishSibling?: boolean;
+  },
+): string | undefined {
+  const q = query.trim();
+  if (!q) return undefined;
+
+  let term: string | undefined;
+  let isDirectId = false;
+
+  if (options.displayDoiQuery) {
+    if (isArxivCanonicalDoi(options.displayDoiQuery)) {
+      return undefined;
+    }
+    term = `${options.displayDoiQuery}[lid]`;
+    isDirectId = true;
+  } else {
+    const explicitPmidMatch =
+      /^(?:https?:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/|PMID\s*:\s*)([1-9]\d{0,11})\/?$/i.exec(q) ??
+      /^([1-9]\d{5,11})$/.exec(q);
+    if (explicitPmidMatch) {
+      term = `${explicitPmidMatch[1]}[uid]`;
+      isDirectId = true;
+    }
+  }
+
+  if (!term) {
+    const hasCjk = /[\u4e00-\u9fff]/u.test(q);
+    if (hasCjk && options.hasEnglishSibling) {
+      return undefined;
+    }
+    if (hasCjk) {
+      const asciiTokens = (q.match(/[A-Za-z0-9][A-Za-z0-9+-]{1,40}/g) ?? []).filter(
+        (t) => !STOPWORDS.has(t.toLowerCase()),
+      );
+      if (asciiTokens.length === 0) {
+        return undefined;
+      }
+      term = asciiTokens.slice(0, 6).join(" ");
+    } else {
+      term = buildEuropePmcQueryString(q, undefined, false) ?? q;
+    }
+  }
+
+  const params = new URLSearchParams({
+    db: "pubmed",
+    retmode: "json",
+    retmax: String(options.perQueryLimit),
+    sort: "relevance",
+    term,
+  });
+
+  if (!isDirectId && (options.yearFrom !== undefined || options.yearTo !== undefined)) {
+    params.set("datetype", "pdat");
+    params.set("mindate", String(options.yearFrom ?? 1800));
+    params.set("maxdate", String(options.yearTo ?? 3000));
+  }
+
+  return `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?${params.toString()}`;
+}
+
+/**
+ * Deterministically parses DBLP Publication Search API JSON (`result.hits.hit[].info`).
+ */
+export function parseDblpSearchPayload(
+  payload: unknown,
+  matchedQuery = "",
+): PublicLookupPaperItem[] {
+  const root = asRecord(payload);
+  const result = asRecord(root?.result);
+  const hitsObj = asRecord(result?.hits);
+  const rawHits = Array.isArray(hitsObj?.hit)
+    ? hitsObj.hit
+    : hitsObj?.hit
+      ? [hitsObj.hit]
+      : [];
+  const items: PublicLookupPaperItem[] = [];
+
+  const nonEmptyScalar = (val: unknown): string | undefined => {
+    if (typeof val === "string" && val.trim()) return val.trim();
+    if (typeof val === "number" && Number.isFinite(val)) return String(val);
+    return undefined;
+  };
+
+  for (const rawHit of rawHits) {
+    const hit = asRecord(rawHit);
+    const info = asRecord(hit?.info) ?? hit;
+    if (!info) continue;
+
+    const title = stripJatsAndHtmlMarkup(info.title).replace(/\.+$/, "").trim();
+    if (!title) continue;
+
+    const authorsContainer = asRecord(info.authors);
+    const rawAuthorField = authorsContainer ? authorsContainer.author : info.authors;
+    const rawAuthorList = Array.isArray(rawAuthorField)
+      ? rawAuthorField
+      : rawAuthorField !== undefined && rawAuthorField !== null
+        ? [rawAuthorField]
+        : [];
+    const authors: string[] = [];
+    const seenAuthors = new Set<string>();
+    for (const entry of rawAuthorList) {
+      const rawName =
+        typeof entry === "string"
+          ? entry
+          : typeof asRecord(entry)?.text === "string"
+            ? (asRecord(entry)!.text as string)
+            : "";
+      const cleanName = stripJatsAndHtmlMarkup(rawName);
+      if (cleanName && !seenAuthors.has(cleanName.toLowerCase())) {
+        seenAuthors.add(cleanName.toLowerCase());
+        authors.push(cleanName);
+      }
+    }
+
+    const venueVal = Array.isArray(info.venue) ? info.venue[0] : info.venue;
+    const journal = stripJatsAndHtmlMarkup(venueVal) || undefined;
+    const year = parseValidYear(info.year);
+    const volume = nonEmptyScalar(info.volume);
+    const issue = nonEmptyScalar(info.number);
+    const pages = nonEmptyScalar(info.pages);
+    const doi =
+      cleanDisplayDoi(typeof info.doi === "string" ? info.doi : undefined) || undefined;
+
+    const rawEeList = Array.isArray(info.ee) ? info.ee : info.ee ? [info.ee] : [];
+    const eeUrls = rawEeList
+      .map((u) => cleanHttpsUrl(u))
+      .filter((u): u is string => Boolean(u));
+
+    let arxivId = arxivIdFromDoi(doi);
+    if (!arxivId) {
+      for (const eeUrl of eeUrls) {
+        const m = /^https:\/\/(?:export\.)?arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v[1-9]\d*)?)/i.exec(
+          eeUrl,
+        );
+        if (m) {
+          arxivId = m[1];
+          break;
+        }
+      }
+    }
+
+    const effectiveDoi =
+      doi ?? (arxivId ? `10.48550/arxiv.${arxivId.replace(/v\d+$/i, "")}` : undefined);
+    const url =
+      eeUrls[0] ??
+      (effectiveDoi ? `https://doi.org/${effectiveDoi}` : cleanHttpsUrl(info.url));
+    const openAccessPdfUrl =
+      eeUrls.map((u) => isLikelyHttpsPdfUrl(u)).find((u): u is string => Boolean(u)) ??
+      (arxivId ? `https://arxiv.org/pdf/${arxivId}` : undefined);
+    const isOpenAccess =
+      (typeof info.access === "string" && info.access.trim().toLowerCase() === "open") ||
+      Boolean(openAccessPdfUrl || arxivId);
+    const isPreprint = Boolean(
+      arxivId && (!journal || /^(?:corr|arxiv)\b/i.test(journal)),
+    );
+    const titleAlert = detectTitleRetractionAlert(title, "dblp");
+    const dblpKey = typeof info.key === "string" && info.key.trim() ? info.key.trim() : undefined;
+
+    items.push({
+      id: effectiveDoi
+        ? `doi:${normalizeDoi(effectiveDoi)}`
+        : arxivId
+          ? `arxiv:${arxivId.replace(/v\d+$/i, "").toLowerCase()}`
+          : `dblp:${dblpKey ?? randomUUID()}`,
+      title,
+      authors,
+      ...(year !== undefined ? { year } : {}),
+      ...(journal ? { journal } : {}),
+      ...(volume ? { volume } : {}),
+      ...(issue ? { issue } : {}),
+      ...(pages ? { pages } : {}),
+      ...(effectiveDoi ? { doi: effectiveDoi } : {}),
+      ...(arxivId ? { arxivId } : {}),
+      ...(url ? { url } : {}),
+      ...(openAccessPdfUrl ? { openAccessPdfUrl } : {}),
+      isOpenAccess,
+      ...(isPreprint ? { isPreprint: true } : {}),
+      ...(titleAlert ? { isRetracted: true, editorialAlerts: [titleAlert] } : {}),
+      fullTextSnippets: [],
+      matchedSources: ["dblp"],
+      matchedQueries: matchedQuery ? [matchedQuery] : [],
+      relevanceScore: 0,
+    });
+  }
+
+  return items;
+}
+
+export function buildDblpQueryUrl(
+  query: string,
+  displayDoiQuery: string | undefined,
+  perSourceLimit: number,
+): string | undefined {
+  if (displayDoiQuery) {
+    return `https://dblp.org/search/publ/api?q=${encodeURIComponent(displayDoiQuery)}&h=${perSourceLimit}&format=json`;
+  }
+  const q = query.trim();
+  if (!q) return undefined;
+
+  // Skip pure-CJK sub-queries immediately (return empty hits like arXiv)
+  const asciiTokens = (q.match(/[A-Za-z][A-Za-z0-9+-]{1,40}/g) ?? []).filter(
+    (tok) => !STOPWORDS.has(tok.toLowerCase()),
+  );
+  if (asciiTokens.length === 0) {
+    return undefined;
+  }
+
+  const effectiveQuery = /[\u4e00-\u9fff]/u.test(q)
+    ? asciiTokens.slice(0, 6).join(" ")
+    : (buildEuropePmcQueryString(q, undefined, false) ?? asciiTokens.slice(0, 6).join(" "));
+  if (!effectiveQuery.trim()) return undefined;
+
+  return `https://dblp.org/search/publ/api?q=${encodeURIComponent(effectiveQuery)}&h=${perSourceLimit}&format=json`;
 }
 
 const ARXIV_SECONDARY_MODIFIERS = new Set([
@@ -1336,19 +2049,267 @@ export function buildEuropePmcQueryString(
   return deduped.join(" ");
 }
 
+async function queryPubmedCoalesced(
+  subQueries: readonly string[],
+  perQueryLimit: number,
+  fetchImpl: typeof fetch,
+  callerSignal?: AbortSignal,
+  options?: {
+    hasEnglishSibling?: boolean;
+    yearFrom?: number;
+    yearTo?: number;
+  },
+): Promise<{ items: PublicLookupPaperItem[]; traces: PublicSourceTraceEntry[] }> {
+  if (subQueries.length === 0) return { items: [], traces: [] };
+
+  const cappedQueries = subQueries.slice(0, 2);
+  interface EsearchSlot {
+    query: string;
+    startedAt: number;
+    durationMs: number;
+    skippedMessage?: string;
+    pmids: string[];
+    errorStatus?: PublicSourceTraceEntry["status"];
+    errorMessage?: string;
+  }
+
+  const esearchSlots: EsearchSlot[] = await Promise.all(
+    cappedQueries.map(async (rawQ): Promise<EsearchSlot> => {
+      const startedAt = Date.now();
+      const q = rawQ.trim();
+      const doiQuery = extractDoiQuery(q);
+      const displayDoiQuery = doiQuery ? cleanDisplayDoi(doiQuery) : undefined;
+      const esearchUrl = buildPubmedEsearchUrl(q, {
+        displayDoiQuery,
+        perQueryLimit,
+        yearFrom: options?.yearFrom,
+        yearTo: options?.yearTo,
+        hasEnglishSibling: options?.hasEnglishSibling,
+      });
+
+      if (!esearchUrl) {
+        return {
+          query: q,
+          startedAt,
+          durationMs: 0,
+          skippedMessage: "已由英文学术检索式合并覆盖",
+          pmids: [],
+        };
+      }
+
+      try {
+        const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, esearchUrl, {
+          accept: "application/json",
+          timeoutMs: SOURCE_TIMEOUT_MS,
+          maxBytes: MAX_API_PAYLOAD_BYTES,
+          callerSignal,
+          allowedRedirectHosts: ["eutils.ncbi.nlm.nih.gov"],
+        });
+        if (status === 404 || !bodyText.trim()) {
+          return {
+            query: q,
+            startedAt,
+            durationMs: Math.max(0, Date.now() - startedAt),
+            pmids: [],
+          };
+        }
+        const parsed = asRecord(JSON.parse(bodyText));
+        const esearchRes = asRecord(parsed?.esearchresult);
+        const rawIds = Array.isArray(esearchRes?.idlist) ? esearchRes.idlist : [];
+        const pmids = rawIds
+          .map((id) => normalizePmidValue(id))
+          .filter((id): id is string => Boolean(id));
+        return {
+          query: q,
+          startedAt,
+          durationMs: Math.max(0, Date.now() - startedAt),
+          pmids,
+        };
+      } catch (error) {
+        callerSignal?.throwIfAborted();
+        const durationMs = Math.max(0, Date.now() - startedAt);
+        if (error instanceof PublicHttpStatusError) {
+          return {
+            query: q,
+            startedAt,
+            durationMs,
+            pmids: [],
+            errorStatus: error.status === 429 ? "rate_limited" : "error",
+            errorMessage: error.message,
+          };
+        }
+        const isTimeout =
+          error instanceof Error &&
+          (error.name === "TimeoutError" ||
+            error.name === "AbortError" ||
+            /timeout|timed out|aborted/i.test(error.message));
+        return {
+          query: q,
+          startedAt,
+          durationMs,
+          pmids: [],
+          errorStatus: isTimeout ? "timeout" : "error",
+          errorMessage: isTimeout
+            ? "请求超时"
+            : error instanceof Error
+              ? error.message
+              : String(error),
+        };
+      }
+    }),
+  );
+
+  const uniquePmids: string[] = [];
+  const pmidToQueries = new Map<string, string[]>();
+  for (const slot of esearchSlots) {
+    for (const pmid of slot.pmids) {
+      const existingQs = pmidToQueries.get(pmid);
+      if (existingQs) {
+        if (!existingQs.includes(slot.query)) existingQs.push(slot.query);
+      } else {
+        pmidToQueries.set(pmid, [slot.query]);
+        if (uniquePmids.length < 30) {
+          uniquePmids.push(pmid);
+        }
+      }
+    }
+  }
+
+  if (uniquePmids.length === 0) {
+    const traces: PublicSourceTraceEntry[] = esearchSlots.map((slot) => ({
+      source: "pubmed",
+      query: slot.query,
+      status: slot.errorStatus ?? "ok",
+      count: 0,
+      durationMs: slot.durationMs,
+      ...(slot.skippedMessage
+        ? { message: slot.skippedMessage }
+        : slot.errorMessage
+          ? { message: slot.errorMessage }
+          : {}),
+    }));
+    return { items: [], traces };
+  }
+
+  const efetchStartedAt = Date.now();
+  try {
+    const efetchUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&retmode=xml&id=${encodeURIComponent(uniquePmids.join(","))}`;
+    const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, efetchUrl, {
+      accept: "application/xml, text/xml;q=0.9, */*;q=0.1",
+      timeoutMs: SOURCE_TIMEOUT_MS,
+      maxBytes: MAX_API_PAYLOAD_BYTES,
+      callerSignal,
+      allowedRedirectHosts: ["eutils.ncbi.nlm.nih.gov"],
+    });
+    const efetchDuration = Math.max(0, Date.now() - efetchStartedAt);
+    const parsedItems =
+      status === 404 || !bodyText.trim() ? [] : parsePubmedEfetchXml(bodyText, "");
+
+    const defaultActiveQuery =
+      esearchSlots.find((s) => s.pmids.length > 0)?.query ?? esearchSlots[0]!.query;
+    const countByQuery = new Map<string, number>();
+
+    const enrichedItems = parsedItems.map((item) => {
+      const matchedQs =
+        (item.pmid ? pmidToQueries.get(item.pmid) : undefined) ?? [defaultActiveQuery];
+      for (const mq of matchedQs) {
+        countByQuery.set(mq, (countByQuery.get(mq) ?? 0) + 1);
+      }
+      return {
+        ...item,
+        matchedQueries: [...matchedQs],
+      };
+    });
+
+    const traces: PublicSourceTraceEntry[] = esearchSlots.map((slot) => ({
+      source: "pubmed",
+      query: slot.query,
+      status: slot.errorStatus ?? "ok",
+      count:
+        slot.pmids.length > 0
+          ? (countByQuery.get(slot.query) ?? 0)
+          : 0,
+      durationMs: slot.durationMs + (slot.pmids.length > 0 ? efetchDuration : 0),
+      ...(slot.skippedMessage
+        ? { message: slot.skippedMessage }
+        : slot.errorMessage
+          ? { message: slot.errorMessage }
+          : {}),
+    }));
+
+    return { items: enrichedItems, traces };
+  } catch (error) {
+    callerSignal?.throwIfAborted();
+    const efetchDuration = Math.max(0, Date.now() - efetchStartedAt);
+    let errStatus: PublicSourceTraceEntry["status"] = "error";
+    let errMsg = error instanceof Error ? error.message : String(error);
+    if (error instanceof PublicHttpStatusError && error.status === 429) {
+      errStatus = "rate_limited";
+    } else if (
+      error instanceof Error &&
+      (error.name === "TimeoutError" ||
+        error.name === "AbortError" ||
+        /timeout|timed out|aborted/i.test(error.message))
+    ) {
+      errStatus = "timeout";
+      errMsg = "请求超时";
+    }
+
+    const traces: PublicSourceTraceEntry[] = esearchSlots.map((slot) => {
+      if (slot.pmids.length === 0) {
+        return {
+          source: "pubmed",
+          query: slot.query,
+          status: slot.errorStatus ?? "ok",
+          count: 0,
+          durationMs: slot.durationMs,
+          ...(slot.skippedMessage
+            ? { message: slot.skippedMessage }
+            : slot.errorMessage
+              ? { message: slot.errorMessage }
+              : {}),
+        };
+      }
+      return {
+        source: "pubmed",
+        query: slot.query,
+        status: errStatus,
+        count: 0,
+        durationMs: slot.durationMs + efetchDuration,
+        message: errMsg,
+      };
+    });
+    return { items: [], traces };
+  }
+}
+
 async function querySinglePublicSource(
   source: PublicAcademicSourceID,
   query: string,
   perSourceLimit: number,
   fetchImpl: typeof fetch,
   callerSignal?: AbortSignal,
-  options?: { hasEnglishSibling?: boolean },
+  options?: { hasEnglishSibling?: boolean; yearFrom?: number; yearTo?: number },
 ): Promise<{ items: PublicLookupPaperItem[]; trace: PublicSourceTraceEntry }> {
   const startedAt = Date.now();
   const q = query.trim();
   const doiQuery = extractDoiQuery(q);
   const normalizedDoiQuery = doiQuery ? normalizeDoi(doiQuery) : undefined;
   const displayDoiQuery = doiQuery ? cleanDisplayDoi(doiQuery) : undefined;
+
+  if (source === "pubmed") {
+    const res = await queryPubmedCoalesced([q], perSourceLimit, fetchImpl, callerSignal, options);
+    return {
+      items: res.items,
+      trace: res.traces[0] ?? {
+        source: "pubmed",
+        query: q,
+        status: "ok",
+        count: 0,
+        durationMs: Math.max(0, Date.now() - startedAt),
+      },
+    };
+  }
 
   try {
     if (source === "openalex") {
@@ -1483,6 +2444,57 @@ async function querySinglePublicSource(
       };
     }
 
+    if (source === "dblp") {
+      if (!displayDoiQuery && /[\u4e00-\u9fff]/u.test(q) && Boolean(options?.hasEnglishSibling)) {
+        return {
+          items: [],
+          trace: {
+            source,
+            query: q,
+            status: "ok",
+            count: 0,
+            durationMs: 0,
+            message: "已由英文学术检索式合并覆盖",
+          },
+        };
+      }
+      const url = buildDblpQueryUrl(q, displayDoiQuery, perSourceLimit);
+      if (!url) {
+        return {
+          items: [],
+          trace: {
+            source,
+            query: q,
+            status: "ok",
+            count: 0,
+            durationMs: 0,
+            message: "已由英文学术检索式合并覆盖",
+          },
+        };
+      }
+      const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, url, {
+        accept: "application/json",
+        timeoutMs: SOURCE_TIMEOUT_MS,
+        maxBytes: MAX_API_PAYLOAD_BYTES,
+        callerSignal,
+        allowedRedirectHosts: ["dblp.org", "dblp.uni-trier.de"],
+      });
+      const items =
+        status === 404 || !bodyText.trim()
+          ? []
+          : parseDblpSearchPayload(JSON.parse(bodyText), q);
+      return {
+        items,
+        trace: {
+          source,
+          query: q,
+          status: "ok",
+          count: items.length,
+          durationMs: Math.max(0, Date.now() - startedAt),
+        },
+      };
+    }
+
     // semanticscholar (supports direct DOI endpoint or concise keyword query)
     const s2Fields =
       "title,abstract,year,venue,authors,citationCount,isOpenAccess,openAccessPdf,externalIds";
@@ -1519,7 +2531,9 @@ async function querySinglePublicSource(
 
     if (error instanceof PublicHttpStatusError) {
       const isRateLimited =
-        error.status === 429 || (source === "semanticscholar" && error.status >= 500);
+        error.status === 429 ||
+        (source === "semanticscholar" && error.status >= 500) ||
+        (source === "dblp" && error.status === 503);
       return {
         items: [],
         trace: {
@@ -1635,12 +2649,30 @@ function fuseTwoPaperItems(
   const authors = chooseRicherAuthorList(existing.authors, incoming.authors);
   const year = existing.year ?? incoming.year;
   const journal = choosePreferredJournal(existing.journal, incoming.journal);
+  const issn = existing.issn ?? incoming.issn;
   const volume = existing.volume ?? incoming.volume;
   const issue = existing.issue ?? incoming.issue;
   const pages = existing.pages ?? incoming.pages;
   const pmcid = existing.pmcid ?? incoming.pmcid;
   const pmid = existing.pmid ?? incoming.pmid;
   const arxivId = existing.arxivId ?? incoming.arxivId;
+  const openAlexId = existing.openAlexId ?? incoming.openAlexId;
+  const venueMetrics = existing.venueMetrics ?? incoming.venueMetrics;
+
+  const isRetracted = existing.isRetracted || incoming.isRetracted ? true : undefined;
+  const editorialAlerts = mergeEditorialAlerts(existing.editorialAlerts, incoming.editorialAlerts);
+
+  const referencedOpenAlexIds: string[] = [];
+  for (const refId of [
+    ...(existing.referencedOpenAlexIds ?? []),
+    ...(incoming.referencedOpenAlexIds ?? []),
+  ]) {
+    const shortId = normalizeOpenAlexWorkId(refId);
+    if (shortId && !referencedOpenAlexIds.includes(shortId)) {
+      referencedOpenAlexIds.push(shortId);
+      if (referencedOpenAlexIds.length >= 40) break;
+    }
+  }
 
   const openAccessPdfUrl = existing.openAccessPdfUrl ?? incoming.openAccessPdfUrl;
   const isOpenAccess = Boolean(
@@ -1692,6 +2724,7 @@ function fuseTwoPaperItems(
     authors,
     ...(year !== undefined ? { year } : {}),
     ...(journal ? { journal } : {}),
+    ...(issn ? { issn } : {}),
     ...(volume ? { volume } : {}),
     ...(issue ? { issue } : {}),
     ...(pages ? { pages } : {}),
@@ -1699,10 +2732,15 @@ function fuseTwoPaperItems(
     ...(pmcid ? { pmcid } : {}),
     ...(pmid ? { pmid } : {}),
     ...(arxivId ? { arxivId } : {}),
+    ...(openAlexId ? { openAlexId } : {}),
     ...(url ? { url } : {}),
     ...(openAccessPdfUrl ? { openAccessPdfUrl } : {}),
     isOpenAccess,
     ...(isPreprint ? { isPreprint: true } : {}),
+    ...(isRetracted ? { isRetracted: true } : {}),
+    ...(editorialAlerts.length > 0 ? { editorialAlerts } : {}),
+    ...(venueMetrics ? { venueMetrics } : {}),
+    ...(referencedOpenAlexIds.length > 0 ? { referencedOpenAlexIds } : {}),
     ...(citationCount !== undefined ? { citationCount } : {}),
     ...(abstract ? { abstract } : {}),
     fullTextSnippets,
@@ -1928,9 +2966,158 @@ function attachLocalLibraryLinks(
   });
 }
 
+export function parseOpenAlexSourceVenueMetrics(rawSource: unknown): {
+  metrics: PublicVenueMetrics;
+  allIssns: string[];
+} | undefined {
+  const src = asRecord(rawSource);
+  if (!src) return undefined;
+  const sourceId = normalizeOpenAlexSourceId(src.id);
+  const rawIssnArray = Array.isArray(src.issn) ? src.issn : [];
+  const allIssns: string[] = [];
+  const issnL = normalizeIssnValue(src.issn_l);
+  if (issnL) allIssns.push(issnL);
+  for (const val of rawIssnArray) {
+    const norm = normalizeIssnValue(val);
+    if (norm && !allIssns.includes(norm)) allIssns.push(norm);
+  }
+  const issn = issnL ?? allIssns[0];
+  const displayName = stripJatsAndHtmlMarkup(src.display_name) || undefined;
+
+  const summaryStats = asRecord(src.summary_stats);
+  const rawCitedness = summaryStats?.["2yr_mean_citedness"];
+  const twoYearMeanCitedness =
+    typeof rawCitedness === "number" && Number.isFinite(rawCitedness) && rawCitedness >= 0
+      ? Math.round(rawCitedness * 1000) / 1000
+      : undefined;
+  const hIndex = parseNonNegativeInt(summaryStats?.h_index);
+  const worksCount = parseNonNegativeInt(src.works_count);
+  const citedByCount = parseNonNegativeInt(src.cited_by_count);
+  const isOa = typeof src.is_oa === "boolean" ? src.is_oa : undefined;
+
+  if (!sourceId && !issn && !displayName) return undefined;
+  return {
+    metrics: {
+      ...(sourceId ? { sourceId } : {}),
+      ...(issn ? { issn } : {}),
+      ...(displayName ? { displayName } : {}),
+      ...(twoYearMeanCitedness !== undefined ? { twoYearMeanCitedness } : {}),
+      ...(hIndex !== undefined ? { hIndex } : {}),
+      ...(worksCount !== undefined ? { worksCount } : {}),
+      ...(citedByCount !== undefined ? { citedByCount } : {}),
+      ...(isOa !== undefined ? { isOa } : {}),
+      sourceLabel: "OpenAlex 公开统计（非科睿唯安 JIF）",
+    },
+    allIssns,
+  };
+}
+
+async function enrichItemsWithOpenAlexVenueMetrics(
+  items: readonly PublicLookupPaperItem[],
+  fetchImpl: typeof fetch,
+  callerSignal?: AbortSignal,
+): Promise<PublicLookupPaperItem[]> {
+  if (items.length === 0) return [];
+
+  const uniqueSourceIds: string[] = [];
+  const uniqueIssns: string[] = [];
+  const venueKeysSeen = new Set<string>();
+
+  const resolveItemSourceIdHint = (item: PublicLookupPaperItem): string | undefined =>
+    (item.openAlexId ? openAlexVenueSourceHints.get(`work:${item.openAlexId}`) : undefined) ??
+    (item.issn ? openAlexVenueSourceHints.get(`issn:${item.issn}`) : undefined) ??
+    (item.journal
+      ? openAlexVenueSourceHints.get(`journal:${item.journal.toLowerCase()}`)
+      : undefined);
+
+  for (const item of items) {
+    if (venueKeysSeen.size >= 12) break;
+    const hintSourceId = resolveItemSourceIdHint(item);
+    const normIssn = normalizeIssnValue(item.issn);
+    const venueKey = hintSourceId ? `src:${hintSourceId}` : normIssn ? `issn:${normIssn}` : "";
+    if (!venueKey || venueKeysSeen.has(venueKey)) continue;
+    venueKeysSeen.add(venueKey);
+    if (hintSourceId && !uniqueSourceIds.includes(hintSourceId)) {
+      uniqueSourceIds.push(hintSourceId);
+    }
+    if (normIssn && !uniqueIssns.includes(normIssn)) {
+      uniqueIssns.push(normIssn);
+    }
+  }
+
+  if (uniqueSourceIds.length === 0 && uniqueIssns.length === 0) {
+    return [...items];
+  }
+
+  const filterExpr =
+    uniqueSourceIds.length > 0
+      ? `ids.openalex:${uniqueSourceIds.slice(0, 12).join("|")}`
+      : `issn:${uniqueIssns.slice(0, 12).join("|")}`;
+  const sourcesUrl = `https://api.openalex.org/sources?filter=${encodeURIComponent(filterExpr)}&per-page=25`;
+
+  try {
+    const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, sourcesUrl, {
+      accept: "application/json",
+      timeoutMs: VENUE_METRICS_TIMEOUT_MS,
+      maxBytes: MAX_API_PAYLOAD_BYTES,
+      callerSignal,
+      allowedRedirectHosts: ["api.openalex.org"],
+    });
+    if (status !== 200 || !bodyText.trim()) return [...items];
+
+    const root = asRecord(JSON.parse(bodyText));
+    const rawList = Array.isArray(root?.results) ? root.results : [];
+    if (rawList.length === 0) return [...items];
+
+    const bySourceId = new Map<string, PublicVenueMetrics>();
+    const byIssn = new Map<string, PublicVenueMetrics>();
+    const byDisplayName = new Map<string, PublicVenueMetrics>();
+
+    for (const rawSrc of rawList) {
+      const parsed = parseOpenAlexSourceVenueMetrics(rawSrc);
+      if (!parsed) continue;
+      if (parsed.metrics.sourceId) {
+        bySourceId.set(parsed.metrics.sourceId, parsed.metrics);
+      }
+      for (const issn of parsed.allIssns) {
+        if (!byIssn.has(issn)) byIssn.set(issn, parsed.metrics);
+        if (parsed.metrics.sourceId) {
+          rememberOpenAlexVenueSourceHint(`issn:${issn}`, parsed.metrics.sourceId);
+        }
+      }
+      if (parsed.metrics.displayName) {
+        const key = parsed.metrics.displayName.toLowerCase();
+        if (!byDisplayName.has(key)) byDisplayName.set(key, parsed.metrics);
+        if (parsed.metrics.sourceId) {
+          rememberOpenAlexVenueSourceHint(`journal:${key}`, parsed.metrics.sourceId);
+        }
+      }
+    }
+
+    return items.map((item) => {
+      if (item.venueMetrics) return item;
+      const hintSourceId = resolveItemSourceIdHint(item);
+      const normIssn = normalizeIssnValue(item.issn);
+      const matched =
+        (hintSourceId ? bySourceId.get(hintSourceId) : undefined) ??
+        (normIssn ? byIssn.get(normIssn) : undefined) ??
+        (item.journal ? byDisplayName.get(item.journal.toLowerCase()) : undefined);
+      if (!matched) return item;
+      return {
+        ...item,
+        venueMetrics: matched,
+        ...(!item.issn && matched.issn ? { issn: matched.issn } : {}),
+      };
+    });
+  } catch {
+    callerSignal?.throwIfAborted();
+    return [...items];
+  }
+}
+
 /**
- * Autonomous multi-query zero-key public academic paper lookup pipeline across
- * OpenAlex, Crossref, Europe PMC (+ JATS fullTextXML snippets), arXiv, and Semantic Scholar.
+ * Autonomous multi-query zero-key public academic paper lookup pipeline across all 7 sources:
+ * OpenAlex, Crossref, Europe PMC (+ JATS fullTextXML snippets), PubMed, arXiv, Semantic Scholar, and DBLP.
  */
 export async function runPublicPaperLookup(
   request: PublicPaperLookupRequest,
@@ -1962,6 +3149,7 @@ export async function runPublicPaperLookup(
       totalRawHits: 0,
       deduplicatedCount: 0,
       openAccessCount: 0,
+      retractedOrAlertCount: 0,
       durationMs: 0,
     };
   }
@@ -1991,12 +3179,20 @@ export async function runPublicPaperLookup(
   const preferredS2Query =
     executedQueries.find((q) => !/[\u4e00-\u9fff]/u.test(q)) ?? executedQueries[0]!;
 
+  const pubmedEligibleQueries = hasEnglishQuery
+    ? executedQueries.filter((q) => !/[\u4e00-\u9fff]/u.test(q))
+    : executedQueries;
+  const pubmedSubQueries = (
+    pubmedEligibleQueries.length > 0 ? pubmedEligibleQueries : executedQueries
+  ).slice(0, 2);
+
   // Fan out concurrently across (query, source) pairs via Promise.allSettled.
-  // Note: Semantic Scholar's unauthenticated public API enforces 1 RPS per IP, so we send
-  // only the single highest-signal query to `semanticscholar` instead of self-triggering HTTP 429.
+  // - Semantic Scholar enforces 1 RPS per IP -> coalesce to 1 query.
+  // - PubMed NCBI E-Utilities enforces 3 RPS zero-key -> coalesce to <= 2 esearch sub-queries + 1 batched efetch XML call.
   const callSpecs: Array<{ query: string; source: PublicAcademicSourceID }> = [];
   for (const q of executedQueries) {
     for (const src of sourcesQueried) {
+      if (src === "pubmed") continue;
       if (src === "semanticscholar" && q !== preferredS2Query) {
         continue;
       }
@@ -2004,18 +3200,32 @@ export async function runPublicPaperLookup(
     }
   }
 
-  const settled = await Promise.allSettled(
-    callSpecs.map((spec) =>
-      querySinglePublicSource(
-        spec.source,
-        spec.query,
-        spec.source === "semanticscholar" ? Math.min(Math.max(limit, 10), 20) : perSourceLimit,
-        fetchImpl,
-        context.signal,
-        { hasEnglishSibling: hasEnglishQuery },
+  const shouldQueryPubmed = sourcesQueried.includes("pubmed");
+  const [settled, pubmedOutcome] = await Promise.all([
+    Promise.allSettled(
+      callSpecs.map((spec) =>
+        querySinglePublicSource(
+          spec.source,
+          spec.query,
+          spec.source === "semanticscholar" ? Math.min(Math.max(limit, 10), 20) : perSourceLimit,
+          fetchImpl,
+          context.signal,
+          {
+            hasEnglishSibling: hasEnglishQuery,
+            yearFrom: request.yearFrom,
+            yearTo: request.yearTo,
+          },
+        ),
       ),
     ),
-  );
+    shouldQueryPubmed
+      ? queryPubmedCoalesced(pubmedSubQueries, perSourceLimit, fetchImpl, context.signal, {
+          hasEnglishSibling: hasEnglishQuery,
+          yearFrom: request.yearFrom,
+          yearTo: request.yearTo,
+        })
+      : Promise.resolve({ items: [] as PublicLookupPaperItem[], traces: [] as PublicSourceTraceEntry[] }),
+  ]);
 
   const rawItems: PublicLookupPaperItem[] = [];
   const traces: PublicSourceTraceEntry[] = [];
@@ -2037,6 +3247,11 @@ export async function runPublicPaperLookup(
       });
     }
   });
+
+  if (shouldQueryPubmed) {
+    traces.push(...pubmedOutcome.traces);
+    rawItems.push(...pubmedOutcome.items);
+  }
 
   const totalRawHits = rawItems.length;
   let fused = deduplicateAndFusePublicItems(rawItems);
@@ -2127,8 +3342,8 @@ export async function runPublicPaperLookup(
     }
   }
 
-  // Final relevance scoring, sorting, limit slicing, and local Preview cross-referencing
-  const scoredAndSorted = fused
+  // Final relevance scoring, sorting, limit slicing, OpenAlex venue metrics enrichment, and local Preview cross-referencing
+  let scoredAndSorted = fused
     .map((item) => ({
       ...item,
       relevanceScore: scorePublicLookupPaper(item, primaryQuery, executedQueries),
@@ -2141,9 +3356,20 @@ export async function runPublicPaperLookup(
     )
     .slice(0, limit);
 
+  if (request.includeVenueMetrics !== false && scoredAndSorted.length > 0) {
+    scoredAndSorted = await enrichItemsWithOpenAlexVenueMetrics(
+      scoredAndSorted,
+      fetchImpl,
+      context.signal,
+    );
+  }
+
   const items = attachLocalLibraryLinks(scoredAndSorted, context);
   const deduplicatedCount = Math.max(items.length, totalDeduplicatedPool);
   const openAccessCount = items.filter((item) => item.isOpenAccess).length;
+  const retractedOrAlertCount = items.filter((item) =>
+    Boolean(item.isRetracted || (item.editorialAlerts && item.editorialAlerts.length > 0)),
+  ).length;
 
   return {
     query: primaryQuery,
@@ -2154,6 +3380,7 @@ export async function runPublicPaperLookup(
     totalRawHits,
     deduplicatedCount,
     openAccessCount,
+    retractedOrAlertCount,
     durationMs: Math.max(0, Date.now() - startedAt),
   };
 }
@@ -2930,5 +4157,1090 @@ export async function lookupCitationsViaPublicApis(
     ...(references ? { references } : {}),
     ...(citations ? { citations } : {}),
     queriedAt,
+  };
+}
+
+const BIB_TITLE_FUNCTION_WORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "from",
+  "into",
+  "over",
+  "under",
+  "onto",
+  "upon",
+  "of",
+  "in",
+  "on",
+  "to",
+  "by",
+  "at",
+  "an",
+  "as",
+  "or",
+  "a",
+]);
+
+function tokenizeBibliographyTitle(title: string): string[] {
+  const norm = normalizeTitleComparisonKey(title);
+  if (!norm) return [];
+  const rawTokens: string[] = [];
+  for (const seg of norm.split(/\s+/)) {
+    if (!seg) continue;
+    if (/[\u4e00-\u9fff]/u.test(seg)) {
+      const chars = Array.from(seg);
+      if (chars.length === 1) {
+        rawTokens.push(chars[0]!);
+      } else {
+        for (let i = 0; i < chars.length - 1; i += 1) {
+          rawTokens.push(`${chars[i]}${chars[i + 1]}`);
+        }
+      }
+    } else if (seg.length >= 1) {
+      rawTokens.push(seg);
+    }
+  }
+  const contentTokens = rawTokens.filter(
+    (tok) => tok.length >= 2 && !BIB_TITLE_FUNCTION_WORDS.has(tok),
+  );
+  const chosen = contentTokens.length >= 2 ? contentTokens : rawTokens;
+  return Array.from(new Set(chosen));
+}
+
+/**
+ * Computes normalized token Dice similarity (`[0, 1]`) between two academic paper titles
+ * for bibliography verification and title-DOI mismatch detection.
+ */
+export function computeBibliographyTitleSimilarity(titleA: string, titleB: string): number {
+  const normA = normalizeTitleComparisonKey(titleA);
+  const normB = normalizeTitleComparisonKey(titleB);
+  if (!normA || !normB) return 0;
+  if (normA === normB) return 1;
+
+  const tokensA = tokenizeBibliographyTitle(titleA);
+  const tokensB = tokenizeBibliographyTitle(titleB);
+  if (tokensA.length === 0 || tokensB.length === 0) return 0;
+
+  const setB = new Set(tokensB);
+  let overlap = 0;
+  for (const tok of tokensA) {
+    if (setB.has(tok)) overlap += 1;
+  }
+  return (2 * overlap) / (tokensA.length + tokensB.length);
+}
+
+function extractAllOpenAlexReferencedIds(rawWork: unknown, maxCount = 120): string[] {
+  const work = asRecord(rawWork);
+  const rawRefs = Array.isArray(work?.referenced_works) ? work.referenced_works : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of rawRefs) {
+    const shortId = normalizeOpenAlexWorkId(entry);
+    if (shortId && !seen.has(shortId)) {
+      seen.add(shortId);
+      out.push(shortId);
+      if (out.length >= maxCount) break;
+    }
+  }
+  return out;
+}
+
+async function fetchOpenCitationsDois(
+  direction: "references" | "citations",
+  doi: string,
+  fetchImpl: typeof fetch,
+  callerSignal?: AbortSignal,
+): Promise<string[]> {
+  const endpoint = `https://opencitations.net/index/coci/api/v1/${direction}/${encodeURIComponent(doi)}`;
+  try {
+    const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, endpoint, {
+      accept: "application/json",
+      timeoutMs: SOURCE_TIMEOUT_MS,
+      maxBytes: MAX_API_PAYLOAD_BYTES,
+      callerSignal,
+      allowedRedirectHosts: ["opencitations.net", "api.opencitations.net"],
+    });
+    if (status !== 200 || !bodyText.trim()) return [];
+    const parsed = JSON.parse(bodyText) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const fieldName = direction === "references" ? "cited" : "citing";
+    const dois: string[] = [];
+    const seen = new Set<string>();
+    for (const rawRow of parsed) {
+      const row = asRecord(rawRow);
+      const rawField = typeof row?.[fieldName] === "string" ? (row[fieldName] as string) : "";
+      if (!rawField) continue;
+      // COCI occasionally prefixes `coci => 10.xxx/...` or space-delimited IDs
+      const doiToken =
+        /\b(10\.\d{4,9}\/[^\s"'<>]+)\b/i.exec(rawField)?.[1] ?? rawField;
+      const clean = cleanDisplayDoi(doiToken);
+      const norm = normalizeDoi(clean);
+      if (clean && norm && !seen.has(norm)) {
+        seen.add(norm);
+        dois.push(clean);
+        if (dois.length >= 40) break;
+      }
+    }
+    return dois;
+  } catch {
+    callerSignal?.throwIfAborted();
+    return [];
+  }
+}
+
+async function resolveDoisToPublicItems(
+  dois: readonly string[],
+  maxItems: number,
+  fetchImpl: typeof fetch,
+  callerSignal?: AbortSignal,
+): Promise<PublicLookupPaperItem[]> {
+  const uniqueDois: string[] = [];
+  const seen = new Set<string>();
+  for (const d of dois) {
+    const clean = cleanDisplayDoi(d);
+    const norm = normalizeDoi(clean);
+    if (clean && norm && !seen.has(norm)) {
+      seen.add(norm);
+      uniqueDois.push(clean);
+      if (uniqueDois.length >= maxItems) break;
+    }
+  }
+  if (uniqueDois.length === 0) return [];
+
+  const resolvedByNorm = new Map<string, PublicLookupPaperItem>();
+
+  // Try single batched OpenAlex filter=doi:... first
+  try {
+    const filterDois = uniqueDois.map((d) => `https://doi.org/${normalizeDoi(d)}`).join("|");
+    const oaUrl = `https://api.openalex.org/works?filter=doi:${encodeURIComponent(filterDois)}&per-page=${uniqueDois.length}`;
+    const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, oaUrl, {
+      accept: "application/json",
+      timeoutMs: SOURCE_TIMEOUT_MS,
+      maxBytes: MAX_API_PAYLOAD_BYTES,
+      callerSignal,
+      allowedRedirectHosts: ["api.openalex.org"],
+    });
+    if (status === 200 && bodyText.trim()) {
+      for (const item of parseOpenAlexWorksPayload(JSON.parse(bodyText), "")) {
+        const n = normalizeDoi(item.doi);
+        if (n) resolvedByNorm.set(n, item);
+      }
+    }
+  } catch {
+    callerSignal?.throwIfAborted();
+  }
+
+  // Resolve remaining missing DOIs via Crossref (bounded concurrency = 4)
+  const missing = uniqueDois.filter((d) => !resolvedByNorm.has(normalizeDoi(d)));
+  for (let i = 0; i < missing.length; i += 4) {
+    const batch = missing.slice(i, i + 4);
+    const outcomes = await Promise.all(
+      batch.map((d) => querySinglePublicSource("crossref", d, 1, fetchImpl, callerSignal)),
+    );
+    for (let j = 0; j < batch.length; j += 1) {
+      const targetNorm = normalizeDoi(batch[j]);
+      const hit = outcomes[j]?.items.find((it) => normalizeDoi(it.doi) === targetNorm);
+      if (hit) {
+        resolvedByNorm.set(targetNorm, hit);
+      }
+    }
+  }
+
+  return uniqueDois.map((displayDoi) => {
+    const norm = normalizeDoi(displayDoi);
+    return (
+      resolvedByNorm.get(norm) ?? {
+        id: `doi:${norm}`,
+        title: displayDoi,
+        authors: [],
+        doi: displayDoi,
+        url: `https://doi.org/${displayDoi}`,
+        isOpenAccess: false,
+        fullTextSnippets: [],
+        matchedSources: ["crossref"],
+        matchedQueries: [],
+        relevanceScore: 0,
+      }
+    );
+  });
+}
+
+/**
+ * Multi-seed citation snowballing across OpenAlex (`referenced_works` & `filter=cites:...`)
+ * with OpenCitations COCI fallback (`references/<doi>` & `citations/<doi>`), computing
+ * `references`, `citations`, `coCitedFoundations` (referenced by >= 2 seeds), and
+ * `coCitingFrontiers` (citing >= 2 seeds).
+ */
+export async function runPublicPaperSnowball(
+  request: PublicPaperSnowballRequest,
+  context: PublicPaperLookupContext = {},
+): Promise<PublicPaperSnowballResponse> {
+  const startedAt = Date.now();
+  const fetchImpl = createDesktopPublicFetch(context.fetchImpl);
+  const rawSeeds: readonly PublicSnowballSeed[] = Array.isArray(request.seeds)
+    ? request.seeds.slice(0, 8)
+    : [];
+  const limitPerDirection = Math.min(
+    Math.max(Math.trunc(request.limitPerDirection ?? 12), 1),
+    40,
+  );
+
+  if (rawSeeds.length === 0) {
+    return {
+      seedsCount: 0,
+      references: [],
+      citations: [],
+      coCitedFoundations: [],
+      coCitingFrontiers: [],
+      sourcesUsed: [],
+      durationMs: 0,
+    };
+  }
+
+  const sourcesUsed = new Set<string>();
+
+  interface ResolvedSeedState {
+    seedTitle: string;
+    seedDoi?: string;
+    openAlexId?: string;
+    referencedOpenAlexIds: string[];
+    cociReferenceDois: string[];
+    cociCitationDois: string[];
+  }
+
+  const resolvedSeeds: ResolvedSeedState[] = await Promise.all(
+    rawSeeds.map(async (seed, index): Promise<ResolvedSeedState> => {
+      const seedTitle =
+        seed.title?.trim() ||
+        seed.doi?.trim() ||
+        seed.openAlexId?.trim() ||
+        `Seed #${index + 1}`;
+      const preloadedRefs = (seed.referencedOpenAlexIds ?? [])
+        .map((id) => normalizeOpenAlexWorkId(id))
+        .filter((id): id is string => Boolean(id));
+      let openAlexId =
+        normalizeOpenAlexWorkId(seed.openAlexId) ?? normalizeOpenAlexWorkId(seed.id);
+      const normArxiv = normalizeArxivIdValue(seed.arxivId);
+      const seedDoi =
+        cleanDisplayDoi(seed.doi) ||
+        (normArxiv ? `10.48550/arxiv.${normArxiv.replace(/v\d+$/i, "")}` : "") ||
+        undefined;
+      const seedPmid = normalizePmidValue(seed.pmid);
+
+      // Fast path: seed already carries both OpenAlex W-ID and referencedOpenAlexIds!
+      if (openAlexId && preloadedRefs.length > 0) {
+        sourcesUsed.add("openalex");
+        return {
+          seedTitle,
+          seedDoi,
+          openAlexId,
+          referencedOpenAlexIds: preloadedRefs,
+          cociReferenceDois: [],
+          cociCitationDois: [],
+        };
+      }
+
+      let resolvedWork: Record<string, unknown> | undefined;
+      const directLookupUrls: string[] = [];
+      if (openAlexId) {
+        directLookupUrls.push(`https://api.openalex.org/works/${encodeURIComponent(openAlexId)}`);
+      }
+      if (seedDoi) {
+        directLookupUrls.push(
+          `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(normalizeDoi(seedDoi))}`,
+        );
+      }
+      if (seedPmid) {
+        directLookupUrls.push(
+          `https://api.openalex.org/works/pmid:${encodeURIComponent(seedPmid)}`,
+        );
+      }
+
+      for (const lookupUrl of directLookupUrls) {
+        try {
+          const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, lookupUrl, {
+            accept: "application/json",
+            timeoutMs: SOURCE_TIMEOUT_MS,
+            maxBytes: MAX_API_PAYLOAD_BYTES,
+            callerSignal: context.signal,
+            allowedRedirectHosts: ["api.openalex.org"],
+          });
+          if (status === 200 && bodyText.trim()) {
+            const parsed = asRecord(JSON.parse(bodyText));
+            if (parsed && (parsed.id || parsed.display_name || parsed.title)) {
+              resolvedWork = parsed;
+              break;
+            }
+          }
+        } catch {
+          context.signal?.throwIfAborted();
+        }
+      }
+
+      // Title search fallback on OpenAlex when no ID resolved
+      if (!resolvedWork && !seedDoi && seed.title?.trim()) {
+        try {
+          const searchUrl = `https://api.openalex.org/works?search=${encodeURIComponent(seed.title.trim())}&per-page=3`;
+          const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, searchUrl, {
+            accept: "application/json",
+            timeoutMs: SOURCE_TIMEOUT_MS,
+            maxBytes: MAX_API_PAYLOAD_BYTES,
+            callerSignal: context.signal,
+            allowedRedirectHosts: ["api.openalex.org"],
+          });
+          if (status === 200 && bodyText.trim()) {
+            const results = asRecord(JSON.parse(bodyText))?.results;
+            if (Array.isArray(results)) {
+              for (const cand of results) {
+                const candRec = asRecord(cand);
+                const candTitle = stripJatsAndHtmlMarkup(candRec?.display_name ?? candRec?.title);
+                if (
+                  candTitle &&
+                  computeBibliographyTitleSimilarity(seed.title, candTitle) >= 0.6
+                ) {
+                  resolvedWork = candRec;
+                  break;
+                }
+              }
+            }
+          }
+        } catch {
+          context.signal?.throwIfAborted();
+        }
+      }
+
+      if (resolvedWork) {
+        sourcesUsed.add("openalex");
+        openAlexId = normalizeOpenAlexWorkId(resolvedWork.id) ?? openAlexId;
+        const refs =
+          preloadedRefs.length > 0
+            ? preloadedRefs
+            : extractAllOpenAlexReferencedIds(resolvedWork, 120);
+        return {
+          seedTitle,
+          seedDoi,
+          openAlexId,
+          referencedOpenAlexIds: refs,
+          cociReferenceDois: [],
+          cociCitationDois: [],
+        };
+      }
+
+      if (preloadedRefs.length > 0) {
+        sourcesUsed.add("openalex");
+        return {
+          seedTitle,
+          seedDoi,
+          openAlexId,
+          referencedOpenAlexIds: preloadedRefs,
+          cociReferenceDois: [],
+          cociCitationDois: [],
+        };
+      }
+
+      // OpenCitations COCI fallback when OpenAlex does not resolve a DOI seed
+      if (seedDoi) {
+        const [cociRefs, cociCits] = await Promise.all([
+          fetchOpenCitationsDois("references", seedDoi, fetchImpl, context.signal),
+          fetchOpenCitationsDois("citations", seedDoi, fetchImpl, context.signal),
+        ]);
+        if (cociRefs.length > 0 || cociCits.length > 0) {
+          sourcesUsed.add("opencitations");
+        }
+        return {
+          seedTitle,
+          seedDoi,
+          openAlexId,
+          referencedOpenAlexIds: [],
+          cociReferenceDois: cociRefs,
+          cociCitationDois: cociCits,
+        };
+      }
+
+      return {
+        seedTitle,
+        seedDoi,
+        openAlexId,
+        referencedOpenAlexIds: [],
+        cociReferenceDois: [],
+        cociCitationDois: [],
+      };
+    }),
+  );
+
+  // Build seed exclusion sets so seeds themselves aren't duplicated as discovered neighbors
+  const seedOaIds = new Set<string>();
+  const seedNormDois = new Set<string>();
+  const seedNormTitles = new Set<string>();
+  for (let i = 0; i < rawSeeds.length; i += 1) {
+    const raw = rawSeeds[i]!;
+    const resolved = resolvedSeeds[i]!;
+    if (resolved.openAlexId) seedOaIds.add(resolved.openAlexId);
+    const nDoi = normalizeDoi(resolved.seedDoi ?? raw.doi);
+    if (nDoi) seedNormDois.add(nDoi);
+    const nTitle = normalizeTitleComparisonKey(raw.title);
+    if (nTitle.length >= 6) seedNormTitles.add(nTitle);
+  }
+
+  const isSeedPaper = (item: PublicLookupPaperItem): boolean => {
+    if (item.openAlexId && seedOaIds.has(item.openAlexId)) return true;
+    const nDoi = normalizeDoi(item.doi);
+    if (nDoi && seedNormDois.has(nDoi)) return true;
+    const nTitle = normalizeTitleComparisonKey(item.title);
+    if (nTitle.length >= 6 && seedNormTitles.has(nTitle)) return true;
+    return false;
+  };
+
+  interface AccumulatorNode {
+    item: PublicLookupPaperItem;
+    seedTitles: Set<string>;
+  }
+
+  const upsertNode = (
+    pool: AccumulatorNode[],
+    incomingItem: PublicLookupPaperItem,
+    connectedTitles: readonly string[],
+  ) => {
+    if (isSeedPaper(incomingItem) || connectedTitles.length === 0) return;
+    const normDoi = normalizeDoi(incomingItem.doi);
+    const oaId = incomingItem.openAlexId;
+    const normTitle = normalizeTitleComparisonKey(incomingItem.title);
+
+    const existing = pool.find((entry) => {
+      if (oaId && entry.item.openAlexId && entry.item.openAlexId === oaId) return true;
+      if (normDoi && normalizeDoi(entry.item.doi) === normDoi) return true;
+      if (normTitle.length >= 6 && normalizeTitleComparisonKey(entry.item.title) === normTitle) {
+        return true;
+      }
+      return false;
+    });
+
+    if (existing) {
+      existing.item = fuseTwoPaperItems(existing.item, incomingItem);
+      for (const t of connectedTitles) existing.seedTitles.add(t);
+    } else {
+      pool.push({
+        item: incomingItem,
+        seedTitles: new Set(connectedTitles),
+      });
+    }
+  };
+
+  // 1. Backward References & Co-Cited Foundations
+  const refOaIdToSeeds = new Map<string, Set<string>>();
+  const cociRefDoiToSeeds = new Map<string, Set<string>>();
+  const cociRefDisplayDoi = new Map<string, string>();
+
+  for (const seedState of resolvedSeeds) {
+    for (const refOaId of seedState.referencedOpenAlexIds) {
+      if (seedOaIds.has(refOaId)) continue;
+      let set = refOaIdToSeeds.get(refOaId);
+      if (!set) {
+        set = new Set<string>();
+        refOaIdToSeeds.set(refOaId, set);
+      }
+      set.add(seedState.seedTitle);
+    }
+    for (const refDoi of seedState.cociReferenceDois) {
+      const norm = normalizeDoi(refDoi);
+      if (!norm || seedNormDois.has(norm)) continue;
+      cociRefDisplayDoi.set(norm, refDoi);
+      let set = cociRefDoiToSeeds.get(norm);
+      if (!set) {
+        set = new Set<string>();
+        cociRefDoiToSeeds.set(norm, set);
+      }
+      set.add(seedState.seedTitle);
+    }
+  }
+
+  // Prioritize co-cited OpenAlex IDs (referenced by >= 2 seeds) first, up to 50 IDs per batch
+  const prioritizedRefOaIds = Array.from(refOaIdToSeeds.entries())
+    .sort((a, b) => b[1].size - a[1].size)
+    .slice(0, Math.min(Math.max(limitPerDirection * 3, 36), 50))
+    .map(([id]) => id);
+
+  const prioritizedCociRefDois = Array.from(cociRefDoiToSeeds.entries())
+    .sort((a, b) => b[1].size - a[1].size)
+    .slice(0, Math.max(limitPerDirection, 16))
+    .map(([norm]) => cociRefDisplayDoi.get(norm)!);
+
+  // 2. Forward Citations & Co-Citing Frontiers
+  const seedsWithOaId = resolvedSeeds.filter((s): s is ResolvedSeedState & { openAlexId: string } =>
+    Boolean(s.openAlexId),
+  );
+  const oaIdToSeedTitles = new Map<string, string[]>();
+  for (const s of seedsWithOaId) {
+    const prev = oaIdToSeedTitles.get(s.openAlexId) ?? [];
+    if (!prev.includes(s.seedTitle)) prev.push(s.seedTitle);
+    oaIdToSeedTitles.set(s.openAlexId, prev);
+  }
+  const uniqueSeedOaIds = Array.from(oaIdToSeedTitles.keys());
+
+  const cociCitDoiToSeeds = new Map<string, Set<string>>();
+  const cociCitDisplayDoi = new Map<string, string>();
+  for (const seedState of resolvedSeeds) {
+    for (const citDoi of seedState.cociCitationDois) {
+      const norm = normalizeDoi(citDoi);
+      if (!norm || seedNormDois.has(norm)) continue;
+      cociCitDisplayDoi.set(norm, citDoi);
+      let set = cociCitDoiToSeeds.get(norm);
+      if (!set) {
+        set = new Set<string>();
+        cociCitDoiToSeeds.set(norm, set);
+      }
+      set.add(seedState.seedTitle);
+    }
+  }
+  const prioritizedCociCitDois = Array.from(cociCitDoiToSeeds.entries())
+    .sort((a, b) => b[1].size - a[1].size)
+    .slice(0, Math.max(limitPerDirection, 16))
+    .map(([norm]) => cociCitDisplayDoi.get(norm)!);
+
+  const [oaRefItems, cociRefItems, oaCitingRawWorks, cociCitItems] = await Promise.all([
+    (async (): Promise<PublicLookupPaperItem[]> => {
+      if (prioritizedRefOaIds.length === 0) return [];
+      try {
+        const filterVal = `openalex:${prioritizedRefOaIds.join("|")}`;
+        const url = `https://api.openalex.org/works?filter=${encodeURIComponent(filterVal)}&per-page=${prioritizedRefOaIds.length}`;
+        const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, url, {
+          accept: "application/json",
+          timeoutMs: SOURCE_TIMEOUT_MS,
+          maxBytes: MAX_API_PAYLOAD_BYTES,
+          callerSignal: context.signal,
+          allowedRedirectHosts: ["api.openalex.org"],
+        });
+        if (status === 200 && bodyText.trim()) {
+          sourcesUsed.add("openalex");
+          return parseOpenAlexWorksPayload(JSON.parse(bodyText), "");
+        }
+      } catch {
+        context.signal?.throwIfAborted();
+      }
+      return [];
+    })(),
+    resolveDoisToPublicItems(
+      prioritizedCociRefDois,
+      Math.max(limitPerDirection, 16),
+      fetchImpl,
+      context.signal,
+    ),
+    (async (): Promise<unknown[]> => {
+      if (uniqueSeedOaIds.length === 0) return [];
+      try {
+        const filterVal = `cites:${uniqueSeedOaIds.join("|")}`;
+        const perPage = Math.min(Math.max(limitPerDirection * 3, 30), 50);
+        const url = `https://api.openalex.org/works?filter=${encodeURIComponent(filterVal)}&per-page=${perPage}&sort=cited_by_count:desc`;
+        const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, url, {
+          accept: "application/json",
+          timeoutMs: SOURCE_TIMEOUT_MS,
+          maxBytes: MAX_API_PAYLOAD_BYTES,
+          callerSignal: context.signal,
+          allowedRedirectHosts: ["api.openalex.org"],
+        });
+        if (status === 200 && bodyText.trim()) {
+          sourcesUsed.add("openalex");
+          const results = asRecord(JSON.parse(bodyText))?.results;
+          return Array.isArray(results) ? results : [];
+        }
+      } catch {
+        context.signal?.throwIfAborted();
+      }
+      return [];
+    })(),
+    resolveDoisToPublicItems(
+      prioritizedCociCitDois,
+      Math.max(limitPerDirection, 16),
+      fetchImpl,
+      context.signal,
+    ),
+  ]);
+
+  const referencePool: AccumulatorNode[] = [];
+  for (const item of oaRefItems) {
+    const connected = item.openAlexId ? Array.from(refOaIdToSeeds.get(item.openAlexId) ?? []) : [];
+    const fallbackConnected =
+      connected.length > 0
+        ? connected
+        : resolvedSeeds.length === 1
+          ? [resolvedSeeds[0]!.seedTitle]
+          : [];
+    upsertNode(referencePool, item, fallbackConnected);
+  }
+  for (const item of cociRefItems) {
+    const norm = normalizeDoi(item.doi);
+    const connected = norm ? Array.from(cociRefDoiToSeeds.get(norm) ?? []) : [];
+    upsertNode(referencePool, item, connected);
+  }
+
+  const citationPool: AccumulatorNode[] = [];
+  for (const rawWork of oaCitingRawWorks) {
+    const parsedItems = parseOpenAlexWorksPayload({ results: [rawWork] }, "");
+    const item = parsedItems[0];
+    if (!item) continue;
+    // Inspect full raw referenced_works (uncapped) to detect every seed cited by this paper
+    const allCitedOaIds = extractAllOpenAlexReferencedIds(rawWork, 500);
+    const connectedTitles: string[] = [];
+    for (const refId of allCitedOaIds) {
+      const matchedSeedTitles = oaIdToSeedTitles.get(refId);
+      if (matchedSeedTitles) {
+        for (const t of matchedSeedTitles) {
+          if (!connectedTitles.includes(t)) connectedTitles.push(t);
+        }
+      }
+    }
+    if (connectedTitles.length === 0 && seedsWithOaId.length > 0) {
+      connectedTitles.push(seedsWithOaId[0]!.seedTitle);
+    }
+    upsertNode(citationPool, item, connectedTitles);
+  }
+  for (const item of cociCitItems) {
+    const norm = normalizeDoi(item.doi);
+    const connected = norm ? Array.from(cociCitDoiToSeeds.get(norm) ?? []) : [];
+    upsertNode(citationPool, item, connected);
+  }
+
+  // Resilient Crossref `/works/<doi>` `message.reference` fallback when OpenAlex is rate-limited (429)
+  const seedsMissingRefs = resolvedSeeds
+    .filter(
+      (s) =>
+        s.seedDoi &&
+        (referencePool.length === 0 ||
+          (s.referencedOpenAlexIds.length === 0 && s.cociReferenceDois.length === 0)),
+    )
+    .slice(0, 4);
+  if (seedsMissingRefs.length > 0) {
+    await Promise.all(
+      seedsMissingRefs.map(async (seed) => {
+        if (!seed.seedDoi) return;
+        try {
+          const url = `https://api.crossref.org/works/${encodeURIComponent(normalizeDoi(seed.seedDoi))}`;
+          const { status, bodyText } = await fetchVerifiedPublicText(fetchImpl, url, {
+            accept: "application/json",
+            timeoutMs: SOURCE_TIMEOUT_MS,
+            maxBytes: MAX_API_PAYLOAD_BYTES,
+            callerSignal: context.signal,
+            allowedRedirectHosts: ["api.crossref.org"],
+          });
+          if (status !== 200 || !bodyText.trim()) return;
+          const msg = asRecord(asRecord(JSON.parse(bodyText))?.message);
+          const rawRefs = Array.isArray(msg?.reference) ? msg.reference : [];
+          if (rawRefs.length === 0) return;
+          sourcesUsed.add("crossref");
+          for (const rawRef of rawRefs.slice(0, 60)) {
+            const r = asRecord(rawRef);
+            if (!r) continue;
+            const refDoi = cleanDisplayDoi(typeof r.DOI === "string" ? r.DOI : undefined);
+            const rawTitle =
+              stripJatsAndHtmlMarkup(r["article-title"] ?? r["volume-title"]) ||
+              stripJatsAndHtmlMarkup(r.unstructured)?.slice(0, 180) ||
+              "";
+            if (!refDoi && rawTitle.length < 10) continue;
+            const yearNum = Number(String(r.year ?? "").slice(0, 4));
+            const authorStr = stripJatsAndHtmlMarkup(r.author);
+            const journalStr = stripJatsAndHtmlMarkup(r["journal-title"] ?? r["series-title"]);
+            const item: PublicLookupPaperItem = {
+              id: refDoi ? `doi:${normalizeDoi(refDoi)}` : `crref:${normalizeTitleComparisonKey(rawTitle).slice(0, 48)}`,
+              title: rawTitle || `DOI: ${refDoi}`,
+              authors: authorStr ? [authorStr] : [],
+              year: Number.isInteger(yearNum) && yearNum >= 1500 && yearNum <= 2100 ? yearNum : undefined,
+              journal: journalStr || undefined,
+              volume: typeof r.volume === "string" ? r.volume.trim() || undefined : undefined,
+              pages: typeof r["first-page"] === "string" ? r["first-page"].trim() || undefined : undefined,
+              doi: refDoi || undefined,
+              url: refDoi ? `https://doi.org/${refDoi}` : undefined,
+              isOpenAccess: false,
+              fullTextSnippets: [],
+              matchedSources: ["crossref"],
+              matchedQueries: [],
+              relevanceScore: refDoi && rawTitle ? 0.85 : 0.65,
+            };
+            upsertNode(referencePool, item, [seed.seedTitle]);
+          }
+        } catch {
+          context.signal?.throwIfAborted();
+        }
+      }),
+    );
+  }
+
+  const buildSortedNodes = (
+    pool: readonly AccumulatorNode[],
+    relation: PublicSnowballRelation,
+    minConnections: number,
+  ): PublicSnowballNode[] => {
+    const filtered = pool.filter((entry) => entry.seedTitles.size >= minConnections);
+    filtered.sort(
+      (a, b) =>
+        b.seedTitles.size - a.seedTitles.size ||
+        (b.item.citationCount ?? 0) - (a.item.citationCount ?? 0) ||
+        (b.item.year ?? 0) - (a.item.year ?? 0),
+    );
+    const sliced = filtered.slice(0, limitPerDirection);
+    const linkedItems = attachLocalLibraryLinks(
+      sliced.map((entry) => entry.item),
+      context,
+    );
+    return sliced.map((entry, idx) => {
+      const connectedSeedTitles = Array.from(entry.seedTitles);
+      return {
+        item: linkedItems[idx]!,
+        relation,
+        connectedSeedTitles,
+        connectionCount: connectedSeedTitles.length,
+      };
+    });
+  };
+
+  const references = buildSortedNodes(referencePool, "reference", 1);
+  const citations = buildSortedNodes(citationPool, "citation", 1);
+  const coCitedFoundations =
+    rawSeeds.length >= 2
+      ? buildSortedNodes(referencePool, "co_cited_foundation", 2)
+      : [];
+  const coCitingFrontiers =
+    rawSeeds.length >= 2
+      ? buildSortedNodes(citationPool, "co_citing_frontier", 2)
+      : [];
+
+  return {
+    seedsCount: rawSeeds.length,
+    references,
+    citations,
+    coCitedFoundations,
+    coCitingFrontiers,
+    sourcesUsed: Array.from(sourcesUsed),
+    durationMs: Math.max(0, Date.now() - startedAt),
+  };
+}
+
+function isClaimedTitleDoiArtifact(claimedTitle: string | undefined, doi: string | undefined): boolean {
+  if (!claimedTitle || !claimedTitle.trim()) return true;
+  const trimmed = claimedTitle.trim();
+  const normDoi = normalizeDoi(doi);
+  if (!normDoi) return false;
+  const cleanedAsDoi = normalizeDoi(trimmed);
+  if (cleanedAsDoi === normDoi || `10.${cleanedAsDoi}` === normDoi) {
+    return true;
+  }
+  if (!/\s/.test(trimmed) && normDoi.endsWith(cleanedAsDoi) && cleanedAsDoi.length >= 6) {
+    return true;
+  }
+  return false;
+}
+
+const INLINE_DOI_VERIFY_RE = /\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/i;
+
+/**
+ * Batch bibliography verifier & AI citation hallucination guard across Crossref, OpenAlex,
+ * and PubMed fallback (cap 40 entries, bounded concurrency = 4).
+ */
+export async function runPublicBibliographyVerification(
+  request: PublicBibliographyVerifyRequest,
+  context: PublicPaperLookupContext = {},
+): Promise<PublicBibliographyVerifyResponse> {
+  const startedAt = Date.now();
+  const fetchImpl = createDesktopPublicFetch(context.fetchImpl);
+
+  const parsedCandidates: readonly PublicBibliographyCandidate[] =
+    request.candidates && request.candidates.length > 0
+      ? request.candidates
+      : parseRawBibliographyInput(request.rawInput ?? "");
+  const candidates = parsedCandidates.slice(0, 40);
+
+  if (candidates.length === 0) {
+    return {
+      totalCount: 0,
+      verifiedCount: 0,
+      mismatchCount: 0,
+      notFoundCount: 0,
+      retractedCount: 0,
+      openAccessCount: 0,
+      results: [],
+      durationMs: 0,
+    };
+  }
+
+  const evaluateVerdictForMatchedPaper = (
+    index: number,
+    candidate: PublicBibliographyCandidate,
+    rawMatchedPaper: PublicLookupPaperItem,
+    options: { checkClaimedTitleMismatch: boolean },
+  ): PublicBibliographyVerifyItemResult => {
+    const matchedPaper = attachLocalLibraryLinks([rawMatchedPaper], context)[0]!;
+    const issues: string[] = [];
+    let hasTitleDoiMismatch = false;
+    let hasYearMismatch = false;
+
+    if (
+      options.checkClaimedTitleMismatch &&
+      candidate.parsedTitle &&
+      candidate.parsedTitle.trim().length >= 5 &&
+      !isClaimedTitleDoiArtifact(candidate.parsedTitle, matchedPaper.doi ?? candidate.parsedDoi)
+    ) {
+      const titleSim = computeBibliographyTitleSimilarity(
+        candidate.parsedTitle,
+        matchedPaper.title,
+      );
+      if (titleSim < 0.35) {
+        hasTitleDoiMismatch = true;
+        issues.push(
+          `声称标题与 DOI (${matchedPaper.doi ?? candidate.parsedDoi}) 官方注册标题不符（声称：“${candidate.parsedTitle.trim()}”，实际：“${matchedPaper.title}”，相似度 ${(titleSim * 100).toFixed(0)}%），疑似张冠李戴的拼凑引文。`,
+        );
+      }
+    }
+
+    if (
+      candidate.parsedYear !== undefined &&
+      matchedPaper.year !== undefined &&
+      Math.abs(candidate.parsedYear - matchedPaper.year) >= 2
+    ) {
+      hasYearMismatch = true;
+      issues.push(
+        `发表年份相差 ${Math.abs(candidate.parsedYear - matchedPaper.year)} 年（声称 ${candidate.parsedYear} 年，官方注册 ${matchedPaper.year} 年）。`,
+      );
+    }
+
+    const hasRetractionOrAlert = Boolean(
+      matchedPaper.isRetracted ||
+        (matchedPaper.editorialAlerts && matchedPaper.editorialAlerts.length > 0),
+    );
+    if (hasRetractionOrAlert) {
+      if (matchedPaper.isRetracted) {
+        issues.push("该文献已被官方标记为已撤稿（Retracted），请勿作为有效证据引用。");
+      } else {
+        const labels = matchedPaper.editorialAlerts!.map((a) => a.label).join("；");
+        issues.push(`该文献存在勘误或学术关注声明（${labels}），引用前请核对更正内容。`);
+      }
+    }
+
+    let verdict: BibliographyVerificationVerdict = "verified";
+    let verdictLabel = "已核验真引文";
+
+    if (hasTitleDoiMismatch) {
+      verdict = "metadata_mismatch";
+      verdictLabel = "元数据不符预警";
+    } else if (hasRetractionOrAlert) {
+      verdict = "retracted_or_erratum";
+      verdictLabel = matchedPaper.isRetracted ? "已撤稿风险预警" : "含勘误/关注声明";
+    } else if (hasYearMismatch) {
+      verdict = "metadata_mismatch";
+      verdictLabel = "元数据不符预警";
+    }
+
+    return {
+      index,
+      candidate,
+      verdict,
+      verdictLabel,
+      issues,
+      matchedPaper,
+    };
+  };
+
+  const verifySingleCandidate = async (
+    candidate: PublicBibliographyCandidate,
+    index: number,
+  ): Promise<PublicBibliographyVerifyItemResult> => {
+    const claimedDoi =
+      cleanDisplayDoi(candidate.parsedDoi) ||
+      cleanDisplayDoi(INLINE_DOI_VERIFY_RE.exec(candidate.rawText)?.[1]) ||
+      undefined;
+
+    // 1. Candidate supplies a DOI -> verify registration against Crossref, OpenAlex, and PubMed/arXiv fallback
+    if (claimedDoi) {
+      const normalizedCandidate: PublicBibliographyCandidate =
+        isClaimedTitleDoiArtifact(candidate.parsedTitle, claimedDoi)
+          ? {
+              ...candidate,
+              parsedDoi: claimedDoi,
+              parsedTitle: undefined,
+            }
+          : candidate.parsedDoi
+            ? candidate
+            : { ...candidate, parsedDoi: claimedDoi };
+      const normClaimed = normalizeDoi(claimedDoi);
+      const [crRes, oaRes] = await Promise.all([
+        querySinglePublicSource("crossref", claimedDoi, 1, fetchImpl, context.signal),
+        querySinglePublicSource("openalex", claimedDoi, 1, fetchImpl, context.signal),
+      ]);
+
+      let matchedPool = [...crRes.items, ...oaRes.items].filter(
+        (it) => normalizeDoi(it.doi) === normClaimed,
+      );
+
+      if (matchedPool.length === 0) {
+        const fallbackSource: PublicAcademicSourceID = isArxivCanonicalDoi(claimedDoi)
+          ? "arxiv"
+          : "pubmed";
+        const fbRes = await querySinglePublicSource(
+          fallbackSource,
+          claimedDoi,
+          1,
+          fetchImpl,
+          context.signal,
+        );
+        matchedPool = fbRes.items.filter((it) => normalizeDoi(it.doi) === normClaimed);
+      }
+
+      if (matchedPool.length === 0) {
+        return {
+          index,
+          candidate: normalizedCandidate,
+          verdict: "unverified_not_found",
+          verdictLabel: "未检出疑似幻觉",
+          issues: [
+            `声称的 DOI (${claimedDoi}) 在 Crossref、OpenAlex 与 PubMed 公开注册库中均未找到（疑似 AI 幻觉生成的虚假 DOI 或拼写错误）。`,
+          ],
+        };
+      }
+
+      const fusedPaper = deduplicateAndFusePublicItems(matchedPool)[0]!;
+      return evaluateVerdictForMatchedPaper(index, normalizedCandidate, fusedPaper, {
+        checkClaimedTitleMismatch: true,
+      });
+    }
+
+    // 2. No DOI supplied -> search by parsedTitle across Crossref, OpenAlex, and PubMed fallback
+    const searchTitle = (candidate.parsedTitle ?? candidate.rawText).trim();
+    if (searchTitle.length < 4) {
+      return {
+        index,
+        candidate,
+        verdict: "unverified_not_found",
+        verdictLabel: "未检出疑似幻觉",
+        issues: ["条目缺少有效的 DOI 或可检索标题。"],
+      };
+    }
+
+    const [crTitleRes, oaTitleRes] = await Promise.all([
+      querySinglePublicSource("crossref", searchTitle, 5, fetchImpl, context.signal),
+      querySinglePublicSource("openalex", searchTitle, 5, fetchImpl, context.signal),
+    ]);
+
+    let titleCandidates = deduplicateAndFusePublicItems([
+      ...oaTitleRes.items,
+      ...crTitleRes.items,
+    ]);
+
+    const pickBestMatch = (
+      pool: readonly PublicLookupPaperItem[],
+    ): { item: PublicLookupPaperItem; sim: number } | undefined => {
+      let best: { item: PublicLookupPaperItem; sim: number } | undefined;
+      for (const item of pool) {
+        const sim = computeBibliographyTitleSimilarity(searchTitle, item.title);
+        if (!best || sim > best.sim) {
+          best = { item, sim };
+        }
+      }
+      return best;
+    };
+
+    let bestMatch = pickBestMatch(titleCandidates);
+    if (!bestMatch || bestMatch.sim < 0.75) {
+      const pmRes = await querySinglePublicSource(
+        "pubmed",
+        searchTitle,
+        5,
+        fetchImpl,
+        context.signal,
+      );
+      if (pmRes.items.length > 0) {
+        titleCandidates = deduplicateAndFusePublicItems([
+          ...titleCandidates,
+          ...pmRes.items,
+        ]);
+        bestMatch = pickBestMatch(titleCandidates);
+      }
+    }
+
+    if (!bestMatch || bestMatch.sim < 0.75) {
+      return {
+        index,
+        candidate,
+        verdict: "unverified_not_found",
+        verdictLabel: "未检出疑似幻觉",
+        issues: [
+          `在 Crossref、OpenAlex 与 PubMed 公开库中均未检索到与“${searchTitle.slice(0, 96)}”高度匹配的真实文献（疑似 AI 幻觉引文或未公开收录条目）。`,
+        ],
+      };
+    }
+
+    let officialPaper = bestMatch.item;
+    // Complete missing bibliographic / OA fields via direct DOI lookup on the complementary source
+    if (officialPaper.doi) {
+      const missingCrossref = !officialPaper.matchedSources.includes("crossref") &&
+        (!officialPaper.volume || !officialPaper.pages);
+      const missingOpenAlex = !officialPaper.matchedSources.includes("openalex") &&
+        !officialPaper.openAccessPdfUrl;
+      const complementCalls: Array<Promise<{ items: PublicLookupPaperItem[] }>> = [];
+      if (missingCrossref) {
+        complementCalls.push(
+          querySinglePublicSource("crossref", officialPaper.doi, 1, fetchImpl, context.signal),
+        );
+      }
+      if (missingOpenAlex) {
+        complementCalls.push(
+          querySinglePublicSource("openalex", officialPaper.doi, 1, fetchImpl, context.signal),
+        );
+      }
+      if (complementCalls.length > 0) {
+        const extras = await Promise.all(complementCalls);
+        const normDoi = normalizeDoi(officialPaper.doi);
+        const matchingExtras = extras
+          .flatMap((r) => r.items)
+          .filter((it) => normalizeDoi(it.doi) === normDoi);
+        if (matchingExtras.length > 0) {
+          officialPaper = deduplicateAndFusePublicItems([officialPaper, ...matchingExtras])[0]!;
+        }
+      }
+    }
+
+    return evaluateVerdictForMatchedPaper(index, candidate, officialPaper, {
+      checkClaimedTitleMismatch: false,
+    });
+  };
+
+  // Bounded concurrency = 4 worker pool preserving deterministic candidate index order
+  const results = new Array<PublicBibliographyVerifyItemResult>(candidates.length);
+  let cursor = 0;
+  const workerCount = Math.min(4, candidates.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      for (;;) {
+        context.signal?.throwIfAborted();
+        const idx = cursor;
+        cursor += 1;
+        if (idx >= candidates.length) break;
+        results[idx] = await verifySingleCandidate(candidates[idx]!, idx);
+      }
+    }),
+  );
+
+  let verifiedCount = 0;
+  let mismatchCount = 0;
+  let notFoundCount = 0;
+  let retractedCount = 0;
+  let openAccessCount = 0;
+
+  for (const res of results) {
+    if (res.verdict === "verified") verifiedCount += 1;
+    else if (res.verdict === "metadata_mismatch") mismatchCount += 1;
+    else if (res.verdict === "retracted_or_erratum") retractedCount += 1;
+    else notFoundCount += 1;
+    if (res.matchedPaper?.isOpenAccess) openAccessCount += 1;
+  }
+
+  return {
+    totalCount: results.length,
+    verifiedCount,
+    mismatchCount,
+    notFoundCount,
+    retractedCount,
+    openAccessCount,
+    results,
+    durationMs: Math.max(0, Date.now() - startedAt),
   };
 }

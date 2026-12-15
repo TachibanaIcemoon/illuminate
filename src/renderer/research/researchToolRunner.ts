@@ -293,8 +293,10 @@ export function createResearchToolRunner({
           "openalex",
           "crossref",
           "europepmc",
+          "pubmed",
           "arxiv",
           "semanticscholar",
+          "dblp",
         ];
         const sources = Array.isArray(call.arguments.sources)
           ? call.arguments.sources.filter(
@@ -314,10 +316,11 @@ export function createResearchToolRunner({
           "apa",
           "bibtex",
           "ris",
+          "csljson",
         ];
         if (!validStyles.includes(rawStyle as CitationStyle)) {
           throw new Error(
-            "citationStyle 仅支持 gbt7714、acs、apa、bibtex 或 ris。",
+            "citationStyle 仅支持 gbt7714、acs、apa、bibtex、ris 或 csljson。",
           );
         }
         const citationStyle = rawStyle as CitationStyle;
@@ -393,11 +396,15 @@ export function createResearchToolRunner({
             year: item.year,
             journal: item.journal,
             doi: item.doi,
+            pmid: item.pmid,
             pmcid: item.pmcid,
             arxivId: item.arxivId,
             citationCount: item.citationCount,
             isOpenAccess: item.isOpenAccess,
             isPreprint: item.isPreprint,
+            isRetracted: item.isRetracted,
+            editorialAlerts: item.editorialAlerts,
+            venueMetrics: item.venueMetrics,
             hasOpenAccessPdf: Boolean(
               item.isOpenAccess || item.openAccessPdfUrl || item.arxivId || item.pmcid,
             ),
@@ -418,6 +425,7 @@ export function createResearchToolRunner({
           totalRawHits: lookupResponse.totalRawHits,
           deduplicatedCount: lookupResponse.deduplicatedCount,
           openAccessCount: lookupResponse.openAccessCount,
+          retractedOrAlertCount: lookupResponse.retractedOrAlertCount ?? 0,
           durationMs: lookupResponse.durationMs,
           ...(offlineFallback
             ? {
@@ -475,10 +483,11 @@ export function createResearchToolRunner({
           "apa",
           "bibtex",
           "ris",
+          "csljson",
         ];
         if (!validStyles.includes(rawStyle as CitationStyle)) {
           throw new Error(
-            "citationStyle 仅支持 gbt7714、acs、apa、bibtex 或 ris。",
+            "citationStyle 仅支持 gbt7714、acs、apa、bibtex、ris 或 csljson。",
           );
         }
         const citationStyle = rawStyle as CitationStyle;

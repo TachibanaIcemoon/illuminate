@@ -455,3 +455,51 @@
   color: var(--doe-accent-strong);
   box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
 }
+
+/* Literature -> Experiment Design (/design) Provenance Banner */
+
+.design-literature-handoff-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 15px;
+  border: 1px solid color-mix(in srgb, var(--doe-accent) 42%, var(--line));
+  border-radius: 14px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--doe-accent-soft) 68%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--doe-accent) 10%, transparent);
+}
+
+.design-handoff-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.design-handoff-notice {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--graphite);
+}
+
+.design-handoff-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--doe-accent-strong);
+}
+
+.design-handoff-evidence {
+  max-width: 260px;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: var(--graphite);
+}

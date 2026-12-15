@@ -1,8 +1,13 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { formatExperimentalProtocolCardMarkdown } from "../../shared/literature/designHandoff";
+import type { Paper } from "../../shared/models";
 import { MarkdownText } from "../components/MarkdownText";
+import { PreviewReaderWorkspace } from "../modules/preview/reader";
+import { PdfReader } from "./PdfReader";
 import {
+  SAME_PAPER_SPLIT_ID,
   buildSearchMatchSnippets,
   calculateFitWidthScale,
   clampPageNumber,
@@ -17,6 +22,8 @@ import {
   normalizeRotation,
   normalizeBookmarkPageIndexes,
   parsePageCitationsInText,
+  resolveInitialSplitTargetId,
+  resolveSplitCompanionChoices,
   stepPdfZoom,
   stepSearchMatchIndex,
   toggleBookmarkPageIndex,
@@ -381,6 +388,266 @@ describe("Pending selection action queue", () => {
       action: "quote-to-note",
     });
     expect(consumePendingPdfSelectionAction("paper-1")).toBeNull();
+  });
+
+  it("queues and consumes extract-protocol selection actions for protocol stoichiometry cards", () => {
+    const experimentalParagraph =
+      "HMF (0.5 mmol, 63 mg) and Au-Pd/TiO2 (2.5 mol%) were stirred in H2O (10 mL) at 80 °C for 4 h under 1 atm O2 to afford FDCA in 96.4% yield.";
+    enqueuePendingPdfSelectionAction({
+      paperId: "paper-si-1",
+      pageNumber: 6,
+      text: experimentalParagraph,
+      action: "extract-protocol",
+    });
+
+    const consumed = consumePendingPdfSelectionAction("paper-si-1");
+    expect(consumed).not.toBeNull();
+    expect(consumed?.action).toBe("extract-protocol");
+    expect(consumed?.pageNumber).toBe(6);
+
+    const card = formatExperimentalProtocolCardMarkdown({
+      rawText: consumed!.text,
+      paperTitle: "Supporting Information - Aerobic HMF Oxidation",
+      pageNumber: consumed!.pageNumber,
+    });
+    expect(card).toContain("实验步骤摘录卡");
+    expect(card).toContain("[p.6]");
+    expect(card).toContain("Au-Pd/TiO2");
+    expect(card).toContain("80 °C");
+    expect(card).toContain("0.5 mmol, 63 mg");
+  });
+});
+
+function makePaper(overrides: Partial<Paper> & { id: string; title: string }): Paper {
+  return {
+    filename: `${overrides.id}.pdf`,
+    pageCount: 10,
+    addedAt: 0,
+    lastPage: 0,
+    isFavorite: false,
+    bookmarks: [],
+    messages: [],
+    notes: "",
+    reports: {},
+    ...overrides,
+  };
+}
+
+describe("Split-screen companion resolution helpers", () => {
+  it("prioritizes associated SI PDFs (by parentPaperId, literatureRecordId, or shared DOI) before __same_paper__ and library PDFs", () => {
+    const mainPaper = makePaper({
+      id: "main-1",
+      title: "Selective Oxidation of HMF",
+      doi: "10.1021/acscatal.4c00111",
+      literatureRecordId: "lit-rec-1",
+      attachmentRole: "main",
+    });
+    const siByParent = makePaper({
+      id: "si-parent",
+      title: "Supporting Information S1",
+      parentPaperId: "main-1",
+      attachmentRole: "supplement",
+    });
+    const siByDoi = makePaper({
+      id: "si-doi",
+      title: "Crystallographic & Kinetic SI",
+      doi: "https://doi.org/10.1021/ACSCATAL.4C00111",
+      attachmentRole: "supplement",
+    });
+    const otherPaperSi = makePaper({
+      id: "other-si",
+      title: "Unrelated Paper SI",
+      parentPaperId: "other-main",
+      doi: "10.1002/anie.202400999",
+      attachmentRole: "supplement",
+    });
+    const otherLibraryPaper = makePaper({
+      id: "lib-2",
+      title: "Photocatalytic CO2 Reduction",
+      doi: "10.1038/s41929-024-01000-x",
+    });
+
+    const choices = resolveSplitCompanionChoices(
+      mainPaper,
+      [otherLibraryPaper, otherPaperSi, mainPaper, siByParent, siByDoi],
+      "si-doi",
+    );
+
+    expect(choices.map((c) => c.id)).toEqual([
+      "si-doi",
+      "si-parent",
+      SAME_PAPER_SPLIT_ID,
+      "lib-2",
+      "other-si",
+    ]);
+    expect(choices[0]).toMatchObject({
+      id: "si-doi",
+      category: "associated-si",
+      isPreferred: true,
+    });
+    expect(choices[1].category).toBe("associated-si");
+    expect(choices[2]).toMatchObject({
+      id: SAME_PAPER_SPLIT_ID,
+      category: "same-paper",
+      label: "同篇对照：当前论文独立翻页视图",
+    });
+    expect(choices[3].category).toBe("library");
+    expect(choices[4].category).toBe("library");
+    expect(resolveInitialSplitTargetId(choices, "si-doi")).toBe("si-doi");
+    expect(resolveInitialSplitTargetId(choices)).toBe("si-doi");
+  });
+
+  it("resolves associated Main PDF when currentPaper is a Supporting Information (supplement) PDF", () => {
+    const mainPaper = makePaper({
+      id: "main-hmf",
+      title: "Main Manuscript: Bimetallic Au-Pd Catalysis",
+      doi: "10.1021/jacs.4c00222",
+      attachmentRole: "main",
+    });
+    const siCurrent = makePaper({
+      id: "si-1",
+      title: "Supporting Information Part 1",
+      parentPaperId: "main-hmf",
+      attachmentRole: "supplement",
+    });
+    const siSibling = makePaper({
+      id: "si-2",
+      title: "Supporting Information NMR Spectra",
+      parentPaperId: "main-hmf",
+      attachmentRole: "supplement",
+    });
+    const unrelatedPaper = makePaper({
+      id: "lib-9",
+      title: "Electrochemical NRR Review",
+    });
+
+    // Single SI -> Main PDF is the top option and default split target
+    const singleSiChoices = resolveSplitCompanionChoices(siCurrent, [
+      unrelatedPaper,
+      siCurrent,
+      mainPaper,
+    ]);
+    expect(singleSiChoices.map((c) => c.id)).toEqual([
+      "main-hmf",
+      SAME_PAPER_SPLIT_ID,
+      "lib-9",
+    ]);
+    expect(singleSiChoices[0]).toMatchObject({
+      id: "main-hmf",
+      category: "associated-main",
+      label: "关联正文：Main Manuscript: Bimetallic Au-Pd Catalysis",
+    });
+    expect(resolveInitialSplitTargetId(singleSiChoices)).toBe("main-hmf");
+
+    // Multiple SIs -> Tier 1 sibling SI, Tier 2 Main PDF, Tier 3 __same_paper__, Tier 4 library
+    const multiSiChoices = resolveSplitCompanionChoices(
+      siCurrent,
+      [unrelatedPaper, mainPaper, siCurrent, siSibling],
+      "main-hmf",
+    );
+    expect(multiSiChoices.map((c) => c.id)).toEqual([
+      "si-2",
+      "main-hmf",
+      SAME_PAPER_SPLIT_ID,
+      "lib-9",
+    ]);
+    expect(resolveInitialSplitTargetId(multiSiChoices, "main-hmf")).toBe(
+      "main-hmf",
+    );
+  });
+
+  it("falls back to __same_paper__ ahead of unrelated library papers when no SI/Main linkage exists", () => {
+    const standalone = makePaper({
+      id: "paper-solo",
+      title: "Standalone Kinetic Study",
+    });
+    const libraryA = makePaper({
+      id: "lib-a",
+      title: "Library Paper A",
+    });
+    const libraryB = makePaper({
+      id: "lib-b",
+      title: "Library Paper B",
+    });
+
+    const choices = resolveSplitCompanionChoices(standalone, [
+      libraryA,
+      standalone,
+      libraryB,
+    ]);
+
+    expect(choices.map((c) => c.id)).toEqual([
+      SAME_PAPER_SPLIT_ID,
+      "lib-a",
+      "lib-b",
+    ]);
+    expect(resolveInitialSplitTargetId(choices)).toBe(SAME_PAPER_SPLIT_ID);
+  });
+});
+
+describe("PdfReader split-screen & PreviewReaderWorkspace linkage markup", () => {
+  it("renders 2-column split container, secondary companion select, and close button when initialSplitOpen is true", () => {
+    const mainPaper = makePaper({
+      id: "main-split",
+      title: "Main Catalytic Oxidation Paper",
+      doi: "10.1021/acscatal.4c00888",
+      attachmentRole: "main",
+    });
+    const siPaper = makePaper({
+      id: "si-split",
+      title: "Supporting Information SI",
+      parentPaperId: "main-split",
+      attachmentRole: "supplement",
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(PdfReader, {
+        paper: mainPaper,
+        companionPapers: [mainPaper, siPaper],
+        defaultSplitPaperId: "si-split",
+        initialSplitOpen: true,
+      }),
+    );
+
+    expect(html).toContain("pdf-split-container");
+    expect(html).toContain('data-testid="pdf-split-toggle"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('data-testid="pdf-split-secondary-pane"');
+    expect(html).toContain("对照视图");
+    expect(html).toContain('data-testid="pdf-split-target-select"');
+    expect(html).toContain("补充材料 (SI)：Supporting Information SI");
+    expect(html).toContain("同篇对照：当前论文独立翻页视图");
+    expect(html).toContain('data-testid="pdf-split-close"');
+  });
+
+  it("renders 1-click split-screen trigger button in PreviewReaderWorkspace linkage bar", () => {
+    const mainPaper = makePaper({
+      id: "main-preview",
+      title: "Aerobic HMF Oxidation",
+      doi: "10.1021/acscatal.4c00999",
+      attachmentRole: "main",
+    });
+    const siPaper = makePaper({
+      id: "si-preview",
+      title: "SI Details",
+      parentPaperId: "main-preview",
+      attachmentRole: "supplement",
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(PreviewReaderWorkspace, {
+        papers: [mainPaper, siPaper],
+        selectedPaper: mainPaper,
+        desktopAvailable: false,
+        hideProjectBar: true,
+        onImport: () => {},
+        onPageChange: () => {},
+        onToggleBookmark: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-testid="preview-linkage-split-btn"');
+    expect(html).toContain("双栏对照阅读");
   });
 });
 

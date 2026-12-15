@@ -317,6 +317,7 @@ export function Workspace({
                     ai={workspaceAI}
                     preferences={preferences}
                     navigationRequest={paperLookupNavigation}
+                    onNavigateWorkspace={onNavigateSkillWorkspace}
                     onOpenSettings={onOpenSettings}
                     onSaveNotes={onSaveNotes}
                     onOpenPaper={onOpenPaper}

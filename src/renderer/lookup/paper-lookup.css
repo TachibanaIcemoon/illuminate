@@ -1107,3 +1107,316 @@
   align-items: center;
   gap: 5px;
 }
+
+/* ==========================================================================
+   6-Dimension Literature Lookup Extensions (Alerts, Venue Metrics, Snapshots,
+   Snowballing Graph, Reaction Conditions -> /design, Bibliography Verifier)
+   ========================================================================== */
+
+.paper-lookup-badge--retracted {
+  border-color: rgba(220, 38, 38, 0.55);
+  background: linear-gradient(180deg, rgba(254, 226, 226, 0.96), rgba(254, 202, 202, 0.88));
+  color: #b91c1c;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(220, 38, 38, 0.14);
+}
+
+.paper-lookup-badge--erratum {
+  border-color: rgba(217, 119, 6, 0.5);
+  background: linear-gradient(180deg, rgba(254, 243, 199, 0.95), rgba(253, 230, 138, 0.82));
+  color: #b45309;
+  font-weight: 680;
+}
+
+.paper-lookup-badge--venue {
+  border-color: color-mix(in srgb, var(--system-blue) 34%, var(--line));
+  background: color-mix(in srgb, var(--system-blue-soft) 62%, var(--surface));
+  color: var(--system-blue-strong);
+  font-weight: 610;
+}
+
+.paper-lookup-badge--new {
+  border-color: color-mix(in srgb, var(--system-blue) 68%, var(--line));
+  background: linear-gradient(135deg, var(--system-blue), var(--system-blue-strong, #1d4ed8));
+  color: #ffffff;
+  font-family: Cascadia Mono, Consolas, ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--system-blue) 28%, transparent);
+}
+
+.paper-lookup-hit-card[data-retracted="true"] {
+  border-color: rgba(220, 38, 38, 0.42);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #fee2e2 28%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+}
+
+/* Project Lookup History Snapshots & Incremental Watch Bar */
+
+.paper-lookup-snapshots-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--system-blue) 22%, var(--line));
+  background: color-mix(in srgb, var(--surface) 86%, var(--system-blue-soft));
+}
+
+.paper-lookup-snapshot-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.paper-lookup-snapshot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--system-blue) 24%, var(--line));
+  background: var(--surface);
+  font-size: 11.5px;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.paper-lookup-snapshot-pill[data-active="true"] {
+  border-color: var(--system-blue);
+  background: color-mix(in srgb, var(--system-blue-soft) 75%, var(--surface));
+}
+
+.paper-lookup-snapshot-pill[data-pinned="true"] {
+  border-color: color-mix(in srgb, var(--system-blue) 48%, var(--line));
+}
+
+.paper-lookup-snapshot-restore {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 590;
+  cursor: pointer;
+  max-width: 220px;
+}
+
+.paper-lookup-snapshot-restore-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paper-lookup-snapshot-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--graphite);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.paper-lookup-snapshot-icon-btn:hover {
+  background: var(--hover);
+  color: var(--system-blue-strong);
+}
+
+/* Selection & Graph Workflow Toolbar + Citation Snowballing Panel */
+
+.paper-lookup-workflow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--system-blue) 22%, var(--line));
+  background: color-mix(in srgb, var(--surface) 90%, var(--paper));
+}
+
+.paper-lookup-snowball-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--system-blue) 36%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--system-blue-soft) 50%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--system-blue) 9%, transparent);
+}
+
+.paper-lookup-snowball-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.paper-lookup-snowball-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--system-blue) 18%, var(--line));
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+}
+
+.paper-lookup-snowball-col-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 660;
+  color: var(--system-blue-strong);
+}
+
+.paper-lookup-snowball-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+/* Tab 2 Persistent IndexedDB Cache Pill */
+
+.paper-lookup-idb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--signal-green) 32%, var(--line));
+  background: color-mix(in srgb, var(--signal-green-soft) 64%, var(--surface));
+  color: var(--signal-green);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+/* Tab 3 Reaction Condition Extraction -> /design Handoff Card */
+
+.paper-lookup-conditions-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--system-blue) 32%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--system-blue-soft) 46%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+}
+
+.paper-lookup-conditions-evidence {
+  max-width: 280px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--graphite);
+}
+
+/* Tab 4 Batch Bibliography Verifier */
+
+.paper-lookup-verifier-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--system-blue) 24%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 92%, #ffffff) 0%,
+    color-mix(in srgb, var(--paper) 86%, var(--surface)) 100%
+  );
+}
+
+.paper-lookup-verifier-textarea {
+  width: 100%;
+  min-height: 108px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: Cascadia Mono, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.paper-lookup-verifier-textarea:focus {
+  outline: none;
+  border-color: var(--system-blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--system-blue) 16%, transparent);
+}
+
+.paper-lookup-verifier-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.paper-lookup-verifier-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.paper-lookup-verifier-card[data-verdict="retracted_or_erratum"],
+.paper-lookup-verifier-card[data-verdict="unverified_not_found"] {
+  border-color: rgba(220, 38, 38, 0.36);
+}
+
+.paper-lookup-verifier-card[data-verdict="metadata_mismatch"] {
+  border-color: rgba(217, 119, 6, 0.4);
+}
+
+.paper-lookup-verifier-card[data-verdict="verified"] {
+  border-color: color-mix(in srgb, var(--signal-green) 36%, var(--line));
+}
+
+.paper-lookup-verifier-issues {
+  margin: 0;
+  padding-inline-start: 18px;
+  color: #b45309;
+  font-size: 11.8px;
+  line-height: 1.45;
+}

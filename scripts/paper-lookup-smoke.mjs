@@ -200,6 +200,7 @@ async function runElectronChild() {
 
   const pdf1Path = join(fixturesDir, "hmf-pdc-aerobic-oxidation.pdf");
   const pdf2Path = join(fixturesDir, "hmf-ruceo2-photocatalytic-dff.pdf");
+  const pdf1SiPath = join(fixturesDir, "hmf-pdc-supporting-information.pdf");
 
   await createAcademicFixturePdf(pdf1Path, {
     title: "Selective Aerobic Oxidation of HMF to DFF over Bifunctional Pd/C Catalyst",
@@ -306,7 +307,35 @@ async function runElectronChild() {
     ],
   });
 
-  let openBatch = [pdf1Path, pdf2Path];
+  await createAcademicFixturePdf(pdf1SiPath, {
+    title: "Supporting Information: Kinetic & HPLC Calibration Data for Bifunctional Pd/C",
+    authors: ["Lin Chen", "Minghao Zhang", "Elena Rostova"],
+    journal: "ACS Catalysis (Supporting Information)",
+    year: 2025,
+    doi: "10.1021/acscatal.5c01042",
+    pages: [
+      {
+        blocks: [
+          {
+            heading: "S1. General Experimental Procedures & Stoichiometry",
+            lines: [
+              "HMF (1.0 mmol, 126.1 mg) and 5 wt% Pd/C (5 mol% Pd, 106.4 mg) in toluene/H2O (5 mL).",
+              "Heated in a sealed Schlenk tube at 80 C under 1 atm O2 balloon for 4 h.",
+            ],
+          },
+          {
+            heading: "S2. HPLC External Standard Calibration Curve",
+            lines: [
+              "C18 column (4.6 x 250 mm), mobile phase MeCN/0.1% acetic acid (20:80), UV 284 nm.",
+              "DFF retention time tR = 8.42 min, linearity R2 = 0.9994 (0.05 - 5.0 mM).",
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  let openBatch = [pdf1Path, pdf2Path, pdf1SiPath];
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: openBatch });
   dialog.showErrorBox = (title, message) => {
     console.error("[dialog.showErrorBox]", title, message);
@@ -331,6 +360,8 @@ async function runElectronChild() {
     `Boolean(
       window.illuminate?.literature?.publicLookup &&
       window.illuminate?.literature?.publicFetchPdf &&
+      window.illuminate?.literature?.publicSnowball &&
+      window.illuminate?.literature?.publicVerifyBibliography &&
       document.readyState === "complete" &&
       document.querySelector(".illuminate-shell") &&
       !document.querySelector(".splash-transition")
@@ -368,7 +399,7 @@ async function runElectronChild() {
     `Boolean(
       document.querySelector(".paper-lookup-root") &&
       document.querySelector('[aria-label="公开学术接口全网查阅输入框"]') &&
-      document.querySelectorAll(".paper-lookup-source-pill[data-active='true']").length === 5
+      document.querySelectorAll(".paper-lookup-source-pill[data-active='true']").length === 7
     )`,
     15_000,
   );
@@ -533,8 +564,10 @@ async function runElectronChild() {
     window,
     `(async () => {
       const lib = await window.illuminate.library.load();
+      const mainPaper = lib.papers.find((p) => p.filename.includes("hmf-pdc-aerobic"));
+      const siPaper = lib.papers.find((p) => p.filename.includes("hmf-pdc-supporting"));
       const updatedPapers = lib.papers.map((p) => {
-        if (p.filename.includes("hmf-pdc")) {
+        if (p.filename.includes("hmf-pdc-aerobic")) {
           return {
             ...p,
             title: "Selective Aerobic Oxidation of HMF to DFF over Bifunctional Pd/C Catalyst",
@@ -542,6 +575,8 @@ async function runElectronChild() {
             journal: "ACS Catalysis",
             year: 2025,
             doi: "10.1021/acscatal.5c01042",
+            literatureRecordId: "rec-hmf-pdc-2025",
+            attachmentRole: "main",
             bookmarks: [1],
             analysis: {
               summary: "双功能 Pd/C 在 80 °C 常压氧气下实现 HMF 选择性氧化制 DFF，实测收率达 94.2% yield（选择性 97.5%）[p.2]，六次循环后仍保持 91.0% 收率 [p.3]。",
@@ -564,6 +599,19 @@ async function runElectronChild() {
               createdAt: 787000000,
               sourceTruncated: false,
             },
+          };
+        }
+        if (p.filename.includes("hmf-pdc-supporting")) {
+          return {
+            ...p,
+            title: "Supporting Information: Kinetic & HPLC Calibration Data for Bifunctional Pd/C",
+            authors: ["Lin Chen", "Minghao Zhang", "Elena Rostova"],
+            journal: "ACS Catalysis",
+            year: 2025,
+            doi: "10.1021/acscatal.5c01042",
+            literatureRecordId: "rec-hmf-pdc-2025",
+            parentPaperId: mainPaper?.id,
+            attachmentRole: "supplement",
           };
         }
         if (p.filename.includes("hmf-ruceo2")) {
@@ -635,7 +683,7 @@ async function runElectronChild() {
     45_000,
   );
 
-  // Add top 2 live public web papers into the Comparison Matrix!
+  // Add top 2 live public web papers into the Comparison Matrix & test Citation Snowballing!
   await runJs(
     window,
     `(() => {
@@ -645,6 +693,42 @@ async function runElectronChild() {
       return matrixBtns.length;
     })()`,
   );
+  await waitForRenderer(
+    window,
+    "Project lookup snapshot auto-saved & snowball trigger enabled",
+    `Boolean(
+      document.querySelector('[data-testid="paper-lookup-snapshots-bar"]') &&
+      document.querySelector('[data-testid="paper-lookup-snowball-trigger"]:not([disabled])')
+    )`,
+    10_000,
+  );
+  logStep("verify-live-multi-seed-citation-snowball");
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-snowball-trigger"]').click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Live OpenAlex multi-seed citation snowballing panel loaded",
+    `(() => {
+      const panel = document.querySelector('[data-testid="paper-lookup-snowball-panel"]');
+      return Boolean(panel && !panel.innerText.includes("正在从公开引文图谱解析") && panel.innerText.includes("参考文献"));
+    })()`,
+    35_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-snowball-panel"]')?.scrollIntoView({ block: "start" });
+      return true;
+    })()`,
+  );
+  await delay(250);
+  const shot6 = join(evidenceDir, "paper-lookup-6-snowball-panel.png");
+  await captureFullWindow(window, shot6);
 
   // Now open Tab 2 (`本地 PDF 跨篇原文检索`), build full-text index, and search "yield"
   logStep("tab2-local-pdf-passage-search");
@@ -659,10 +743,10 @@ async function runElectronChild() {
   );
   await waitForRenderer(
     window,
-    "Local PDF full-text index finished across 3 PDFs",
+    "Local PDF full-text index finished across 4 PDFs",
     `(() => {
       const pill = document.querySelector(".paper-lookup-index-pill")?.innerText ?? "";
-      return pill.includes("本地已索引 3/3 篇 PDF") || pill.includes("本地已索引 2/");
+      return pill.includes("本地已索引 4/4 篇 PDF") || pill.includes("本地已索引 3/");
     })()`,
     25_000,
   );
@@ -794,6 +878,28 @@ async function runElectronChild() {
   const shot3b = join(evidenceDir, "paper-lookup-3b-comparison-table.png");
   await captureFullWindow(window, shot3b);
 
+  // Verify Tab 3 Reaction Condition Extraction panel (`data-testid="paper-lookup-conditions-panel"`)
+  logStep("verify-reaction-condition-extraction-panel");
+  await waitForRenderer(
+    window,
+    "Structured reaction condition table extracted Pd/C 5 mol% 80 C and Ru-CeO2 420 nm 25 C",
+    `(() => {
+      const panelText = document.querySelector('[data-testid="paper-lookup-conditions-panel"]')?.innerText ?? "";
+      return panelText.includes("Pd/C") && panelText.includes("5 mol%") && panelText.includes("420 nm") && panelText.includes("94.2% yield");
+    })()`,
+    10_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-conditions-panel"]')?.scrollIntoView({ block: "center" });
+      return true;
+    })()`,
+  );
+  await delay(250);
+  const shot7 = join(evidenceDir, "paper-lookup-7-conditions-extractor.png");
+  await captureFullWindow(window, shot7);
+
   // =========================================================================
   // STEP 5: Tab 4 (`标准引文与题录导出`) GB/T 7714 & BibTeX Verification
   // =========================================================================
@@ -817,7 +923,7 @@ async function runElectronChild() {
     10_000,
   );
 
-  // Verify BibTeX mode switch works, then switch back to GB/T 7714 for screenshot
+  // Verify BibTeX & CSL-JSON mode switches work, then switch back to GB/T 7714 for screenshot
   await runJs(
     window,
     `(() => {
@@ -831,6 +937,25 @@ async function runElectronChild() {
     window,
     "BibTeX formatted preview",
     `document.querySelector(".paper-lookup-citation-preview")?.innerText?.includes("@article{")`,
+    5_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      const cslBtn = [...document.querySelectorAll('[role="radiogroup"] button')]
+        .find((b) => b.textContent?.includes("CSL-JSON"));
+      if (!cslBtn) throw new Error("CSL-JSON button missing in Tab 4.");
+      cslBtn.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "CSL-JSON formatted preview & PRISMA export button present",
+    `Boolean(
+      document.querySelector('[data-testid="paper-lookup-export-prisma"]') &&
+      document.querySelector(".paper-lookup-citation-preview")?.innerText?.includes('"article-journal"')
+    )`,
     5_000,
   );
   await runJs(
@@ -852,6 +977,99 @@ async function runElectronChild() {
   const shot4 = join(evidenceDir, "paper-lookup-4-standard-citations.png");
   await captureFullWindow(window, shot4);
 
+  // Test Live Batch Bibliography Hallucination Verifier (`data-testid="paper-lookup-bib-verifier"`)
+  logStep("verify-live-batch-bibliography-hallucination-guard");
+  await runJs(
+    window,
+    `(() => {
+      const ta = document.querySelector('[aria-label="批量引文核验输入框"]');
+      if (!ta) throw new Error("Batch bibliography verifier textarea missing.");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(
+        ta,
+        [
+          "10.1038/s41467-024-54457-x",
+          "[2] Hallucinated Author, X. (2026). Totally Fabricated Perpetual Catalyst Paper. Imaginary Journal, 99, 1-9. doi:10.9999/fake.hallucinated.2026.9999"
+        ].join("\\n")
+      );
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    })()`,
+  );
+  await delay(100);
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-bib-verify-btn"]').click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Batch bibliography verifier verified real Nature Comms DOI and caught fake hallucinated DOI",
+    `(() => {
+      const summary = document.querySelector('[aria-label="批量引文核验统计汇总"]')?.innerText ?? "";
+      return summary.includes("已核验真引文 1") && summary.includes("未检出疑似幻觉 1");
+    })()`,
+    35_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-bib-verifier"]')?.scrollIntoView({ block: "start" });
+      return true;
+    })()`,
+  );
+  await delay(250);
+  const shot9 = join(evidenceDir, "paper-lookup-9-bib-verifier.png");
+  await captureFullWindow(window, shot9);
+
+  // Test 1-Click Literature -> `/design` Experiment Design Factor Handoff
+  logStep("verify-literature-to-design-doe-handoff");
+  await runJs(
+    window,
+    `(() => {
+      const tab3 = [...document.querySelectorAll('[role="tab"]')]
+        .find((b) => b.textContent?.includes("多篇横向对比矩阵"));
+      tab3.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Tab 3 handoff-to-design button ready",
+    `Boolean(document.querySelector('[data-testid="paper-lookup-handoff-design"]'))`,
+    5_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-handoff-design"]').click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "DesignWorkspace mounted with Literature provenance banner & DoE matrix",
+    `Boolean(
+      document.querySelector('[data-testid="design-workspace"]') &&
+      document.querySelector('[data-testid="design-literature-handoff-banner"]')
+    )`,
+    15_000,
+  );
+  await delay(300);
+  const shot8 = join(evidenceDir, "paper-lookup-8-design-doe-handoff.png");
+  await captureFullWindow(window, shot8);
+
+  // Navigate back to `/lookup` so Step 6 tests `[p.2]` jump -> PdfReader + Split-Screen Main <-> SI
+  await revealToolbox(window);
+  await runJs(window, `(() => { document.querySelector('[data-tool="lookup"]').click(); return true; })()`);
+  await waitForRenderer(
+    window,
+    "Returned to PaperLookupWorkspace from DesignWorkspace",
+    `Boolean(document.querySelector(".paper-lookup-root"))`,
+    10_000,
+  );
+
   // =========================================================================
   // STEP 6: 1-Click `[p.2]` Jump -> Preview PDF Reader Deep Navigation & Cite Pills
   // =========================================================================
@@ -866,6 +1084,28 @@ async function runElectronChild() {
     })()`,
   );
   await waitForRenderer(window, "Back on Tab 3", `Boolean(document.querySelector(".paper-lookup-table"))`, 5_000);
+  await runJs(
+    window,
+    `(() => {
+      for (const label of document.querySelectorAll(".paper-lookup-paper-check")) {
+        const input = label.querySelector("input[type='checkbox']");
+        if (label.innerText.includes("Selective Aerobic Oxidation of HMF") && input && !input.checked) {
+          input.click();
+        }
+      }
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Matrix row for Selective Aerobic Oxidation of HMF hydrated with [p.2] jump pill",
+    `(() => {
+      const row = [...document.querySelectorAll(".paper-lookup-table tbody tr")]
+        .find((tr) => tr.innerText.includes("Selective Aerobic Oxidation of HMF"));
+      return [...(row?.querySelectorAll(".paper-lookup-page-jump") ?? [])].some((b) => b.textContent?.trim() === "[p.2]");
+    })()`,
+    10_000,
+  );
 
   await runJs(
     window,
@@ -1002,6 +1242,42 @@ async function runElectronChild() {
   const shot5 = join(evidenceDir, "paper-lookup-5-pdf-deep-reader.png");
   await captureFullWindow(window, shot5);
 
+  // Test Split-Screen Main PDF <-> Supporting Information (SI) PDF side-by-side comparison (`双栏对照`)
+  logStep("verify-pdf-split-screen-main-and-si");
+  await runJs(
+    window,
+    `(() => {
+      // Collapse navigation drawer & right AI dock so both side-by-side PDF canvases have full wide viewport room
+      const navBtn = [...document.querySelectorAll(".pdf-reader__toolbar button")]
+        .find((b) => b.textContent?.trim().startsWith("导航"));
+      if (navBtn?.getAttribute("aria-expanded") === "true") navBtn.click();
+      const closeDockBtn = [...document.querySelectorAll("button")]
+        .find((b) => b.getAttribute("aria-label")?.includes("收起 AI 助手") || (b.textContent?.trim() === "AI 助手" && (b.getAttribute("aria-pressed") === "true" || b.getAttribute("aria-expanded") === "true")));
+      closeDockBtn?.click();
+      const splitBtn =
+        document.querySelector('[data-testid="preview-linkage-split-btn"]') ||
+        document.querySelector('[data-testid="pdf-split-toggle"]');
+      if (!splitBtn) throw new Error("PDF split-screen toggle button missing.");
+      splitBtn.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Split-Screen PDF Reader renders both Main PDF and Companion SI PDF canvases side-by-side",
+    `(() => {
+      const secondary = document.querySelector('[data-testid="pdf-split-secondary-pane"]');
+      const select = document.querySelector('[data-testid="pdf-split-target-select"]');
+      const canvases = document.querySelectorAll(".pdf-reader__canvas");
+      const selectedOptText = select?.selectedOptions?.[0]?.textContent ?? "";
+      return Boolean(secondary && canvases.length >= 2 && selectedOptText.includes("Supporting Information"));
+    })()`,
+    20_000,
+  );
+  await delay(500);
+  const shot10 = join(evidenceDir, "paper-lookup-10-pdf-split-main-si.png");
+  await captureFullWindow(window, shot10);
+
   // =========================================================================
   // STEP 7: Zero-Key `/lookup` Execution Directly in Main Chat (`新对话`)
   // =========================================================================
@@ -1069,7 +1345,7 @@ async function runElectronChild() {
     liveWebLookupCount: webLookupSummary.cardCount,
     liveWebVerifiedDois: webLookupSummary.doiCount,
     liveFetchedPdfSource: liveFetchResult.source,
-    screenshots: [shot1, shot1b, shot2, shot3, shot3b, shot4, shot5],
+    screenshots: [shot1, shot1b, shot2, shot3, shot3b, shot4, shot5, shot6, shot7, shot8, shot9, shot10],
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 

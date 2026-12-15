@@ -1,3 +1,6 @@
+import type { PdfSelectionLookupAction } from "../../shared/literature/pdfEvents";
+import type { Paper } from "../../shared/models";
+
 export const MIN_PDF_ZOOM = 0.4;
 export const MAX_PDF_ZOOM = 3;
 export const PDF_ZOOM_STEP = 0.15;
@@ -735,7 +738,7 @@ export interface QueuedPdfSelectionAction {
   readonly paperId: string;
   readonly pageNumber: number;
   readonly text: string;
-  readonly action: "quote-to-note" | "ask-explain" | "ask-translate";
+  readonly action: PdfSelectionLookupAction;
 }
 
 let nextQueuedActionId = 1;
@@ -771,4 +774,196 @@ export const consumePendingPdfSelectionAction = (
   const consumed = pendingSelectionAction;
   pendingSelectionAction = null;
   return consumed;
+};
+
+export const SAME_PAPER_SPLIT_ID = "__same_paper__" as const;
+export const ILLUMINATE_PDF_TOGGLE_SPLIT_EVENT =
+  "illuminate:pdf-toggle-split" as const;
+
+export interface PdfToggleSplitDetail {
+  readonly open?: boolean;
+  readonly targetPaperId?: string;
+}
+
+export type SplitCompanionCategory =
+  | "associated-si"
+  | "associated-main"
+  | "same-paper"
+  | "library";
+
+export interface SplitCompanionChoice {
+  readonly id: string;
+  readonly label: string;
+  readonly category: SplitCompanionCategory;
+  readonly paper: Paper;
+  readonly isPreferred: boolean;
+}
+
+const normalizeComparableDoi = (doi: string | undefined): string =>
+  (doi ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
+    .trim();
+
+const normalizeOptionalId = (value: string | undefined): string =>
+  (value ?? "").trim();
+
+const formatPaperDisplayTitle = (paper: Paper): string =>
+  (paper.title || paper.filename || paper.id).trim();
+
+const prioritizePreferredInTier = (
+  items: readonly SplitCompanionChoice[],
+  preferredId: string | undefined,
+): SplitCompanionChoice[] => {
+  if (!preferredId) {
+    return [...items];
+  }
+  const preferred: SplitCompanionChoice[] = [];
+  const rest: SplitCompanionChoice[] = [];
+  for (const item of items) {
+    if (item.id === preferredId) {
+      preferred.push(item);
+    } else {
+      rest.push(item);
+    }
+  }
+  return [...preferred, ...rest];
+};
+
+/**
+ * Resolves ordered companion choices for the right-hand pane of `PdfReader` split view:
+ * 1. Associated SI PDFs (`supplement` role or linked by `parentPaperId` / `literatureRecordId` / shared `doi`)
+ * 2. Associated Main PDF (when `currentPaper.attachmentRole === "supplement"`)
+ * 3. `"__same_paper__"` (`同篇对照：当前论文独立翻页视图`)
+ * 4. Remaining local library PDFs in `companionPapers`.
+ */
+export const resolveSplitCompanionChoices = (
+  currentPaper: Paper,
+  companionPapers: readonly Paper[],
+  preferredId?: string,
+): SplitCompanionChoice[] => {
+  const currentId = currentPaper.id;
+  const currentParentId = normalizeOptionalId(currentPaper.parentPaperId);
+  const currentFamilyRootId = currentParentId || currentId;
+  const currentLitRecordId = normalizeOptionalId(currentPaper.literatureRecordId);
+  const currentDoi = normalizeComparableDoi(currentPaper.doi);
+  const isCurrentSupplement = currentPaper.attachmentRole === "supplement";
+
+  const linkedSiChoices: SplitCompanionChoice[] = [];
+  const unlinkedSiChoices: SplitCompanionChoice[] = [];
+  const associatedMainChoices: SplitCompanionChoice[] = [];
+  const libraryChoices: SplitCompanionChoice[] = [];
+  const seenIds = new Set<string>([currentId]);
+
+  for (const candidate of companionPapers) {
+    if (!candidate?.id || seenIds.has(candidate.id)) {
+      continue;
+    }
+    seenIds.add(candidate.id);
+
+    const candParentId = normalizeOptionalId(candidate.parentPaperId);
+    const candLitRecordId = normalizeOptionalId(candidate.literatureRecordId);
+    const candDoi = normalizeComparableDoi(candidate.doi);
+
+    const sameParentFamily =
+      (Boolean(candParentId) && candParentId === currentFamilyRootId) ||
+      (Boolean(currentParentId) && candidate.id === currentParentId);
+    const sameLitRecord =
+      Boolean(currentLitRecordId) &&
+      Boolean(candLitRecordId) &&
+      currentLitRecordId === candLitRecordId;
+    const sameDoi =
+      Boolean(currentDoi) && Boolean(candDoi) && currentDoi === candDoi;
+    const isExplicitlyLinked = sameParentFamily || sameLitRecord || sameDoi;
+
+    const hasConflictingParent =
+      Boolean(candParentId) && candParentId !== currentFamilyRootId;
+    const hasConflictingLitRecord =
+      Boolean(currentLitRecordId) &&
+      Boolean(candLitRecordId) &&
+      currentLitRecordId !== candLitRecordId;
+    const hasConflictingDoi =
+      Boolean(currentDoi) && Boolean(candDoi) && currentDoi !== candDoi;
+    const hasConflict =
+      hasConflictingParent || hasConflictingLitRecord || hasConflictingDoi;
+
+    const title = formatPaperDisplayTitle(candidate);
+    const isPreferred = Boolean(preferredId && candidate.id === preferredId);
+
+    if (
+      isCurrentSupplement &&
+      isExplicitlyLinked &&
+      candidate.attachmentRole !== "supplement" &&
+      (candidate.id === currentParentId || !candParentId)
+    ) {
+      associatedMainChoices.push({
+        id: candidate.id,
+        label: `关联正文：${title}`,
+        category: "associated-main",
+        paper: candidate,
+        isPreferred,
+      });
+    } else if (isExplicitlyLinked) {
+      linkedSiChoices.push({
+        id: candidate.id,
+        label: `补充材料 (SI)：${title}`,
+        category: "associated-si",
+        paper: candidate,
+        isPreferred,
+      });
+    } else if (candidate.attachmentRole === "supplement" && !hasConflict) {
+      unlinkedSiChoices.push({
+        id: candidate.id,
+        label: `补充材料 (SI)：${title}`,
+        category: "associated-si",
+        paper: candidate,
+        isPreferred,
+      });
+    } else {
+      libraryChoices.push({
+        id: candidate.id,
+        label: `资料库：${title}`,
+        category: "library",
+        paper: candidate,
+        isPreferred,
+      });
+    }
+  }
+
+  const samePaperChoice: SplitCompanionChoice = {
+    id: SAME_PAPER_SPLIT_ID,
+    label: "同篇对照：当前论文独立翻页视图",
+    category: "same-paper",
+    paper: currentPaper,
+    isPreferred: preferredId === SAME_PAPER_SPLIT_ID,
+  };
+
+  return [
+    ...prioritizePreferredInTier(
+      [...linkedSiChoices, ...unlinkedSiChoices],
+      preferredId,
+    ),
+    ...prioritizePreferredInTier(associatedMainChoices, preferredId),
+    samePaperChoice,
+    ...prioritizePreferredInTier(libraryChoices, preferredId),
+  ];
+};
+
+export const resolveInitialSplitTargetId = (
+  choices: readonly SplitCompanionChoice[],
+  preferredId?: string,
+): string => {
+  if (preferredId && choices.some((choice) => choice.id === preferredId)) {
+    return preferredId;
+  }
+  const associated = choices.find(
+    (choice) =>
+      choice.category === "associated-si" ||
+      choice.category === "associated-main",
+  );
+  if (associated) {
+    return associated.id;
+  }
+  return SAME_PAPER_SPLIT_ID;
 };

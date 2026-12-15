@@ -47,9 +47,9 @@ export const OPEN_SKILL_TOOL_DEFINITIONS: Readonly<Record<string, string>> = {
   assign_folder_to_project:
     '{"folderId":"文献文件夹id或名称","projectId":"可选目标项目id，省略为当前项目","linked":true} 关联或解除文献文件夹与项目的绑定关系。',
   public_paper_lookup:
-    '{"query":"课题、科学问题、关键词或 DOI","expandedQueries":["可选补充英文/机理检索词"],"openAccessOnly":false,"limit":12,"citationStyle":"gbt7714|acs|apa|bibtex|ris"} 优先并发调用 OpenAlex、Crossref、Europe PMC、arXiv、Semantic Scholar 五大免密钥公开学术接口检索去重论文、Europe PMC 开放全文段落、OA PDF 状态与标准引文。',
+    '{"query":"课题、科学问题、关键词或 DOI","expandedQueries":["可选补充英文/机理检索词"],"openAccessOnly":false,"limit":12,"citationStyle":"gbt7714|acs|apa|bibtex|ris|csljson"} 优先并发调用 OpenAlex、Crossref、Europe PMC、PubMed (NCBI)、arXiv、Semantic Scholar、DBLP 七大免密钥公开学术接口检索去重论文、撤稿/勘误预警、OpenAlex 公开期刊指标、开放全文段落与标准引文。',
   lookup_paper_passages:
-    '{"query":"检索词或双引号精确短语","folderId":"可选文献文件夹id或名称","paperId":"可选指定论文id","limit":12,"citationStyle":"gbt7714|acs|apa|bibtex|ris"} 跨本地论文 PDF 全文页码、导读摘要、核心概念与笔记检索原文片段，返回带 [p.X] 页码出处的原文证据与标准格式引文。',
+    '{"query":"检索词或双引号精确短语","folderId":"可选文献文件夹id或名称","paperId":"可选指定论文id","limit":12,"citationStyle":"gbt7714|acs|apa|bibtex|ris|csljson"} 跨本地论文 PDF 全文页码、导读摘要、核心概念与笔记检索原文片段，返回带 [p.X] 页码出处的原文证据与标准格式引文。',
   ...LITERATURE_AGENT_TOOL_DEFINITIONS,
   terminal_list_sessions:
     "{} 列出当前已打开的 PowerShell / CMD / SSH 终端会话标签及当前焦点会话。",
@@ -79,7 +79,7 @@ export const OPEN_NATURAL_LANGUAGE_TOOL_SPEC = [
   "【全工作区开放自然语言技能目录（无需 / 命令前缀，可直接按用户自然语言意图自由组合调用）】",
   "- 项目与本地文件夹（/project）：list_projects、get_project_local_folder、bind_project_local_folder、list_project_files、search_project_files、read_project_file、analyze_project_file、create_project_directory、write_project_file、edit_project_file、list_project_assets、inspect_asset、create_project、save_note",
   "- 探索 · Experiment 主控与专职实验技能（/experiment、/design、/separate、/optimization）：experiment_plan_workflow、experiment_run_workflow、design_generate_plan（首轮 DoE 因子设计与配液 SOP）、separate_plan_purification（TLC 洗脱剂推荐与硅胶柱层析梯度）、optimization_recommend_next（多目标高斯过程与 EDBO+/Atlas 贝叶斯优化），兼容历史反应工具 list_reaction_projects、read_reaction_project、create_photoreaction_bo_project、backfill_hplc_to_reaction、screen_reaction_conditions、rank_reaction_conditions",
-  "- 文献与资料 · 论文查阅（/lookup 公开学术接口自主论文查阅）：public_paper_lookup（优先并发查询 OpenAlex / Crossref / Europe PMC / arXiv / Semantic Scholar 五大免密钥公开学术库，融合去重 DOI、提取 Europe PMC 开放全文段落与标准引文）、lookup_paper_passages（跨本地论文 PDF 全文检索 [p.X] 原文片段与标准引文）",
+  "- 文献与资料 · 论文查阅（/lookup 公开学术接口自主论文查阅）：public_paper_lookup（优先并发查询 OpenAlex / Crossref / Europe PMC / PubMed / arXiv / Semantic Scholar / DBLP 七大免密钥公开学术库，融合去重 DOI、撤稿/勘误预警、OpenAlex 公开期刊指标、开放全文段落与 6 种标准引文）、lookup_paper_passages（跨本地论文与 SI PDF 秒级全文检索 [p.X] 原文片段与标准引文）",
   "- 探索 · Literature（/literature PaperSearch 权威多源学术文献平台）：paper_search_query（多源文献检索与自动 DOI 核验）、paper_verify_doi（批量 DOI 真实性核验）、paper_search_snippets（论文正文 Full Text 片段检索）、paper_journal_metrics（期刊影响因子 IF 与 JCR/中科院/新锐分区查询）、paper_citations（参考文献与施引文献网络）、paper_download（合法授权全文 PDF 与 SI 补充材料下载）、paper_open_in_preview（一键导入并在 Preview 阅读器打开）、search_literature",
   "- 探索 · Draw（/draw 二维化学绘图）：reactio_draw（传入分子 SMILES 或反应 SMILES 新建图稿）、reactio_import（导入 CDX/CDXML）",
   "- 探索 · Model（/model 三维原子建模）：modeling_tool（晶体/分子构建、对称性、位点与几何测量）",

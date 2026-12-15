@@ -46,10 +46,14 @@ import type {
   PaperSearchEnvironmentStatus,
   PaperSearchKeyTestResult,
   PublicAcademicSourceID,
+  PublicBibliographyVerifyRequest,
+  PublicBibliographyVerifyResponse,
   PublicPaperFetchPdfRequest,
   PublicPaperFetchPdfResult,
   PublicPaperLookupRequest,
   PublicPaperLookupResponse,
+  PublicPaperSnowballRequest,
+  PublicPaperSnowballResponse,
   SchoolSetupRequest,
   SchoolSetupResult,
   UnifiedLiteratureRecord,
@@ -68,7 +72,9 @@ import {
   normalizeArxivIdValue,
   normalizePmcidValue,
   publicItemToUnifiedRecord,
+  runPublicBibliographyVerification,
   runPublicPaperLookup,
+  runPublicPaperSnowball,
   searchSnippetsViaPublicApis,
   verifyDoisViaPublicApis,
 } from "./public-paper-lookup.js";
@@ -515,8 +521,10 @@ export class LiteratureStore {
       const lower = entry.trim().toLowerCase();
       if (lower === "openalex") push("openalex");
       else if (lower === "crossref") push("crossref");
-      else if (lower === "europepmc" || lower === "pubmed" || lower === "pmc") push("europepmc");
+      else if (lower === "pubmed") push("pubmed");
+      else if (lower === "europepmc" || lower === "pmc") push("europepmc");
       else if (lower === "arxiv") push("arxiv");
+      else if (lower === "dblp") push("dblp");
       else if (
         lower === "semanticscholar" ||
         lower === "semantic_scholar" ||
@@ -527,7 +535,7 @@ export class LiteratureStore {
     }
     return mapped.length > 0
       ? mapped
-      : ["openalex", "crossref", "europepmc", "arxiv", "semanticscholar"];
+      : ["openalex", "crossref", "europepmc", "pubmed", "arxiv", "semanticscholar", "dblp"];
   }
 
   private async searchViaPublicFallback(
@@ -656,6 +664,36 @@ export class LiteratureStore {
       this.libraryStore.load().catch(() => undefined),
     ]);
     return runPublicPaperLookup(request, {
+      fetchImpl: this.fetchImpl,
+      localRecords,
+      library,
+      resolveLibraryPdfPath: (paperId) => this.libraryStore.pdfPath(paperId),
+    });
+  }
+
+  async publicSnowball(
+    request: PublicPaperSnowballRequest,
+  ): Promise<PublicPaperSnowballResponse> {
+    const [localRecords, library] = await Promise.all([
+      this.listRecords(),
+      this.libraryStore.load().catch(() => undefined),
+    ]);
+    return runPublicPaperSnowball(request, {
+      fetchImpl: this.fetchImpl,
+      localRecords,
+      library,
+      resolveLibraryPdfPath: (paperId) => this.libraryStore.pdfPath(paperId),
+    });
+  }
+
+  async publicVerifyBibliography(
+    request: PublicBibliographyVerifyRequest,
+  ): Promise<PublicBibliographyVerifyResponse> {
+    const [localRecords, library] = await Promise.all([
+      this.listRecords(),
+      this.libraryStore.load().catch(() => undefined),
+    ]);
+    return runPublicBibliographyVerification(request, {
       fetchImpl: this.fetchImpl,
       localRecords,
       library,

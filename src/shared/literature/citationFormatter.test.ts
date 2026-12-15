@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   CITATION_STYLE_LABELS,
+  buildPrismaLookupReviewMarkdown,
   formatAcademicCitation,
   formatAcademicCitationBatch,
+  parseRawBibliographyInput,
   type CitationSourceInput,
 } from "./citationFormatter.js";
 
@@ -32,13 +34,14 @@ const sparseRecord: CitationSourceInput = {
 };
 
 describe("deterministic academic citation formatter", () => {
-  it("exposes human-readable labels for all five supported styles", () => {
+  it("exposes human-readable labels for all six supported styles including CSL-JSON", () => {
     expect(Object.keys(CITATION_STYLE_LABELS)).toEqual([
       "gbt7714",
       "acs",
       "apa",
       "bibtex",
       "ris",
+      "csljson",
     ]);
   });
 
@@ -101,7 +104,7 @@ describe("deterministic academic citation formatter", () => {
     expect(consortiumApa).not.toContain("Author20");
   });
 
-  it("formats BibTeX and RIS batches cleanly without fabricating missing fields", () => {
+  it("formats BibTeX, RIS, and CSL-JSON batches cleanly without fabricating missing fields", () => {
     const bracedPreprint: CitationSourceInput = {
       title: "Cu{II}-Mediated Oxidation",
       authors: ["王明", "Jane Doe"],
@@ -133,9 +136,73 @@ describe("deterministic academic citation formatter", () => {
     expect(risEntries[1]).toBe("TY  - GEN\nTI  - Preliminary Catalyst Screening\nER  - ");
     expect(risEntries[1]).not.toMatch(/^(?:AU|JO|PY|VL|IS|SP|EP|DO|UR)\s+-/m);
 
+    const cslJsonBatch = formatAcademicCitationBatch([englishArticle, sparseRecord], "csljson");
+    const parsedCsl = JSON.parse(cslJsonBatch) as Array<Record<string, unknown>>;
+    expect(parsedCsl).toHaveLength(2);
+    expect(parsedCsl[0]).toMatchObject({
+      type: "article-journal",
+      title: "Selective Aerobic Oxidation of 5-Hydroxymethylfurfural over Copper Catalysts",
+      "container-title": "ACS Catalysis",
+      DOI: "10.1021/acscatal.3c00123",
+      issued: { "date-parts": [[2023]] },
+    });
+    expect(parsedCsl[1]).toMatchObject({
+      type: "article",
+      title: "Preliminary Catalyst Screening",
+    });
+    expect(parsedCsl[1].DOI).toBeUndefined();
+
     const gbtBatch = formatAcademicCitationBatch([englishArticle, cjkPrintArticle], "gbt7714");
     expect(gbtBatch.split("\n")).toHaveLength(2);
     expect(gbtBatch).toMatch(/^\[1\] /);
     expect(gbtBatch).toContain("\n[2] 王明");
+  });
+
+  it("parses BibTeX, RIS, DOI lists, and plain-text numbered references into verification candidates", () => {
+    const bib = formatAcademicCitationBatch([englishArticle, cjkPrintArticle], "bibtex");
+    const parsedBib = parseRawBibliographyInput(bib);
+    expect(parsedBib).toHaveLength(2);
+    expect(parsedBib[0].parsedDoi).toBe("10.1021/acscatal.3c00123");
+    expect(parsedBib[0].parsedTitle).toContain("Selective Aerobic Oxidation");
+    expect(parsedBib[1].parsedYear).toBe(2022);
+
+    const ris = formatAcademicCitationBatch([englishArticle], "ris");
+    const parsedRis = parseRawBibliographyInput(ris);
+    expect(parsedRis).toHaveLength(1);
+    expect(parsedRis[0].parsedDoi).toBe("10.1021/acscatal.3c00123");
+    expect(parsedRis[0].parsedJournal).toBe("ACS Catalysis");
+
+    const plainRefs = [
+      "https://doi.org/10.1038/s41467-024-54457-x",
+      "[2] Smith, J. A., & Doe, A. B. (2023). Fake Hallucinated Catalyst Paper. Nature Alchemy, 99, 1-10. doi:10.9999/fake.2023.001.",
+    ].join("\n");
+    const parsedPlain = parseRawBibliographyInput(plainRefs);
+    expect(parsedPlain).toHaveLength(2);
+    expect(parsedPlain[0].parsedDoi).toBe("10.1038/s41467-024-54457-x");
+    expect(parsedPlain[1].parsedDoi).toBe("10.9999/fake.2023.001");
+    expect(parsedPlain[1].parsedTitle).toBe("Fake Hallucinated Catalyst Paper");
+    expect(parsedPlain[1].parsedYear).toBe(2023);
+  });
+
+  it("builds a PRISMA-style retrieval methodology & evidence synthesis Markdown report", () => {
+    const md = buildPrismaLookupReviewMarkdown({
+      query: "HMF oxidation over Pd/C",
+      executedQueries: ["HMF oxidation over Pd/C", "5-hydroxymethylfurfural aerobic oxidation"],
+      retrievedAtIso: "2026-12-15T08:00:00Z",
+      traces: [
+        { source: "openalex", query: "HMF oxidation over Pd/C", status: "ok", count: 12, durationMs: 420 },
+        { source: "pubmed", query: "HMF oxidation over Pd/C", status: "ok", count: 6, durationMs: 380 },
+      ],
+      totalRawHits: 18,
+      deduplicatedCount: 14,
+      openAccessCount: 9,
+      retractedOrAlertCount: 1,
+      selectedPapers: [{ ...englishArticle, citationCount: 48 }],
+      citationStyle: "gbt7714",
+    });
+    expect(md).toContain("PRISMA 风格检索筛选统计");
+    expect(md).toContain("| 1. 多源公开数据库原始命中（Identification） | 18 篇 |");
+    expect(md).toContain("| 4. 撤稿 / 勘误风险标记（Editorial Alerts） | 1 篇 |");
+    expect(md).toContain("DOI:10.1021/acscatal.3c00123.");
   });
 });

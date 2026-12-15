@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchCitationNeighborhood, searchCitationPapers } from "./citation-service.js";
 
 const root = { DOI: "10.1038/nature16961", title: ["Paper A"], "reference-count": 2,
@@ -34,5 +34,28 @@ describe("public citation metadata", () => {
     expect(await searchCitationPapers("https://doi.org/" + root.DOI, fetchFixture))
       .toMatchObject([{ id: "doi:" + root.DOI, semanticID: "b".repeat(40) }]);
     expect(requested.sort()).toEqual(["api.crossref.org", "api.semanticscholar.org"]);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("defaults to createDesktopPublicFetch with omit-credentials & no-store when fetchImpl is omitted", async () => {
+    const observedCalls: Array<{ href: string; credentials?: RequestCredentials; cache?: RequestCache }> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const href = String(input);
+      observedCalls.push({
+        href,
+        credentials: init?.credentials,
+        cache: init?.cache,
+      });
+      const url = new URL(href);
+      return Response.json(url.hostname === "api.crossref.org" ? { message: root } : rootPaper);
+    });
+
+    const results = await searchCitationPapers("https://doi.org/" + root.DOI);
+    expect(results).toMatchObject([{ id: "doi:" + root.DOI, semanticID: "b".repeat(40) }]);
+    expect(observedCalls.length).toBe(2);
+    expect(observedCalls.every((c) => c.credentials === "omit" && c.cache === "no-store")).toBe(true);
   });
 });

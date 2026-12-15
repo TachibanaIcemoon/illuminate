@@ -9,10 +9,14 @@ export const PAPERSEARCH_TESTED_COMMIT = "9f51ddc439790b7e1d074da55a1602d4b28c77
 
 export * from "./publicLookupTypes.js";
 import type {
+  PublicBibliographyVerifyRequest,
+  PublicBibliographyVerifyResponse,
   PublicPaperFetchPdfRequest,
   PublicPaperFetchPdfResult,
   PublicPaperLookupRequest,
   PublicPaperLookupResponse,
+  PublicPaperSnowballRequest,
+  PublicPaperSnowballResponse,
 } from "./publicLookupTypes.js";
 
 export type LiteratureTabID =
@@ -693,6 +697,8 @@ export const literatureChannels = {
   search: "literature:search",
   publicLookup: "literature:public-lookup",
   publicFetchPdf: "literature:public-fetch-pdf",
+  publicSnowball: "literature:public-snowball",
+  publicVerifyBibliography: "literature:public-verify-bibliography",
   verifyDois: "literature:verify-dois",
   snippets: "literature:snippets",
   metrics: "literature:metrics",
@@ -743,6 +749,10 @@ export interface LiteratureAPI {
   search(request: LiteratureSearchRequest): Promise<LiteratureSearchResponse>;
   publicLookup(request: PublicPaperLookupRequest): Promise<PublicPaperLookupResponse>;
   publicFetchPdf(request: PublicPaperFetchPdfRequest): Promise<PublicPaperFetchPdfResult>;
+  publicSnowball?(request: PublicPaperSnowballRequest): Promise<PublicPaperSnowballResponse>;
+  publicVerifyBibliography?(
+    request: PublicBibliographyVerifyRequest,
+  ): Promise<PublicBibliographyVerifyResponse>;
   verifyDois(dois: string[]): Promise<LiteratureDoiVerifyResponse>;
   snippets(request: LiteratureSnippetRequest): Promise<LiteratureSnippetResponse>;
   metrics(request: LiteratureJournalMetricsRequest): Promise<LiteratureJournalMetricsResponse>;
