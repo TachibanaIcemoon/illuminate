@@ -30,7 +30,7 @@ export type ConversationSkillID =
 
 export interface ConversationSkill {
   id: ConversationSkillID;
-  command: `/${ConversationSkillID}`;
+  command: `/${ConversationSkillID | "knowledge"}`;
   title: string;
   description: string;
   example?: string;
@@ -113,9 +113,19 @@ const OPEN_ASSET_NAMESPACES = new Set<string>([
   "files",
   "notes",
   "citations",
+  "citation-network",
   "hplc",
   "reaction",
 ]);
+
+const workspaceAliases = new Map([
+  ["data","analysis"], ["model","modeling"], ["structure","molecules"], ["draw","drawing"],
+  ["project","projects"], ["knowledge","concepts"], ["preview","library"], ["lookup","paper-lookup"], ["research","research-runs"],
+  ["spectrum","spectroscopy"],
+]);
+export function canonicalWorkspace(name: string) {
+  return workspaceAliases.get(name) ?? name;
+}
 
 const VALID_WORKSPACES = new Set<string>([
   ...WORKSPACE_IDS,
@@ -546,6 +556,10 @@ export const findConversationSkill = (
 ): ConversationSkill | undefined => {
   const normalized = id.trim().replace(/^\/+/, "").toLowerCase();
   if (!normalized) return undefined;
+  if (["knowledge", "知识网络", "知识图谱", "引用网络"].includes(normalized)) {
+    const base = conversationSkills.find(skill => skill.id === "preview")!;
+    return { ...base, title: "知识网络", command: "/knowledge", workspace: "concepts", defaultSubpage: "knowledge-network" };
+  }
 
   const hidden = HIDDEN_BACKWARD_COMPATIBLE_ALIASES[normalized];
   if (hidden) {
@@ -577,7 +591,22 @@ export const findConversationSkill = (
   return direct;
 };
 
+export const toolTitles: Partial<Record<ConversationSkillID | "knowledge", string>> = {
+  experiment: "实验工作流", design: "实验设计", separate: "分离纯化", optimization: "条件优化",
+  research: "多智能体调研", reaction: "历史反应项目", lookup: "论文查阅", literature: "文献检索", preview: "论文阅读",
+  data: "数据分析", spectrum: "光谱与色谱", structure: "结构与轨迹", draw: "分子与反应式绘图",
+  model: "三维建模", wavefunction: "波函数分析", terminal: "终端与文件传输",
+  hplc: "HPLC 批量分析", knowledge: "知识网络", project: "项目与笔记", settings: "设置",
+};
+
 export function parseConversationSkill(text: string) {
+  const open = /^(?:请帮我|请|帮我)?(?:打开|进入|切换到|切到)\s*([^。！!]+?)[。！!]?$/u.exec(text.trim());
+  if (open) {
+    const label = open[1].replace(/\s/g, "").toLowerCase();
+    const key = Object.entries(toolTitles).find(([,title]) => title.replace(/\s/g, "").toLowerCase() === label)?.[0];
+    const skill = findConversationSkill(key ?? label);
+    if (skill && (skill.workspace || skill.id === "settings")) return {skill, topic:""};
+  }
   if (/^(?:\/preview\s+(?:打开)?|(?:请|帮我|请帮我)?(?:打开|进入|切换到))(?:知识网络|知识图谱|引用网络)[。！!]?$/u.test(text.trim())) {
     const base=findConversationSkill("preview")!;
     const target:ConversationSkill={...base,title:"知识网络",workspace:"concepts",defaultSubpage:"knowledge-network"};
@@ -597,9 +626,7 @@ export function isLocalSkillInvocation(
 ): boolean {
   return (
     invocation.skill.id === "settings" ||
-    (!invocation.topic &&
-      !!invocation.skill.workspace &&
-      invocation.skill.id !== "research")
+    (!invocation.topic && !!invocation.skill.workspace)
   );
 }
 
@@ -652,7 +679,7 @@ export function checkSkillToolAccess(
   if (
     call.tool === "open_workspace" &&
     call.arguments.workspace !== undefined &&
-    !VALID_WORKSPACES.has(String(call.arguments.workspace))
+    !VALID_WORKSPACES.has(canonicalWorkspace(String(call.arguments.workspace).trim()))
   ) {
     throw new Error("工作区名称无效，未导航。");
   }

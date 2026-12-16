@@ -331,6 +331,8 @@ async function runElectronChild() {
   // SUITE 2: HPLC Zero-Loss Merger + 11-Stage Spectrum Pipeline (MOCCA2 & OpenReadout)
   // =========================================================================
 
+  await waitForRenderer(window, "HPLC import navigation", '!!document.querySelector(\'.hplc-navigation button[data-view="import"]:enabled\')', 15_000);
+  await window.webContents.executeJavaScript('document.querySelector(\'.hplc-navigation button[data-view="import"]\').click()',true);
   await waitForRenderer(
     window,
     "HPLC import is available without a batch",
@@ -341,7 +343,7 @@ async function runElectronChild() {
     '({ dock: !!document.querySelector(".workspace-ai-dock"), tabs: document.querySelectorAll(".hplc-tabs button").length, projects: document.querySelectorAll(".workspace-project-bar").length })',
     true,
   );
-  assert.deepEqual(initialLayout, { dock: false, tabs: 2, projects: 1 });
+  assert.deepEqual(initialLayout, { dock: false, tabs: 3, projects: 1 });
 
   // 2.1 Import batch CSV inside embedded HPLC Analysis, verify peak table, curve, CSV & Excel export
   await clickButtonByText(window, "选择文件");
@@ -354,7 +356,7 @@ async function runElectronChild() {
 
   assert.equal(await window.webContents.executeJavaScript(
     'document.querySelectorAll(".hplc-navigation .hplc-tabs button").length', true,
-  ), 8, "All HPLC steps are available after import");
+  ), 7, "All HPLC steps are available after import, with charts in batch statistics");
   const [exportedCsvPath, exportedXlsxPath, hplcBatchId] = await window.webContents.executeJavaScript(
     `(async () => {
       const batches = await window.illuminate.hplc.list();

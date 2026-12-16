@@ -25,7 +25,7 @@ if (process.versions.electron) {
   const run = await mkdtemp(join(evidence, "desktop-"));
   await writeFile(join(run, "package.json"), JSON.stringify({ name: "illuminate-hplc-qa", version, main: "entry.mjs" }));
   await writeFile(join(run, "entry.mjs"), "import " + JSON.stringify(import.meta.url) + ";\n");
-  const { stdout } = await promisify(execFile)(require("electron"), [run, "--user-data-dir=" + join(run, "profile")], {
+  const { stdout } = await promisify(execFile)(require("electron"), [run, "--user-data-dir=" + join(run, "profile"), "--enable-automation", "--force-device-scale-factor=1"], {
     cwd: root, windowsHide: true, timeout: 120_000, env: {
       ...process.env, ILLUMINATE_HPLC_QA_ROOT: run, ILLUMINATE_HPLC_QA_APP: appPath,
     },
@@ -82,6 +82,8 @@ async function smoke() {
     hplcSub?.click();
     return Boolean(hplcSub);
   }), "Spectrum -> HPLC Analysis");
+  await until(()=>evaluate(()=>!!document.querySelector('.hplc-navigation button[data-view="import"]')), "HPLC navigation");
+  await evaluate(()=>document.querySelector('.hplc-navigation button[data-view="import"]').click());
   await click("选择文件");
   await expectText(".hplc-banner", "批次已保存");
   await expectText(".hplc-worksheet", "样品乙");
@@ -94,11 +96,89 @@ async function smoke() {
   const exportedWorkbook = XLSX.read(await readFile(xlsx));
   assert(exportedWorkbook.SheetNames.some((name) =>
     XLSX.utils.sheet_to_json(exportedWorkbook.Sheets[name], { header: 1 }).flat().includes("样品乙")));
-  await click("数据曲线");
+  const saved=[];
+  window.webContents.session.on("will-download",(_event,item)=>{
+    const file=join(run,"table-"+saved.length+".xlsx");
+    item.setSavePath(file);
+    item.once("done",(_,state)=>{if(state==="completed")saved.push(file);});
+  });
+  const tableExport=async()=>{
+    const n=saved.length;
+    await click("导出 Excel");
+    await until(()=>saved.length>n,"XLSX saved by table toolbar");
+    return XLSX.read(await readFile(saved[n]),{cellStyles:true});
+  };
+  const capture=async name=>{
+    if(!process.env.ILLUMINATE_HPLC_EVIDENCE)return;
+    await delay(280);
+    const rect=await evaluate(()=>{
+      const b=document.querySelector('.hplc-workspace').getBoundingClientRect();
+      return {x:Math.floor(b.left),y:Math.floor(b.top),width:Math.floor(b.width),height:Math.floor(b.height)};
+    });
+    await writeFile(join(process.env.ILLUMINATE_HPLC_EVIDENCE,name+".png"),(await window.webContents.capturePage(rect)).toPNG());
+  };
+  assert(!await evaluate(()=>!!document.querySelector('[aria-label="统计表格来源"],[data-view="curves"],[aria-label="工作簿显示方式"]')));
+  const table=await tableExport();
+  assert.equal(table.SheetNames.length,1);
+  assert.equal(table.Sheets["样品统计表"]["!ref"].split(":")[1].match(/\d+/)[0],"5");
+  await capture("imported");
+  await evaluate(()=>{
+    const input=document.querySelector('input[aria-label="搜索统计样品"]');
+    input.closest("details").open=true;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"样品甲");
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  await until(()=>evaluate(()=>document.querySelectorAll('.hplc-live-grid tbody tr').length===1),"one filtered row");
+  const filtered=await tableExport();
+  assert.equal(filtered.Sheets["样品统计表"].A4.v,"样品甲");
+  assert.equal(filtered.Sheets["样品统计表"].A5,undefined);
+  await evaluate(()=>{
+    const input=document.querySelector('input[aria-label="搜索统计样品"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"");
+    input.dispatchEvent(new Event("input",{bubbles:true}));input.closest("details").open=false;
+  });
+  await click("批量统计");
   await expectText(".hplc-trend-svg", "样品编号");
+  await click("柱状图");
+  await until(()=>evaluate(()=>!!document.querySelector('svg[data-chart="bar"] rect[data-sample]')),"batch bars");
+  await click("分组对比");
+  await until(()=>evaluate(()=>!!document.querySelector('select[aria-label="统计图类型"]')),"comparison");
   await click("统计表格");
-  await click("Excel 工作簿");
-  await until(() => evaluate(() => !!document.querySelector('input[aria-label="选择 Excel 工作簿"]')), "workbook picker");
+  await until(() => evaluate(() => !!document.querySelector('input[aria-label="选择统计表文件"]')), "sheet picker");
+  const selectTable=async id=>evaluate(id=>{
+    const select=document.querySelector('select[aria-label="HPLC 数据选择"]');
+    select.value=id;select.dispatchEvent(new Event("change",{bubbles:true}));
+  },id);
+  const hasReference=await evaluate(()=>!!document.querySelector('option[value="ref:0"]'));
+  if(hasReference){
+    for(const [i,count] of [[0,92],[1,137]]){
+      await selectTable("ref:"+i);
+      await until(()=>evaluate(count=>document.querySelectorAll('.hplc-workbook-grid tbody tr').length===count,count),"reference samples");
+      await capture("sheet-"+i);
+      const file=await tableExport();
+      const label=await evaluate(()=>document.querySelector(".hplc-workbook-grid").getAttribute("aria-label"));
+      assert.deepEqual(file.SheetNames,[label]);
+      assert.equal(file.Sheets[label].A4.v,await evaluate(()=>document.querySelector('[data-cell="A4"]').textContent));
+      assert.equal(file.Sheets[label]["!merges"].length,5);
+      assert.equal(XLSX.utils.decode_range(file.Sheets[label]["!ref"]).e.r+1,count+3);
+      await click("批量统计");
+      await until(()=>evaluate(()=>!!document.querySelector(".hplc-trend-svg")),"reference trends");
+      await capture("line-"+i);
+      await click("柱状图");
+      await until(()=>evaluate(()=>!!document.querySelector('svg[data-chart="bar"] rect[data-sample]')),"sheet bar chart");
+      await capture("bar-"+i);
+      await click("散点图");
+      await until(()=>evaluate(()=>!!document.querySelector('.hplc-trend-svg[aria-label="指标相关性"] circle')),"paired scatter");
+      await capture("scatter-"+i);
+      await click("分组对比");
+      await until(()=>evaluate(()=>document.querySelectorAll('table[aria-label="工作表分组统计"] tbody tr').length>0),"sheet group comparison");
+      await capture("groups-"+i);
+      await click("折线图");
+      await click("统计表格");
+      assert.equal(await evaluate(()=>document.querySelector('select[aria-label="HPLC 数据选择"]').value),"ref:"+i);
+    }
+    console.log("PASS built-in 92 and 137 row sheets, XLSX headers, sheet selection across plots and return");
+  }
 
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
@@ -108,18 +188,26 @@ async function smoke() {
   ]), "合成样例");
   const encoded = XLSX.write(book, { type: "base64", bookType: "xlsx" });
   await evaluate((data) => {
-    const picker = document.querySelector('input[aria-label="选择 Excel 工作簿"]');
+    const picker = document.querySelector('input[aria-label="选择统计表文件"]');
     const files = new DataTransfer();
     files.items.add(new File([Uint8Array.from(atob(data), (character) => character.charCodeAt(0))], "合成统计.xlsx"));
     picker.files = files.files;
     picker.dispatchEvent(new Event("change", { bubbles: true }));
   }, encoded);
   await expectText("table[aria-label=合成样例]", "126.25");
-  await click("统计曲线");
+  const remote=await tableExport();
+  assert.equal(remote.Sheets["合成样例"].B2.v,126.25);
+  assert.equal(remote.Sheets["合成样例"].B2.s.fgColor.rgb,"FDE5E2");
+  await click("批量统计");
   await expectText(".hplc-trend-svg", "来源文件");
   await expectText('.hplc-trend-svg circle[data-anomaly=true][data-sample="样品-02.pdf"]', "126.25");
   assert.equal(await evaluate(() => document.querySelector('[aria-label="查看曲线文件"] option')?.textContent), "1 · 样品-02.pdf");
-  console.log("PASS synthetic HPLC CSV import, saved batch, CSV and XLSX export, Excel preview, file order and anomaly highlight.");
+  await click("柱状图");
+  await expectText('rect[data-anomaly=true][data-sample="样品-02.pdf"]',"126.25");
+  await selectTable(await evaluate(()=>document.querySelector('option[value^="batch:"]').value));
+  await expectText(".hplc-trend-svg","样品编号");
+  await click("统计表格");await expectText(".hplc-worksheet", "样品乙");
+  console.log("PASS real one-click XLSX, unified table/plot navigation, batch comparison, CSV, worksheet file order and anomalies.");
   app.exit(0);
 }
 

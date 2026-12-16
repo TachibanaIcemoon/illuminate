@@ -20,6 +20,9 @@ const channels = {
   credentialsWrite: "credentials:write",
   settingsSave: "settings:save",
   aiGenerate: "ai:generate",
+  voiceArm: "voice:arm",
+  voiceTranscribe: "voice:transcribe",
+  voiceCancel: "voice:cancel",
   aiProgress: "ai:progress",
   aiCancel: "ai:cancel",
   researchSearch: "research:search",
@@ -104,6 +107,11 @@ const unifiedSkillsChannelMap = {
 } as const satisfies typeof unifiedSkillsChannels;
 
 const api: IlluminateAPI = {
+  voice: {
+    arm: id => ipcRenderer.invoke(channels.voiceArm, id),
+    transcribe: (id, pcm, engine) => ipcRenderer.invoke(channels.voiceTranscribe, id, pcm, engine),
+    cancel: id => ipcRenderer.invoke(channels.voiceCancel, id),
+  },
   unifiedSkills: {
     loadProjectSnapshot: (projectId) =>
       ipcRenderer.invoke(unifiedSkillsChannelMap.loadProjectSnapshot, projectId),

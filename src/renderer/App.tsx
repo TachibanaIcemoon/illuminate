@@ -209,7 +209,7 @@ export default function App({ slots }: AppProps) {
   const [createProjectNavigates, setCreateProjectNavigates] = useState(false);
   const [projectOverview, setProjectOverview] = useState(false);
   const [conversationEditor, setConversationEditor] = useState<{
-    kind: "rename" | "archive";
+    kind: "rename" | "move" | "archive";
     conversation: ResearchConversation;
   }>();
   const [openDocument, setOpenDocument] = useState<{
@@ -1726,8 +1726,8 @@ export default function App({ slots }: AppProps) {
           onEditFolder={editFolder}
           onNewConversation={() => void newConversation()}
           onSelectConversation={visitThread}
-          onEditConversation={(conversation) =>
-            setConversationEditor({ kind: "rename", conversation })
+          onEditConversation={(conversation, kind) =>
+            setConversationEditor({ kind, conversation })
           }
         />
         {paperWorkspace && (
@@ -2015,6 +2015,8 @@ export default function App({ slots }: AppProps) {
               paperWorkspace ? (
                 <AssistantPane
                   key={assistantSyncKey}
+                  voiceKey={library.preferences.voiceKey}
+                  voiceEngine={library.preferences.voiceEngine}
                   paper={assistantPaper}
                   streaming={
                     chatProgress?.paperID === assistantPaper?.id
@@ -2112,6 +2114,7 @@ export default function App({ slots }: AppProps) {
         <ConversationEditor
           key={conversationEditor.kind + conversationEditor.conversation.id}
           request={conversationEditor}
+          projects={projects}
           controller={research}
           onClose={() => setConversationEditor(undefined)}
         />

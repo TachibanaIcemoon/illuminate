@@ -15,6 +15,7 @@ import { Icon } from "./Icon";
 
 const TutorialPanel = lazy(() => import("../tutorials/TutorialPanel"));
 
+import { VoiceShortcut } from "./VoiceInput";
 type SettingsTab = "general" | "models" | "tutorials" | "data";
 
 interface ConnectionTestStatus {
@@ -472,6 +473,9 @@ function GeneralSettings({
         </label>
         <p>可以选择冰白、深海蓝，或跟随系统切换外观。</p>
       </div>
+      <VoiceShortcut settings={draft}
+        change={voiceKey => setDraft(current => ({ ...current, voiceKey }))}
+        changeEngine={voiceEngine => setDraft(current => ({ ...current, voiceEngine }))}/>
       <div className="form-group">
         <label>
           <span>读者身份</span>

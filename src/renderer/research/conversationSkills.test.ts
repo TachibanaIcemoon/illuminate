@@ -197,7 +197,7 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
       const invocation = parseConversationSkill(skill.command);
       expect(invocation?.skill.id).toBe(skill.id);
       expect(isLocalSkillInvocation(invocation!)).toBe(
-        skill.id === "settings" || (!!skill.workspace && skill.id !== "research"),
+        skill.id === "settings" || !!skill.workspace,
       );
     }
 
@@ -280,9 +280,9 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_journal_metrics");
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("严禁凭模型记忆编造");
 
-    // /knowledge remains omitted as a slash skill
-    expect(findConversationSkill("knowledge")).toBeUndefined();
-    expect(parseConversationSkill("/knowledge 展开引用")).toBeUndefined();
+    // Knowledge uses the Preview implementation with its own entry point.
+    expect(findConversationSkill("knowledge")).toMatchObject({id:"preview", workspace:"concepts"});
+    expect(parseConversationSkill("/knowledge 展开引用")?.topic).toBe("展开引用");
 
     // /structure canonical + /molecule seamless alias compatibility
     expect(findConversationSkill("molecule")?.id).toBe("structure");

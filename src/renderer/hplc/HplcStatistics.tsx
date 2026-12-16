@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { groupStatistics, HPLC_TOTAL_PEAKS, hplcMetricLabels, metricValue, type HplcGroupKey, type HplcMetric } from "../../shared/hplc/analysis";
 import type { HplcAPI, HplcExportKind, HplcStatisticsAPI } from "../../shared/hplc/ipc";
 import { compoundKey, type HplcBatch, type HplcBatchSummary, type HplcConfig, type HplcResult } from "../../shared/hplc/types";
@@ -6,8 +6,12 @@ import { hplcSampleStatistics, resolveHplcStatisticsPreset } from "../../shared/
 import type { HplcStatisticsPresetInput, HplcStatisticsSettings } from "../../shared/hplc/statistics-layout";
 import { suggestedHplcTemplateConfig } from "../../shared/hplc/statistics-template";
 import { HplcBars, HplcChartFrame, type ChartCategory } from "./HplcCharts";
+import { downloadBlob } from "../utils/download";
 import { HplcTable, num, shortFile } from "./HplcParts";
-import { HplcSampleStatistics } from "./HplcSampleStatistics";
+import { HplcSampleStatistics, sampleLayout, sampleExportSheet, type SubstrateMetricMode } from "./HplcSampleStatistics";
+import { HplcResultBar, type ResultView } from "./HplcResults";
+import { HplcTrendChart, type HplcCurveAIProps, type HplcPlotKind } from "./HplcTrends";
+import { batchTrendSelection } from "./batchTrendSelection";
 import { HplcStatisticsPresetEditor } from "./HplcStatisticsPreset";
 
 const plotModes = {
@@ -44,15 +48,15 @@ function plotCategories(
   }) }));
 }
 
-export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate, onQuantitation, onInspectReport, busy }: {
+export function HplcStatistics({ batch, batches, api, view, picker, saveFile, onTemplate, onQuantitation, onInspectReport, busy, ...ai }: {
   batch: HplcBatch; batches: HplcBatchSummary[]; api: HplcStatisticsAPI & Partial<Pick<HplcAPI, "export">>;
-  view: "table" | "charts";
+  view: ResultView; picker: ReactNode;
   saveFile?(work: () => Promise<string | undefined>): Promise<void>;
   onTemplate?(config: HplcConfig): void;
   onQuantitation?(): void;
   onInspectReport?(fileID: string): void;
   busy?: boolean;
-}) {
+} & HplcCurveAIProps) {
   const showTable = view === "table";
   const [chosen, setChosen] = useState<string[]>([batch.id]);
   const [cache, setCache] = useState<Record<string, HplcBatch>>({});
@@ -62,7 +66,9 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
   const [group, setGroup] = useState("");
   const [ascending, setAscending] = useState(true);
   const [showExcluded, setShowExcluded] = useState(true);
-  const [mode, setMode] = useState<PlotMode>("yield");
+  const [kind,setKind]=useState<HplcPlotKind>("line");
+  const [mode, setMode] = useState<PlotMode>(()=>batch.config.analytes.some(a=>a.role==="product")?"yield":"area");
+  const [substrateMode,setSubstrateMode]=useState<SubstrateMetricMode>("both");
   const [measure, setMeasure] = useState<HplcMetric>("yield");
   const [compound, setCompound] = useState("");
   const [groupBy, setGroupBy] = useState<HplcGroupKey>("group");
@@ -79,7 +85,6 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
   const activePreset = selected.length === 1 && settings ? resolveHplcStatisticsPreset(batch, settings) : undefined;
   const statistics = useMemo(() => showTable ? hplcSampleStatistics(selected, activePreset) : undefined, [selected, showTable, activePreset]);
   useEffect(() => {
-    if (!showTable) return;
     let active = true;
     setPresetError("");
     void api.statisticsSettings(batch.id).then((value) => {
@@ -88,7 +93,7 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
       if (active) setPresetError(cause instanceof Error ? cause.message : String(cause));
     });
     return () => { active = false; };
-  }, [api, batch, showTable]);
+  }, [api, batch]);
   useEffect(() => {
     let active = true;
     const ids = chosen.filter((id) => id !== batch.id);
@@ -117,6 +122,11 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
   const exportSelection = (ids: string[], kind: HplcExportKind, bytes?: () => Promise<Uint8Array>) => {
     const exportFile = api.export;
     if (saveFile && exportFile) void saveFile(async () => exportFile(ids, kind, await bytes?.()));
+    else if(bytes && (kind==="png" || kind==="svg")) {
+      void bytes().then(data=>downloadBlob(batch.name+"-分组对比."+kind,
+        new Blob([new Uint8Array(data)],{type:kind==="png"?"image/png":"image/svg+xml"})))
+        .catch(cause=>setLoadError(cause instanceof Error ? cause.message : "图表导出失败。"));
+    }
   };
 
   const allNames = [...new Map(selected.flatMap((item) => item.config.analytes.map((analyte) => [compoundKey(analyte.name), analyte.name] as const))).values()];
@@ -133,10 +143,11 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
     : hasSingleCompound ? (currentCompound ? [{ name: labelFor(currentCompound), compound: currentCompound }] : [])
       : [{ name: hplcMetricLabels[metric], compound: "" }];
   const groupNames = [...new Set(selected.flatMap((item) => item.analysis.results.map((result) => result.group)))].sort();
-  const filtered = selected.flatMap((value) => value.analysis.results.filter((sample) => (!group || sample.group === group) &&
+  const filtered = useMemo(()=>selected.flatMap((value) => value.analysis.results.filter((sample) => (!group || sample.group === group) &&
     (showExcluded || !sample.excluded) &&
     (sample.sample + " " + sample.group + " " + shortFile(sample.path)).toLowerCase().includes(query.trim().toLowerCase()))
-    .map((sample) => ({ batch: value, sample }))).sort((a, b) => a.sample.sample.localeCompare(b.sample.sample, "zh-CN", { numeric: true }) * (ascending ? 1 : -1));
+    .map((sample) => ({ batch: value, sample }))).sort((a, b) => a.sample.sample.localeCompare(b.sample.sample, "zh-CN", { numeric: true }) * (ascending ? 1 : -1)),[selected,group,showExcluded,query,ascending]);
+  const chart = useMemo(()=>showTable ? undefined : batchTrendSelection(selected,filtered,activePreset),[showTable,selected,filtered,activePreset]);
   const inputs = selected.map((value) => {
     const duplicate = selected.filter((item) => item.name === value.name).length > 1;
     const name = value.name.length > 38 ? value.name.slice(0, 35) + "…" : value.name;
@@ -148,34 +159,37 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
   const categories = !showTable && series.length ? plotCategories(inputs, mode, axis, metric, series) : [];
   const samplePage = Math.min(page, Math.max(0, Math.ceil(filtered.length / 35) - 1));
   const statsIndex = new Map(statistics?.rows.map((row) => [row.key, row]));
-  const sampleRows = filtered.slice(samplePage * 35, (samplePage + 1) * 35).flatMap(({ batch, sample }) =>
+  const matchingRows = filtered.flatMap(({ batch, sample }) =>
     statsIndex.get(batch.id + ":" + sample.id) ?? []);
+  const sampleRows=matchingRows.slice(samplePage*35,(samplePage+1)*35);
+  const layout=useMemo(()=>statistics ? sampleLayout(statistics,substrateMode):undefined,[statistics,substrateMode]);
   const template = statistics?.template;
   const suggestion = selected.length === 1 && template && onTemplate ? suggestedHplcTemplateConfig(batch, template) : undefined;
   const visibleChartPage = Math.min(chartPage, Math.max(0, Math.ceil(categories.length / 18) - 1));
   const visibleCategories = categories.slice(visibleChartPage * 18, (visibleChartPage + 1) * 18);
   const unit = mode === "composition" ? "产物组成 (%)" : hplcMetricLabels[metric];
 
-  return <>
-    <section className={showTable ? "hplc-card hplc-worksheet" : "hplc-card"}>
-      <div className="hplc-row hplc-section-head">
-        <div><h2>{showTable ? "样品统计表" : "批量统计"}</h2>
-          <p>{selected.length} 批 · {filtered.length} 个样品
-            {activePreset ? <> · <span>{activePreset.name}</span></>
-              : template && <> · <span title={template.source.source}>模板 {shortFile(template.source.source)}</span></>}</p>
-        </div>
-        <div className="hplc-actions">
-          {showTable ? <>
-            {suggestion && <button type="button" className="button" disabled={busy} onClick={() => onTemplate?.(suggestion)}>采用模板参数</button>}
-            {!suggestion && !statistics?.compounds.length && batch.reports.length > 0 && onQuantitation &&
-              <button type="button" className="button" onClick={onQuantitation}>设置定量参数</button>}
-          </> : api.export && (["xlsx", "csv", "pdf"] as const).map((kind) => <button key={kind} type="button" className="button"
-            disabled={busy || loading || !!loadError || !chosen.length} onClick={() => exportSelection(chosen, kind)}>
-            导出 {kind === "xlsx" ? "Excel" : kind.toUpperCase()}
-          </button>)}
-        </div>
-      </div>
-      <div className="hplc-display-options">
+  const disabled=!!busy || loading || !!loadError || presetBusy || selected.length!==chosen.length;
+  const title=selected.length>1 ? "HPLC 批次对比" : batch.name;
+  return <section className={"hplc-card hplc-results"+(showTable ? " hplc-worksheet" : "")}>
+    <HplcResultBar picker={picker}
+      info={[selected.length>1 && selected.length+" 批",filtered.length+" 个样品",activePreset?.name].filter(Boolean).join(" · ")}
+      filename={showTable ? title+"-样品统计" : undefined}
+      createSheet={statistics && layout && matchingRows.length && !disabled && (selected.length>1 || settings || presetError) ?
+        ()=>sampleExportSheet(statistics,layout,matchingRows,selected.length===1?batch.config.reaction.conditionNotes:undefined) : undefined}
+      extra={api.export && (["xlsx","csv","pdf"] as const).map(kind=>
+        <button key={kind} type="button" disabled={disabled} onClick={()=>exportSelection(chosen,kind)}>
+          {kind==="xlsx"?"完整分析报告 (.xlsx)":kind==="csv"?"导出 CSV":"导出 PDF"}
+        </button>)}/>
+    <div className="hplc-display-options">
+      {showTable && suggestion && <button type="button" className="button hplc-small" disabled={busy} onClick={()=>onTemplate?.(suggestion)}>采用模板参数</button>}
+      {showTable && !suggestion && !statistics?.compounds.length && batch.reports.length>0 && onQuantitation &&
+        <button type="button" className="button hplc-small" disabled={busy} onClick={onQuantitation}>设置定量参数</button>}
+      {layout?.hasSubstrateToggle && <label className="hplc-layout-choice">底物
+        <select aria-label="底物显示指标" value={substrateMode} onChange={event=>setSubstrateMode(event.target.value as SubstrateMetricMode)}>
+          <option value="both">剩余量与转化率</option><option value="remaining">剩余量</option><option value="conversion">转化率</option>
+        </select>
+      </label>}
       <details className="focus-details">
         <summary>筛选与排序{(query || group || !ascending || (showTable && !showExcluded)) && " · 已应用"}</summary>
       <div className="hplc-filters">
@@ -184,7 +198,7 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
         <select aria-label="实验组筛选" value={group} onChange={(event) => { setGroup(event.target.value); setPage(0); setChartPage(0); }}>
           <option value="">全部实验组</option>{groupNames.map((group) => <option key={group}>{group}</option>)}
         </select>
-        <select aria-label="样品编号排序" value={ascending ? "asc" : "desc"} onChange={(event) => setAscending(event.target.value === "asc")}>
+        <select aria-label="样品编号排序" value={ascending ? "asc" : "desc"} onChange={(event) => { setAscending(event.target.value === "asc"); setPage(0); setChartPage(0); }}>
           <option value="asc">样品编号升序</option><option value="desc">样品编号降序</option>
         </select>
         {showTable && <label className="hplc-check"><input type="checkbox" checked={showExcluded} onChange={(event) => {
@@ -197,7 +211,7 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
         <div className="hplc-batch-list">
           {batches.map((item) => <label key={item.id} className="hplc-check"><input type="checkbox" value={item.id}
             checked={chosen.includes(item.id)} disabled={item.id === batch.id || (chosen.length >= 20 && !chosen.includes(item.id))}
-            onChange={(event) => { setChosen((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id)); setChartPage(0); }} />
+            onChange={(event) => { setChosen((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id)); setChartPage(0); setPage(0); setGroup(""); }} />
             <span>{item.name} · {new Date(item.createdAt).toLocaleString("zh-CN")} · {item.samples} 份</span>
           </label>)}
         </div>
@@ -222,23 +236,20 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
       </div>
       {loading && <p className="hplc-caption" role="status">正在读取所选批次…</p>}
       {loadError && <p className="hplc-inline-warning" role="alert">{loadError}</p>}
-      {statistics && <>
+      {statistics && layout && <>
         {presetError && <p className="hplc-inline-warning" role="alert">{presetError}</p>}
         {selected.length === 1 && presetEditor && <HplcStatisticsPresetEditor
           initial={statistics.compounds} compounds={allNames} busy={presetBusy}
           onClose={() => setPresetEditor(false)} onSave={(preset: HplcStatisticsPresetInput) =>
             void updatePreset(async () => (await api.saveStatisticsPreset(preset)).id)} />}
-        {template?.notes && <details className="hplc-reference">
-          <summary>查看模板实验条件</summary>
-          <p>{template.notes}</p>
-        </details>}
         {sampleRows.length ? <>
           <HplcSampleStatistics
             key={samplePage}
+            layout={layout}
             table={statistics}
             rows={sampleRows}
-            conditionNotes={batch.config.reaction.conditionNotes}
-            onInspectReport={onInspectReport}
+            conditionNotes={selected.length===1?batch.config.reaction.conditionNotes:undefined}
+            onInspectReport={selected.length===1?onInspectReport:undefined}
           />
           <p className="hplc-caption">{statistics.compounds.length
             ? "HPLC 为进样浓度。缺少适用峰、校准或反应参数的值显示为 —。"
@@ -246,8 +257,11 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
         </> : <p className="hplc-empty">当前范围没有可列出的样品报告。</p>}
         <Pages page={samplePage} total={filtered.length} limit={35} change={setPage} />
       </>}
-    </section>
-    {!showTable && <section className="hplc-card">
+    {chart && !loadError && !loading && <HplcTrendChart embedded {...ai} defaultKind={kind} onKindChange={setKind}
+      key={JSON.stringify([chosen,query,group,showExcluded,ascending,ai.initialCurveSpec])}
+      title={title} description={title+" · "+filtered.length+" 个样品"} samples={chart.samples}
+      indicators={chart.indicators} curveDataset={chart.dataset} panelLabel="批量统计"
+      comparison={<div className="hplc-comparison">
       <div className="hplc-filters hplc-chart-controls">
         <select aria-label="统计图类型" value={mode} onChange={(event) => { setMode(event.target.value as PlotMode); setChartPage(0); }}>
           {Object.entries(plotModes).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
@@ -278,8 +292,9 @@ export function HplcStatistics({ batch, batches, api, view, saveFile, onTemplate
           rows={visibleCategories.flatMap((item) => item.values.map((value, index) => [item.label, series[index].name,
             value.n, num(value.value), num(value.sd)]))} />}
       </> : <p className="hplc-empty">当前筛选暂无可绘制的数值。</p>}
-    </section>}
-  </>;
+      </div>}
+    />}
+  </section>;
 }
 
 function Pages({ page, total, limit, change }: { page: number; total: number; limit: number; change(page: number): void }) {

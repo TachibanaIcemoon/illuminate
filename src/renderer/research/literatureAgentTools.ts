@@ -163,7 +163,7 @@ function summarizeRecord(record: UnifiedLiteratureRecord) {
     arxivId: record.arxivId ?? null,
     paperId: record.paperId ?? null,
     title: record.title,
-    authors: record.authors.slice(0, 12),
+    authors: record.authors?.slice(0, 12) ?? [],
     journal: record.journal || null,
     year: record.year ?? null,
     citationCount: record.citationCount ?? null,
@@ -173,7 +173,7 @@ function summarizeRecord(record: UnifiedLiteratureRecord) {
     downloadStatus: record.downloadStatus,
     hasLocalPdf: Boolean(record.pdfPath),
     previewPaperId: record.previewPaperId ?? null,
-    supplementsCount: record.supplements.length,
+    supplementsCount: record.supplements?.length ?? 0,
     metrics: record.metrics ?? null,
   };
 }
@@ -595,7 +595,7 @@ export async function executeLiteratureAgentTool(
         status: task.status,
         stageLabel: task.stageLabel,
         pdfPath: task.pdfPath ?? null,
-        supplementsCount: task.supplements.length,
+        supplementsCount: task.supplements?.length ?? 0,
         failureClass: task.failureClass ?? null,
         error: task.error ?? null,
       })),

@@ -1,15 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import {
-  buildLocalHplcCommentary, datasetFromHplcBatch, datasetFromTrendInput, hplcCurveToCsv, resolveHplcCurve,
+  buildLocalHplcCommentary, hplcLinearFit, hplcMean, hplcStandardDeviation, datasetFromTrendInput, hplcCurveToCsv, resolveHplcCurve,
   type HplcCurveDataset, type HplcCurveSpec, type ResolvedHplcCurve,
 } from "../../shared/hplc/curve-assistant";
-import type { HplcStatisticsAPI } from "../../shared/hplc/ipc";
-import { hplcStatisticsAnomaly, resolveHplcStatisticsPreset } from "../../shared/hplc/statistics";
-import type { HplcStatisticsSettings } from "../../shared/hplc/statistics-layout";
-import { hplcTrendData, hplcTrendSegments, type HplcTrendIndicator, type HplcTrendSample, type HplcTrendSeries } from "../../shared/hplc/trends";
-import type { HplcBatch } from "../../shared/hplc/types";
+import { hplcStatisticsAnomaly } from "../../shared/hplc/statistics";
+import { hplcTrendSegments, type HplcTrendIndicator, type HplcTrendSample, type HplcTrendSeries } from "../../shared/hplc/trends";
 import { exportPlotPng, exportPlotSvg } from "../scientific/WorkbenchPlot";
-import { hplcChartColors } from "./HplcCharts";
+import { HplcBars, hplcChartColors } from "./HplcCharts";
+import { groupTrendValues } from "./groupedTrends";
 import { HplcCurvePromptBar } from "./HplcCurvePromptBar";
 import type { HplcCurveGeneration, HplcDesktopAI } from "./hplcAIClient";
 
@@ -31,26 +29,6 @@ const plotGrid = "#dbe5f0";
 const plotAxis = "#7f92aa";
 const fontFamily = 'Segoe UI, "Microsoft YaHei", sans-serif';
 
-export function HplcTrends({ batch, api, ai, modelLabel, onOpenSettings, initialCurveSpec }: {
-  batch: HplcBatch;
-  api: Pick<HplcStatisticsAPI, "statisticsSettings">;
-} & HplcCurveAIProps) {
-  const [settings, setSettings] = useState<HplcStatisticsSettings>();
-  useEffect(() => {
-    let active = true;
-    void api.statisticsSettings(batch.id).then((value) => { if (active) setSettings(value); }).catch(() => undefined);
-    return () => { active = false; };
-  }, [api, batch]);
-
-  const preset = settings && resolveHplcStatisticsPreset(batch, settings);
-  const { samples, indicators } = useMemo(() => hplcTrendData(batch, preset), [batch, preset]);
-  const dataset = useMemo(() => datasetFromHplcBatch(batch, preset), [batch, preset]);
-  return <HplcTrendChart
-    samples={samples.map((sample) => ({ ...sample, label: sample.sample }))} indicators={indicators}
-    title="样品趋势" description={batch.name + " · " + samples.length + " 个样品"}
-    curveDataset={dataset} ai={ai} modelLabel={modelLabel} onOpenSettings={onOpenSettings} initialCurveSpec={initialCurveSpec} />;
-}
-
 function safeStem(value: string) {
   return value.replace(/[\\/:*?"<>|\u0000-\u001f]+/gu, "_").replace(/\s+/gu, " ").trim().slice(0, 80) || "HPLC曲线";
 }
@@ -68,13 +46,15 @@ function download(data: Blob, filename: string) {
 
 const csvCell = (value: string | number | undefined) => {
   if (value === undefined) return "";
-  const text = String(value);
+  const text = typeof value==="string" && /^(?:[\t\r\n]|[\s\uFEFF]*[=+\-@])/.test(value) ? "'"+value : String(value);
   return /[",\r\n]/u.test(text) ? "\"" + text.replace(/"/gu, "\"\"") + "\"" : text;
 };
 
+export type HplcPlotKind="line"|"bar"|"scatter"|"compare";
+
 export function HplcTrendChart({
   samples, indicators, title, description, axis = "样品编号", item = "样品",
-  seriesLabel = "化合物", panelLabel = "数据曲线", embedded = false,
+  seriesLabel = "化合物", panelLabel = "批量统计", embedded = false, comparison, axisPicker, defaultKind, onKindChange,
   curveDataset, ai, modelLabel, onOpenSettings, initialCurveSpec,
 }: {
   samples: readonly HplcTrendSample[];
@@ -86,9 +66,28 @@ export function HplcTrendChart({
   seriesLabel?: string;
   panelLabel?: string;
   embedded?: boolean;
+  comparison?: ReactNode;
+  axisPicker?: ReactNode;
+  defaultKind?:HplcPlotKind;
+  onKindChange?(kind:HplcPlotKind):void;
   /** Richer dataset (compound roles) for natural-language curves; derived from samples/indicators when omitted. */
   curveDataset?: HplcCurveDataset;
 } & HplcCurveAIProps) {
+  const [kind,setKind]=useState<HplcPlotKind>(defaultKind??"line");
+  const container=useRef<HTMLElement>(null);
+  const [plotWidth,setPlotWidth]=useState(900);
+  const [expanded,setExpanded]=useState(false);
+  useEffect(()=>{
+    if(!container.current)return;
+    const observer=new ResizeObserver(entries=>{
+      const width=Math.floor(entries[0].contentRect.width);
+      if(width>0)setPlotWidth(Math.max(460,Math.min(1440,width-4)));
+    });
+    observer.observe(container.current);
+    return ()=>observer.disconnect();
+  },[]);
+  const [xID,setXID]=useState("");
+  const [yID,setYID]=useState("");
   const [metricID, setMetricID] = useState("");
   const [seriesID, setSeriesID] = useState("");
   const [group, setGroup] = useState("");
@@ -128,8 +127,26 @@ export function HplcTrendChart({
     value !== undefined && hplcStatisticsAnomaly(value, indicator?.percentage)));
   const manual = () => setGenerated(undefined);
   const resolved = generated?.resolved;
-  const exportTitle = resolved ? resolved.title : (indicator?.label ?? title) + " " + item + "曲线";
-  const canExport = resolved ? resolved.series.length > 0 && (resolved.categories.length > 0 || Boolean(resolved.scatter?.points.length)) : count > 0;
+  const dimensions = indicators.flatMap(metric=>metric.series.map(series=>({
+    id:JSON.stringify([metric.id,series.id]), label:metric.label===series.title ? metric.label : series.title+" · "+metric.label,
+    percentage:metric.percentage, digits:metric.digits, values:series.values,
+  })));
+  const xColumn=dimensions.find(c=>c.id===xID) ?? dimensions.find(c=>c.values===indicator?.series.find(v=>!selectedSeries||v.id===selectedSeries)?.values) ?? dimensions[0];
+  const yColumn=dimensions.find(c=>c.id===yID && c!==xColumn) ?? dimensions.find(c=>c!==xColumn);
+  const paired=kind==="scatter" && !resolved && xColumn && yColumn ? selection.flatMap(({sample,index})=>{
+    const x=xColumn.values[index],y=yColumn.values[index];
+    return x===undefined || y===undefined || (sample.excluded && !includeExcluded) ? [] :
+      [{id:sample.id,label:sample.label,x,y,group:sample.group}];
+  }) : [];
+  const isScatter=kind==="scatter" && !resolved;
+  const sheetComparison=kind==="compare" && !comparison && !resolved;
+  const groupable=!!comparison||dataset.groups.length>0;
+  const groupSeries=indicator?.series.filter(s=>!selectedSeries||selectedSeries===s.id)??[];
+  const grouped=sheetComparison ? groupTrendValues(samples,groupSeries,dataset.samples.map(s=>s.inferredGroup),includeExcluded) : undefined;
+  const canGroup=!!grouped?.rows.some(row=>row.values.some(v=>v.n>0));
+  const columnsTitle=isScatter ? "散点图" : sheetComparison?"分组对比":kind==="bar"?"柱状图":"折线图";
+  const exportTitle = resolved ? resolved.title : title+"-"+(isScatter ? "指标相关性" : indicator?.label ?? "")+"-"+columnsTitle;
+  const canExport = resolved ? resolved.series.length > 0 && (resolved.categories.length > 0 || Boolean(resolved.scatter?.points.length)) : isScatter ? paired.length>0 : sheetComparison ? canGroup : count > 0;
 
   async function exportImage(kind: "svg" | "png") {
     setExportError("");
@@ -146,7 +163,14 @@ export function HplcTrendChart({
     setExportError("");
     let text: string;
     if (resolved) text = hplcCurveToCsv(resolved);
-    else {
+    else if(grouped){
+      text=[["分组","指标","化合物","有效数","平均值","标准差"],...grouped.rows.flatMap(row=>
+        row.values.map((v,i)=>[row.label,indicator.label,groupSeries[i].title,v.n,v.value,v.sd]))]
+        .map(row=>row.map(csvCell).join(",")).join("\r\n")+"\r\n";
+    }
+    else if (isScatter && xColumn && yColumn) {
+      text=[[axis,xColumn.label,yColumn.label],...paired.map(p=>[p.label,p.x,p.y])].map(row=>row.map(csvCell).join(",")).join("\r\n")+"\r\n";
+    } else {
       const header = [axis, "实验组", "来源文件", ...curves.map((curve) => curve.title + (indicator?.label && curve.title !== indicator.label ? " · " + indicator.label : ""))];
       const rows = selection.map(({ sample }, index) => [sample.label, sample.group, sample.path,
         ...curves.map((curve) => curve.values[index])].map(csvCell).join(","));
@@ -161,16 +185,41 @@ export function HplcTrendChart({
     <button type="button" className="button hplc-small" disabled={!canExport} onClick={exportCsv}>导出曲线 CSV</button>
   </div>;
 
-  return <section className={embedded ? "hplc-trends" : "hplc-card hplc-trends"} aria-label={panelLabel}>
-    <div className="hplc-row hplc-section-head" style={{ justifyContent: "space-between" }}><div>
+  return <section ref={container} className={embedded ? "hplc-trends" : "hplc-card hplc-trends"} aria-label={panelLabel}>
+    <div className="hplc-plot-header">
+      <div className="hplc-plot-switch" role="group" aria-label="图表类型">
+        {(["line","bar","scatter","compare"] as const).map(id=>id==="compare"&&!groupable&&kind!=="compare" ? null :
+          <button key={id} type="button" aria-pressed={(resolved?.chartKind??kind)===id}
+            disabled={id==="scatter" && dimensions.length<2}
+            title={id==="scatter" && dimensions.length<2?"散点图需要两列数值":undefined}
+            onClick={()=>{manual();setKind(id);onKindChange?.(id);setHovered("");setPicked("");setExportError("");}}>
+            {id==="compare"?"分组对比":id==="scatter"?"散点图":chartKindLabel[id]}
+          </button>)}
+      </div>
+      {(kind!=="compare" || sheetComparison) && (indicator||resolved) && exportActions}
+    </div>
+    {!embedded && <div className="hplc-row hplc-section-head"><div>
       <h2>{title}</h2>
       <p title={description}>{description}</p>
-    </div>{(indicator || resolved) && exportActions}</div>
+    </div></div>}
     {exportError && <p className="hplc-inline-warning" role="alert">{exportError}</p>}
-    {dataset.indicators.length > 0 && <HplcCurvePromptBar dataset={dataset} ai={ai} modelLabel={modelLabel} onOpenSettings={onOpenSettings}
-      result={generated} onResult={(value) => setGenerated(value)} onClear={manual} />}
+    {kind==="compare" && comparison && !resolved ? comparison : <>
+    {dataset.indicators.length > 0 && <details className="hplc-smart-plot" open={!!resolved || undefined}>
+      <summary>{resolved ? "绘图指令与分析" : "用自然语言绘图"}</summary>
+      <HplcCurvePromptBar dataset={dataset} ai={ai} modelLabel={modelLabel} onOpenSettings={onOpenSettings}
+        result={generated} onResult={value=>setGenerated(value)} onClear={manual}/>
+    </details>}
     {resolved ? <GeneratedCurve resolved={resolved} exportRef={exportRef} /> : indicator ? <>
       <div className="hplc-filters hplc-trend-controls">
+        {isScatter ? <>
+          <label>横轴 <select aria-label="散点图横轴" value={xColumn?.id} onChange={e=>setXID(e.target.value)}>
+            {dimensions.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
+          </select></label>
+          <label>纵轴 <select aria-label="散点图纵轴" value={yColumn?.id} onChange={e=>setYID(e.target.value)}>
+            {dimensions.filter(c=>c!==xColumn).map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
+          </select></label>
+        </> : <>
+        {axisPicker}
         <label>指标 <select aria-label="曲线指标" value={indicator.id} onChange={(event) => {
           setMetricID(event.target.value);
           setSeriesID("");
@@ -183,7 +232,8 @@ export function HplcTrendChart({
           <option value="">全部{seriesLabel}</option>
           {indicator.series.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
         </select></label>}
-        {groups.length > 1 && <label>实验组 <select aria-label="曲线实验组" value={group} onChange={(event) => {
+        </>}
+        {!sheetComparison && groups.length > 1 && <label>实验组 <select aria-label="曲线实验组" value={group} onChange={(event) => {
           setGroup(event.target.value);
           setHovered("");
           setPicked("");
@@ -194,12 +244,33 @@ export function HplcTrendChart({
           <input type="checkbox" checked={includeExcluded} onChange={(event) => setIncludeExcluded(event.target.checked)} />
           显示已排除{item}
         </label>}
-        <span className="hplc-trend-coverage">{count} / {selection.length} 个{item}有绘制值</span>
+        {!isScatter && !sheetComparison && selection.length>35 && <button type="button" className="button hplc-small"
+          aria-pressed={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?"适应宽度":"展开横轴"}</button>}
+        <span className="hplc-trend-coverage">{grouped ? grouped.rows.length+" 组 · "+(grouped.explicit?"按实验组":axis==="来源文件"?"按文件名前缀推断":"按样品编号前缀推断") :
+          (isScatter?paired.length:count)+" / "+selection.length+" 个"+item+(isScatter?"成对有效":"有绘制值")}</span>
       </div>
-      {count > 0 ? <>
+      {grouped ? canGroup ? <>
+        <div className="hplc-chart-scroll" ref={exportRef} tabIndex={0} aria-label="工作表分组对比">
+          <div data-plot-export><HplcBars categories={grouped.rows} series={groupSeries.map(s=>s.title)}
+            title={indicator.label+" · 分组平均值与标准差"} unit={indicator.label}/></div>
+        </div>
+        <div className="hplc-legend hplc-trend-legend">{groupSeries.map((s,i)=><span key={s.id}>
+          <i style={{backgroundColor:hplcChartColors[i%hplcChartColors.length]}}/>{s.title}</span>)}</div>
+        <div className="hplc-summary-scroll"><table className="hplc-table" aria-label="工作表分组统计">
+          <thead><tr><th>分组</th><th>指标对象</th><th>有效数</th><th>平均值</th><th>标准差</th></tr></thead>
+          <tbody>{grouped.rows.flatMap(row=>row.values.map((v,i)=>
+            <tr key={JSON.stringify([row.label,i])}><td>{row.label}</td><td>{groupSeries[i].title}</td><td>{v.n}</td>
+              <td>{v.value?.toFixed(Math.max(indicator.digits,2))??"—"}</td><td>{v.sd?.toFixed(Math.max(indicator.digits,2))??"—"}</td></tr>))}</tbody>
+        </table></div>
+      </> : <p className="hplc-empty">没有可用于分组的有效数值。</p>
+      : isScatter ? paired.length>0 && xColumn && yColumn ?
+        <div className="hplc-chart-scroll" ref={exportRef} tabIndex={0} aria-label="散点图绘图区">
+          <div data-plot-export><ScatterPlot resolved={{title:"指标相关性",xLabel:xColumn.label,yLabel:yColumn.label,series:[xColumn,yColumn],
+            scatter:{xSeries:0,ySeries:1,points:paired,fit:hplcLinearFit(paired)}}}/></div>
+        </div> : <p className="hplc-empty">当前选择没有成对的有效数值。</p> : count > 0 ? <>
         <div className="hplc-chart-scroll" tabIndex={0} aria-label={item + "曲线绘图区"} ref={exportRef}>
           <div data-plot-export>
-            <TrendPlot samples={selection.map(({ sample }) => sample)} indicator={indicator} curves={curves} focus={focus}
+            <TrendPlot fitWidth={expanded ? undefined : plotWidth} kind={kind==="bar"?"bar":"line"} samples={selection.map(({ sample }) => sample)} indicator={indicator} curves={curves} focus={focus}
               axis={axis} item={item}
               onPoint={(index) => setHovered(selection[index]?.sample.id ?? "")}
               onPin={(index) => setPicked(selection[index]?.sample.id ?? "")} />
@@ -227,8 +298,19 @@ export function HplcTrendChart({
             })}
           </div>
         </div>}
+        <div className="hplc-summary-scroll"><table aria-label="指标描述统计" className="hplc-table">
+          <thead><tr>{["指标","有效数","平均值","标准差","最小值","最大值"].map(s=><th key={s}>{s}</th>)}</tr></thead>
+          <tbody>{curves.map(c=>{
+            const values=c.values.filter((v):v is number=>typeof v==="number"&&Number.isFinite(v));
+            const fmt=(v?:number)=>v===undefined?"—":v.toFixed(Math.max(2,indicator.digits));
+            return <tr key={c.id}><td>{c.title}</td><td>{values.length}</td>
+              <td>{fmt(hplcMean(values))}</td><td>{values.length>1?fmt(hplcStandardDeviation(values)):"—"}</td>
+              <td>{values.length?fmt(Math.min(...values)):"—"}</td><td>{values.length?fmt(Math.max(...values)):"—"}</td></tr>;
+          })}</tbody>
+        </table></div>
       </> : <p className="hplc-empty" role="status">当前筛选下没有可绘制的数值。</p>}
     </> : <p className="hplc-empty" role="status">当前数据暂无可绘制的数值。</p>}
+    </>}
   </section>;
 }
 
@@ -411,7 +493,7 @@ export function HplcCurvePlot({ resolved, focus = -1, onFocus }: { resolved: Res
   </svg>;
 }
 
-function ScatterPlot({ resolved }: { resolved: ResolvedHplcCurve }) {
+function ScatterPlot({ resolved }: { resolved: Pick<ResolvedHplcCurve,"title"|"xLabel"|"yLabel"|"scatter"> & { series: {percentage?:boolean;digits:number}[] } }) {
   const scatter = resolved.scatter!;
   const width = 760, height = 420, left = 82, right = 30, top = 30, bottom = 62;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
@@ -458,7 +540,9 @@ function ScatterPlot({ resolved }: { resolved: ResolvedHplcCurve }) {
   </svg>;
 }
 
-function TrendPlot({ samples, indicator, curves, focus, axis, item, onPoint, onPin }: {
+function TrendPlot({ fitWidth, kind, samples, indicator, curves, focus, axis, item, onPoint, onPin }: {
+  fitWidth?:number;
+  kind: "line" | "bar";
   samples: readonly HplcTrendSample[];
   indicator: HplcTrendIndicator;
   curves: DrawnSeries[];
@@ -468,8 +552,9 @@ function TrendPlot({ samples, indicator, curves, focus, axis, item, onPoint, onP
   onPoint(index: number): void;
   onPin(index: number): void;
 }) {
-  const width = Math.max(760, Math.min(3_800, samples.length * 9 + 100));
-  const height = 380, left = 82, right = 25, top = 21, bottom = 69;
+  const bar=kind==="bar";
+  const width = fitWidth ?? Math.max(730, Math.min(bar ? 12000 : 3800, samples.length * (bar ? Math.max(12,curves.length*6+4):9) + 100));
+  const height = fitWidth ? Math.max(305,Math.min(440,Math.round(fitWidth*.38))) : 380, left = 82, right = 25, top = 21, bottom = 69;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
   let lowest = Infinity, highest = -Infinity;
   for (const series of curves) for (const n of series.values) {
@@ -477,11 +562,14 @@ function TrendPlot({ samples, indicator, curves, focus, axis, item, onPoint, onP
     lowest = Math.min(lowest, n);
     highest = Math.max(highest, n);
   }
+  if(bar){lowest=Math.min(0,lowest);highest=Math.max(0,highest);}
   const padding = (highest - lowest || Math.abs(highest) || 1) * .07;
   const min = lowest >= 0 ? Math.max(0, lowest - padding) : lowest - padding;
   const max = highest + padding;
   const y = (value: number) => top + (max - value) * plotHeight / (max - min);
-  const x = (index: number) => left + (samples.length === 1 ? plotWidth / 2 : plotWidth * index / (samples.length - 1));
+  const band=plotWidth/samples.length;
+  const barWidth=Math.min(38,band*.84/curves.length);
+  const x = (index: number) => bar ? left+(index+.5)*band : left + (samples.length === 1 ? plotWidth / 2 : plotWidth * index / (samples.length - 1));
   const tickCount = Math.min(samples.length, Math.max(2, Math.floor(plotWidth / 115)));
   const xTicks = Array.from({ length: tickCount }, (_, i) => Math.round(i * (samples.length - 1) / (tickCount - 1 || 1)));
   const yTicks = Array.from({ length: 6 }, (_, i) => min + (max - min) * i / 5);
@@ -489,13 +577,14 @@ function TrendPlot({ samples, indicator, curves, focus, axis, item, onPoint, onP
     const box = event.currentTarget.getBoundingClientRect();
     const scaled = (event.clientX - box.left) * width / box.width;
     if (scaled < left - 6 || scaled > width - right + 6) return -1;
+    if (bar) return Math.max(0,Math.min(samples.length-1,Math.floor((scaled-left)/band)));
     return Math.min(samples.length - 1, Math.max(0, Math.round((scaled - left) * (samples.length - 1) / plotWidth)));
   };
   const showPoints = samples.length <= 180;
 
   return <svg xmlns="http://www.w3.org/2000/svg" className="hplc-trend-svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`}
     style={{ minWidth: width, fontFamily, color: plotText }}
-    role="img" aria-label={indicator.label + " " + item + "曲线"}
+    role="img" data-chart={kind} aria-label={indicator.label + " " + item + (bar?"柱状图":"曲线")}
     onPointerMove={(event) => onPoint(pointIndex(event))} onPointerLeave={() => onPoint(-1)}
     onPointerDown={(event) => { const index = pointIndex(event); if (index >= 0) onPin(index); }}>
     <rect width={width} height={height} fill="#fff" />
@@ -514,8 +603,18 @@ function TrendPlot({ samples, indicator, curves, focus, axis, item, onPoint, onP
       {samples[index].label.length > 18 ? samples[index].label.slice(0, 17) + "…" : samples[index].label}
     </text>)}
     <text x={left + plotWidth / 2} y={height - 13} textAnchor="middle" fill={plotText}>{axis}</text>
-    {curves.map((series) => <g key={series.id}>
-      {hplcTrendSegments(series.values).map((segment) => <g key={segment[0].index}>
+    {bar && <line x1={left} x2={width-right} y1={y(0)} y2={y(0)} stroke={plotAxis}/>}
+    {curves.map((series,s) => <g key={series.id}>
+      {bar ? series.values.map((value,index)=>{
+        if(value===undefined || !Number.isFinite(value))return null;
+        const anomaly=hplcStatisticsAnomaly(value,indicator.percentage);
+        return <rect key={index} data-sample={samples[index].label} data-anomaly={anomaly||undefined}
+          x={x(index)+(s-curves.length/2)*barWidth} y={Math.min(y(0),y(value))}
+          width={barWidth*.94} height={Math.abs(y(0)-y(value))} fill={anomaly?anomalyColor:series.color}
+          opacity={index===focus?1:.86} rx={Math.min(barWidth/5,2)}>
+          <title>{samples[index].label+" · "+series.title+" · "+(series.displayValues?.[index]??value.toFixed(indicator.digits))}</title>
+        </rect>;
+      }) : hplcTrendSegments(series.values).map((segment) => <g key={segment[0].index}>
         {segment.length > 1 && <polyline data-series={series.title} points={segment.map(({ index, value }) => `${x(index)},${y(value)}`).join(" ")}
           fill="none" stroke={series.color} strokeWidth={1.8} strokeLinejoin="round" />}
         {segment.map(({ index, value }) => {

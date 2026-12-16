@@ -29,7 +29,10 @@ if (process.env.ILLUMINATE_DIALOG_QA === "child") {
     for (const name of ["OPENAI_API_KEY","ANTHROPIC_API_KEY","DEEPSEEK_API_KEY","ILLUMINATE_DEEPSEEK_API_KEY"]) delete env[name];
     const large = process.argv.includes("--large");
     const workspace = process.argv.includes("--workspace");
+    const sample = process.argv.indexOf("--voice-sample");
     const child = spawn(require("electron"), [file, "--user-data-dir="+profile, "--enable-automation",
+      ...(sample > 0 ? ["--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture="+await realpath(process.argv[sample+1]), "--test-dictation"] : []),
+      ...["--history","--tool-audit"].filter(x=>process.argv.includes(x)),
       ...["--large","--workspace","--draw","--papers"].filter(x=>process.argv.includes(x))], {
       cwd:root, env, windowsHide:true, stdio:"inherit", timeout:large?240_000:115_000,
     });
@@ -106,6 +109,19 @@ async function desktop() {
   const jobs=[];
   let requested=[];
   const mock=(name,handler)=>{ipcMain.removeHandler(name);ipcMain.handle(name,handler);};
+  if (process.argv.includes("--history") || process.argv.includes("--test-dictation") || process.argv.includes("--tool-audit")) {
+    const { chatChecks } = await import("./chat-management-smoke.mjs");
+    try {
+      await chatChecks({run, mock, has, click, done, fresh, wait, win, target, directory, dialog, input, send, drop});
+      assert.deepEqual(errors, []);
+      win.destroy();
+      app.exit(0);
+      return;
+    } catch (error) {
+      console.error(errors, await run(() => document.body.innerText.slice(-650)));
+      throw error;
+    }
+  }
   if (process.argv.includes("--papers")) {
     const {paperChecks}=await import("./paper-dialog-smoke.mjs");
     try {

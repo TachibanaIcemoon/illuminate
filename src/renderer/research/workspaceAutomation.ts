@@ -7,7 +7,7 @@ import { knownKeys, toolObject } from "../ai/toolContracts";
 import { listDocuments, saveDocumentBatch } from "../workbench/persistence";
 import { argumentString, boundedJSON } from "./context";
 import { runDocumentTool } from "./documentTools";
-import { executeReactioDrawingTool } from "./reactioDrawingTool";
+import { createReactioFromFile, executeReactioDrawingTool } from "./reactioDrawingTool";
 import { executeTerminalTool, isTerminalToolName } from "./terminalTools";
 import type { ConversationContext, ResearchAgentMode, ResearchToolCall } from "./types";
 import { isLocalWrite, permitsLocalChange, requestedChange, reviewAndWrite, localSource, readLocalText, type ReviewChange } from "./localFiles";
@@ -25,7 +25,7 @@ const workspaceToolDefinitions: Record<string, string> = {
   ocr_scan: '{path?:项目文件相对路径,paperId?:本地论文ID,from?:1,to?:3,language?:chi_sim+eng} 离线识别扫描 PDF、PNG 或 JPEG。省略来源时用绑定资料。',
   reactio_draw: '{smiles,title?} 用 Reactio Draw 新建并保存图稿。分子用 SMILES，反应用反应 SMILES。按用户给出的结构与反应物、产物绘制。',
   reactio_import: '{path} 传入项目相对路径，将 CDX 或 CDXML 导入 Reactio Draw。',
-  modeling_tool: '{id?:真实三维模型ID,tool,arguments:{...}} 使用绑定模型或明确选择的真实模型 ID。\n' + modelingAutomationSpecification,
+  modeling_tool: '{id?:真实三维模型ID,tool,arguments:{...}} 使用绑定模型或明确选择的真实模型 ID。下列操作均是 modeling_tool 的子命令，例如 {"tool":"list_models","arguments":{}}。\n' + modelingAutomationSpecification,
 };
 
 export function workspaceToolSpecification(allowed?: readonly string[]): string {
@@ -128,7 +128,10 @@ export async function executeExtendedResearchTool(call: ResearchToolCall, option
       return (await importAndAnalyzeHplcUploads({uploads:await hplcUploads([file],signal),signal,
         hplcAPI:api.hplc,localOnly:true,prompt:options.question})).receiptSummary;
     }
-    if (kind==="draw") throw Error("请使用 reactio_import 打开此图稿。");
+    if (kind==="draw") {
+      const name = file.path.split(/[\\/]/).at(-1)!;
+      return createReactioFromFile(projectID, new File([file.blob], name), signal);
+    }
     const {readAttachment}=await import("./fileAnalysis");
     const output=await readAttachment(file,kind,{projectID,signal,api,question:options.question??"",localOnly:true});
     signal.throwIfAborted();

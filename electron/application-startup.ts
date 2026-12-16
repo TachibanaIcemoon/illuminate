@@ -99,9 +99,11 @@ export async function initializeApplicationServices({
     });
   }
 
-  session.defaultSession.setPermissionRequestHandler(
-    (_webContents, _permission, callback) => callback(false),
-  );
+  const { allowMicrophone } = await import("./voice-input.js");
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    callback(permission === "media" && "mediaTypes" in details &&
+      allowMicrophone(contents, details.isMainFrame, details.mediaTypes));
+  });
   app.on("web-contents-created", (_event, contents) => {
     contents.on("will-attach-webview", (event) => event.preventDefault());
   });

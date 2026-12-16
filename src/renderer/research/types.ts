@@ -58,6 +58,8 @@ export interface ResearchHplcBatchResult {
 }
 
 export interface ResearchMessage {
+  /** Saved artifacts stay in their original project when a chat moves. */
+  sourceProjectID?: string;
   id: string;
   role: "user" | "assistant";
   content: string;
@@ -82,6 +84,7 @@ export interface ResearchConversation {
   id: string;
   projectID: string;
   title: string;
+  customTitle?: boolean;
   createdAt: number;
   updatedAt: number;
   draft: string;

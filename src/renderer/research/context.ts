@@ -495,7 +495,7 @@ export function boundedHistory(
 
 const researchToolDefinitions: Record<string, string> = {
   list_projects: "{} 列出应用中可用项目。",
-  list_project_assets: "{} 列出当前项目内已授权资料的 id、namespace 和 title。",
+  list_project_assets: "{namespace?,query?,offset?:0} 查找当前项目资料的 id、namespace 和 title，可按类型或标题筛选。超过30条按 nextOffset 翻页。色谱批次和反应项目另用 list_hplc_batches、list_reaction_projects。",
   inspect_asset: '{"namespace":"实际资料类型","id":"真实记录id"} 读取当前项目实际记录。长数组是标注采样。',
   read_paper: '{"id":"资料库真实论文id"} 提取本地 PDF 文本，最多42000字。',
   read_knowledge: "{} 读取知识网络中已保存的论文概念与来源摘要。",
@@ -537,7 +537,7 @@ export function researchToolSpecification(allowed?: readonly string[]): string {
 }
 
 export const RESEARCH_TOOL_SPECIFICATION = researchToolSpecification() +
-  "\n可导航工作区：molecules、drawing、modeling、analysis、spectroscopy、wavefunction、projects、concepts、library、paper-lookup、favorites、reaction、hplc、terminal、research-runs。";
+  "\n可导航工作区：experiment、design、separate、optimization、literature、molecules、drawing、modeling、analysis、spectroscopy、wavefunction、projects、concepts、library、paper-lookup、favorites、reaction、hplc、terminal、research-runs。";
 
 export { parseToolCall } from "../ai/researchToolCalls";
 

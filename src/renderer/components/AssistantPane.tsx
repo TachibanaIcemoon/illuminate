@@ -5,12 +5,13 @@ import {
   dispatchPdfJumpToPage,
   type PdfSelectionActionDetail,
 } from "../../shared/literature/pdfEvents";
-import type { MindNode, Paper } from "../../shared/models";
+import type { MindNode, Paper, VoiceEngine } from "../../shared/models";
 import { consumePendingPdfSelectionAction } from "../pdf/pdfReaderUtils";
 import { downloadText } from "../utils/download";
 import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import { MarkdownText, renderTextWithPageCitations } from "./MarkdownText";
+import { VoiceInput } from "./VoiceInput";
 import type { PaperChatProgress } from "../app/usePaperTasks";
 
 export type AssistantToolKey =
@@ -23,6 +24,8 @@ export type AssistantToolKey =
   | "repo";
 
 export interface AssistantPaneProps {
+  voiceKey?: string;
+  voiceEngine?: VoiceEngine;
   paper?: Paper;
   open: boolean;
   sending: boolean;
@@ -101,6 +104,8 @@ const toolPresets: Array<{
 ];
 
 export function AssistantPane({
+  voiceKey,
+  voiceEngine,
   paper,
   open,
   sending,
@@ -388,6 +393,8 @@ export function AssistantPane({
           />
         ) : tab === "chat" ? (
           <ChatPanel
+            voiceKey={voiceKey}
+            voiceEngine={voiceEngine}
             paper={paper}
             question={question}
             sending={sending}
@@ -602,6 +609,8 @@ function AnalysisTextPanel({
 }
 
 function ChatPanel({
+  voiceKey,
+  voiceEngine,
   paper,
   question,
   sending,
@@ -613,6 +622,8 @@ function ChatPanel({
   onSendQuestion,
   onPageCitationClick,
 }: {
+  voiceKey?: string;
+  voiceEngine?: VoiceEngine;
   paper: Paper;
   question: string;
   sending: boolean;
@@ -624,6 +635,7 @@ function ChatPanel({
   onSendQuestion: (paperID: string, question: string) => Promise<boolean>;
   onPageCitationClick: (pageNumber: number) => void;
 }) {
+  const input = useRef<HTMLTextAreaElement>(null);
   return (
     <div className="assistant-chat">
       <div className="chat-context-note">
@@ -701,6 +713,7 @@ function ChatPanel({
         <label className="sr-only" htmlFor="assistant-question">向论文助手提问</label>
         <textarea
           id="assistant-question"
+          ref={input}
           value={question}
           placeholder={desktopAvailable ? "询问方法、结果或疑点…" : "桌面版可使用论文问答"}
           rows={3}
@@ -715,6 +728,7 @@ function ChatPanel({
         />
         <div>
           <span>Enter 发送 · Shift+Enter 换行</span>
+          <VoiceInput input={input} scope={paper.id} voiceKey={voiceKey} voiceEngine={voiceEngine} onChange={setQuestion}/>
           <button className="button primary-button" disabled={!question.trim() || sending || busy || !desktopAvailable} type="submit">
             {sending ? "生成中" : "发送"}
           </button>

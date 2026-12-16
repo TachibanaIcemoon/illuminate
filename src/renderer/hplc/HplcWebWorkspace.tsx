@@ -4,7 +4,7 @@ import { HPLC_LOCAL_BATCH_ROUTE, type HplcStatisticsPreset, type HplcStatisticsS
 import type { HplcBatch, HplcBatchSummary } from "../../shared/hplc/types";
 import { isLocalWorkbookHost } from "../../shared/hplc/workbook-source";
 import { HplcStatistics } from "./HplcStatistics";
-import { HplcTrends } from "./HplcTrends";
+import { HplcSourcePicker, useHplcTables, type ResultView } from "./HplcResults";
 
 const ReferenceWorkbook = lazy(async () => ({ default: (await import("./HplcWorkbookPreview")).HplcWorkbookPreview }));
 
@@ -65,14 +65,14 @@ async function readWebDrop(data: DataTransfer): Promise<WebUpload[]> {
 
 export function HplcWebWorkspace() {
   const local = isLocalWorkbookHost(window.location.hostname);
-  const [view, setView] = useState<"batch" | "curves" | "workbook">(() => {
-    const requested = new URLSearchParams(window.location.search).get("view");
-    if (!local || requested === "workbook") return "workbook";
-    return requested === "curves" ? "curves" : "batch";
+  const [view, setView] = useState<ResultView>(() => {
+    const params=new URLSearchParams(window.location.search);
+    return ["statistics","curves"].includes(params.get("view")??"") || params.get("mode")==="curves" ? "statistics":"table";
   });
   const [batches, setBatches] = useState<HplcBatchSummary[]>([]);
   const [selected, setSelected] = useState("");
   const [batch, setBatch] = useState<HplcBatch>();
+  const source=useHplcTables(selected,undefined,true);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(local);
   const [importing, setImporting] = useState(false);
@@ -111,13 +111,13 @@ export function HplcWebWorkspace() {
   }, [local, synchronize]);
 
   useEffect(() => {
-    if (!selected || view === "workbook") return;
+    if (!selected || source.sheet) return;
     const controller = new AbortController();
     void request<HplcBatch>(batchPath(selected), { signal: controller.signal }).then((result) => {
       if (!controller.signal.aborted) { setBatch(result); setError(""); }
     }).catch((cause: unknown) => { if (!controller.signal.aborted) setError(message(cause)); });
     return () => controller.abort();
-  }, [selected, view, refresh]);
+  }, [selected, source.sheet, refresh]);
 
   async function importFiles(input: (File | WebUpload)[]) {
     if (importing || !input.length) return;
@@ -134,45 +134,46 @@ export function HplcWebWorkspace() {
       const next = await request<HplcBatch>("/imports", { method: "POST", body: form });
       setBatch(next);
       setSelected(next.id);
-      setView((current) => current === "curves" ? "curves" : "batch");
+      source.select("");source.clearError();
+      setView("table");
       await synchronize(next.id);
     } catch (cause) { setError(message(cause)); }
     finally { setImporting(false); }
   }
 
-  const canDrop = local;
   function drop(event: DragEvent<HTMLElement>) {
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     setDragOver(false);
-    if (!canDrop || importing) return;
+    if (importing || source.opening) return;
+    const file=event.dataTransfer.files[0];
+    if (event.dataTransfer.files.length===1 && /\.xlsx$/iu.test(file?.name??"")){
+      setError("");void source.open(file);return;
+    }
+    if (!local){setError("请打开 .xlsx 统计表，其他格式需要连接本机批次服务。");return;}
     const files = readWebDrop(event.dataTransfer);
     void files.then((list) => importFiles(list)).catch((cause: unknown) => setError(message(cause)));
   }
 
+  const dataPicker=<HplcSourcePicker source={source} batches={batches} disabled={importing}
+    onBatch={id=>{source.select("");setSelected(id);setError("");}}/>;
   return <section className="hplc-workspace" aria-label="网页 HPLC Analyzer" style={{ position: "relative" }}
     onDrop={drop}
     onDragOver={(event) => {
       if (!event.dataTransfer.types.includes("Files")) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = canDrop && !importing ? "copy" : "none";
-      if (canDrop && !importing) setDragOver(true);
+      event.dataTransfer.dropEffect = !source.opening && !importing ? "copy" : "none";
+      if (!source.opening && !importing) setDragOver(true);
     }}
     onDragLeave={(event) => {
       if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragOver(false);
     }}>
-    {local && <div className="hplc-navigation glass-surface">
+    <div className="hplc-navigation glass-surface">
       <nav className="hplc-tabs" aria-label="HPLC 网页视图">
-        <button type="button" aria-current={view === "batch" ? "page" : undefined} onClick={() => setView("batch")}>批次统计</button>
-        <button type="button" aria-current={view === "curves" ? "page" : undefined} onClick={() => setView("curves")}>数据曲线</button>
-        <button type="button" aria-current={view === "workbook" ? "page" : undefined} onClick={() => setView("workbook")}>Excel 工作簿</button>
+        <button type="button" aria-current={view==="table"?"page":undefined} onClick={()=>setView("table")}>统计表格</button>
+        <button type="button" aria-current={view==="statistics"?"page":undefined} onClick={()=>setView("statistics")}>批量统计</button>
       </nav>
-      {view !== "workbook" && <div className="hplc-actions">
-        <select className="hplc-web-batch" aria-label="HPLC 当前批次" value={selected} disabled={!batches.length || importing}
-          onChange={(event) => setSelected(event.target.value)}>
-          {!batches.length && <option value="">尚无批次</option>}
-          {batches.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.samples} 个样品</option>)}
-        </select>
+      {local && <div className="hplc-actions">
         <button className="button" type="button" disabled={importing} onClick={() => void synchronize()}>刷新批次</button>
         <button className="button primary-button" type="button" disabled={importing} onClick={() => picker.current?.click()}>导入 HPLC 文件</button>
         <input ref={picker} type="file" multiple hidden aria-label="选择批次文件"
@@ -182,19 +183,20 @@ export function HplcWebWorkspace() {
             void importFiles(files);
           }} />
       </div>}
-    </div>}
+    </div>
     <div className="hplc-content">
-      {view === "workbook" ? <Suspense fallback={<p className="hplc-empty" role="status">正在读取工作簿…</p>}>
-        <ReferenceWorkbook />
-      </Suspense> : <>
-        {error && <p className="hplc-inline-warning" role="alert">{error}</p>}
-        {importing && <p className="hplc-caption" role="status">正在读取 HPLC 文件…</p>}
-        {displayed ? (view === "curves" ? <HplcTrends key={displayed.id} batch={displayed} api={browserStatistics} />
-          : <HplcStatistics key={displayed.id} batch={displayed} batches={batches} api={browserStatistics} view="table" busy={importing} />)
-          : !importing && !error && <div className="hplc-card hplc-empty" role="status">
-            {loading || selected ? "正在读取批次…" : "导入或拖入一批 HPLC 文件（PDF、RAR/ZIP 压缩包、文件夹）后可查看样品数据。"}
-          </div>}
-      </>}
+      {error && <p className="hplc-inline-warning" role="alert">{error}</p>}
+      {source.error && <p className="hplc-inline-warning" role="alert">{source.error}</p>}
+      {importing && <p className="hplc-caption" role="status">正在读取 HPLC 文件…</p>}
+      {source.sheet && source.book ?
+        <Suspense fallback={<p className="hplc-empty">正在读取统计表…</p>}>
+          <ReferenceWorkbook key={source.key} sheet={source.sheet} original={source.book} view={view} picker={dataPicker}/>
+        </Suspense> : displayed ?
+        <HplcStatistics key={displayed.id} batch={displayed} batches={batches} api={browserStatistics} view={view}
+          picker={dataPicker} busy={importing}/> :
+        <div className="hplc-card">{dataPicker}<p className="hplc-empty" role="status">
+          {loading || source.loading || (selected&&!error) ? "正在读取统计数据…" : "打开统计表或拖入 .xlsx 文件即可查看数据和图表。"}
+        </p></div>}
     </div>
     {dragOver && <div className="hplc-drop-overlay">松开以导入 HPLC 文件 / 压缩包 / 文件夹</div>}
   </section>;

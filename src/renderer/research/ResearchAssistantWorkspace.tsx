@@ -8,6 +8,7 @@ import { configurationFor, type Paper, type Preferences, type ResearchReport } f
 import type { ReactionAPI } from "../../shared/reaction/ipc";
 import type { ReactionProjectSummary } from "../../shared/reaction/project";
 import { Icon } from "../components/Icon";
+import { VoiceInput } from "../components/VoiceInput";
 import { MarkdownText } from "../components/MarkdownText";
 import { ResearchWorkspace as LegacyResearchWorkspace } from "../components/ResearchWorkspace";
 import type { WorkspaceID } from "../components/libraryState";
@@ -84,7 +85,7 @@ export function ResearchAssistantWorkspace({
   const [assets, setAssets] = useState<ProjectAssetSummary[]>([]);
   const [reactionProjects, setReactionProjects] = useState<ReactionProjectSummary[]>([]);
   const [hplcBatches, setHplcBatches] = useState<HplcBatchSummary[]>([]);
-  const [editor, setEditor] = useState<{ kind: "rename" | "archive"; conversation: ResearchConversation }>();
+  const [editor, setEditor] = useState<{ kind: "rename" | "move" | "archive"; conversation: ResearchConversation }>();
   const scroll = useRef<HTMLDivElement>(null);
   const wasNearBottom = useRef(true);
   const prevScrollMeta = useRef<{ id?: string; count: number }>({ id: undefined, count: 0 });
@@ -368,7 +369,9 @@ export function ResearchAssistantWorkspace({
             )}
             {selected?.messages.length ? (
               <>
-                <button type="button" className="icon-button" title="重命名对话" aria-label="重命名对话"
+                <button type="button" className="icon-button" title="移动到项目" aria-label="移动到项目" disabled={busyHere}
+                  onClick={() => setEditor({ kind: "move", conversation: selected })}><Icon name="folder" size={16} /></button>
+                <button type="button" className="icon-button" title="重命名对话" aria-label="重命名对话" disabled={busyHere}
                   onClick={() => setEditor({ kind: "rename", conversation: selected })}><Icon name="note" size={16} /></button>
                 <button type="button" className="button secondary-button compact-button"
                   onClick={() => downloadText(selected.title + ".md", conversationMarkdown(selected))}>导出</button>
@@ -423,9 +426,9 @@ export function ResearchAssistantWorkspace({
                   selected.messages[index-1]?.role==="user" && planStructureRequest(selected.messages[index-1].content) &&
                   mode==="workspace" && canSubmit && !draft && !attachments.pending
                   ? ()=>void run(()=>controller.send(selected.id,selected.messages[index-1].content)) : undefined}
-                projectID={projectID}
+                projectID={message.sourceProjectID ?? projectID}
                 hplcAPI={hplcAPI}
-                studyCard={<><OutputCards message={message} projectID={projectID} onNavigate={onNavigate}/>
+                studyCard={<><OutputCards message={message} projectID={message.sourceProjectID ?? projectID} onNavigate={onNavigate}/>
                   {message.study && <StudyCard message={message}
                   onDetail={()=>onNavigate("research-runs",message.id,"study",projectID)}
                   onDownloads={tab=>onNavigate("literature",undefined,tab??"downloads",projectID)}
@@ -435,8 +438,8 @@ export function ResearchAssistantWorkspace({
                     ? () => attachments.open("hplc") : undefined}
                   onOpenPaper={(id) => onNavigate("library", id, undefined, projectID)}
                 />}</>}
-                onOpenCitation={(id) => onNavigate("concepts", id, CITATION_NAMESPACE, projectID)}
-                onOpenDrawing={(id, namespace) => onNavigate("drawing", id, namespace ?? "drawing", projectID)}
+                onOpenCitation={(id) => onNavigate("concepts", id, CITATION_NAMESPACE, message.sourceProjectID ?? projectID)}
+                onOpenDrawing={(id, namespace) => onNavigate("drawing", id, namespace ?? "drawing", message.sourceProjectID ?? projectID)}
                 onOpenHplcBatch={(batchID,chart) => onNavigate("hplc", batchID,chart?"curve:"+message.id:"hplc", projectID)} />
             )) : (
               <div className="conversation-start">
@@ -522,6 +525,8 @@ export function ResearchAssistantWorkspace({
               )}
               <div className="research-composer-toolbar">
                 {attachments.button}
+                <VoiceInput input={composer} scope={projectID + ":" + (selected?.id ?? "")}
+                  voiceKey={preferences.voiceKey} voiceEngine={preferences.voiceEngine} onChange={updateDraft}/>
                 <button type="button" className="composer-action" aria-expanded={pickerOpen} aria-label="选择技能"
                   onClick={() => {
                     setDismissedSlash(true);
@@ -620,7 +625,7 @@ export function ResearchAssistantWorkspace({
           松开以识别文件 · 数据将自动分析，文档发送后再解读
         </div>
       )}
-      {editor && <ConversationEditor request={editor} controller={controller} onClose={() => setEditor(undefined)} />}
+      {editor && <ConversationEditor request={editor} projects={projects} controller={controller} onClose={() => setEditor(undefined)} />}
     </section>
   );
 }
@@ -890,15 +895,19 @@ export function openContextSource(
 
 export function ConversationEditor({
   request,
+  projects,
   controller,
   onClose,
 }: {
-  request: { kind: "rename" | "archive"; conversation: ResearchConversation };
+  request: { kind: "rename" | "move" | "archive"; conversation: ResearchConversation };
+  projects: ProjectController;
   controller: ResearchController;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState(request.conversation.title);
+  const choices = projects.projects.filter(project => !project.archivedAt && project.id !== request.conversation.projectID);
+  const [target, setTarget] = useState(choices[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -923,6 +932,7 @@ export function ConversationEditor({
           try {
             if (request.kind === "rename")
               await controller.rename(request.conversation.id, title);
+            else if (request.kind === "move") await controller.move(request.conversation.id, target);
             else await controller.archive(request.conversation.id);
             onClose();
           } catch (cause) {
@@ -932,7 +942,7 @@ export function ConversationEditor({
         }}
       >
         <h2 id="conversation-editor-title">
-          {request.kind === "rename" ? "重命名对话" : "删除对话"}
+          {request.kind === "rename" ? "重命名对话" : request.kind === "move" ? "移动到项目" : "删除对话"}
         </h2>
         {request.kind === "rename" ? (
           <label>
@@ -946,10 +956,18 @@ export function ConversationEditor({
               onChange={(event) => setTitle(event.target.value)}
             />
           </label>
+        ) : request.kind === "move" ? (
+          choices.length ? <>
+            <label>目标项目
+              <select required autoFocus value={target} disabled={busy} onChange={event => setTarget(event.currentTarget.value)}>
+                {choices.map(project => <option key={project.id} value={project.id}>{anonymizeText(project.name)}</option>)}
+              </select>
+            </label>
+            <p>消息和草稿将移入目标项目。原文件和分析结果留在原项目，后续对话使用目标项目的工作目录。</p>
+          </> : <p>暂无其他项目，请先新建项目。</p>
         ) : (
           <p>
-            「{request.conversation.title}
-            」将从对话历史移除。它引用的论文与项目原始资料保留。
+            将永久删除「{anonymizeText(request.conversation.title)}」的消息与草稿。引用的论文和项目文件保留。
           </p>
         )}
         {error && (
@@ -969,10 +987,11 @@ export function ConversationEditor({
           <span />
           <button
             type="submit"
-            className={`button ${request.kind === "rename" ? "primary-button" : "danger-button"}`}
-            disabled={busy || (request.kind === "rename" && !title.trim())}
+            className={`button ${request.kind === "archive" ? "danger-button" : "primary-button"}`}
+            disabled={busy || (request.kind === "rename" && !title.trim()) ||
+              (request.kind === "move" && !choices.some(project => project.id === target))}
           >
-            {busy ? "保存中…" : request.kind === "rename" ? "保存" : "删除"}
+            {busy ? "保存中…" : request.kind === "rename" ? "保存" : request.kind === "move" ? "移动" : "删除"}
           </button>
         </footer>
       </form>

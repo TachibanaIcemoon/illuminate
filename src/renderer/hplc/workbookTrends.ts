@@ -26,7 +26,8 @@ export function workbookTrendData(sheet: PreviewSheet) {
   const groupColumn = findColumn(/^(?:实验组|组别|group)$/u);
   const statusColumn = findColumn(/^(?:样品状态|状态|status)$/u);
   // The bundled statistics sheets end at 来源文件; cells to its right are calculation inputs.
-  const end = sheet.headingRows && fileColumn !== undefined ? fileColumn : Infinity;
+  const end = sheet.headingRows===3 && fileColumn !== undefined && /HPLC.*统计/u.test(sheet.rows[0]?.[0]?.text ?? "")
+    ? fileColumn : Infinity;
   const metricHeaders = headers.filter(({ text, column }) => {
     const key = headingKey(text);
     return column <= end && key && !fileHeading.test(key) && !sampleHeading.test(key) && !extraHeading.test(key);
@@ -35,7 +36,7 @@ export function workbookTrendData(sheet: PreviewSheet) {
   const groupName = (column: number) => groupHeaders.find((cell) =>
     cell.columns > 1 && cell.column <= column && cell.column + cell.columns > column)?.text.trim();
 
-  const samples: HplcTrendSample[] = [];
+  const samples: (HplcTrendSample & { sampleNumber?: string })[] = [];
   const data: Map<number, PreviewCell>[] = [];
   sheet.rows.slice(headerIndex + 1).forEach((row, index) => {
     const cells = new Map(row.map((cell) => [cell.column, cell]));
@@ -50,8 +51,8 @@ export function workbookTrendData(sheet: PreviewSheet) {
     const status = text(statusColumn);
     const details = sample && filename && sample !== filename.replace(/\.[^.]+$/u, "") ? "样品 " + sample : undefined;
     samples.push({
-      id: rowNumber, label: filename || sample || "第 " + rowNumber + " 行", path: filePath,
-      group: text(groupColumn) || undefined, detail: details,
+      id: rowNumber, label: filename || sample || "第 " + rowNumber + " 行", path: filePath, sampleNumber: sample || undefined,
+      group: text(groupColumn) || undefined, detail: details, excluded: /^(已排除|排除|excluded)$/iu.test(status),
       review: status && !/^(?:纳入统计|有效|included)$/iu.test(status) ? status : undefined,
     });
     data.push(cells);
@@ -84,5 +85,5 @@ export function workbookTrendData(sheet: PreviewSheet) {
   }
   const item = fileColumn !== undefined ? "文件" : sampleColumn !== undefined ? "样品" : "数据行";
   const axis = fileColumn !== undefined ? "来源文件" : sampleColumn !== undefined ? "样品编号" : "工作表行号";
-  return { samples, indicators: [...indicators.values()], item, axis };
+  return { samples, indicators: [...indicators.values()], item, axis, sampleColumn };
 }

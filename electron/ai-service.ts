@@ -42,7 +42,7 @@ export function buildAIEndpoint(baseURL: string, provider: Provider): URL {
 // for remote desktop traffic, with no browser cookies or persistent cache.
 // Select one transport before sending the body. Replaying on a second route
 // could duplicate a billable generation or send data outside a required proxy.
-async function sendAIRequest(endpoint: URL, init: RequestInit, fetchImpl?: typeof fetch): Promise<Response> {
+export async function sendAIRequest(endpoint: URL, init: RequestInit, fetchImpl?: typeof fetch): Promise<Response> {
   const request: RequestInit = { ...init, credentials: "omit", redirect: "error", cache: "no-store" };
   if (fetchImpl) return fetchImpl(endpoint, request);
   if (!isLoopback(endpoint) && process.versions.electron && process.type === "browser") {
@@ -55,7 +55,7 @@ async function sendAIRequest(endpoint: URL, init: RequestInit, fetchImpl?: typeo
 
 // Both Chromium and Node can include private URLs, headers or proxy addresses
 // in their exception text. Return only fixed messages for known failure classes.
-function connectionError(error: unknown): Error {
+export function connectionError(error: unknown): Error {
   const record = asRecord(error);
   const cause = asRecord(record?.cause);
   const diagnostic = [record?.message, record?.code, cause?.message, cause?.code]

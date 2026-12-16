@@ -128,6 +128,9 @@ export const IPC_CHANNELS = {
   credentialsWrite: "credentials:write",
   settingsSave: "settings:save",
   aiGenerate: "ai:generate",
+  voiceArm: "voice:arm",
+  voiceTranscribe: "voice:transcribe",
+  voiceCancel: "voice:cancel",
   aiProgress: "ai:progress",
   aiCancel: "ai:cancel",
   researchSearch: "research:search",
@@ -147,6 +150,11 @@ export const IPC_CHANNELS = {
 } as const;
 
 export interface IlluminateAPI {
+  voice?: {
+    arm(id: string): Promise<void>;
+    transcribe(id: string, pcm: Uint8Array, engine?: Preferences["voiceEngine"]): Promise<string | undefined>;
+    cancel(id: string): Promise<void>;
+  };
   unifiedSkills?: UnifiedSkillsIPC;
   literature?: LiteratureAPI;
   reaction?: ReactionAPI;

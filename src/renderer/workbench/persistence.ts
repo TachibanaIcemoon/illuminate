@@ -241,7 +241,9 @@ export async function saveDocument<T extends { id: string }>(
   const done = completed(transaction);
   try {
     transaction.objectStore("documents").put({ ...asset, record });
-    transaction.objectStore("assets").put(asset);
+    if (namespace === "conversations" && "archivedAt" in record && record.archivedAt)
+      transaction.objectStore("assets").delete(asset.key);
+    else transaction.objectStore("assets").put(asset);
   } catch (error) {
     transaction.abort();
     await done.catch(() => undefined);
@@ -249,6 +251,51 @@ export async function saveDocument<T extends { id: string }>(
   }
   await done;
   changed(namespace, projectID, record.id);
+}
+
+/** Compare and transfer the record and its search index in one commit. */
+export async function moveConversationRecord(
+  source: import("../research/types").ResearchConversation,
+  target: string,
+) {
+  const namespace = "conversations";
+  if (!target || source.archivedAt || source.projectID === target) throw new Error("请选择其他项目。");
+  const from = JSON.stringify([source.projectID, namespace, source.id]);
+  const key = JSON.stringify([target, namespace, source.id]);
+  const next = {
+    ...source, projectID: target, updatedAt: Date.now(),
+    context: undefined, originContexts: undefined,
+    messages: source.messages.map(message => ({
+      ...message, sourceProjectID: message.sourceProjectID ?? source.projectID,
+    })),
+  };
+  const db = await database();
+  const tx = db.transaction(["documents", "assets"], "readwrite");
+  const done = completed(tx);
+  const records = tx.objectStore("documents");
+  const assets = tx.objectStore("assets");
+  const current = records.get(from);
+  const dest = records.getKey(key);
+  let problem: unknown;
+  dest.onsuccess = () => {
+    try {
+      if (dest.result !== undefined) throw new Error("目标项目中已存在此对话，未覆盖。");
+      if (!current.result || documentSnapshot(current.result.record) !== documentSnapshot(source))
+        throw new Error("对话已更改，请刷新后重试。");
+      const asset: StoredAsset = { key, projectID: target, namespace, id: next.id, title: next.title, updatedAt: next.updatedAt };
+      records.add({ ...asset, record: next });
+      assets.put(asset);
+      records.delete(from);
+      assets.delete(from);
+    } catch (cause) {
+      problem = cause;
+      tx.abort();
+    }
+  };
+  await done.catch(error => { throw problem ?? error; });
+  changed(namespace, source.projectID, source.id);
+  changed(namespace, target, source.id);
+  return next;
 }
 
 export async function deleteDocument(
