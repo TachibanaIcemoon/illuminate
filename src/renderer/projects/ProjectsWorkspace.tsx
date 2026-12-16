@@ -17,6 +17,7 @@ import type { ProjectLocalEntry } from "../../shared/ipc";
 import type { Paper, PaperFolder } from "../../shared/models";
 import { Icon, type IconName } from "../components/Icon";
 import { MarkdownText } from "../components/MarkdownText";
+import { ProjectPapers } from "./ProjectPapers";
 import type { WorkspaceID } from "../components/libraryState";
 import {
   DATA_MODULES,
@@ -757,7 +758,7 @@ export function ProjectsWorkspace({
     <section className="projects-workspace" aria-label="项目">
       <div className="project-topbar">
         <label>
-          当前独立项目工作区
+          当前项目
           <select
             aria-label="当前项目"
             value={controller.selectedID}
@@ -798,7 +799,7 @@ export function ProjectsWorkspace({
               else setInternalShowAll(true);
             }}
           >
-            所有项目概览
+            所有项目
           </button>
         )}
         <button
@@ -868,7 +869,7 @@ export function ProjectsWorkspace({
       {effectiveShowAll ? (
         <div className="project-collection">
           <header>
-            <h2>所有独立项目工作区</h2>
+            <h2>所有项目</h2>
             <p>
               每个项目（包含默认工作区）均拥有独立的资料库、对话上下文、文献文件夹绑定与本地磁盘文件夹连接。
             </p>
@@ -941,10 +942,8 @@ export function ProjectsWorkspace({
             <section className="project-hero-card">
               <h2>{displayText(project.name)}</h2>
               <p>
-                {assets.length} 项保存资料 · {linkedPapers.length} 篇关联文献
-                {project.localFolderPath
-                  ? ` · 已挂载 ${displayFolderName(project.localFolderPath)}`
-                  : ""}
+                {assets.length} 项资料与笔记
+                {linkedPapers.length>0&&` · ${linkedPapers.length} 篇关联文献`}
               </p>
               <div className="project-hero-actions">
                 <button
@@ -962,7 +961,7 @@ export function ProjectsWorkspace({
                   }
                 >
                   <Icon name="chat" size={15} />
-                  项目研究对话
+                  在项目中对话
                 </button>
                 <button
                   type="button"
@@ -970,7 +969,7 @@ export function ProjectsWorkspace({
                   onClick={() => handleOpenTerminalHere()}
                 >
                   <Icon name="terminal" size={15} />
-                  在此项目打开终端
+                  打开终端
                 </button>
               </div>
               {project.id !== DEFAULT_PROJECT_ID && (
@@ -991,6 +990,8 @@ export function ProjectsWorkspace({
               )}
             </section>
 
+            <ProjectPapers key={project.id} projectID={project.id} onPaper={onOpenPaper}
+              onSearch={()=>onNavigate("literature")}/>
             <details className="focus-details project-tools">
               <summary>项目工具</summary>
               <div className="project-module-matrix">
@@ -1040,7 +1041,7 @@ export function ProjectsWorkspace({
               })}
               {!folders.length && (
                 <p className="project-muted-hint">
-                  可在「数据 → Preview」创建文献文件夹。
+                  在「论文阅读」中创建文献文件夹后可在这里关联。
                 </p>
               )}
               <button
@@ -1067,12 +1068,13 @@ export function ProjectsWorkspace({
                 <div className="project-local-folder-title">
                   <div className="project-local-folder-headline">
                     <Icon name="folder" size={18} />
-                    <h3>本地文件夹</h3>
+                    <h3>{project.localFolderPath?displayFolderName(project.localFolderPath):"本地文件夹"}</h3>
                   </div>
                   {project.localFolderPath && (
-                    <code className="project-local-path" title={displayPath(project.localFolderPath)}>
-                      {displayPath(project.localFolderPath)}
-                    </code>
+                    <details className="project-path-detail">
+                      <summary>查看文件夹路径</summary>
+                      <code className="project-local-path">{displayPath(project.localFolderPath)}</code>
+                    </details>
                   )}
                 </div>
                 <div className="project-local-folder-actions">
@@ -1096,15 +1098,6 @@ export function ProjectsWorkspace({
                     </button>
                   )}
                   {project.localFolderPath && (
-                    <>
-                      <button
-                        type="button"
-                        className="button secondary-button"
-                        onClick={() => handleOpenTerminalHere()}
-                      >
-                        <Icon name="terminal" size={14} />
-                        在终端打开
-                      </button>
                       <button
                         type="button"
                         className="button secondary-button project-unbind-btn"
@@ -1113,7 +1106,6 @@ export function ProjectsWorkspace({
                       >
                         解除关联
                       </button>
-                    </>
                   )}
                 </div>
               </div>
@@ -1190,11 +1182,9 @@ export function ProjectsWorkspace({
                     </div>
                   </div>
 
-                  <div
-                    className="project-local-quickjumps"
-                    aria-label="快速跳转功能工作区"
-                  >
-                    <span>带项目上下文直达：</span>
+                  <details className="project-shortcuts">
+                    <summary>在其他工具中打开项目</summary>
+                    <div className="project-local-quickjumps" aria-label="快速跳转功能工作区">
                     {QUICK_JUMP_MODULES.map((target) => (
                       <button
                         key={target.workspace}
@@ -1209,7 +1199,8 @@ export function ProjectsWorkspace({
                         {target.label}
                       </button>
                     ))}
-                  </div>
+                    </div>
+                  </details>
 
                   {localError && (
                     <p className="project-local-error" role="alert">
@@ -1533,7 +1524,7 @@ export function ProjectsWorkspace({
                   <p>
                     {query
                       ? "换一个关键词试试。"
-                      : "可关联上方本地文件夹、导入归档文件，或进入探索/数据工具保存分析结果。"}
+                    : "导入文件或在对话中保存结果后，可在这里查看。"}
                   </p>
                 </div>
               )}
@@ -1747,7 +1738,7 @@ export function ProjectEditorDialog({
       >
         <h2 id="project-editor-title">
           {request.kind === "create"
-            ? "创建独立项目工作区"
+            ? "创建项目"
             : request.kind === "rename"
               ? "重命名项目"
               : "归档项目"}
@@ -1782,7 +1773,7 @@ export function ProjectEditorDialog({
                       setBindFolderOnCreate(event.target.checked)
                     }
                   />
-                  <span>创建后立即选择并关联本地磁盘文件夹</span>
+                  <span>创建后选择工作文件夹</span>
                 </label>
                 {folders.length > 0 && (
                   <div className="project-create-folders">

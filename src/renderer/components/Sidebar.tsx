@@ -9,6 +9,7 @@ import { APP_NAME } from "../../shared/brand";
 import { BrandMark } from "./BrandMark";
 import type { LiteratureTabID } from "../../shared/literature/types";
 import type { PaperFolder } from "../../shared/models";
+import { SidebarLibrary } from "./SidebarLibrary";
 import { SidebarToolbox } from "./SidebarToolbox";
 import type { ConversationSkill } from "../research/conversationSkills";
 import { DEFAULT_PROJECT_ID, type WorkspaceProject } from "../projects/types";
@@ -48,7 +49,7 @@ export interface SidebarProps {
   onTool(skill: ConversationSkill): void;
   onCreateFolder(): void;
   onEditFolder(folderID: string): void;
-  onNewConversation(): void;
+  onNewConversation(projectID?: string): void;
   onSelectConversation(id: string): void;
   onEditConversation(conversation: ResearchConversation, kind: "rename" | "move" | "archive"): void;
 }
@@ -89,7 +90,6 @@ export function Sidebar({
   const panel = useRef<HTMLDivElement>(null);
   const [inlineOpen, setInlineOpen] = useState(false);
   const [popupOpen, setPopupOpen] = useState(false);
-  const [projectsOpen, setProjectsOpen] = useState(false);
   const toolboxOpen = compact ? popupOpen : inlineOpen;
   useEffect(() => { setPopupOpen(false); }, [compact]);
   const blindReview = useSyncExternalStore(
@@ -121,24 +121,10 @@ export function Sidebar({
     return [defaultProject, ...userProjects];
   }, [projects]);
 
-  const more = useRef<HTMLDivElement>(null);
-  const [menuID, setMenuID] = useState<string>();
   const histories = conversations.filter(conversation =>
     conversation.customTitle || conversation.messages.length || conversation.draft.trim() ||
     (conversation.id === selectedConversationID && conversation.context)
   );
-  const menuChat = histories.find(c => c.id === menuID);
-  function openMenu(id: string, anchor: HTMLElement) {
-    const popup = more.current;
-    if (!popup) return;
-    const box = anchor.getBoundingClientRect();
-    popup.style.left = Math.max(8, Math.min(box.right - 158, window.innerWidth - 174)) + "px";
-    popup.style.top = Math.max(8, Math.min(box.bottom + 4, window.innerHeight - 144)) + "px";
-    setMenuID(id);
-    popup.showPopover();
-    requestAnimationFrame(() => popup.querySelector("button")?.focus());
-  }
-
   const activeFolder =
     workspace === "library" && activeFolderID
       ? folders.find((folder) => folder.id === activeFolderID)
@@ -227,7 +213,7 @@ export function Sidebar({
           aria-label="新对话"
           title="新对话（Ctrl+N）"
           disabled={!projectsReady}
-          onClick={onNewConversation}
+          onClick={() => onNewConversation()}
         >
           <Icon name="compose" size={17} />
           <span className="nav-label">新对话</span>
@@ -254,7 +240,7 @@ export function Sidebar({
             <Icon name="chevron" size={13} className="nav-label sidebar-chevron" />
           </button>
         </div>
-        <div className="sidebar-scroll" ref={scrollRef}>
+        <div className="sidebar-scroll" ref={scrollRef} data-toolbox-open={inlineOpen}>
           <div key={compact ? "popup" : "inline"} ref={panel} id="sidebar-tools"
             className="sidebar-tools" role="group" aria-label="工具箱"
             popover={compact ? "auto" : undefined} data-open={toolboxOpen}
@@ -266,167 +252,15 @@ export function Sidebar({
               onSelectLiteratureTab={onSelectLiteratureTab} onSelectSkillRoute={onSelectSkillRoute}
               onCreateFolder={onCreateFolder} onEditFolder={onEditFolder} />
           </div>
-          <div className="illuminate-main-nav">
-            <div className="sidebar-category" data-category="projects" data-open={!compact && projectsOpen}>
-              <button className="sidebar-nav-item sidebar-level1-button" type="button"
-                data-category-toggle="projects" data-active={workspace === "projects" && (compact || !projectsOpen)}
-                aria-expanded={!compact && projectsOpen} aria-label="项目" title={compact ? "项目" : undefined}
-                onClick={() => {
-                  if (compact) onExpandCompact?.();
-                  setProjectsOpen(compact || !projectsOpen);
-                }}>
-                <Icon name="folder" size={17} />
-                <span className="sidebar-item-label">项目</span>
-                <Icon name="chevron" size={13} className="nav-label sidebar-chevron" />
-              </button>
-              {!compact && (
-                <div className="sidebar-subnav" inert={!projectsOpen} aria-hidden={!projectsOpen}
-                  role="group" aria-label="项目列表">
-                  {activeProjects.map((project) => {
-                    const isSelectedProject =
-                      effectiveSelectedProjectID === project.id;
-                    const itemActive =
-                      workspace === "projects" &&
-                      !projectOverview &&
-                      isSelectedProject;
-                    const isUserProject =
-                      project.id !== DEFAULT_PROJECT_ID;
-                    const displayProjectName = displayText(project.name);
-                    return (
-                      <div className="folder-nav-row" key={project.id}>
-                        <button
-                          className="sidebar-nav-item sidebar-sub-item sidebar-level2-button"
-                          type="button"
-                          data-active={itemActive}
-                          aria-current={itemActive ? "page" : undefined}
-                          title={
-                            project.localFolderPath
-                              ? `${displayProjectName}\n本地目录：${displayPath(project.localFolderPath)}`
-                              : displayProjectName
-                          }
-                          onClick={() => {
-                            if (onSelectProject) {
-                              onSelectProject(project.id);
-                            } else {
-                              onNavigate("projects");
-                            }
-                          }}
-                        >
-                          <Icon name="folder" size={15} />
-                          <span className="sidebar-item-label">
-                            {displayProjectName}
-                          </span>
-                          {!itemActive && isSelectedProject && (
-                            <span
-                              className="current-project-dot nav-label"
-                              title="当前活动项目"
-                            />
-                          )}
-                        </button>
-                        {isUserProject && onEditProject && (
-                          <button
-                            className="icon-button folder-edit nav-label"
-                            type="button"
-                            aria-label={"编辑项目 " + displayProjectName}
-                            title={"编辑项目 " + displayProjectName}
-                            onClick={() => onEditProject(project)}
-                          >
-                            ···
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                  <button
-                    className="sidebar-nav-item sidebar-sub-item sidebar-level2-button sidebar-sub-action"
-                    type="button"
-                    aria-label="创建项目"
-                    title="创建独立项目工作区"
-                    disabled={!projectsReady}
-                    onClick={() => {
-                      if (onCreateProject) onCreateProject();
-                      else onNavigate("projects");
-                    }}
-                  >
-                    <span aria-hidden="true" className="sidebar-plus">
-                      ＋
-                    </span>
-                    <span className="sidebar-item-label">创建项目</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {histories.length > 0 && <section className="sidebar-recent" aria-label="最近对话">
-            <h2 className="sidebar-group-title nav-label">最近对话</h2>
-            {histories.map((conversation) => {
-              const project = projects.find(
-                (item) => item.id === conversation.projectID,
-              );
-              const rawDetail = [project?.name, conversation.context?.title]
-                .filter(Boolean)
-                .join(" · ");
-              const detail = rawDetail ? displayText(rawDetail) : "";
-              const displayConvTitle = displayText(conversation.title);
-              const active =
-                workspace === "research" &&
-                selectedConversationID === conversation.id;
-              return (
-                <div className="folder-nav-row" key={conversation.id} onContextMenu={event => {
-                  event.preventDefault();
-                  openMenu(conversation.id, event.currentTarget);
-                }}>
-                  <button
-                    className="sidebar-nav-item sidebar-conversation-row"
-                    type="button"
-                    title={
-                      detail
-                        ? displayConvTitle + "\n" + detail
-                        : displayConvTitle
-                    }
-                    aria-label={displayConvTitle}
-                    aria-current={active ? "page" : undefined}
-                    data-active={active}
-                    onClick={() => onSelectConversation(conversation.id)}
-                  >
-                    <Icon name="chat" size={15} />
-                    <span className="nav-label">{displayConvTitle}</span>
-                    {conversation.id === busyConversationID && (
-                      <span className="operation-spinner" aria-label="正在回复" />
-                    )}
-                  </button>
-                  <button
-                    className="icon-button folder-edit nav-label"
-                    type="button"
-                    aria-label={"管理对话 " + displayConvTitle}
-                    title="管理对话"
-                    aria-controls="chat-actions"
-                    aria-expanded={menuID === conversation.id}
-                    onClick={event => openMenu(conversation.id, event.currentTarget)}
-                  >
-                    ···
-                  </button>
-                </div>
-              );
-            })}
-          </section>}
+          <SidebarLibrary projects={activeProjects} histories={histories} workspace={workspace} compact={compact}
+            displayText={displayText} displayPath={displayPath} projectOverview={projectOverview}
+            selectedProjectID={effectiveSelectedProjectID} selectedConversationID={selectedConversationID}
+            busyConversationID={busyConversationID} projectsReady={projectsReady} onNewConversation={onNewConversation}
+            onExpandCompact={onExpandCompact} onEditProject={onEditProject} onCreateProject={onCreateProject}
+            onSelectProject={onSelectProject} onNavigate={onNavigate} onSelectConversation={onSelectConversation}
+            onEditConversation={onEditConversation}/>
         </div>
       </nav>
-      <div id="chat-actions" popover="auto" className="chat-actions-popup" ref={more}
-        role="group" aria-label="管理对话"
-        onToggle={event => { if (event.newState === "closed") setMenuID(undefined); }}>
-        {menuChat && (["rename", "move", "archive"] as const).map(kind => (
-          <button type="button" key={kind} disabled={menuChat.id === busyConversationID}
-            data-danger={kind === "archive"} onClick={() => {
-              more.current?.hidePopover();
-              onEditConversation(menuChat, kind);
-            }}>
-            <Icon name={kind === "rename" ? "note" : kind === "move" ? "folder" : "close"} size={15}/>
-            {kind === "rename" ? "重命名" : kind === "move" ? "移动到项目" : "删除对话"}
-          </button>
-        ))}
-      </div>
       <div className="sidebar-footer">
         <button
           type="button"

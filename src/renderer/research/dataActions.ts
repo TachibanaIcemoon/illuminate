@@ -151,6 +151,8 @@ function chartResult(record:DataRecord,settings:AnalysisSettings):ScientificOutp
 }
 
 export interface DataActionOptions {
+  /** Observations at a repeated set point are independent, not a connected curve. */
+  experimentResults?: boolean;
   projectID:string;
   question:string;
   signal:AbortSignal;
@@ -166,7 +168,8 @@ export async function processTable(options:DataActionOptions, target:FileSource|
   if (!original) throw Error("未在当前项目找到绑定的数据表。");
   if (!writable && typeof target!=="string") throw Error("当前对话为只读，请先允许在工作区保存导入的数据。");
   const {tables}=original;
-  const current:AnalysisSettings=active ? JSON.parse(active.state) : original.settings ?? initialSettings(tables[0]);
+  const initial:AnalysisSettings=active ? JSON.parse(active.state) : original.settings ?? initialSettings(tables[0]);
+  const current:AnalysisSettings=options.experimentResults ? {...initial,kind:"scatter"} : initial;
   let settings=current;
   let selection:z.infer<typeof choice>|undefined;
   let action="inspect_data", notice="";

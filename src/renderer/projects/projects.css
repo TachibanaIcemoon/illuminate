@@ -851,9 +851,13 @@
   font-size: 12.5px;
   cursor: pointer;
 }
-.project-create-checkbox input {
-  width: 15px;
-  height: 15px;
+.library-dialog label.project-create-checkbox {margin:0;}
+.library-dialog .project-create-checkbox input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex:none;
+  padding:0;
+  accent-color:var(--system-blue);
   margin: 0;
 }
 .project-create-folders small {

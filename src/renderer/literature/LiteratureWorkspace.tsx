@@ -34,6 +34,7 @@ import {
   type LiteratureNavEventDetail,
 } from "./deepseekPlanner";
 import { DownloadsTab } from "./DownloadsTab";
+import { CampusBar, useCampus, type PaperProject } from "./CampusAccess";
 import { FullTextTab } from "./FullTextTab";
 import "./literature.css";
 import { LiteratureSettingsTab } from "./LiteratureSettingsTab";
@@ -42,6 +43,7 @@ import { SearchTab } from "./SearchTab";
 import { ZoteroTab } from "./ZoteroTab";
 
 export interface LiteratureWorkspaceProps {
+  destination?:PaperProject;
   api?: LiteratureAPI;
   ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
   papers: readonly Paper[];
@@ -76,6 +78,7 @@ type ExtendedPaper = Paper & {
 };
 
 export function LiteratureWorkspace({
+  destination={projectID:"default-workspace"},
   api,
   ai,
   papers,
@@ -118,6 +121,11 @@ export function LiteratureWorkspace({
   const [environment, setEnvironment] = useState<PaperSearchEnvironmentStatus>();
   const [records, setRecords] = useState<UnifiedLiteratureRecord[]>([]);
   const [downloads, setDownloads] = useState<LiteratureDownloadTask[]>([]);
+  const campus=useCampus(api);
+  const {projectID,projectName}=destination;
+  const useCampusAccess=campus.enabled&&campus.usable;
+  const useEntitledAccess=campus.usable?useCampusAccess:Boolean(environment?.school.enabled);
+  useEffect(()=>{pendingAutoPreviewIdsRef.current.clear();},[projectID]);
   const [history, setHistory] = useState<LiteratureSearchHistoryEntry[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string>();
   const [targetPreviewFolderId, setTargetPreviewFolderId] = useState<string>("");
@@ -241,7 +249,7 @@ export function LiteratureWorkspace({
       }
       const completedTask = event.task;
       if (
-        completedTask &&
+        completedTask && (!completedTask.projectID || completedTask.projectID===projectID) &&
         (completedTask.status === "succeeded" || completedTask.status === "partial") &&
         completedTask.pdfPath
       ) {
@@ -273,7 +281,7 @@ export function LiteratureWorkspace({
       }
     });
     return unsubscribe;
-  }, [api, mergeRecordsList, onOpenInPreview, targetPreviewFolderId]);
+  }, [api, mergeRecordsList, onOpenInPreview, targetPreviewFolderId, projectID]);
 
   // Listen to global `LITERATURE_NAV_EVENT` ("illuminate:literature-navigate")
   useEffect(() => {
@@ -344,7 +352,7 @@ export function LiteratureWorkspace({
   );
 
   const handleOpenRecordInPreview = useCallback(
-    async (record: UnifiedLiteratureRecord) => {
+    async (record: UnifiedLiteratureRecord,task?: LiteratureDownloadTask) => {
       setGlobalError(undefined);
       const existing = findLinkedPreviewPaper(record);
       if (!api) {
@@ -356,7 +364,7 @@ export function LiteratureWorkspace({
         return;
       }
 
-      if (!record.pdfPath && existing) {
+      if (!task?.pdfPath && !record.pdfPath && existing) {
         onOpenInPreview(existing.id, existing.folderID);
         return;
       }
@@ -365,6 +373,7 @@ export function LiteratureWorkspace({
         const res = await api.openInPreview({
           recordId: record.id,
           target: "main",
+          ...(task?.projectID ? {taskId:task.taskId,projectID:task.projectID} : {}),
           folderId: targetPreviewFolderId || existing?.folderID || undefined,
         });
         mergeRecordsList([res.record]);
@@ -373,7 +382,7 @@ export function LiteratureWorkspace({
           targetPreviewFolderId || existing?.folderID || undefined,
         );
       } catch (err) {
-        if (existing) {
+        if (!task && existing) {
           onOpenInPreview(existing.id, existing.folderID);
           return;
         }
@@ -439,7 +448,7 @@ export function LiteratureWorkspace({
           includeSupplements: true,
           discoverOpenAccessSupplements:
             environment?.adapterSettings.discoverOaSupplements ?? true,
-          useEntitledAccess: Boolean(environment?.school.enabled),
+          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,
           useSciHub: environment?.adapterSettings.useSciHubFallback ?? false,
         });
         setDownloads((prev) => {
@@ -455,7 +464,7 @@ export function LiteratureWorkspace({
         setGlobalError(err instanceof Error ? err.message : String(err));
       }
     },
-    [api, environment, selectTab],
+    [api, environment, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess],
   );
 
   const handleBatchDownloadRecords = useCallback(
@@ -477,7 +486,7 @@ export function LiteratureWorkspace({
           includeSupplements: true,
           discoverOpenAccessSupplements:
             environment?.adapterSettings.discoverOaSupplements ?? true,
-          useEntitledAccess: Boolean(environment?.school.enabled),
+          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,
           useSciHub: environment?.adapterSettings.useSciHubFallback ?? false,
         });
         setDownloads((prev) => {
@@ -490,7 +499,7 @@ export function LiteratureWorkspace({
         setGlobalError(err instanceof Error ? err.message : String(err));
       }
     },
-    [api, environment, selectTab],
+    [api, environment, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess],
   );
 
   const handleQueueDoisFromZotero = useCallback(
@@ -502,7 +511,7 @@ export function LiteratureWorkspace({
           items: dois.map((doi) => ({ doi })),
           includeSupplements: true,
           discoverOpenAccessSupplements: true,
-          useEntitledAccess: Boolean(environment?.school.enabled),
+          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,
         });
         await refreshDownloadsAndRecords();
         selectTab("downloads");
@@ -510,7 +519,7 @@ export function LiteratureWorkspace({
         setGlobalError(err instanceof Error ? err.message : String(err));
       }
     },
-    [api, environment, refreshDownloadsAndRecords, selectTab],
+    [api, environment, refreshDownloadsAndRecords, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess],
   );
 
   const jumpToSearch = useCallback(
@@ -571,9 +580,9 @@ export function LiteratureWorkspace({
 
   const activeDownloadQueueCount = useMemo(
     () =>
-      downloads.filter((t) => t.status === "queued" || t.status === "running")
+      downloads.filter((t) => (!t.projectID || t.projectID===projectID) && (t.status === "queued" || t.status === "running"))
         .length,
-    [downloads],
+    [downloads,projectID],
   );
 
   const selectedRecord = useMemo(
@@ -649,7 +658,7 @@ export function LiteratureWorkspace({
                 ? "浏览器界面预览"
                 : cliReady
                   ? `PaperSearch v${cliVersionLabel} 就绪`
-                  : "未检测到 CLI · 点击配置"}
+                : "内置 Crossref"}
             </span>
           </button>
 
@@ -672,6 +681,8 @@ export function LiteratureWorkspace({
 
       {/* Main Scrollable Sub-Feature View */}
       <div className="lit-body">
+        {(currentTab==="search" || currentTab==="downloads" || currentTab==="settings") &&
+          <CampusBar campus={campus} project={destination}/>}
         {!api && (
           <div className="lit-banner" data-tone="info" role="status">
             <div className="lit-banner-copy">
@@ -764,6 +775,8 @@ export function LiteratureWorkspace({
         {currentTab === "downloads" && (
           <DownloadsTab
             api={api}
+            campus={campus}
+            destination={destination}
             environment={environment}
             records={records}
             tasks={downloads}

@@ -1,7 +1,9 @@
 import { optimizeReaction, type Observation } from "../../shared/reaction/optimizer";
 import { conditionKey } from "../../shared/reaction/space";
 import type { HplcBatch } from "../../shared/hplc/types";
+import { exactLinks, readLinks, type ExperimentLink, type LinkedResult } from "./hplcStudyLink";
 import { targetIn } from "./studyOptimization";
+import { metricKeys, screeningPool, valuesOf, type GoalMetric } from "./screening";
 import type { RunRow, StudyMatrix, StudyRecord } from "./studyRoute";
 import type { ResearchMessage } from "./types";
 import { checkReadings, readTrialText, resultLabels, sampleKey, type SampleReading, type TrialInput, type ResultKey } from "./trialReadings";
@@ -14,11 +16,16 @@ export interface StudyRounds {
   round: number;
   objectives: ResultKey[];
   best?: string;
-  strategy: "waiting" | "explore" | "model" | "verify";
+  strategy: "waiting" | "explore" | "model" | "verify" | "review";
+  /** Pending rows are never observations. */
+  proposed?: string[];
+  expectedImprovement?: Record<string,number>;
+  pareto?: string[];
   modelSize?: number;
   inferred?: boolean;
   conclusion?: boolean;
   source: string;
+  linked?:LinkedResult[];
 }
 
 export interface ActiveDesign {
@@ -27,6 +34,11 @@ export interface ActiveDesign {
   matrix: StudyMatrix;
   rounds?: StudyRounds;
 }
+
+// A literature lookup is its own topic for unqualified chat input. Buttons
+// inside a specific experiment explicitly refer to that experiment instead.
+export const experimentMessages = (messages:readonly ResearchMessage[]) =>
+  messages.filter(m=>m.study?.kind!=="search");
 
 export function trialDesign(messages: readonly ResearchMessage[]): ActiveDesign | undefined {
   let rounds: StudyRounds | undefined;
@@ -68,13 +80,13 @@ export function feedbackIntent(text: string, messages: ResearchMessage[], messag
   }
   if (!design) return;
   if (input) return {design, input};
-  if (active && /(?:下一轮|下一组|最优|最好|最佳|哪组|哪个条件|重新推荐|(?:优先|只看|兼顾).{0,8}(?:产率|转化率|选择性)|结果汇总|目前的结果|收尾|结束优化|汇总结果|阶段报告|总结实验|最终结论)/i.test(text) &&
+  if (active && /(?:下一轮|下一组|贝叶斯优化|继续优化|再做.{0,3}组|最优|最好|最佳|哪组|哪个条件|重新推荐|(?:优先|只看|兼顾).{0,8}(?:产率|转化率|选择性)|结果汇总|目前的结果|收尾|结束优化|汇总结果|阶段报告|总结实验|最终结论)/i.test(text) &&
     !/HPLC|色谱|复核批次|重新查|新体系|范围|假设|温度|时间|预测|举例|文献|设计/i.test(text))
     return {design, input:{entries:[],issues:[]} as TrialInput};
 }
 
 export function describeConditions(columns: string[], row: RunRow) {
-  return columns.map((column,i) => column.replace(/ *\((.*)\)$/, " "+row.settings[i]+" $1")).join("、");
+  return columns.map((column,i) => column.includes(" (") ? column.replace(/ *\((.*)\)$/, " "+row.settings[i]+" $1") : column+" "+row.settings[i]).join("、");
 }
 
 function candidateSpace(columns: string[], rows: RunRow[], n: number) {
@@ -91,7 +103,6 @@ function candidateSpace(columns: string[], rows: RunRow[], n: number) {
   return points.map(values=>({key:conditionKey(values),values}));
 }
 
-const rowValues = (row: RunRow) => Object.fromEntries(row.settings.map((v,i)=>["x"+i, Number(v)]));
 const labels = (keys: ResultKey[]) => keys.map(k=>resultLabels[k]).join("与");
 export const formatMeasured = (entry: SampleReading) =>
   (Object.keys(resultLabels) as ResultKey[]).filter(k=>entry.metrics[k] !== undefined).map(k=>{
@@ -102,28 +113,35 @@ export const formatMeasured = (entry: SampleReading) =>
     return resultLabels[k]+"均值 "+Number(mean.toFixed(4))+"%（n="+values.length+"，样本标准差 "+Number(sd.toFixed(3))+" 个百分点）";
   }).join("，");
 
-export function analyzeReadings(design: ActiveDesign, input: TrialInput, instruction: string, source: string) {
+export function analyzeReadings(design: ActiveDesign, input: TrialInput, instruction: string, source: string,
+  options: {recommend?:number; metric?:GoalMetric; final?:boolean} = {}) {
   const {plan,matrix,rounds:previous} = design;
   const samples = (previous?.samples ?? matrix.rows).map(row=>({...row, settings:[...row.settings]}));
   const existing = previous?.observed ?? [];
   const checked = checkReadings(input, samples, existing);
   const issues = checked.issues;
   const observed = [...existing.filter(old=>!checked.entries.some(r=>r.id===old.id)), ...checked.entries];
-  const requested = /(?:优先|只看|多目标|等权|同时优化|最大化|兼顾)/.test(instruction)
-    ? objectiveKeys(instruction) : previous?.objectives ?? objectiveKeys(plan.goal);
+  const requested = options.metric ? metricKeys(options.metric) :
+    /(?:优先|只看|多目标|等权|同时优化|最大化|兼顾)/.test(instruction)
+    ? objectiveKeys(instruction) : previous?.objectives ?? (plan.brief?metricKeys(plan.brief.metric):objectiveKeys(plan.goal));
+  const rowValues = (row: RunRow) => valuesOf(row,matrix.axes);
   const columns = matrix.columns;
   const review: StudyRecord = {
     kind:"review", goal:plan.goal, sources:[], pending:issues, steps:[], localOnly:plan.localOnly,
     notices:["数据来源 · "+source+"。所有候选均为待复核的建议，未执行实验。"],
   };
   if (!columns.length || columns.length>4 || samples.length>128 || !samples.length ||
-    samples.some(r=>r.settings.length!==columns.length || r.settings.some(v=>!v.trim() || !Number.isFinite(Number(v)))) ||
+    samples.some(r=>r.settings.length!==columns.length || r.settings.some((v,i)=>{
+      const axis=matrix.axes?.[i];
+      if(axis?.kind==="levels")return !axis.values.includes(v);
+      return !v.trim() || !Number.isFinite(Number(v)) || (axis && (Number(v)<axis.min || Number(v)>axis.max));
+    })) ||
     new Set(samples.map(s=>s.id)).size!==samples.length)
     issues.push("条件表无法唯一对应到有限数值，请检查样品编号和条件。");
   if (!observed.length && !issues.length) issues.push("还没有可用于比较的实测值。");
   if (issues.length) return {study:review, content:"本次记录暂未纳入，原有数据保持不变。"};
   const rounds: StudyRounds = {
-    planID:design.id, columns, samples, observed, objectives:requested, source, inferred:!!input.inferred || previous?.inferred,
+    planID:design.id, columns, samples, observed, objectives:requested, source, linked:previous?.linked, inferred:!!input.inferred || previous?.inferred,
     strategy:"waiting", round:previous?.round ?? 1,
   };
   review.rounds = rounds;
@@ -152,7 +170,7 @@ export function analyzeReadings(design: ActiveDesign, input: TrialInput, instruc
     ...checked.entries.map(item=>item.id+" · "+formatMeasured(item)));
   if (rounds.inferred) review.notices.push("条件由实测记录提取。候选仅使用已观察到的范围，请先检查各组其他条件是否可比。");
   if (requested.length>1) review.notices.push("对各指标按实测范围归一化后等权比较。");
-  if (best && /收尾|结束优化|汇总(?:目前|当前|结果)|最终结论|阶段报告|总结实验|不再推荐|final report/i.test(instruction)) {
+  if (best && (options.final || /收尾|结束优化|汇总(?:目前|当前|结果)|最终结论|阶段报告|总结实验|不再推荐|final report/i.test(instruction))) {
     rounds.conclusion=true;
     rounds.strategy="verify";
     const verify = requested.every(k=>(best.replicates?.[k]?.length??0)>=2);
@@ -162,16 +180,27 @@ export function analyzeReadings(design: ActiveDesign, input: TrialInput, instruc
   } else if (pending.length) {
     review.pending.push("请补充 "+pending.map(r=>r.id).join("、")+" 的"+labels(requested)+"。");
     review.steps.push("保留已核对的读数，补齐本轮后再推荐新条件。");
+  } else if (plan.brief && !options.recommend) {
+    rounds.strategy="review";
+    const stats=requested.map((key,i)=>{
+      const values=normalized[i];
+      return resultLabels[key]+"平均 "+Number((values.reduce((s,n)=>s+n,0)/values.length).toFixed(2))+
+        "%，范围 "+Number(Math.min(...values).toFixed(2))+"–"+Number(Math.max(...values).toFixed(2))+"%";
+    });
+    review.steps.push(stats.join("。")+"。");
+    review.steps.push(complete.length<5 ? "实测条件不足 5 组。下一轮先做覆盖性补点，数据充分后再拟合贝叶斯模型。" :
+      "可在已确认边界内用贝叶斯优化选取下一轮条件，或结束本轮并进一步分析实测数据。");
   } else {
     const seen = new Set(samples.map(r=>conditionKey(rowValues(r))));
-    const available = candidateSpace(columns, matrix.rows, seen.size).filter(v=>!seen.has(v.key));
-    if (!available.length || samples.length >= 126 || seen.size !== samples.length) {
+    const available = (matrix.axes ? screeningPool(matrix.axes, matrix.rows.length) :
+      candidateSpace(columns, matrix.rows, seen.size)).filter(v=>!seen.has(v.key));
+    if (!available.length || samples.length >= 128 || seen.size !== samples.length) {
       rounds.strategy="verify";
       review.steps.push(seen.size !== samples.length ? "存在相同条件的重复记录，请先复核组内波动和样品身份。" :
         "当前范围没有可新增的网格点，请优先复验最佳条件，或给出允许调整的范围。");
     } else {
       const model = optimizeReaction({
-        count: Math.min(2,available.length),
+        count: Math.min(128-samples.length,Math.max(1,Math.min(12,Math.trunc(options.recommend || 2))),available.length),
         objectives:requested.map(metric=>({metric,direction:"maximize" as const,weight:1})),
       },available,observations);
       rounds.strategy=model.strategy==="matern-ei"?"model":"explore";
@@ -182,6 +211,10 @@ export function analyzeReadings(design: ActiveDesign, input: TrialInput, instruc
         settings:columns.map((_,j)=>String(candidate.values["x"+j])),
       }));
       rounds.samples.push(...next);
+      rounds.proposed=next.map(r=>r.id);
+      rounds.pareto=samples.filter(row=>model.paretoKeys.includes(conditionKey(rowValues(row)))).map(row=>row.id);
+      if (rounds.strategy==="model") rounds.expectedImprovement=Object.fromEntries(model.recommendations.map((point,i)=>
+        [next[i].id,point.expectedImprovement ?? 0]));
       review.steps.push(rounds.strategy==="model"
         ? "用 "+model.modelConditions+" 组实测条件拟合高斯过程，在已给范围内按预期改进选点。"
         : "独立条件数或响应差异不足以拟合模型。先补测覆盖不足的区间。");
@@ -193,24 +226,29 @@ export function analyzeReadings(design: ActiveDesign, input: TrialInput, instruc
 }
 
 /** Only allow quantified product data after explicit approval and the normal batch QC gate. */
-export function readingFromHplc(batch: HplcBatch, design: ActiveDesign, instruction: string) {
-  const target = targetIn(design.plan.goal+"\n"+instruction);
-  if (!target || !design.plan.saved || batch.importWarnings.length || batch.analysis.warnings.length ||
-    batch.reports.some(r=>r.mismatched)) return;
-  const pending = (design.rounds?.samples ?? design.matrix.rows).filter(r=>!design.rounds?.observed.some(d=>d.id===r.id));
-  const rows = batch.analysis.results;
-  if (rows.length!==pending.length || rows.some(row=>row.excluded)) return;
-  const entries: SampleReading[] = [];
-  for (const row of pending) {
-    const found = rows.filter(r=>sampleKey(r.sample)===row.id);
-    if (found.length!==1) return;
-    const measured = found[0].measurements.filter(m=>m.role==="product" && m.state==="matched" &&
-      m.compound.trim().toLowerCase()===target.toLowerCase());
-    if (measured.length!==1 || measured[0].yieldPct===undefined) return;
-    const m = measured[0];
-    entries.push({id:row.id,metrics:{yieldPct:m.yieldPct,...(m.selectivityPct!=null ? {selectivityPct:m.selectivityPct}:{})}});
+export function readingFromHplc(batch:HplcBatch,design:ActiveDesign,instruction:string,explicit?:ExperimentLink) {
+  const brief=design.plan.brief;
+  const target=brief ? brief.target : targetIn(design.plan.goal+"\n"+instruction);
+  if(!(design.plan.saved||brief?.confirmedAt))return;
+  const objectives=design.rounds?.objectives??(brief?metricKeys(brief.metric):objectiveKeys(design.plan.goal));
+  const pending=(design.rounds?.samples??design.matrix.rows).filter(row=>
+    !design.rounds?.observed.some(r=>r.id===row.id && objectives.every(k=>r.metrics[k]!==undefined)));
+  if(!explicit && ((!target && objectives.some(k=>k!=="conversionPct")) || batch.importWarnings.length ||
+    batch.analysis.warnings.some(w=>w.code!=="name-mismatch-reviewed") || !batch.analysis.results.length))return;
+  const mapping=explicit??exactLinks(batch,pending,target??"",objectives);
+  if(!explicit && mapping.pairs.length!==batch.analysis.results.length)return;
+  try {
+    const {entries,evidence}=readLinks(batch,pending,objectives,mapping,design.rounds?.linked);
+    const output=analyzeReadings(design,{entries,issues:[]},instruction,"HPLC · "+batch.name);
+    if(output.study.rounds){
+      output.study.rounds.linked=[...(design.rounds?.linked??[]),...evidence];
+      output.study.notices.push((explicit?"已按人工核对的对应关系":"已按相同样品编号")+"纳入 "+entries.length+" 组 HPLC 实测值。");
+    }
+    return output;
+  }catch(cause){
+    if(explicit)throw cause;
+    return;
   }
-  return analyzeReadings(design, {entries,issues:[]},instruction,"HPLC · "+batch.name);
 }
 
 export function roundSheet(state: StudyRounds, blank=false) {

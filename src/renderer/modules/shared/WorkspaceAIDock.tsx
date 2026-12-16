@@ -974,7 +974,7 @@ export function WorkspaceAIDock({
                   key={message.id}
                   message={message}
                   studyCard={<><OutputCards message={message} projectID={message.sourceProjectID ?? projectID} onNavigate={onNavigate}/>
-                    {message.study && <StudyCard message={message}
+                    {message.study && <StudyCard message={message} thread={activeConversation} controller={controller}
                     compact
                     onDetail={()=>onNavigate("research-runs",message.id,"study",projectID)}
                     onOpenPaper={id=>onNavigate("library",id,undefined,projectID)}

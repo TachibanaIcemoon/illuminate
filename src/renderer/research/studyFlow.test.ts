@@ -100,6 +100,14 @@ describe("source ordering and explicit downloads",()=>{
     expect(requestedDownloads("只下载第1、3篇")).toEqual([0,2]);
     expect(requestedDownloads("不要下载第1篇")).toBeUndefined();
     expect(requestedDownloads("如何下载第2篇？")).toBeUndefined();
+    expect(requestedDownloads("用学校账号下载第1、2篇到当前项目")).toEqual([0,1]);
+    expect(requestedDownloads("用我保存的学校账号下载这些论文到项目里面",records)).toEqual(requestedDownloads("下载全部论文",records));
+    expect(requestedDownloads("帮我用学校账户一键下载前 3 篇文献",records)).toEqual(requestedDownloads("下载前3篇",records));
+    expect(requestedDownloads("不要用学校账号下载这些论文",records)).toBeUndefined();
+    expect(requestedDownloads("通过学校下载以上全部论文",[{title:"本地",via:"本地",localId:"p"},...records.slice(2,3)])).toEqual([1]);
+    expect(requestedDownloads("不要下载全部论文",records)).toBeUndefined();
+    expect(requestedDownloads("可以下载全部论文吗？",records)).toBeUndefined();
+    expect(requestedDownloads("论文下载",records)).toBeUndefined();
     expect(()=>paperDownloadRequest(records,[0],false)).toThrow();
     const req=paperDownloadRequest(records,[2,2],true);
     expect(req.items.map(r=>r.doi)).toEqual(["10.1000/first"]);

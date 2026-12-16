@@ -1,6 +1,7 @@
 import type { SVGProps } from "react";
 
 export type IconName =
+  | "more" | "plus" | "history" | "section-add" | "download" | "arrow-right" | "sliders" | "shield" | "logout"
   | "home"
   | "flask"
   | "library"
@@ -73,6 +74,15 @@ export function Icon({ name, size = 18, filled = false, ...props }: IconProps) {
 }
 
 const paths: Record<IconName, React.ReactNode> = {
+  more: <path d="M5 12h.05M12 12h.05M19 12h.05" strokeWidth="3"/>,
+  plus: <path d="M12 4v16M4 12h16"/>,
+  history: <><path d="M3 10a9 9 0 1 1 1.3 7M3 5v5h5"/><path d="M12 7v5l3 2"/></>,
+  "section-add": <><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M3 14h8M3 19h6M18 13v8M14 17h8"/></>,
+  download: <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>,
+  "arrow-right": <path d="M4 12h16m-6-6 6 6-6 6"/>,
+  sliders: <><path d="M3 7h4m6 0h8M3 17h9m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></>,
+  shield: <path d="m12 3 8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6l8-3Zm-3 9 2 2 4-4"/>,
+  logout: <path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5m0-8h11l-4-4m4 4-4 4"/>,
   send: <path d="M12 19V5M5 12l7-7 7 7" strokeWidth={2.1}/>,
   grid: <><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></>,
   compose: <><path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6"/><path d="m14.5 5.5 4 4M9 15l1-4L18 3a2.83 2.83 0 0 1 4 4l-8 8-5 1z"/></>,

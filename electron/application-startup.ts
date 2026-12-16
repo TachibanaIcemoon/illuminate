@@ -24,6 +24,7 @@ export interface ApplicationServices {
   atomic: AtomicModelingService;
   wavefunction: WavefunctionEngineService;
   literature?: import("./literature-store.js").LiteratureStore;
+  campus?: import("./campus-session.js").CampusSession;
   reaction?: ReactionStore;
   hplc?: HplcStore;
   hplcWorkbookPath?: string;
@@ -122,7 +123,16 @@ export async function initializeApplicationServices({
     ? join(resourcesRoot, HPLC_STATISTICS_WORKBOOK_RESOURCE) : resolve(appPath, HPLC_STATISTICS_WORKBOOK_DIRECTORY);
   const hplcWorkbookPath = join(workbookDirectory, HPLC_STATISTICS_WORKBOOK_NAME);
   const { LiteratureStore } = await import("./literature-store.js");
-  const literature = new LiteratureStore(dataRoot, store);
+  const { CampusSession } = await import("./campus-session.js");
+  const { CampusAccounts } = await import("./campus-accounts.js");
+  const campusAccounts=new CampusAccounts(dataRoot,{
+    available: async()=>process.platform==="win32" && safeStorage.isAsyncEncryptionAvailable(),
+    encrypt: value=>safeStorage.encryptStringAsync(value),
+    decrypt: async bytes=>(await safeStorage.decryptStringAsync(bytes)).result,
+  });
+  await campusAccounts.initialize();
+  const campus=new CampusSession(campusAccounts);
+  const literature = new LiteratureStore(dataRoot, store, undefined, campus);
   const reaction = new ReactionStore(dataRoot);
   const unifiedExperiments = new UnifiedExperimentStore(dataRoot, {
     reactionStore: reaction,
@@ -135,6 +145,7 @@ export async function initializeApplicationServices({
     atomic,
     wavefunction,
     literature,
+    campus,
     hplc,
     hplcWorkbookPath,
     reaction,

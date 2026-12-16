@@ -41,6 +41,7 @@ export const moduleDefinition: SkillModuleDefinition =
   LITERATURE_PLATFORM_MODULE;
 
 export interface LiteratureWorkspaceBaseProps {
+  destination?: import("../../literature/CampusAccess").PaperProject;
   api?: LiteratureAPI;
   ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
   papers: readonly Paper[];
@@ -88,6 +89,11 @@ export function LiteratureHubModuleWorkspace({
         "正在打开 Literature 文献检索与管理工作区…",
       ),
       children: createElement(LazyLiteratureWorkspace, {
+        destination: {
+          projectID:chrome.projectID??chrome.projects?.selectedID??"default-workspace",
+          projectName:chrome.projects?.projects.find(p=>p.id===(chrome.projectID??chrome.projects?.selectedID))?.name,
+          local:!!chrome.projects?.projects.find(p=>p.id===(chrome.projectID??chrome.projects?.selectedID))?.localFolderPath,
+        },
         api,
         ai,
         papers,

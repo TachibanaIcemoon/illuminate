@@ -146,6 +146,7 @@ export async function chatChecks(env) {
   const projectEditor = 'dialog[aria-labelledby="project-editor-title"]';
   await input(projectEditor+" input[required]", "QA-project");
   await click(projectEditor+" button[type=submit]");
+  await click('button[aria-label="最近"]');
   await has(row);
   await click(row);
   await action(2);

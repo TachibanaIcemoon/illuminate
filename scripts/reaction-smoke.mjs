@@ -589,11 +589,14 @@ async function runDesktop() {
         await click("收起侧栏", ".window-toolbar button");
       await eventually(() => evaluate(() => document.querySelector(".illuminate-shell").dataset.navigation === "compact"),
         "compact navigation before reopening a recent conversation");
+      await click("最近", ".rail-mini button");
+      await eventually(() => evaluate(() => document.querySelector('.rail-view [aria-label="最近"]')?.getAttribute("aria-pressed")==="true"),
+        "recent conversations expand from compact navigation");
       await click(recentChat, ".sidebar-recent .sidebar-conversation-row");
       await found("数据技能已读取实际统计结果。", ".conversation-messages");
       assert.equal(await evaluate(() => document.querySelector('[aria-label="研究消息"]').value), "准备继续追问");
       await fill('[aria-label="研究消息"]', "");
-      await click("展开侧栏", ".window-toolbar button");
+      assert(await evaluate(() => document.querySelector(".illuminate-shell").dataset.navigation==="expanded"));
       await openCatalogue();
       assert.equal(await evaluate(() => document.querySelectorAll(".skill-catalogue-row").length), 19);
       await screenshot("skills-catalogue");
@@ -639,7 +642,7 @@ async function runDesktop() {
         await click("后退", ".window-toolbar button");
         await found("/wavefunction", ".skills-card-list");
       }
-      await openTool("/preview", "知识网络");
+      await openTool("/knowledge", "知识网络");
       await workspaceChrome("知识网络");
       await eventually(() => evaluate(() => !!document.querySelector(".citation-workspace")), "knowledge network");
       await openTool("/spectrum");

@@ -2197,6 +2197,10 @@ export class PaperSearchAdapter {
     settings: LiteratureAdapterSettings,
     request: LiteratureSearchRequest,
   ): Promise<LiteratureSearchResponse> {
+    if (!resolvePaperSearchRuntime(settings.customCliPath,this.env,this.platform).installed && request.mode!=="cnki"){
+      const {catalogSearch}=await import("./catalog-search.js");
+      return catalogSearch(request,this.fetchImpl);
+    }
     const searchedAt = new Date().toISOString();
     const rawQuery = request.query.trim();
     if (!rawQuery) {
@@ -2519,6 +2523,10 @@ export class PaperSearchAdapter {
     settings: LiteratureAdapterSettings,
     dois: string[],
   ): Promise<LiteratureDoiVerifyResponse> {
+    if (!resolvePaperSearchRuntime(settings.customCliPath,this.env,this.platform).installed) {
+      const {catalogDois}=await import("./catalog-search.js");
+      return catalogDois(dois,this.fetchImpl);
+    }
     const verifiedAt = new Date().toISOString();
     const seen = new Set<string>();
     const cleaned: string[] = [];

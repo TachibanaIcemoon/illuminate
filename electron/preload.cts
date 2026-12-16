@@ -42,6 +42,16 @@ const channels = {
 } as const;
 
 const literatureChannelMap = {
+  campusStatus: "literature:campus-status",
+  campusLogin: "literature:campus-login",
+  campusLogout: "literature:campus-logout",
+  saveCampusAccount: "literature:save-campus-account",
+  enableCampusAccount: "literature:enable-campus-account",
+  bindFudanUIS: "literature:bind-fudan-uis",
+  forgetCampusAccount: "literature:forget-campus-account",
+  signInCampusAccount: "literature:sign-in-campus-account",
+  pickCampusLoginPage: "literature:pick-campus-login-page",
+  revealTaskFile: "literature:reveal-task-file",
   environment: "literature:environment",
   saveAdapterSettings: "literature:save-adapter-settings",
   pickDownloadDirectory: "literature:pick-download-directory",
@@ -132,6 +142,16 @@ const api: IlluminateAPI = {
   },
   literature: {
     environment: (options) => ipcRenderer.invoke(literatureChannelMap.environment, options),
+    campusStatus: () => ipcRenderer.invoke(literatureChannelMap.campusStatus),
+    campusLogin: (profile, doi) => ipcRenderer.invoke(literatureChannelMap.campusLogin, profile, doi),
+    campusLogout: () => ipcRenderer.invoke(literatureChannelMap.campusLogout),
+    saveCampusAccount: (input) => ipcRenderer.invoke(literatureChannelMap.saveCampusAccount, input),
+    enableCampusAccount: (enabled) => ipcRenderer.invoke(literatureChannelMap.enableCampusAccount, enabled),
+    bindFudanUIS: () => ipcRenderer.invoke(literatureChannelMap.bindFudanUIS),
+    forgetCampusAccount: () => ipcRenderer.invoke(literatureChannelMap.forgetCampusAccount),
+    signInCampusAccount: () => ipcRenderer.invoke(literatureChannelMap.signInCampusAccount),
+    pickCampusLoginPage: portal => ipcRenderer.invoke(literatureChannelMap.pickCampusLoginPage, portal),
+    revealTaskFile: id => ipcRenderer.invoke(literatureChannelMap.revealTaskFile,id),
     saveAdapterSettings: (patch) => ipcRenderer.invoke(literatureChannelMap.saveAdapterSettings, patch),
     pickDownloadDirectory: () => ipcRenderer.invoke(literatureChannelMap.pickDownloadDirectory),
     pickCliExecutable: () => ipcRenderer.invoke(literatureChannelMap.pickCliExecutable),

@@ -31,8 +31,25 @@ if (publicRelease) {
       restored.requirementsSha256 !== locks) {
     throw new Error("The release runtime is stale. Run scripts/restore-release-runtime.ps1 in a clean checkout.");
   }
-  for (const file of ["atomic-runtime/python.exe", "wavefunction-engine/Multiwfn.exe",
-    "wavefunction-engine/libiomp5md.dll", "wavefunction-engine/bader/bader.exe"]) await access(resourcePath(file));
+}
+
+// A fresh source checkout contains the pinned archive, not the ignored
+// executables. Never let a local preview silently omit the scientific tools.
+await access(resourcePath("atomic-runtime/python.exe"));
+const nativeDir = resourcePath("wavefunction-engine");
+const nativeFiles = ["Multiwfn.exe", "libiomp5md.dll", "bader/bader.exe"];
+if (!publicRelease && nativeFiles.some(file => !existsSync(join(nativeDir, file)))) {
+  const archive = join(nativeDir, "windows-x64-engines.7z");
+  const pinned = require("../resources/release-runtime-win-x64.json").engineArchive;
+  if (await sha256(archive) !== pinned.sha256) throw new Error("Scientific engine archive checksum mismatch.");
+  await run(resourcePath("hplc-archive/7z.exe"), ["x", "-aos", "-bd", "-o" + nativeDir, archive, ...nativeFiles],
+    root, "Restore bundled scientific engines");
+}
+const nativeHashes = require("../resources/wavefunction-engine/manifest.json").files;
+const baderHashes = require("../resources/wavefunction-engine/bader/manifest.json").files;
+for (const file of nativeFiles) {
+  const expected = file === "bader/bader.exe" ? baderHashes["bader.exe"] : nativeHashes[file];
+  if (await sha256(join(nativeDir, file)) !== expected) throw new Error("Scientific engine checksum mismatch: " + file);
 }
 
 const releasePath = join(root, "release");
@@ -74,6 +91,8 @@ try {
     access(join(staging, installer)),
     access(join(portable, build.productName + ".exe")),
     access(join(portable, "resources", "app.asar")),
+    access(join(portable, "resources", "atomic-runtime", "python.exe")),
+    ...nativeFiles.map(file => access(join(portable, "resources", "wavefunction-engine", file))),
   ]);
   await copyFile(join(portable, "CHANGELOG.md"), join(staging, "CHANGELOG.md"));
   if (publicRelease) {

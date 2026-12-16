@@ -1,6 +1,6 @@
 {
   "name": "illuminate",
-  "version": "0.15.0-alpha",
+  "version": "0.17.1-alpha",
   "description": "Intelligent Laboratory Research Platform",
   "private": true,
   "homepage": "https://github.com/TachibanaIcemoon/illuminate",
@@ -30,6 +30,11 @@
     "test:dialog:desktop": "npm run build && node scripts/agent-dialog-smoke.mjs",
     "test:chat:tools": "node scripts/agent-dialog-smoke.mjs --tool-audit",
     "test:chat:history": "node scripts/agent-dialog-smoke.mjs --history",
+    "test:desktop:sections": "node scripts/agent-dialog-smoke.mjs --sections",
+    "test:desktop:study": "node scripts/agent-dialog-smoke.mjs --journey --hplc-feedback",
+    "test:desktop:campus": "node scripts/agent-dialog-smoke.mjs --campus --fixture-tls",
+    "test:desktop:account": "node scripts/agent-dialog-smoke.mjs --campus-account",
+    "test:desktop:uis": "node scripts/agent-dialog-smoke.mjs --fudan-uis",
     "test:papers:desktop": "npm run build && node scripts/agent-dialog-smoke.mjs --papers",
     "test:drawing:desktop": "npm run build && node scripts/agent-dialog-smoke.mjs --draw",
     "test:workspace:desktop": "npm run build && node scripts/agent-dialog-smoke.mjs --workspace",
@@ -91,6 +96,7 @@
       "!node_modules/cpu-features/**",
       "package.json",
       "docs/USER_GUIDE.md",
+      "docs/LITERATURE_PAPERSEARCH.md",
       "THIRD_PARTY_NOTICES.md",
       "docs/HPLC_Analyzer/**/*.md"
     ],

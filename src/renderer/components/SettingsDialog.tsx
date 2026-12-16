@@ -14,9 +14,10 @@ import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
 
 const TutorialPanel = lazy(() => import("../tutorials/TutorialPanel"));
+const CampusAccountPanel = lazy(() => import("../literature/CampusAccountPanel"));
 
 import { VoiceShortcut } from "./VoiceInput";
-type SettingsTab = "general" | "models" | "tutorials" | "data";
+type SettingsTab = "general" | "models" | "campus" | "tutorials" | "data";
 
 interface ConnectionTestStatus {
   kind: "success" | "error";
@@ -328,7 +329,7 @@ export function SettingsDialog({
         <header className="settings-header">
           <div>
             <h1 id="settings-title">设置</h1>
-            <p>{tab === "tutorials" ? "查看操作步骤、界面示例与常见问题。" : "管理阅读偏好、模型连接和本地资料库。"}</p>
+            <p>{tab === "tutorials" ? "查看操作步骤、界面示例与常见问题。" : tab==="campus" ? "管理学校认证和论文下载。" : "管理阅读偏好、模型连接和本地资料库。"}</p>
           </div>
           <button
             className="icon-button"
@@ -356,6 +357,12 @@ export function SettingsDialog({
               onClick={() => setTab("models")}
             />
             <SettingsTabButton
+              label="学校账号"
+              icon="shield"
+              active={tab === "campus"}
+              onClick={() => setTab("campus")}
+            />
+            <SettingsTabButton
               label="使用教程"
               icon="book"
               active={tab === "tutorials"}
@@ -369,7 +376,11 @@ export function SettingsDialog({
             />
           </nav>
 
-          {tab === "tutorials" ? (
+          {tab === "campus" ? (
+            <Suspense fallback={<p className="settings-section" role="status">正在读取账号状态…</p>}>
+              <CampusAccountPanel close={onClose}/>
+            </Suspense>
+          ) : tab === "tutorials" ? (
             <Suspense fallback={<p className="settings-section" role="status">正在打开使用教程…</p>}>
               <TutorialPanel />
             </Suspense>
@@ -819,7 +830,7 @@ function SettingsTabButton({
   onClick,
 }: {
   label: string;
-  icon: "settings" | "spark" | "library" | "book";
+  icon: "settings" | "spark" | "library" | "book" | "shield";
   active: boolean;
   onClick: () => void;
 }) {

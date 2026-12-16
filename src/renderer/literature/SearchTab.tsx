@@ -928,8 +928,7 @@ export function SearchTab({
             }}
           >
             <Icon name="import" size={13} />
-            批量加入下载队列
-            {selectedRecords.length > 0 ? ` (${selectedRecords.length})` : ""}
+            {selectedRecords.length>0?"下载所选 ("+selectedRecords.length+")":"下载前 "+Math.min(10,displayedRecords.length)+" 篇"}
           </button>
 
           <button
@@ -939,7 +938,7 @@ export function SearchTab({
             onClick={() => void handleSynthesizeRealRecords()}
           >
             <Icon name="spark" size={13} />
-            {synthesizing ? "正在归纳真实文献…" : "DeepSeek 零幻觉归纳"}
+            {synthesizing ? "正在归纳文献…" : "AI 归纳"}
           </button>
         </div>
       </div>}

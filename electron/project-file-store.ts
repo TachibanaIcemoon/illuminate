@@ -1,4 +1,6 @@
 import { constants } from "node:fs";
+import { createHash } from "node:crypto";
+import { checkPdf } from "./campus-download.js";
 import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, unlink } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProjectLocalEntry, ProjectLocalReadResult } from "../src/shared/ipc.js";
@@ -231,6 +233,68 @@ export class ProjectFileStore {
   root(projectID: string): string {
     this.validateProjectID(projectID);
     return resolve(this.dataRoot, "Projects", projectID);
+  }
+
+  /** Bind a queue entry to the directory selected when the user submitted it. */
+  async paperDestination(projectID:string) {
+    const archive=this.root(projectID);
+    const local=await this.resolveBoundRoot(projectID);
+    const storage=local?"local" as const:"archive" as const;
+    const stamp=createHash("sha256").update(JSON.stringify([projectID,storage,local??archive])).digest("hex");
+    return {root:local??archive,storage,stamp};
+  }
+
+  async savePaper(projectID:string, stamp:string, label:string, bytes:Uint8Array, signal:AbortSignal) {
+    if(!checkPdf(bytes))throw Error("保存失败，收到的文件不是完整 PDF。");
+    return this.serializeMapping(async()=>{
+      signal.throwIfAborted();
+      const {root,storage,stamp:live}=await this.paperDestination(projectID);
+      if (live!==stamp)throw Error("项目关联的目录已改变。请核对项目后重新提交，未写入新目录。");
+      const title=label.normalize("NFKC").replace(/[\x00-\x1f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/g," ")
+        .replace(/\s+/g," ").trim().replace(/^\.+/,"").slice(0,92).trim() || "Article";
+      const digest=createHash("sha256").update(bytes).digest("hex");
+      const folder="论文";
+      if(storage==="local"){
+        const found=await this.locateLocal(root,folder);
+        if(!found)await mkdir(join(root,folder));
+        const dest=await this.locateLocal(root,folder);
+        if(!dest?.info.isDirectory())throw Error("项目的论文目录不可用。");
+      }
+      for(let i=0;i<100;i++){
+        signal.throwIfAborted();
+        const path=localFilePath(folder+"/"+title+" "+digest.slice(0,8)+(i?" ("+i+")":"")+".pdf");
+        let file=join(root,path);
+        let exists=false;
+        if(storage==="local"){
+          const found=await this.locateLocal(root,path);
+          exists=!!found;
+        }else{
+          const found=await this.locate(projectID,path,true);
+          file=found.target;exists=!!found.info;
+        }
+        if(exists){
+          const stat=await lstat(file);
+          if(stat.isSymbolicLink()||!stat.isFile()||stat.nlink!==1)throw Error("论文目录存在同名链接或非文件。");
+          if(stat.size===bytes.length && createHash("sha256").update(await readFile(file)).digest("hex")===digest)
+            return {file,path,storage,digest};
+          continue;
+        }
+        if(relative(join(root,folder),await realpath(join(root,folder)))!=="")throw Error("论文目录已改变，已取消保存。");
+        const handle=await open(file,"wx");
+        let completed=false;
+        try{
+          await handle.writeFile(bytes,{signal});
+          await handle.sync();
+          signal.throwIfAborted();
+          completed=true;
+        } finally {
+          await handle.close();
+          if(!completed)await unlink(file).catch(()=>undefined);
+        }
+        return {file,path,storage,digest};
+      }
+      throw Error("同名文件过多，请整理项目论文目录。");
+    });
   }
 
   private async locate(projectID: string, path: string, createParents = false) {

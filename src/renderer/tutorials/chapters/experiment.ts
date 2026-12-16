@@ -7,9 +7,9 @@ export const experiment: Chapter = {
     {
       id: "experiment",
       title: "建立课题与规划研究流程",
-      entry: "工具箱 → 实验工作流 → 研究总览",
+      entry: "工具箱 → 实验工作流 → 研究总览 → 专业模式",
       command: "/experiment",
-      intro: "一个项目可以包含多个实验课题。先选定课题，再把研究目标交给工作流。",
+      intro: "输入目标即可进入从文献到数据回填的引导流程。需要管理课题和多智能体工作流时，点「专业模式」。",
       steps: [
         "核对顶栏「项目」，点「新建实验」，填写课题名称和可选摘要，然后点「创建课题」。",
         "在总览检查关联文献、实验矩阵、样品定量和优化轮次。已有数据时确认课题选择器指向正确记录。",
@@ -58,7 +58,7 @@ export const experiment: Chapter = {
     {
       id: "design",
       title: "选择 DoE 方法并生成矩阵",
-      entry: "工具箱 → 实验设计",
+      entry: "工具箱 → 实验设计 → 专业模式",
       command: "/design",
       intro: "用模板练习生成第一轮实验表。正式使用时，请把示例因素换成课题允许的变量和范围。",
       steps: [
@@ -76,7 +76,7 @@ export const experiment: Chapter = {
     {
       id: "sop",
       title: "核对加样表并导出 SOP",
-      entry: "工具箱 → 实验设计",
+      entry: "工具箱 → 实验设计 → 专业模式",
       command: "/design",
       intro: "把已生成的实验矩阵转成按样品编号排列的加样表和操作草案。",
       steps: [

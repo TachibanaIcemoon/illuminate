@@ -4,6 +4,8 @@ import { isAbsolute, join, resolve } from "node:path";
 import { IPC_CHANNELS } from "../src/shared/ipc.js";
 import {
   literatureChannels,
+  type CampusAccountInput,
+  type CampusProfile,
   type AttachSupplementRequest,
   type DownloadOaSupplementRequest,
   type LiteratureAPI,
@@ -21,6 +23,7 @@ import {
 } from "../src/shared/literature/types.js";
 import type { IPCHandlerOptions } from "./ipc-handlers.js";
 import type { LiteratureStore } from "./literature-store.js";
+import { checkedProfile } from "./campus-download.js";
 
 function exportExtensionForFormat(format: LiteratureZoteroExportRequest["format"]): string {
   switch (format) {
@@ -124,6 +127,43 @@ export function registerLiteratureHandlers({
     registeredChannels.push(channel);
   }
 
+  const campus = () => {
+    const current=services().campus;
+    if(!current)throw Error("当前环境不支持学校会话。");
+    return current;
+  };
+  handle(literatureChannels.campusStatus, async () =>
+    campus().state((await getLiteratureStore().getSettings()).campusProfile));
+  handle(literatureChannels.campusLogin, async (event, profile:CampusProfile, doi?:string)=>{
+    const safe=checkedProfile(profile);
+    const status=await campus().open(assertTrustedWindow(event),safe,doi);
+    await getLiteratureStore().saveAdapterSettings({campusProfile:safe});
+    return status;
+  });
+  handle(literatureChannels.campusLogout, async ()=>{
+    const service=campus();
+    await service.disconnect();
+    return service.state((await getLiteratureStore().getSettings()).campusProfile);
+  });
+  handle(literatureChannels.saveCampusAccount, (_event, input:CampusAccountInput) =>
+    campus().changeAccount(store=>store.save(input)));
+  handle(literatureChannels.forgetCampusAccount, async ()=>{
+    await campus().changeAccount(store=>store.forget());
+    return campus().state((await getLiteratureStore().getSettings()).campusProfile);
+  });
+  handle(literatureChannels.enableCampusAccount, (_event, enabled:boolean)=>
+    campus().changeAccount(store=>store.enable(enabled)));
+  handle(literatureChannels.bindFudanUIS, ()=>
+    campus().changeAccount(store=>store.bindFudanUIS()));
+  handle(literatureChannels.signInCampusAccount, event=>campus().signIn(assertTrustedWindow(event),true));
+  handle(literatureChannels.pickCampusLoginPage, (event,portal:string)=>
+    campus().pickLoginPage(assertTrustedWindow(event),portal));
+  handle(literatureChannels.revealTaskFile,async (_event,taskId:string)=>{
+    const task=(await getLiteratureStore().listDownloads()).find(t=>t.taskId===taskId);
+    if(!task?.pdfPath || !existsSync(task.pdfPath) || !/\.pdf$/i.test(task.pdfPath))
+      throw Error("文件已移动或尚未下载。");
+    shell.showItemInFolder(task.pdfPath);
+  });
   handle(
     literatureChannels.environment,
     (_event, options?: { validateKeys?: boolean }) =>
@@ -285,11 +325,12 @@ export function registerLiteratureHandlers({
 
   handle(
     literatureChannels.enqueueDownload,
-    (_event, request: LiteratureDownloadEnqueueRequest) => {
+    (event, request: LiteratureDownloadEnqueueRequest) => {
       if (!request || typeof request !== "object" || !Array.isArray(request.items)) {
         throw new Error("下载任务参数无效。");
       }
-      return getLiteratureStore().enqueueDownload(request);
+      const parent=assertTrustedWindow(event);
+      return getLiteratureStore().enqueueDownload(request,async()=>{await campus().signIn(parent);});
     },
   );
 
@@ -300,12 +341,19 @@ export function registerLiteratureHandlers({
     return getLiteratureStore().cancelDownload(taskId.trim());
   });
 
-  handle(literatureChannels.retryDownload, (_event, taskId: string, useEntitledAccess?:boolean) => {
+  handle(literatureChannels.retryDownload, async (event, taskId: string, useEntitledAccess?:boolean) => {
     if (typeof taskId !== "string" || !taskId.trim()) {
       throw new Error("下载任务 ID 无效。");
     }
     if (useEntitledAccess!==undefined && typeof useEntitledAccess!=="boolean") throw Error("机构访问选项无效。");
-    return getLiteratureStore().retryDownload(taskId.trim(),useEntitledAccess);
+    const store=getLiteratureStore();
+    const service=services().campus;
+    if(service?.state().account?.enabled && useEntitledAccess!==false){
+      const selected=(await store.listDownloads()).find(task=>task.taskId===taskId.trim());
+      if(selected?.status==="failed" && (useEntitledAccess || selected.useCampus))
+        await service.signIn(assertTrustedWindow(event));
+    }
+    return store.retryDownload(taskId.trim(),useEntitledAccess);
   });
 
   handle(literatureChannels.listDownloads, () => getLiteratureStore().listDownloads());

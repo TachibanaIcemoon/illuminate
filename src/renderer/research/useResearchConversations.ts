@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { studyMarkdown, studyRequest, latestStudy, isStudyConfirmation, type StudyRecord } from "./studyRoute";
-import { analyzeReadings, feedbackIntent, readingFromHplc, roundSheet, trialDesign } from "./studyRounds";
+import { studyMarkdown, studyReport, studyRequest, latestStudy, isStudyConfirmation, type StudyRecord } from "./studyRoute";
+import { analyzeReadings, experimentMessages, feedbackIntent, readingFromHplc, roundSheet, trialDesign } from "./studyRounds";
+import { approvesBrief, confirmScreening, organizeScreening, requestedCount, type ScreeningBrief, type StudyCommand } from "./screening";
 import { activePilot, checkPilot, pilotMatrix, readPilotText } from "./pilotReview";
 import { paperDownloadRequest, requestedDownloads, wantsInstitution } from "./paperSelection";
 import { interpretEvidence } from "./agentReply";
@@ -52,6 +53,7 @@ import {
 import { migrateLegacyConversations, restoreConversationRecords } from "./conversationRecords";
 import {
   listDocuments,
+  readProjectDocument,
   moveConversationRecord,
   saveDocument,
 } from "../workbench/persistence";
@@ -452,6 +454,38 @@ export function useResearchConversations(options: ResearchOptions) {
     [get, persist],
   );
 
+  const editBrief = useCallback(async (id:string, messageID:string, brief:ScreeningBrief) => {
+    const thread = get(id);
+    const message=thread?.messages.find(m=>m.id===messageID);
+    if (!thread || thread.archivedAt || thread.mode!=="workspace" || !message?.study?.brief ||
+        message.study.brief.confirmedAt || message.state!=="complete" || !loaded.current ||
+        experimentMessages(thread.messages).findLast(m=>m.state==="complete" && m.study)?.id!==messageID) return;
+    await updateMessage(id,messageID,m=>({...m,study:m.study && {...m.study,brief:{...brief},saved:false}}));
+  },[get,updateMessage]);
+
+  const analyzeStudy = useCallback(async (id:string, messageID:string) => {
+    const thread=get(id);
+    const message=thread?.messages.find(m=>m.id===messageID);
+    const rounds=message?.study?.rounds;
+    if (!thread || thread.archivedAt || thread.mode!=="workspace" || !rounds?.observed.length ||
+        message?.state!=="complete" || !optionsRef.current.projects.projects.some(p=>p.id===thread.projectID&&!p.archivedAt))
+      throw Error("请先在可写项目中记录实测数据。");
+    const existing=message.outputs?.find(o=>o.context.kind==="data" && o.title.startsWith("条件与实测"));
+    let target=existing?.context.sourceID;
+    if(target && !await readProjectDocument("analysis",thread.projectID,target))target=undefined;
+    if(!target){
+      const {processTable}=await import("./dataActions");
+      const sheet=roundSheet(rounds).filter((row,i)=>!i || rounds.observed.some(sample=>sample.id===row[0]));
+      const csv=sheet.map(row=>row.map(value=>'"'+value.replaceAll('"','""')+'"').join(",")).join("\r\n");
+      const data=await processTable({projectID:thread.projectID,signal:new AbortController().signal,question:"",writable:true,experimentResults:true},
+        {path:"条件与实测-第"+rounds.round+"轮.csv",bytes:new TextEncoder().encode(csv)});
+      if(get(id)?.projectID!==thread.projectID || get(id)?.archivedAt) throw Error("项目已切换，结果保存在原项目。");
+      target=data.output.context.sourceID;
+      await updateMessage(id,messageID,m=>({...m,outputs:[...(m.outputs??[]),data.output]}));
+    }
+    optionsRef.current.onNavigate("analysis",target,"analysis",thread.projectID,id);
+  },[get,updateMessage]);
+
   const saveStudy = useCallback(async (conversationID: string, messageID: string) => {
     const record = get(conversationID);
     const message = record?.messages.find(item => item.id === messageID);
@@ -464,7 +498,7 @@ export function useResearchConversations(options: ResearchOptions) {
     await saveDocument("notes", record.projectID, {
       id, title: (message.study.rounds?.conclusion ? "阶段报告 · " : message.study.rounds ? "实验结果 · " :
         message.study.kind === "review" ? "批次复核 · " : "研究方案 · ") + message.study.goal.slice(0, 48),
-      markdown: studyMarkdown(message.study, message.content), updatedAt: Date.now(),
+      markdown: studyReport(record,message), updatedAt: Date.now(),
     });
     await updateMessage(conversationID, messageID, m => ({
       ...m, study: m.study && { ...m.study, saved: true },
@@ -485,6 +519,7 @@ export function useResearchConversations(options: ResearchOptions) {
       conversationID: string,
       question: string,
       attachments?: ConversationFiles,
+      button?: StudyCommand,
     ) => {
       const currentOptions = optionsRef.current;
       const conversation = get(conversationID);
@@ -497,7 +532,16 @@ export function useResearchConversations(options: ResearchOptions) {
       const label = hasUploads ? fileName(files.uploads[0])+(files.uploads.length>1?" 等 "+files.uploads.length+" 个文件":"") : "";
       const clean = rawClean || (label ? "分析 "+label : "");
       if (!conversation || !clean || conversation.archivedAt) return;
-      const invocation = parseConversationSkill(clean);
+      const contextMessages=button?experimentMessages(conversation.messages):conversation.messages;
+      const origin = contextMessages.findLast(m=>m.state==="complete" && m.study);
+      const command:StudyCommand|undefined=button??(!hasUploads && approvesBrief(clean) &&
+        origin?.study?.brief && !origin.study.brief.confirmedAt ?
+        {type:"confirm",sourceID:origin.id,draft:origin.study.brief}:undefined);
+      if (command && (!origin || origin.id!==command.sourceID || conversation.mode!=="workspace"))
+        throw Error("请在可写对话的最新一轮继续。");
+      if ((command?.type==="confirm"||command?.type==="rephrase") && (!origin?.study?.brief || origin.study.brief.confirmedAt))
+        throw Error("条件草案已经更新，请重新打开。");
+      const invocation = command ? undefined : parseConversationSkill(clean);
       if (invocation && isLocalSkillInvocation(invocation) && !hasUploads) {
         await persist({ ...conversation, draft: "" });
         currentOptions.onOpenSkill(invocation.skill, conversation.projectID, conversation.context);
@@ -575,7 +619,7 @@ export function useResearchConversations(options: ResearchOptions) {
       try {
         const next = {
           ...conversation,
-          draft: "",
+          draft: button ? conversation.draft : "",
           updatedAt: Date.now(),
           title: conversation.customTitle || conversation.messages.length
             ? conversation.title
@@ -596,7 +640,24 @@ export function useResearchConversations(options: ResearchOptions) {
         await persist(next);
         signal.throwIfAborted();
         const project = currentOptions.projects.projects.find((item) => item.id === conversation.projectID);
-        if ((directSkill || guided) && (!project || project.archivedAt)) throw new Error("此会话的项目不可用，请先选择可用项目。");
+        if ((directSkill || guided || command) && (!project || project.archivedAt)) throw new Error("此会话的项目不可用，请先选择可用项目。");
+        if(command?.type==="rephrase" && origin?.study){
+          setStatus("整理条件草案，保留原始记录");
+          const study=await organizeScreening({draft:command.draft,plan:origin.study,ai:api.ai,signal});
+          signal.throwIfAborted();
+          await updateMessage(conversationID,response.id,m=>({...m,study,
+            content:"已整理为一份新草案。请核对条件，确认后再生成矩阵。",skillID:"design",
+            state:"complete",model,duration:(Date.now()-operation.startedAt)/1000}));
+          return;
+        }
+        if(command?.type==="confirm" && origin?.study) {
+          setStatus("生成首轮条件矩阵并核对各项范围");
+          const prepared=await confirmScreening({draft:command.draft,sourceID:origin.id,plan:origin.study,ai:api.ai,signal});
+          signal.throwIfAborted();
+          await updateMessage(conversationID,response.id,m=>({...m,study:prepared.study,content:prepared.content,
+            skillID:"design",state:"complete",model:prepared.usedAI?model:undefined,duration:(Date.now()-operation.startedAt)/1000}));
+          return;
+        }
         const completeRound = async (result: { study: StudyRecord; content:string }) => {
           const { study, content } = result;
           const rounds = study.rounds;
@@ -604,7 +665,7 @@ export function useResearchConversations(options: ResearchOptions) {
           await updateMessage(conversationID,response.id,m=>({...m,...interim}));
           signal.throwIfAborted();
           if ((rounds || study.pilotData || study.batchID) && !study.localOnly && !/不联网|仅本地|离线/.test(topic)) {
-            setStatus("结合实测值与候选条件解读下一轮");
+            setStatus(rounds?.conclusion?"整理结果与复验建议":"解读已核对的实测值与条件");
             const advice = await interpretEvidence(api.ai,signal,topic,{
               goal:study.goal.slice(0,1400), results:rounds ? roundSheet(rounds) : study.pilotData?.observed, findings:content,
               method:study.steps, missing:study.pending, conclusion:rounds?.conclusion,
@@ -617,18 +678,63 @@ export function useResearchConversations(options: ResearchOptions) {
               state:"complete", duration:(Date.now()-operation.startedAt)/1000}));
           }
         };
+        if(command?.type==="batch" || command?.type==="recommend" || command?.type==="report"){
+          const design=trialDesign(contextMessages);
+          if(!design)throw Error("请先确认实验条件并生成矩阵。");
+          if(command.type==="batch"){
+            setStatus("按样品编号和目标产物复核 HPLC 批次");
+            if(!api.hplc)throw Error("当前无法连接色谱工作区。");
+            const batch=await waitForOperation(api.hplc.get(command.batchID),signal);
+            if(!batch || batch.id!==command.batchID)throw Error("找不到选定批次。");
+            const result=readingFromHplc(batch,design,"",command.mapping);
+            if(!result){
+              const {reviewBatch}=await import("./studyDesign");
+              const checks=reviewBatch(batch,design.plan,"");
+              const expectation=(design.rounds?.samples??design.matrix.rows)
+                .filter(row=>!design.rounds?.observed.some(r=>r.id===row.id)).map(row=>row.id);
+              await completeRound({content:checks.summary+" 未写入实验表。",study:{
+                kind:"review",goal:design.plan.goal,sources:[],batchID:batch.id,localOnly:design.plan.localOnly,
+                pending:["核对批次质量、目标产物"+(design.plan.brief?.target?"「"+design.plan.brief.target+"」":"名称")+
+                  "和未测编号 "+expectation.join("、")+"。",...checks.pending],
+                steps:checks.steps,notices:checks.notices}});
+            }else{
+              result.study.batchID=batch.id;
+              await completeRound(result);
+            }
+          }else{
+            if(!design.rounds?.observed.length)throw Error("还没有可分析的实测结果。");
+            setStatus(command.type==="report"?"汇总已测条件":"在确认范围内计算下一轮候选");
+            await completeRound(analyzeReadings(design,{entries:[],issues:[]},topic,design.rounds.source,
+              command.type==="report"?{final:true}:{recommend:command.count,metric:command.metric}));
+          }
+          return;
+        }
         if (!directSkill && !research && (!skill || skill.id === "literature")) {
-          const indices = requestedDownloads(topic);
+          const prior = latestStudy(conversation.messages);
+          const indices = requestedDownloads(topic,prior?.sources);
           if (indices) {
-            const prior = latestStudy(conversation.messages);
             if (!api.literature || !prior?.sources.length) throw Error("请先在当前对话检索文献，再选择要下载的篇目。");
             if (conversation.mode !== "workspace" || prior.localOnly)
               throw Error("当前对话未允许联网下载或保存资料。");
             setStatus("提交所选文献");
-            const jobs = await waitForOperation(api.literature.enqueueDownload(paperDownloadRequest(prior.sources,indices,false,wantsInstitution(topic))),signal);
+            const school=await api.literature.campusStatus?.();
+            const campus=wantsInstitution(topic)||school?.account?.enabled===true;
+            signal.throwIfAborted();
+            if(campus && school && !school.account?.enabled && !["ready","verified"].includes(school.phase)){
+              await updateMessage(conversationID,response.id,m=>({...m,skillID:"literature",state:"complete",model:undefined,
+                study:{kind:"search",goal:prior.goal,query:prior.query,sources:indices.map(i=>prior.sources[i]).filter(Boolean),
+                  steps:[],pending:[],notices:[]},content:"请在下方登录学校。勾选论文后可选择「登录学校并下载所选」，认证完成后会继续排队。"}));
+              return;
+            }
+            if(campus && school?.account?.enabled && school.phase==="signed-out")setStatus("正在连接学校，等待认证后批量下载");
+            const jobs = await waitForOperation(api.literature.enqueueDownload({
+              ...paperDownloadRequest(prior.sources,indices,false,campus),
+              ...(campus&&school?{useCampus:true}:{}),
+              projectID:conversation.projectID,projectName:project?.name,
+            }),signal);
             if (!jobs.length) throw Error("下载队列没有接收任务，请查看文献下载设置。");
             await updateMessage(conversationID,response.id,m=>({...m,model:undefined,skillID:"literature",state:"complete",
-              content:"已将 "+jobs.length+" 篇论文加入下载列表。可在文献卡片查看进度，全文就绪后点「阅读 PDF」。",
+              content:"已将 "+jobs.length+" 篇加入队列。下载成功的全文将保存至「"+(project?.name??"当前项目")+" / 论文」。",
               duration:(Date.now()-operation.startedAt)/1000}));
             return;
           }
@@ -640,12 +746,17 @@ export function useResearchConversations(options: ResearchOptions) {
             await completeRound(checkPilot(pilot,reading,"对话回填"));
             return;
           }
-          const request = feedbackIntent(topic,conversation.messages,response.id);
+          const request = feedbackIntent(topic,contextMessages,response.id);
           if (request) {
-            setStatus("匹配样品编号并计算下一轮条件");
-            await completeRound(analyzeReadings(request.design, request.input, topic, "对话回填"));
+            const wantsNext=!/暂不|不要|不必|先不|结束|收尾/.test(topic) &&
+              /下一轮|下一组|继续优化|再推荐|贝叶斯优化|推荐新条件|再做.{0,3}组/.test(topic);
+            setStatus(wantsNext?"核对样品并计算候选条件":"核对样品编号并分析实测结果");
+            await completeRound(analyzeReadings(request.design, request.input, topic,
+              request.input.entries.length?"对话回填":request.design.rounds?.source??"对话回填",
+              wantsNext ? {recommend:requestedCount(topic)??2}:{}));
             return;
           }
+          if(command?.type==="results")throw Error("未找到可匹配的样品编号和实测百分数。请按表中的编号回填。");
         }
         const localOnly = /不联网|离线|只用本地|仅本地|不调用(?:模型|AI)/i.test(topic) ||
           !!latestStudy(conversation.messages)?.localOnly && !/允许联网|重新联网|现在联网/.test(topic);
@@ -722,8 +833,8 @@ export function useResearchConversations(options: ResearchOptions) {
             drawingFile=new File([asBlob(first.file)],fileName(first.file));
             directDrawing={action:"tool",tool:"reactio_import",arguments:{file:drawingFile.name}};
           } else {
-            const design=trialDesign(conversation.messages);
-            const pilot=activePilot(conversation.messages);
+            const design=trialDesign(contextMessages);
+            const pilot=activePilot(contextMessages);
             if (first.kind==="data" && pilot && work.length===1) {
               const {trialUpload}=await import("./dataActions");
               const measurements=await trialUpload(first.file,pilotMatrix,signal);
@@ -739,7 +850,7 @@ export function useResearchConversations(options: ResearchOptions) {
               const matrix = design?.rounds ? {columns: design.rounds.columns, rows:design.rounds.samples}:design?.matrix;
               const measurements=await trialUpload(first.file,matrix,signal);
               signal.throwIfAborted();
-              const previous=latestStudy(conversation.messages);
+              const previous=latestStudy(contextMessages);
               const linked=design ?? (measurements?.inferred && !previous?.pilot ? {
                 id:response.id, matrix:measurements.inferred,
                 plan:{kind:"study" as const,goal:previous?.goal??topic, steps:[], notices:[], pending:[],sources:[],localOnly},
@@ -847,8 +958,8 @@ export function useResearchConversations(options: ResearchOptions) {
             signal,
           );
           signal.throwIfAborted();
-          const previous = latestStudy(conversation.messages);
-          const design = trialDesign(conversation.messages);
+          const previous = latestStudy(contextMessages);
+          const design = trialDesign(contextMessages);
           const series = design && readingFromHplc(outcome.batch,design,rawClean);
           const checks = previous ? (await import("./studyDesign")).reviewBatch(outcome.batch, previous, rawClean) : undefined;
           signal.throwIfAborted();
@@ -937,14 +1048,7 @@ export function useResearchConversations(options: ResearchOptions) {
               if (result) { result.study.batchID=batch.id; await completeRound(result); return; }
             }
           }
-          const { quickPilot, runStudy } = await import("./runStudy");
-          const preview = quickPilot(guided);
-          if (preview) {
-            signal.throwIfAborted();
-            await updateMessage(conversationID, response.id, message => ({
-              ...message, study: preview, content: "已生成待审核的首轮小试，正在补充证据。",
-            }));
-          }
+          const { runStudy } = await import("./runStudy");
           const linked = currentOptions.papers.filter(p => p.folderID && (
             conversation.context?.kind === "folder"
               ? p.folderID === conversation.context.sourceID
@@ -1406,6 +1510,7 @@ export function useResearchConversations(options: ResearchOptions) {
   }, [persist, refresh]);
 
   return {
+    projects: options.projects.projects,
     conversations: nonArchived(conversations),
     allConversations: conversations,
     selectedID,
@@ -1427,6 +1532,13 @@ export function useResearchConversations(options: ResearchOptions) {
     rename,
     move,
     archive,
+    editBrief,
+    openStudyBatch:(threadID:string,batch:string)=>{
+      const thread = get(threadID);
+      if(thread&&!thread.archivedAt)
+        optionsRef.current.onNavigate("hplc",batch,"hplc",thread.projectID,threadID);
+    },
+    analyzeStudy,
     saveStudy,
     send,
     stop,

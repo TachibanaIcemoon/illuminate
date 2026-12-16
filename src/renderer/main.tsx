@@ -10,6 +10,8 @@ import "./styles/illuminate.css";
 import "./styles/motion.css";
 import "./styles/focus.css";
 import "./styles/agent.css";
+import "./styles/desktop.css";
+import "./styles/material.css";
 
 const root = document.getElementById("root");
 

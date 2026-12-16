@@ -147,7 +147,7 @@ function ensureSuccessful(response: Response, action: string): void {
   throw new Error(`${action}失败（HTTP ${response.status}）。`);
 }
 
-async function readLimitedText(response: Response): Promise<string> {
+export async function readLimitedText(response: Response): Promise<string> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > RESPONSE_LIMIT_BYTES) {
     throw new Error("远程内容过大，无法载入。 ");

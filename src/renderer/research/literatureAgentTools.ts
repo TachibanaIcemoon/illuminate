@@ -554,7 +554,12 @@ export async function executeLiteratureAgentTool(
       );
     }
 
+    const school=call.arguments.useEntitledAccess!==false && literature.campusStatus
+      ? await waitForOperation(literature.campusStatus(),signal):undefined;
+    signal.throwIfAborted();
     const request: LiteratureDownloadEnqueueRequest = {
+      projectID: context.projectID,
+      projectName: context.getCurrentProjects?.().find(project=>project.id===context.projectID)?.name,
       items,
       includeSupplements:
         typeof call.arguments.includeSupplements === "boolean"
@@ -564,20 +569,13 @@ export async function executeLiteratureAgentTool(
         typeof call.arguments.discoverOpenAccessSupplements === "boolean"
           ? call.arguments.discoverOpenAccessSupplements
           : true,
-      ...(typeof call.arguments.useEntitledAccess === "boolean"
+      ...(school?.account?.enabled ? {useEntitledAccess:true,useCampus:true} :
+        typeof call.arguments.useEntitledAccess === "boolean"
         ? { useEntitledAccess: call.arguments.useEntitledAccess }
         : {}),
-      ...(typeof call.arguments.useSciHub === "boolean"
-        ? { useSciHub: call.arguments.useSciHub }
-        : {}),
+      useSciHub:false,
       ...(call.arguments.school !== undefined
         ? { school: argumentString(call, "school", 160) }
-        : {}),
-      ...(call.arguments.savePath !== undefined
-        ? { savePath: argumentString(call, "savePath", 1_024) }
-        : {}),
-      ...(call.arguments.folderName !== undefined
-        ? { folderName: argumentString(call, "folderName", 120) }
         : {}),
     };
 

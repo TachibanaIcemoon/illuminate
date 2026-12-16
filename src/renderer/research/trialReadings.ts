@@ -112,7 +112,8 @@ export function readTrialTable(rows: readonly (readonly string[])[], matrix: Stu
         if (position<0) return;
         const units=headings[position].match(/\((.+)\)/)?.[1]?.toLowerCase();
         const value=row[position]?.trim();
-        if (!value || units && units!==unit || Number(value)!==Number(run.settings[index]))
+        const expected = run.settings[index];
+        if (!value || units && units!==unit || (Number.isFinite(Number(expected)) ? Number(value)!==Number(expected) : value!==expected))
           issues.push(id+" 的"+name+"或单位与原条件表不一致，请核对后再回填。");
       });
     }

@@ -13,11 +13,14 @@ import type {
   UnifiedLiteratureRecord,
 } from "../../shared/literature/types";
 import type { Paper } from "../../shared/models";
+import { CampusLogin, type CampusController, type PaperProject } from "./CampusAccess";
 import { Icon } from "../components/Icon";
 import { normalizeLiteratureDoi } from "./deepseekPlanner";
 import { downloadIssue } from "../../shared/literature/downloadIssue";
 
 export interface DownloadsTabProps {
+  campus:CampusController;
+  destination:PaperProject;
   api?: LiteratureAPI;
   environment?: PaperSearchEnvironmentStatus;
   records: readonly UnifiedLiteratureRecord[];
@@ -26,7 +29,7 @@ export interface DownloadsTabProps {
   findLinkedPreviewPaper: (record: UnifiedLiteratureRecord) => Paper | undefined;
   onTasksUpdated: (tasks?: LiteratureDownloadTask[]) => void;
   onRecordUpdated: (record: UnifiedLiteratureRecord) => void;
-  onOpenRecordInPreview: (record: UnifiedLiteratureRecord) => Promise<void>;
+  onOpenRecordInPreview: (record: UnifiedLiteratureRecord, task?: LiteratureDownloadTask) => Promise<void>;
   onOpenSupplementInPreview: (
     record: UnifiedLiteratureRecord,
     supplement: LiteratureSupplementItem,
@@ -58,7 +61,9 @@ export function DownloadsTab({
   api,
   environment,
   records,
-  tasks,
+  tasks:allTasks,
+  campus,
+  destination,
   findLinkedPreviewPaper,
   onTasksUpdated,
   onRecordUpdated,
@@ -80,7 +85,10 @@ export function DownloadsTab({
   const [discoverOaSi, setDiscoverOaSi] = useState(
     environment?.adapterSettings.discoverOaSupplements ?? true,
   );
-  const [useEntitledAccess, setUseEntitledAccess] = useState(
+  const [otherProjects,setOtherProjects]=useState(false);
+  const tasks=useMemo(()=>otherProjects ? allTasks : allTasks.filter(t=>!t.projectID || t.projectID===destination.projectID),
+    [allTasks,otherProjects,destination.projectID]);
+  const [legacyEntitled, setLegacyEntitled] = useState(
     Boolean(environment?.school.enabled),
   );
   const [statusFilter, setStatusFilter] = useState<
@@ -104,9 +112,20 @@ export function DownloadsTab({
     return map;
   }, [records]);
 
-  const school = environment?.school;
+  const useEntitledAccess=campus.usable?campus.enabled:legacyEntitled;
+  const useCampus=campus.usable&&campus.enabled;
+  const retryable=tasks.filter(t=>t.projectID===destination.projectID && t.status==="failed" && t.doi);
+  const retryBatch=async()=>{
+    if(!api||enqueuing)return;
+    setEnqueuing(true);setErrorMessage(undefined);
+    try{
+      for (const task of retryable)await api.retryDownload(task.taskId,true);
+      onTasksUpdated();
+    }catch(cause){setErrorMessage(cause instanceof Error?cause.message:"重试未能完成。");}
+    finally{setEnqueuing(false);}
+  };
 
-  const handleEnqueueBatchDois = async () => {
+  const handleEnqueueBatchDois = async (afterLogin=false) => {
     const dois = Array.from(
       new Set(
         batchDoisInput
@@ -123,7 +142,7 @@ export function DownloadsTab({
     setNotice(undefined);
     if (!api) {
       setErrorMessage(
-        "当前处于浏览器界面预览模式，PDF 与补充材料 (SI) 下载需在桌面版连接 PaperSearch CLI 执行。",
+        "请在 illuminate 桌面版中下载全文或补充材料。",
       );
       return;
     }
@@ -141,10 +160,10 @@ export function DownloadsTab({
             year: existing?.year,
           };
         }),
-        includeSupplements,
+        includeSupplements,projectID:destination.projectID,projectName:destination.projectName,useCampus:afterLogin||useCampus,
         discoverOpenAccessSupplements: discoverOaSi,
-        useEntitledAccess,
-        useSciHub: environment?.adapterSettings.useSciHubFallback ?? false,
+        useEntitledAccess:afterLogin||useEntitledAccess,
+        useSciHub: afterLogin||useCampus?false:environment?.adapterSettings.useSciHubFallback ?? false,
       });
       onTasksUpdated(created);
       setBatchDoisInput("");
@@ -255,80 +274,16 @@ export function DownloadsTab({
 
   return (
     <>
-      {/* School Entitled Access & Fudan University CARSI Status Card */}
-      <section
-        className="lit-card"
-        aria-label={scrubText("学校订阅认证与复旦大学 CARSI 状态提示卡")}
-      >
-        <div className="lit-section-head">
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <h2 className="lit-section-title">
-              <Icon name="check" size={16} />
-              {scrubText("学校订阅认证 & 复旦大学 CARSI 合规全文获取状态")}
-            </h2>
-            <span
-              className="lit-badge"
-              data-tone={school?.installed ? "green" : "warning"}
-            >
-              桌面扩展: {school?.installed ? "已安装" : "未安装"}
-            </span>
-            <span
-              className="lit-badge"
-              data-tone={school?.enabled ? "blue" : undefined}
-            >
-              机构认证:{" "}
-              {school?.enabled
-                ? scrubText(
-                    `${school.schoolName || "已启用"}${school.carsiEnabled ? " (CARSI)" : ""}`,
-                  )
-                : "未启用（当前仅开放获取 OA 与 API 通道）"}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            className="lit-btn lit-btn-sm lit-btn-soft"
-            onClick={() => onJumpToSettings("school")}
-          >
-            <Icon name="settings" size={13} />
-            前往 Settings → 学校机构认证
-          </button>
-        </div>
-
-        <p className="lit-section-sub">
-          {scrubText(
-            "合规守则：仅通过合法开放获取（PMC / arXiv / Unpaywall / Springer OA）、授权出版社 TDM API 及本人在外部浏览器完成的高校 CARSI / 机构身份订阅权限下载正文与 Supporting Information (SI)。严禁绕过任何访问控制、付费墙或人机验证码；CNKI 严格遵循单用户串行非批量策略（≤ 50 篇/小时）。",
-          )}
-        </p>
-
-        {environment?.adapterSettings.downloadDirectory && (
-          <div className="lit-provenance">
-            <span>
-              当前下载保存目录：
-              <code className="lit-mono">
-                {scrubPath(environment.adapterSettings.downloadDirectory)}
-              </code>
-            </span>
-            <span>
-              并发模式：
-              {environment.adapterSettings.concurrencyMode === "serial"
-                ? "串行稳健模式 (1 线程)"
-                : `受控并行 (${environment.adapterSettings.maxConcurrentDownloads} 线程，CNKI 强制串行)`}
-            </span>
-          </div>
-        )}
-      </section>
-
       {/* Batch Authorized DOI & SI Download Enqueue Panel */}
       <section className="lit-card" aria-label="全文与补充材料下载添加">
         <div className="lit-section-head">
           <div>
             <h3 className="lit-section-title">
               <Icon name="import" size={16} />
-              全文 PDF 与 Supporting Information (SI) 下载队列提交
+              批量下载论文
             </h3>
             <p className="lit-section-sub">
-              输入已授权文献的单个或多个 DOI，自动执行五级合法全文漏斗获取，并自动探测 NCBI PMC / Springer Nature 开放获取 SI 或学校授权 SI
+              粘贴 DOI，每行一篇。完整 PDF 将按提交时选定的项目保存，切换项目不会改变下载位置。
             </p>
           </div>
         </div>
@@ -350,7 +305,7 @@ export function DownloadsTab({
                 checked={includeSupplements}
                 onChange={(e) => setIncludeSupplements(e.target.checked)}
               />
-              <span>同时下载补充材料 (Supporting Information / SI)</span>
+              <span>补充材料 (SI)</span>
             </label>
 
             <label className="lit-check-label">
@@ -359,27 +314,25 @@ export function DownloadsTab({
                 checked={discoverOaSi}
                 onChange={(e) => setDiscoverOaSi(e.target.checked)}
               />
-              <span>自动探测 PMC / Springer Nature 开放获取 SI</span>
+              <span>发现公开 SI</span>
             </label>
 
-            <label className="lit-check-label">
-              <input
-                type="checkbox"
-                checked={useEntitledAccess}
-                onChange={(e) => setUseEntitledAccess(e.target.checked)}
-              />
-              <span>允许使用已登录的高校机构订阅通道</span>
-            </label>
+            {!campus.usable && environment?.school.enabled && <label className="lit-check-label">
+              <input type="checkbox" checked={legacyEntitled} onChange={e=>setLegacyEntitled(e.currentTarget.checked)}/>
+              使用 PaperSearch 学校扩展
+            </label>}
           </div>
 
+          {!campus.usable&&!!batchDoisInput.trim()&&!enqueuing&&
+            <CampusLogin campus={campus} label="登录学校并批量下载" onSignedIn={()=>void handleEnqueueBatchDois(true)}/>}
           <button
             type="button"
             className="lit-btn lit-btn-primary"
-            disabled={enqueuing}
+            disabled={enqueuing||!batchDoisInput.trim()||campus.busy}
             onClick={() => void handleEnqueueBatchDois()}
           >
             <Icon name="import" size={15} />
-            {enqueuing ? "加入队列中…" : "加入下载队列"}
+            {enqueuing ? useCampus&&!campus.connected?"正在连接学校…":"提交中…" : useCampus?"通过学校批量下载":"加入下载队列"}
           </button>
         </div>
       </section>
@@ -406,9 +359,13 @@ export function DownloadsTab({
       <section className="lit-card" aria-label="下载任务队列与历史">
         <div className="lit-section-head">
           <h3 className="lit-section-title">
-            下载任务队列与分级漏斗追踪 ({tasks.length})
+            项目下载 · {tasks.length}
           </h3>
 
+          <label className="lit-check-label"><input type="checkbox" checked={otherProjects}
+            onChange={e=>setOtherProjects(e.currentTarget.checked)}/>包含其他项目</label>
+          {campus.usable && !!retryable.length && <button className="lit-btn" type="button" disabled={enqueuing}
+            onClick={()=>void retryBatch()}>通过学校重试本项目 {retryable.length} 篇</button>}
           <div className="lit-mode-pills">
             <button
               type="button"
@@ -490,7 +447,8 @@ export function DownloadsTab({
                       <div className="lit-record-meta" style={{ marginTop: 2 }}>
                         {task.doi && <span className="lit-mono">DOI: {task.doi}</span>}
                         {task.journal && <span>{scrubText(task.journal)}</span>}
-                        <span>阶段：{scrubText(failure?.title ?? task.stageLabel)}</span>
+                        {task.projectID&&<span className="campus-saved">{scrubText(task.projectName??"项目")} / {task.projectStorage==="local"?"工作文件夹":"项目目录"} / 论文</span>}
+                        <span>{scrubText(failure?.title ?? task.stageLabel)}</span>
                         {failure?.institutionUnavailable && <button className="lit-btn lit-btn-sm" type="button"
                           onClick={()=>onJumpToSettings("school")}>机构服务未就绪 · 检查设置</button>}
                       </div>
@@ -540,11 +498,14 @@ export function DownloadsTab({
                           </button>
                         )}
 
+                      {task.status==="failed"&&task.doi&&api&&<CampusLogin campus={campus} doi={task.doi}
+                        label="机构授权后重试" onSignedIn={()=>void api.retryDownload(task.taskId,true)
+                          .then(()=>onTasksUpdated()).catch(error=>setErrorMessage(error.message))}/>}
                       {task.pdfPath && api && (
                         <button
                           type="button"
                           className="lit-btn lit-btn-sm"
-                          onClick={() => void api.revealFile(task.pdfPath!)}
+                          onClick={() => void (api.revealTaskFile?.(task.taskId)??api.revealFile(task.pdfPath!)).catch(error=>setErrorMessage(error.message))}
                         >
                           <Icon name="folder" size={12} />
                           打开文件位置
@@ -568,17 +529,17 @@ export function DownloadsTab({
                           <button
                             type="button"
                             className="lit-btn lit-btn-sm lit-btn-primary"
-                            onClick={() => void onOpenRecordInPreview(linkedRecord)}
+                            onClick={() => void onOpenRecordInPreview(linkedRecord,task.pdfPath ? task:undefined)}
                           >
                             <Icon name="library" size={12} />
-                            Open in Preview
+                            阅读 PDF
                           </button>
                         )}
                     </div>
                   </div>
 
-                  {/* 5-Stage Funnel Trace */}
-                  <div className="lit-funnel-row" style={{ marginTop: 8 }}>
+                  <details className="download-trace"><summary>来源与保存详情</summary>
+                  {!task.useCampus && <div className="lit-funnel-row" style={{ marginTop: 8 }}>
                     {FUNNEL_STAGES.map((st, idx) => {
                       const stStatus = resolveStageStatus(task, st.id);
                       return (
@@ -595,16 +556,18 @@ export function DownloadsTab({
                         </span>
                       );
                     })}
-                  </div>
-
+                  </div>}
+                  {task.attempts.map((step,index)=>
+                    <p key={index}>{step.stage==="campus"?"学校会话":step.stage==="project"?"归档":step.stage} · {scrubText(step.message)}</p>)}
                   {task.pdfPath && (
                     <div
                       className="lit-mono"
                       style={{ marginTop: 6, color: "var(--graphite)" }}
                     >
-                      主文档 PDF: {scrubPath(task.pdfPath)}
+                      {scrubPath(task.pdfPath)}
                     </div>
                   )}
+                  </details>
 
                   {(task.error || task.failureClass) && (
                     <div
@@ -619,7 +582,7 @@ export function DownloadsTab({
                             {FAILURE_CLASS_LABELS[task.failureClass]}
                           </div>
                         )}
-                        {task.error && !/^Download with fallback error\.?$/i.test(task.error) && failure?.kind!=="no_access" &&
+                        {!task.useCampus && task.error && !/^Download with fallback error\.?$/i.test(task.error) && failure?.kind!=="no_access" &&
                           <div>详情：{scrubText(task.error)}</div>}
                       </div>
                     </div>

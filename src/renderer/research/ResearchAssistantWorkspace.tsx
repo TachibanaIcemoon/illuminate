@@ -429,7 +429,7 @@ export function ResearchAssistantWorkspace({
                 projectID={message.sourceProjectID ?? projectID}
                 hplcAPI={hplcAPI}
                 studyCard={<><OutputCards message={message} projectID={message.sourceProjectID ?? projectID} onNavigate={onNavigate}/>
-                  {message.study && <StudyCard message={message}
+                  {message.study && <StudyCard message={message} thread={selected} controller={controller}
                   onDetail={()=>onNavigate("research-runs",message.id,"study",projectID)}
                   onDownloads={tab=>onNavigate("literature",undefined,tab??"downloads",projectID)}
                   onSave={mode === "workspace" && !projectUnavailable ? () => controller.saveStudy(selected.id, message.id) : undefined}
@@ -453,7 +453,7 @@ export function ResearchAssistantWorkspace({
             <form className="glass-surface" onSubmit={(event) => { event.preventDefault(); send(); }}>
               <textarea
                 ref={composer} rows={1} maxLength={30_000} value={draft} aria-label="研究消息"
-                placeholder={attachments.pending ? "补充要求（可选）" : hasMessages ? "继续提问…" : "输入消息或拖入文件…"}
+                placeholder={attachments.pending ? "补充要求（可选）" : hasMessages ? "继续提问…" : "描述研究目标，或拖入论文、谱图和实验数据…"}
                 onChange={(event) => {
                   setDismissedSlash(false);
                   updateDraft(event.target.value);
@@ -602,6 +602,14 @@ export function ResearchAssistantWorkspace({
               </label>
             </div>
             {!desktopAvailable && <p className="research-composer-note">桌面版可配置模型并运行研究技能。</p>}
+            {!hasMessages && <div className="conversation-shortcuts" aria-label="快捷操作"
+              data-hidden={!!draft.trim() || !!attachments.pending || pickerOpen}
+              inert={!!draft.trim() || !!attachments.pending || pickerOpen}>
+              <button type="button" onClick={()=>offerPrompt("帮我查找文献，主题是")}><Icon name="library" size={16}/>查找文献</button>
+              <button type="button" onClick={()=>offerPrompt("我想探究")}><Icon name="flask" size={16}/>设计实验</button>
+              <button type="button" disabled={!canSubmit} onClick={()=>attachments.open()}><Icon name="chart" size={16}/>分析数据</button>
+              <button type="button" onClick={()=>offerPrompt("帮我画出")}><Icon name="molecule" size={16}/>绘制结构</button>
+            </div>}
           </div>
         </div>
       )}

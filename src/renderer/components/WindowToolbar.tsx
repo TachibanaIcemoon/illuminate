@@ -54,6 +54,17 @@ export function WindowToolbar({
       </div>
       {onShowMenu && (
         <nav className="window-menus" aria-label="应用菜单">
+          <button type="button" className="icon-button app-menu-button" aria-label="应用菜单" title="应用菜单"
+            popoverTarget="window-menu-panel"><Icon name="menu" size={17}/></button>
+          <div id="window-menu-panel" popover="auto">
+            {(Object.keys(windowMenuLabels) as WindowMenuRequest["section"][]).map(section => (
+              <button key={section} type="button" onClick={event=>{
+                const {left,top}=event.currentTarget.getBoundingClientRect();
+                event.currentTarget.parentElement?.hidePopover();
+                onShowMenu({section,x:left,y:top});
+              }}>{windowMenuLabels[section]}<Icon name="chevron" size={13}/></button>
+            ))}
+          </div>
           {(Object.keys(windowMenuLabels) as WindowMenuRequest["section"][]).map((section) => (
             <button key={section} type="button" className="window-menu-button" aria-haspopup="menu"
               onMouseDown={(event) => event.preventDefault()}

@@ -1,0 +1,63 @@
+.settings-window:has(.campus-account-panel) {width:min(816px,100%);height:min(692px,100%);}
+.campus-account-panel {color:var(--ink);font-size:13px;}
+.campus-account-panel .settings-section {padding:23px 27px 18px;min-width:0;}
+.campus-account-panel .settings-section-heading {margin-bottom:18px;}
+.campus-account-panel .settings-footer {background:var(--sheet);border-color:var(--sheet-hairline);}
+.campus-account-edit {display:grid;gap:14px;min-width:0;border:0;padding:0;margin:0;}
+.campus-field {display:grid;gap:6px;min-width:0;font-weight:560;}
+.campus-account-edit :is(input:not([type=checkbox]),select) {
+  min-height:37px;padding:8px 11px;background:var(--paper);color:var(--ink);border:1px solid var(--line);
+  border-radius:11px;min-width:0;width:100%;font:400 13px/1.45 var(--font-ui);box-sizing:border-box;
+}
+.campus-account-edit :is(input:not([type=checkbox]),select):focus-visible {
+  border-color:var(--system-blue);box-shadow:0 0 0 3px var(--system-blue-soft);outline:none;
+}
+.campus-account-edit .campus-target {display:grid;min-width:0;gap:7px;padding:10px 13px;background:var(--system-blue-soft);border-radius:14px;}
+.campus-target > div,.campus-forget,.campus-auto,.campus-account-tip,
+.campus-account-actions,.campus-account-summary {display:flex;align-items:center;gap:8px;}
+.campus-target svg,.campus-lock {color:var(--system-blue-strong);}
+.campus-target strong {font-size:12px;font-weight:570;}
+.campus-target > div > span {margin-left:auto;font-size:12px;color:var(--system-blue-strong);}
+.campus-uis-bind {display:grid;gap:7px;margin-top:15px;padding:12px 14px;border-radius:12px;background:var(--system-blue-soft);}
+.campus-uis-bind :is(code,p) {margin:0;font-size:12px;line-height:1.6;overflow-wrap:anywhere;}
+.campus-uis-bind code {color:var(--system-blue-strong);}
+.campus-uis-bind button {justify-self:start;font-size:12px;}
+.campus-account-panel .campus-target input {font:12px var(--font-mono,Consolas,monospace);background:var(--surface);min-height:32px;}
+.campus-target button,.campus-forget button {color:var(--system-blue-strong);font:inherit;font-size:12px;border:none;background:none;padding:3px;border-radius:7px;}
+.campus-target button {margin-left:auto;}
+.campus-target button:hover,.campus-forget button:hover {text-decoration:underline;}
+.campus-account-pair {display:grid;gap:13px;grid-template-columns:repeat(2,minmax(0,1fr));}
+.campus-auto {font-size:13px;cursor:pointer;}
+.campus-auto input[type=checkbox] {width:16px;height:16px;accent-color:var(--system-blue);margin:0;}
+.campus-account-edit details {color:var(--graphite);font-size:12px;}
+.campus-account-edit summary {cursor:pointer;line-height:1.6;}
+.campus-account-edit details[open] .campus-field {margin:8px 0;}
+.campus-account-edit details[open] .campus-auto {margin:10px 0 3px;}
+.campus-account-panel small,.campus-account-tip {font-size:12px;color:var(--muted);line-height:1.7;}
+.campus-account-tip {align-items:flex-start;border-top:1px solid var(--sheet-hairline);padding-top:13px;margin-top:15px;}
+.campus-account-tip svg {flex:none;margin-top:3px;}
+.campus-account-panel p[role] {font-size:12px;margin:10px 0 0;line-height:1.6;}
+.campus-account-warning {color:var(--warning);background:var(--warning-soft);padding:8px 12px;border-radius:11px;}
+.campus-account-ok {color:var(--signal-green);}
+.campus-saved-info {border:1px solid var(--glass-rim);border-radius:17px;background:var(--glass-fill);box-shadow:var(--glass-shadow);padding:16px;}
+.campus-account-summary {gap:12px;}
+.campus-account-summary .campus-lock {display:grid;place-items:center;width:42px;height:42px;border-radius:14px;background:var(--system-blue-soft);flex:none;}
+.campus-account-summary strong {display:block;font-size:14px;overflow-wrap:anywhere;}
+.campus-account-summary span {margin-left:auto;flex:none;padding:4px 10px;border-radius:20px;font-size:12px;background:var(--hover);}
+.campus-account-summary span[data-on=true] {color:var(--signal-green);background:var(--signal-green-soft);}
+.campus-saved-info dl {display:grid;grid-template-columns:auto minmax(0,1fr);gap:11px 24px;line-height:1.5;margin:18px 0;padding-block:15px;border-block:1px solid var(--sheet-hairline);}
+.campus-saved-info dt {color:var(--muted);}
+.campus-saved-info dd {margin:0;overflow-wrap:anywhere;}
+.campus-account-actions,.campus-forget {flex-wrap:wrap;}
+.campus-account-actions button {font-size:12px;}
+.campus-forget {justify-content:flex-end;margin-top:12px;font-size:12px;}
+.campus-forget .campus-remove {color:var(--warning);}
+@media(max-width:690px){
+  .campus-account-pair {grid-template-columns:1fr;}
+  .campus-account-panel .settings-section {padding:16px;}
+}
+@media(prefers-reduced-motion:no-preference){
+  .campus-account-panel :is(.campus-saved-info,.campus-account-edit,.campus-forget) {animation:campus-in .21s var(--ease-pop);}
+  .campus-account-edit :is(select,input:not([type=checkbox])) {transition:border-color .14s,box-shadow .17s;}
+  @keyframes campus-in {from{opacity:0;transform:translateY(4px);}}
+}
