@@ -29,6 +29,7 @@ import {
   type UnifiedExperimentRecord,
 } from "../../../shared/unified-skills/types";
 import { DesignWorkspace } from "../../experiment-subskills/design";
+import { GuidedInquiryStudio } from "./GuidedInquiryStudio";
 import "./experiment.css";
 
 const LazySeparateWorkspace = lazy(() =>
@@ -52,19 +53,28 @@ export interface ExperimentWorkspaceProps extends WorkspaceModuleChromeProps {
   onNavigateWorkspace?: (workspace: string, subpageId?: string) => void;
 }
 
+const PRIMARY_SUBPAGE_TABS: ReadonlyArray<{
+  id: ExperimentSubpageID;
+  label: string;
+  zhLabel: string;
+  icon: IconName;
+}> = [
+  { id: "overview", label: "Overview", zhLabel: "实验探究", icon: "flask" },
+  { id: "design", label: "Design", zhLabel: "配液设计", icon: "compose" },
+  { id: "optimization", label: "Optimization", zhLabel: "贝叶斯优化", icon: "chart" },
+  { id: "separate", label: "Separate", zhLabel: "分离纯化", icon: "molecule" },
+  { id: "history", label: "Research History", zhLabel: "历史记录", icon: "note" },
+];
+
 const SUBPAGE_TABS: ReadonlyArray<{
   id: ExperimentSubpageID;
   label: string;
   zhLabel: string;
   icon: IconName;
 }> = [
-  { id: "overview", label: "Overview", zhLabel: "研究总览", icon: "home" },
+  ...PRIMARY_SUBPAGE_TABS,
   { id: "workflow", label: "Research Workflow", zhLabel: "多智能体流程", icon: "spark" },
   { id: "agents", label: "Agent Management", zhLabel: "智能体管理", icon: "network" },
-  { id: "design", label: "Design", zhLabel: "首轮设计", icon: "flask" },
-  { id: "separate", label: "Separate", zhLabel: "分离纯化", icon: "molecule" },
-  { id: "optimization", label: "Optimization", zhLabel: "贝叶斯优化", icon: "chart" },
-  { id: "history", label: "Research History", zhLabel: "研究历史", icon: "note" },
 ];
 
 const QUICK_RESEARCH_GOALS: readonly string[] = [
@@ -616,43 +626,61 @@ export function ExperimentWorkspace({
           </div>
 
           <div className="experiment-context-controls">
-            {snapshot.experiments.length > 0 && <select
-              className="experiment-select"
-              aria-label="切换当前活跃实验课题"
-              value={activeExperiment?.experimentId ?? ""}
-              onChange={(e) => setSelectedExperimentId(e.target.value)}
-            >
-              {snapshot.experiments.map((exp) => (
-                <option key={exp.experimentId} value={exp.experimentId}>
-                  {exp.title} ({exp.samples.length} 样本)
-                </option>
-              ))}
-            </select>}
-            <button
-              type="button"
-              className="button secondary-button compact-button"
-              onClick={() => setCreatingExperiment((v) => !v)}
-            >
-              {creatingExperiment ? "取消新建" : "＋ 新建实验"}
-            </button>
-            <button
-              type="button"
-              className="button secondary-button compact-button"
-              disabled={Boolean(busyAction)}
-              onClick={() => void handleMigrateLegacy()}
-              title="非破坏性读取历史 ReactionStore 与 HplcStore 数据并导入统一存储"
-            >
-              迁移历史数据
-            </button>
-            {isEmbeddedSubskill && (
-              <details className="focus-details experiment-links">
-                <summary>相关工具</summary>
-                <button type="button" className="button compact-button"
-                  onClick={() => navigateExternalSkill("spectrum", "overview")}>谱图分析</button>
-                <button type="button" className="button compact-button"
-                  onClick={() => selectSubpage("workflow")}>研究流程</button>
-              </details>
+            {activeSubpage !== "overview" && snapshot.experiments.length > 0 && (
+              <select
+                className="experiment-select"
+                aria-label="切换当前活跃实验课题"
+                value={activeExperiment?.experimentId ?? ""}
+                onChange={(e) => setSelectedExperimentId(e.target.value)}
+              >
+                {snapshot.experiments.map((exp) => (
+                  <option key={exp.experimentId} value={exp.experimentId}>
+                    {exp.title}
+                  </option>
+                ))}
+              </select>
             )}
+            <details className="focus-details experiment-links">
+              <summary>更多</summary>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                <button
+                  type="button"
+                  className="button secondary-button compact-button"
+                  onClick={() => selectSubpage("workflow")}
+                >
+                  多智能体流程
+                </button>
+                <button
+                  type="button"
+                  className="button secondary-button compact-button"
+                  onClick={() => selectSubpage("agents")}
+                >
+                  智能体状态
+                </button>
+                <button
+                  type="button"
+                  className="button secondary-button compact-button"
+                  onClick={() => navigateExternalSkill("spectrum", "overview")}
+                >
+                  谱图与 HPLC
+                </button>
+                <button
+                  type="button"
+                  className="button secondary-button compact-button"
+                  onClick={() => setCreatingExperiment((v) => !v)}
+                >
+                  {creatingExperiment ? "取消新建" : "新建课题记录"}
+                </button>
+                <button
+                  type="button"
+                  className="button secondary-button compact-button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => void handleMigrateLegacy()}
+                >
+                  导入历史数据
+                </button>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -690,35 +718,35 @@ export function ExperimentWorkspace({
           </div>
         )}
 
-        <nav className="experiment-subnav" role="tablist" aria-label="Experiment 三级子页面导航">
-          {SUBPAGE_TABS.map((tab) => {
-            const badge =
-              tab.id === "workflow" && snapshot.tasks.length > 0
-                ? String(snapshot.tasks.length)
-                : tab.id === "design" && expDesigns.length > 0
-                  ? String(expDesigns.length)
-                  : tab.id === "optimization" && expCampaigns.length > 0
-                    ? String(expCampaigns.length)
-                    : tab.id === "separate" && expSeparations.length > 0
-                      ? String(expSeparations.length)
-                      : undefined;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={activeSubpage === tab.id}
-                ref={activeSubpage === tab.id ? selectionRef : undefined}
-                data-active={activeSubpage === tab.id}
-                className="experiment-subnav-tab"
-                onClick={() => selectSubpage(tab.id)}
-              >
-                <Icon name={tab.icon} size={14} />
-                <span title={tab.label}>{tab.zhLabel}</span>
-                {badge && <span className="experiment-subnav-badge">{badge}</span>}
-              </button>
-            );
-          })}
+        <nav className="experiment-subnav" role="tablist" aria-label="Experiment 子页面导航">
+          {PRIMARY_SUBPAGE_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeSubpage === tab.id}
+              ref={activeSubpage === tab.id ? selectionRef : undefined}
+              data-active={activeSubpage === tab.id}
+              className="experiment-subnav-tab"
+              onClick={() => selectSubpage(tab.id)}
+            >
+              <Icon name={tab.icon} size={14} />
+              <span title={tab.label}>{tab.zhLabel}</span>
+            </button>
+          ))}
+          {(activeSubpage === "workflow" || activeSubpage === "agents") && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              data-active={true}
+              className="experiment-subnav-tab"
+              onClick={() => selectSubpage(activeSubpage)}
+            >
+              <Icon name={activeSubpage === "workflow" ? "spark" : "network"} size={14} />
+              <span>{activeSubpage === "workflow" ? "多智能体流程" : "智能体管理"}</span>
+            </button>
+          )}
         </nav>
       </header>
 
@@ -790,234 +818,14 @@ export function ExperimentWorkspace({
       ) : (
         <div className="experiment-body">
           {activeSubpage === "overview" && (
-            <>
-              <article className="focus-start experiment-start">
-                <h2>你想研究什么反应？</h2>
-                <p>写下反应物、目标产物和想考察的条件。投料和采用优化建议前需人工确认。</p>
-                <div className="exp-launcher-form">
-                  <div className="exp-launcher-input-row">
-                    <textarea
-                      className="exp-launcher-textarea"
-                      aria-label="输入化学实验研究目标"
-                      value={goalInput}
-                      onChange={(e) => setGoalInput(e.target.value)}
-                      placeholder="例如，研究 HMF 选择性氧化为 DFF，比较温度和反应时间的影响"
-                    />
-                  </div>
-
-                  {previewPlan.length > 0 && <div className="exp-plan-preview">
-                    <strong>预计步骤</strong>
-                    {previewPlan.map((step, index) => (
-                      <span key={step.agentId} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        {index > 0 && <span style={{ opacity: 0.5 }}>→</span>}
-                        <span className="experiment-command-pill">
-                          {index + 1}. {step.agentId}
-                          {step.requiresApproval ? " (需人工审核)" : ""}
-                        </span>
-                      </span>
-                    ))}
-                  </div>}
-
-                  <div className="exp-btn-row focus-start-actions">
-                    <details className="focus-details exp-examples">
-                      <summary>参考示例</summary>
-                      <div className="exp-preset-chips">
-                        {QUICK_RESEARCH_GOALS.map((preset) => (
-                          <button key={preset} type="button" className="exp-chip"
-                            onClick={(event) => {
-                              setGoalInput(preset);
-                              const group = event.currentTarget.closest("details");
-                              if (group) group.open = false;
-                              group?.closest("article")?.querySelector("textarea")?.focus();
-                            }}>
-                            {preset}
-                          </button>
-                        ))}
-                      </div>
-                    </details>
-                    <button
-                      type="button"
-                      className="button primary-button"
-                      disabled={!goalInput.trim() || busyAction === "launch"}
-                      onClick={() => void handleLaunchWorkflow()}
-                    >
-                      <Icon name="spark" size={15} />
-                      {busyAction === "launch" ? "正在启动…" : "开始研究"}
-                    </button>
-                  </div>
-                </div>
-              </article>
-
-              {(activeExperiment || expDesigns.length || expSpectra.length || expCampaigns.length || expSeparations.length) ? (
-              <div className="exp-kpi-grid" aria-label="实验课题核心指标">
-                <button
-                  type="button"
-                  className="exp-kpi-card"
-                  onClick={() => navigateExternalSkill("literature", "search")}
-                >
-                  <span className="exp-kpi-label">关联文献</span>
-                  <span className="exp-kpi-value">
-                    {activeExperiment?.literatureRecordIds.length ?? 0}
-                  </span>
-                  <span className="exp-kpi-meta">
-                    已核验 DOI {activeExperiment?.literatureDois.length ?? 0} 篇
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="exp-kpi-card"
-                  onClick={() => selectSubpage("design")}
-                >
-                  <span className="exp-kpi-label">首轮实验</span>
-                  <span className="exp-kpi-value">{totalDoERuns}</span>
-                  <span className="exp-kpi-meta">
-                    {expDesigns.length} 套方案
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="exp-kpi-card"
-                  onClick={() => navigateExternalSkill("spectrum", "batch-analysis")}
-                >
-                  <span className="exp-kpi-label">定量样品</span>
-                  <span className="exp-kpi-value">{totalQuantSamples}</span>
-                  <span className="exp-kpi-meta">
-                    {bestObservedYield !== undefined
-                      ? `当前最高产率 ${bestObservedYield.toFixed(1)}%`
-                      : "查看批次"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="exp-kpi-card"
-                  onClick={() => selectSubpage("optimization")}
-                >
-                  <span className="exp-kpi-label">贝叶斯优化</span>
-                  <span className="exp-kpi-value">{expCampaigns.length}</span>
-                  <span className="exp-kpi-meta">
-                    {expCampaigns[0]
-                      ? `最新推荐 ${expCampaigns[expCampaigns.length - 1].recommendations.length} 组候选`
-                      : "查看优化任务"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="exp-kpi-card"
-                  onClick={() => selectSubpage("separate")}
-                >
-                  <span className="exp-kpi-label">分离纯化</span>
-                  <span className="exp-kpi-value">{expSeparations.length}</span>
-                  <span className="exp-kpi-meta">
-                    查看纯化方案
-                  </span>
-                </button>
-              </div>
-              ) : null}
-
-              <details className="focus-details exp-lineage-details">
-                <summary>项目数据关联{loading && " · 同步中…"}</summary>
-                <div className="exp-lineage-grid">
-                  <div className="exp-lineage-node">
-                    <div className="exp-lineage-node-head">
-                      <span>1. Project & Tasks</span>
-                      <span>{snapshot.tasks.length} 个任务</span>
-                    </div>
-                    <ul>
-                      <li>Project ID: {snapshot.projectId}</li>
-                      <li>Schema: v{snapshot.schemaVersion}</li>
-                      {snapshot.tasks.slice(-3).map((t) => (
-                        <li key={t.taskId}>
-                          {t.taskId}: {t.status} ({t.steps.length} 步)
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className="exp-lineage-node">
-                    <div className="exp-lineage-node-head">
-                      <span>2. Active Experiment</span>
-                      <span>v{activeExperiment?.version ?? 1}</span>
-                    </div>
-                    {activeExperiment ? (
-                      <ul>
-                        <li>{activeExperiment.title}</li>
-                        <li>ID: {activeExperiment.experimentId}</li>
-                        <li>关联样本: {activeExperiment.samples.length} 个</li>
-                        <li>关联文件: {activeExperiment.fileRefs.length} 份</li>
-                      </ul>
-                    ) : (
-                      <p style={{ margin: 0, fontSize: 11.5, color: "var(--exp-muted)" }}>
-                        暂无活跃实验记录，启动研究目标或保存 DoE 后自动建立。
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="exp-lineage-node">
-                    <div className="exp-lineage-node-head">
-                      <span>3. Design → Samples</span>
-                      <span>{expDesigns.length} 套矩阵</span>
-                    </div>
-                    <ul>
-                      {expDesigns.length === 0 ? (
-                        <li>尚未生成首轮 DoE 矩阵</li>
-                      ) : (
-                        expDesigns.slice(-3).map((d) => (
-                          <li key={d.designId}>
-                            {d.title} ({d.method}, {d.rows.length} runs)
-                          </li>
-                        ))
-                      )}
-                    </ul>
-                  </div>
-
-                  <div className="exp-lineage-node">
-                    <div className="exp-lineage-node-head">
-                      <span>4. Spectrum 定量回填</span>
-                      <span>{expSpectra.length} 批次</span>
-                    </div>
-                    <ul>
-                      {expSpectra.length === 0 ? (
-                        <li>待导入 HPLC / 光谱数据</li>
-                      ) : (
-                        expSpectra.slice(-3).map((s) => (
-                          <li key={s.spectrumResultId}>
-                            {s.title} ({s.batchSummary.quantifiedCount} 样品, 最优{" "}
-                            {s.batchSummary.bestYieldPct ?? "-"}%)
-                          </li>
-                        ))
-                      )}
-                    </ul>
-                  </div>
-
-                  <div className="exp-lineage-node">
-                    <div className="exp-lineage-node-head">
-                      <span>5. BO & Separation</span>
-                      <span>{expCampaigns.length + expSeparations.length} 项</span>
-                    </div>
-                    <ul>
-                      {expCampaigns.slice(-2).map((c) => (
-                        <li key={c.campaignId}>
-                          BO: {c.title} ({c.engine}/{c.acquisition}, 审核:{" "}
-                          {c.humanReview.status})
-                        </li>
-                      ))}
-                      {expSeparations.slice(-2).map((s) => (
-                        <li key={s.separationId}>
-                          纯化: {s.title} ({s.columnPlan.silicaMassG}g 硅胶)
-                        </li>
-                      ))}
-                      {expCampaigns.length === 0 && expSeparations.length === 0 && (
-                        <li>待执行贝叶斯优化或纯化规划</li>
-                      )}
-                    </ul>
-                  </div>
-                </div>
-              </details>
-            </>
+            <GuidedInquiryStudio
+              projectId={effectiveProjectId}
+              projects={projects as never}
+              ai={ai}
+              onNavigateWorkspace={onNavigateWorkspace}
+              onSwitchSubpage={(sub) => selectSubpage(sub)}
+              onRefreshSnapshot={refresh}
+            />
           )}
 
           {activeSubpage === "workflow" && (

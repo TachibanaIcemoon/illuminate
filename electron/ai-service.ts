@@ -113,9 +113,12 @@ export async function generateAIResponse(options: AIGenerationOptions): Promise<
     throw new Error("maxTokens 必须在 1 到 32768 之间。 ");
   }
   const isReasoner = /reasoner/i.test(model);
+  const usesReasoningTokens = isReasoner || /deepseek-v4|glm-5/i.test(model);
   const maxTokens = isReasoner && requestedMaxTokens < 4_096
     ? Math.max(requestedMaxTokens, 4_096)
-    : requestedMaxTokens;
+    : usesReasoningTokens && requestedMaxTokens < 2_560
+      ? Math.max(requestedMaxTokens, 2_560)
+      : requestedMaxTokens;
 
   const headers: Record<string, string> = { "content-type": "application/json" };
   let body: Record<string, unknown>;

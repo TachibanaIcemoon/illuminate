@@ -48,9 +48,15 @@ import type {
   UnifiedLiteratureRecord,
 } from "../src/shared/literature/types.js";
 import type { Paper } from "../src/shared/models.js";
-import { atomicWriteJson } from "./atomic-file.js";
+import type {
+  UniversityPortalConfig,
+  UniversityPortalSessionStatus,
+} from "../src/shared/literature/types.js";
+import { atomicWriteFile, atomicWriteJson } from "./atomic-file.js";
 import type { LibraryStore } from "./library-store.js";
 import { PaperSearchAdapter } from "./paper-search-adapter.js";
+import { ProjectFileStore } from "./project-file-store.js";
+import { UniversityPortalSessionService } from "./university-session.js";
 import { resolveWithinRoot } from "./validation.js";
 
 const MAX_SEARCH_HISTORY = 50;
@@ -83,6 +89,10 @@ interface QueuedTaskRuntimeOptions {
   school?: string;
   savePath?: string;
   folderName?: string;
+  targetProjectId?: string;
+  targetProjectName?: string;
+  targetFolderId?: string;
+  autoImportToPreview?: boolean;
   forceRedownload?: boolean;
 }
 
@@ -187,6 +197,8 @@ function isCnkiRecordOrItem(item: {
 export class LiteratureStore {
   readonly literatureDirectory: string;
   readonly statePath: string;
+  readonly universitySession: UniversityPortalSessionService;
+  private readonly projectFiles: ProjectFileStore;
 
   private stateCache?: LiteratureHubPersistedState;
   private mutationQueue: Promise<void> = Promise.resolve();
@@ -206,6 +218,32 @@ export class LiteratureStore {
   ) {
     this.literatureDirectory = resolveWithinRoot(dataRoot, "Literature");
     this.statePath = resolveWithinRoot(this.literatureDirectory, "literature-hub.v1.json");
+    this.universitySession = new UniversityPortalSessionService(this.literatureDirectory);
+    this.projectFiles = new ProjectFileStore(dataRoot);
+  }
+
+  async universitySessionStatus(): Promise<UniversityPortalSessionStatus> {
+    return this.universitySession.getStatus();
+  }
+
+  async saveUniversityPortal(
+    config: Partial<UniversityPortalConfig>,
+  ): Promise<UniversityPortalSessionStatus> {
+    return this.universitySession.savePortalConfig(config);
+  }
+
+  async openUniversityLogin(options?: {
+    targetUrl?: string;
+    schoolName?: string;
+    portalUrl?: string;
+    proxyTemplate?: string;
+    parentWindow?: import("electron").BrowserWindow | null;
+  }): Promise<UniversityPortalSessionStatus> {
+    return this.universitySession.openLoginWindow(options);
+  }
+
+  async logoutUniversitySession(): Promise<UniversityPortalSessionStatus> {
+    return this.universitySession.logoutSession();
   }
 
   onDownloadEvent(listener: (event: LiteratureDownloadEvent) => void): () => void {
@@ -822,7 +860,11 @@ export class LiteratureStore {
           useEntitledAccess,
           useSciHub,
           status: "queued",
-          stageLabel: "排队等待下载",
+          stageLabel: request.targetProjectName
+            ? `排队等待下载至项目「${request.targetProjectName}」`
+            : "排队等待下载",
+          ...(request.targetProjectId ? { targetProjectId: request.targetProjectId } : {}),
+          ...(request.targetProjectName ? { targetProjectName: request.targetProjectName } : {}),
           ...(record.pdfPath && existsSync(record.pdfPath) ? { pdfPath: record.pdfPath } : {}),
           supplements: record.supplements.map((s) => ({ ...s })),
           attempts: [],
@@ -834,6 +876,10 @@ export class LiteratureStore {
           ...(request.school?.trim() ? { school: request.school.trim() } : {}),
           ...(request.savePath?.trim() ? { savePath: request.savePath.trim() } : {}),
           ...(request.folderName?.trim() ? { folderName: request.folderName.trim() } : {}),
+          ...(request.targetProjectId?.trim() ? { targetProjectId: request.targetProjectId.trim() } : {}),
+          ...(request.targetProjectName?.trim() ? { targetProjectName: request.targetProjectName.trim() } : {}),
+          ...(request.targetFolderId?.trim() ? { targetFolderId: request.targetFolderId.trim() } : {}),
+          autoImportToPreview: request.autoImportToPreview !== false,
           forceRedownload: false,
         });
 
@@ -1185,6 +1231,31 @@ export class LiteratureStore {
             outcome.supplements,
           );
         }
+
+        // University Portal Authenticated Session fallback when entitled access is enabled
+        if (!mainDownloadOk && job.task.useEntitledAccess && !job.controller.signal.aborted) {
+          await this.updateRunningStageLabel(
+            job.task.taskId,
+            "正在通过高校官网认证会话获取全文 PDF…",
+          );
+          const univOutcome = await this.universitySession.downloadAuthenticatedPdf({
+            doi: job.task.doi || enrichedRecord?.doi,
+            pdfUrl: enrichedRecord?.pdfUrl,
+            landingUrl: enrichedRecord?.url,
+            saveRoot,
+            signal: job.controller.signal,
+          });
+          attempts = [...attempts, ...univOutcome.attempts];
+          if (univOutcome.ok && univOutcome.pdfPath) {
+            mainDownloadOk = true;
+            pdfPath = univOutcome.pdfPath;
+            failureClass = undefined;
+            errorMsg = undefined;
+          } else if (univOutcome.needsUserAuth) {
+            failureClass = "needs_user";
+            errorMsg = univOutcome.error || errorMsg;
+          }
+        }
       }
 
       // Open-Access Supporting Information discovery & auto-download for PDF SI <= 50 MB
@@ -1262,9 +1333,24 @@ export class LiteratureStore {
       }
 
       let pdfSha256: string | undefined;
+      let projectSavedPath: string | undefined;
+      const targetProjectId = runtimeOpts?.targetProjectId || job.task.targetProjectId;
+      const targetProjectName = runtimeOpts?.targetProjectName || job.task.targetProjectName;
+
       if (pdfPath && existsSync(pdfPath)) {
         try {
-          pdfSha256 = sha256Hex(await readFile(pdfPath));
+          const pdfBytes = await readFile(pdfPath);
+          pdfSha256 = sha256Hex(pdfBytes);
+
+          if (targetProjectId) {
+            projectSavedPath = await this.filePdfIntoTargetProject({
+              projectId: targetProjectId,
+              pdfBytes,
+              record: currentRecord,
+              fallbackTitle: job.task.title,
+              fallbackDoi: job.task.doi,
+            }).catch(() => undefined);
+          }
         } catch {
           pdfSha256 = undefined;
         }
@@ -1294,19 +1380,28 @@ export class LiteratureStore {
           (s) => s.status === "available",
         ).length;
 
-        const stageLabel = mainDownloadOk
-          ? savedSuppCount > 0
-            ? `全文 PDF 与 ${savedSuppCount} 份 SI 已就绪`
-            : availSuppCount > 0
-              ? `全文 PDF 已就绪（发现 ${availSuppCount} 份可下载 OA SI）`
-              : "全文 PDF 下载完成"
-          : errorMsg || "全文下载未成功";
+        const projectSuffix =
+          mainDownloadOk && projectSavedPath
+            ? ` · 已归档至项目${targetProjectName ? `「${targetProjectName}」` : ""}`
+            : "";
+
+        const stageLabel =
+          (mainDownloadOk
+            ? savedSuppCount > 0
+              ? `全文 PDF 与 ${savedSuppCount} 份 SI 已就绪`
+              : availSuppCount > 0
+                ? `全文 PDF 已就绪（发现 ${availSuppCount} 份可下载 OA SI）`
+                : "全文 PDF 下载完成"
+            : errorMsg || "全文下载未成功") + projectSuffix;
 
         const finishedTask: LiteratureDownloadTask = {
           ...currentTask,
           status,
           stageLabel,
           ...(pdfPath ? { pdfPath } : {}),
+          ...(targetProjectId ? { targetProjectId } : {}),
+          ...(targetProjectName ? { targetProjectName } : {}),
+          ...(projectSavedPath ? { projectSavedPath } : {}),
           supplements: downloadedSupplements,
           attempts,
           ...(isPreprint ? { isPreprint: true } : {}),
@@ -1321,10 +1416,18 @@ export class LiteratureStore {
         let updatedRecord: UnifiedLiteratureRecord | undefined;
         if (recIdx >= 0) {
           const prevRec = state.records[recIdx];
+          const prevProjectIds = prevRec.projectIds ?? [];
+          const nextProjectIds =
+            targetProjectId && mainDownloadOk
+              ? [...new Set([...prevProjectIds, targetProjectId])]
+              : prevProjectIds;
+
           updatedRecord = {
             ...prevRec,
             ...(pdfPath ? { pdfPath } : {}),
             ...(pdfSha256 ? { pdfSha256 } : {}),
+            ...(nextProjectIds.length > 0 ? { projectIds: nextProjectIds } : {}),
+            ...(projectSavedPath ? { projectSavedPath } : {}),
             supplements: this.mergeSupplementLists(prevRec.supplements, downloadedSupplements),
             downloadStatus: mainDownloadOk
               ? anyFailedSupp
@@ -1356,6 +1459,31 @@ export class LiteratureStore {
           type: "updated",
           ...finalUpdate,
         });
+
+        // Automatically import downloaded PDF into Preview library (under project's linked folder if specified)
+        if (
+          mainDownloadOk &&
+          pdfPath &&
+          (Boolean(targetProjectId) || Boolean(runtimeOpts?.targetFolderId)) &&
+          runtimeOpts?.autoImportToPreview !== false
+        ) {
+          try {
+            const imported = await this.openInPreview({
+              recordId: finalUpdate.task.recordId,
+              target: "main",
+              folderId: runtimeOpts?.targetFolderId,
+            });
+            const latestTasks = await this.listDownloads();
+            this.emitDownloadEvent({
+              type: "updated",
+              task: finalUpdate.task,
+              tasks: latestTasks,
+              record: imported.record,
+            });
+          } catch {
+            // Non-fatal if Preview auto-import encounters duplicate or transient lock
+          }
+        }
       }
     } catch (error) {
       const aborted = job.controller.signal.aborted;
@@ -1410,6 +1538,52 @@ export class LiteratureStore {
         });
       }
     }
+  }
+
+  private async filePdfIntoTargetProject(params: {
+    projectId: string;
+    pdfBytes: Buffer;
+    record?: UnifiedLiteratureRecord;
+    fallbackTitle?: string;
+    fallbackDoi?: string;
+  }): Promise<string> {
+    const yearPrefix = params.record?.year ? `[${params.record.year}] ` : "";
+    const firstAuthor = params.record?.authors?.[0]
+      ? `${params.record.authors[0].split(/[,\s]+/)[0]} - `
+      : "";
+    const rawTitle = (params.record?.title || params.fallbackTitle || params.fallbackDoi || "Paper")
+      .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 76);
+    const baseFilename =
+      sanitizeRecordFolderSegment(`${yearPrefix}${firstAuthor}${rawTitle}`) || "paper";
+    const fileName = `${baseFilename}.pdf`;
+
+    // 1. Always write into the project's managed workspace folder (<dataRoot>/Projects/<projectId>/Literature/)
+    const managedProjectRoot = this.projectFiles.root(params.projectId);
+    const managedLitDir = join(managedProjectRoot, "Literature");
+    await mkdir(managedLitDir, { recursive: true });
+    const managedTarget = join(managedLitDir, fileName);
+    await atomicWriteFile(managedTarget, params.pdfBytes, { replace: true });
+
+    // 2. If the user mounted a local disk folder for this project, also save directly there!
+    const boundLocalRoot = await this.projectFiles
+      .resolveBoundRoot(params.projectId)
+      .catch(() => null);
+    if (boundLocalRoot) {
+      try {
+        const localLitDir = join(boundLocalRoot, "Literature");
+        await mkdir(localLitDir, { recursive: true });
+        const localTarget = join(localLitDir, fileName);
+        await atomicWriteFile(localTarget, params.pdfBytes, { replace: true });
+        return localTarget;
+      } catch {
+        // Fall back to managed project path if local folder is read-only
+      }
+    }
+
+    return managedTarget;
   }
 
   private async updateRunningStageLabel(taskId: string, stageLabel: string): Promise<void> {

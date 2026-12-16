@@ -11,6 +11,7 @@ import type {
   LiteratureSupplementItem,
   PaperSearchEnvironmentStatus,
   UnifiedLiteratureRecord,
+  UniversityPortalSessionStatus,
 } from "../../shared/literature/types";
 import type { Paper } from "../../shared/models";
 import { Icon } from "../components/Icon";
@@ -20,6 +21,16 @@ import { downloadIssue } from "../../shared/literature/downloadIssue";
 export interface DownloadsTabProps {
   api?: LiteratureAPI;
   environment?: PaperSearchEnvironmentStatus;
+  universitySession?: UniversityPortalSessionStatus;
+  targetProjectId?: string;
+  targetProjectName?: string;
+  onResolveProjectContext?: () => Promise<{
+    targetProjectId: string;
+    targetProjectName: string;
+    targetFolderId?: string;
+    entitledEnabled: boolean;
+  }>;
+  onOpenProjectWorkspace?: (projectId: string) => void;
   records: readonly UnifiedLiteratureRecord[];
   tasks: readonly LiteratureDownloadTask[];
   papers: readonly Paper[];
@@ -57,6 +68,11 @@ const FAILURE_CLASS_LABELS: Record<
 export function DownloadsTab({
   api,
   environment,
+  universitySession,
+  targetProjectId,
+  targetProjectName,
+  onResolveProjectContext,
+  onOpenProjectWorkspace,
   records,
   tasks,
   findLinkedPreviewPaper,
@@ -81,7 +97,7 @@ export function DownloadsTab({
     environment?.adapterSettings.discoverOaSupplements ?? true,
   );
   const [useEntitledAccess, setUseEntitledAccess] = useState(
-    Boolean(environment?.school.enabled),
+    Boolean(universitySession?.loggedIn || environment?.school.enabled || true),
   );
   const [statusFilter, setStatusFilter] = useState<
     "all" | "active" | "succeeded" | "failed"
@@ -130,6 +146,7 @@ export function DownloadsTab({
 
     setEnqueuing(true);
     try {
+      const ctx = await onResolveProjectContext?.();
       const created = await api.enqueueDownload({
         items: dois.map((doi) => {
           const existing = recordsByDoi.get(normalizeLiteratureDoi(doi));
@@ -145,10 +162,16 @@ export function DownloadsTab({
         discoverOpenAccessSupplements: discoverOaSi,
         useEntitledAccess,
         useSciHub: environment?.adapterSettings.useSciHubFallback ?? false,
+        targetProjectId: ctx?.targetProjectId ?? targetProjectId,
+        targetProjectName: ctx?.targetProjectName ?? targetProjectName,
+        targetFolderId: ctx?.targetFolderId,
+        autoImportToPreview: true,
       });
       onTasksUpdated(created);
       setBatchDoisInput("");
-      setNotice(`已加入 ${created.length} 项文献全文${includeSupplements ? "与补充材料 (SI)" : ""}下载任务。`);
+      setNotice(
+        `已加入 ${created.length} 项文献全文${includeSupplements ? "与补充材料 (SI)" : ""}批量下载任务，完成后自动归档至项目「${ctx?.targetProjectName ?? targetProjectName ?? "当前项目"}」。`,
+      );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
@@ -255,82 +278,13 @@ export function DownloadsTab({
 
   return (
     <>
-      {/* School Entitled Access & Fudan University CARSI Status Card */}
-      <section
-        className="lit-card"
-        aria-label={scrubText("学校订阅认证与复旦大学 CARSI 状态提示卡")}
-      >
-        <div className="lit-section-head">
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <h2 className="lit-section-title">
-              <Icon name="check" size={16} />
-              {scrubText("学校订阅认证 & 复旦大学 CARSI 合规全文获取状态")}
-            </h2>
-            <span
-              className="lit-badge"
-              data-tone={school?.installed ? "green" : "warning"}
-            >
-              桌面扩展: {school?.installed ? "已安装" : "未安装"}
-            </span>
-            <span
-              className="lit-badge"
-              data-tone={school?.enabled ? "blue" : undefined}
-            >
-              机构认证:{" "}
-              {school?.enabled
-                ? scrubText(
-                    `${school.schoolName || "已启用"}${school.carsiEnabled ? " (CARSI)" : ""}`,
-                  )
-                : "未启用（当前仅开放获取 OA 与 API 通道）"}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            className="lit-btn lit-btn-sm lit-btn-soft"
-            onClick={() => onJumpToSettings("school")}
-          >
-            <Icon name="settings" size={13} />
-            前往 Settings → 学校机构认证
-          </button>
-        </div>
-
-        <p className="lit-section-sub">
-          {scrubText(
-            "合规守则：仅通过合法开放获取（PMC / arXiv / Unpaywall / Springer OA）、授权出版社 TDM API 及本人在外部浏览器完成的高校 CARSI / 机构身份订阅权限下载正文与 Supporting Information (SI)。严禁绕过任何访问控制、付费墙或人机验证码；CNKI 严格遵循单用户串行非批量策略（≤ 50 篇/小时）。",
-          )}
-        </p>
-
-        {environment?.adapterSettings.downloadDirectory && (
-          <div className="lit-provenance">
-            <span>
-              当前下载保存目录：
-              <code className="lit-mono">
-                {scrubPath(environment.adapterSettings.downloadDirectory)}
-              </code>
-            </span>
-            <span>
-              并发模式：
-              {environment.adapterSettings.concurrencyMode === "serial"
-                ? "串行稳健模式 (1 线程)"
-                : `受控并行 (${environment.adapterSettings.maxConcurrentDownloads} 线程，CNKI 强制串行)`}
-            </span>
-          </div>
-        )}
-      </section>
-
       {/* Batch Authorized DOI & SI Download Enqueue Panel */}
       <section className="lit-card" aria-label="全文与补充材料下载添加">
         <div className="lit-section-head">
-          <div>
-            <h3 className="lit-section-title">
-              <Icon name="import" size={16} />
-              全文 PDF 与 Supporting Information (SI) 下载队列提交
-            </h3>
-            <p className="lit-section-sub">
-              输入已授权文献的单个或多个 DOI，自动执行五级合法全文漏斗获取，并自动探测 NCBI PMC / Springer Nature 开放获取 SI 或学校授权 SI
-            </p>
-          </div>
+          <h3 className="lit-section-title">
+            <Icon name="import" size={16} />
+            批量 DOI 下载至项目
+          </h3>
         </div>
 
         <textarea
@@ -338,7 +292,7 @@ export function DownloadsTab({
           rows={3}
           value={batchDoisInput}
           onChange={(e) => setBatchDoisInput(e.target.value)}
-          placeholder={"粘贴一个或多个合法授权 DOI（每行或逗号分隔），例如：\n10.1038/s41586-023-06792-0\n10.1038/s41467-023-42501-x"}
+          placeholder={"输入一个或多个 DOI（每行或逗号分隔），例如：\n10.1038/s41586-023-06792-0\n10.1038/s41467-023-42501-x"}
           aria-label="待下载 DOI 列表"
         />
 
@@ -350,7 +304,7 @@ export function DownloadsTab({
                 checked={includeSupplements}
                 onChange={(e) => setIncludeSupplements(e.target.checked)}
               />
-              <span>同时下载补充材料 (Supporting Information / SI)</span>
+              <span>包含补充材料 (SI)</span>
             </label>
 
             <label className="lit-check-label">
@@ -359,7 +313,7 @@ export function DownloadsTab({
                 checked={discoverOaSi}
                 onChange={(e) => setDiscoverOaSi(e.target.checked)}
               />
-              <span>自动探测 PMC / Springer Nature 开放获取 SI</span>
+              <span>开放获取 SI</span>
             </label>
 
             <label className="lit-check-label">
@@ -368,7 +322,7 @@ export function DownloadsTab({
                 checked={useEntitledAccess}
                 onChange={(e) => setUseEntitledAccess(e.target.checked)}
               />
-              <span>允许使用已登录的高校机构订阅通道</span>
+              <span>使用已登录高校账号</span>
             </label>
           </div>
 
@@ -379,7 +333,9 @@ export function DownloadsTab({
             onClick={() => void handleEnqueueBatchDois()}
           >
             <Icon name="import" size={15} />
-            {enqueuing ? "加入队列中…" : "加入下载队列"}
+            {enqueuing
+              ? "提交中…"
+              : `下载至「${scrubText(targetProjectName || "当前项目")}」`}
           </button>
         </div>
       </section>
@@ -490,6 +446,11 @@ export function DownloadsTab({
                       <div className="lit-record-meta" style={{ marginTop: 2 }}>
                         {task.doi && <span className="lit-mono">DOI: {task.doi}</span>}
                         {task.journal && <span>{scrubText(task.journal)}</span>}
+                        {task.targetProjectName && (
+                          <span className="lit-badge" data-tone="blue">
+                            目标项目：{scrubText(task.targetProjectName)}
+                          </span>
+                        )}
                         <span>阶段：{scrubText(failure?.title ?? task.stageLabel)}</span>
                         {failure?.institutionUnavailable && <button className="lit-btn lit-btn-sm" type="button"
                           onClick={()=>onJumpToSettings("school")}>机构服务未就绪 · 检查设置</button>}
@@ -539,6 +500,32 @@ export function DownloadsTab({
                             重试
                           </button>
                         )}
+
+                      {task.failureClass === "needs_user" && api?.openUniversityLogin && (
+                        <button
+                          type="button"
+                          className="lit-btn lit-btn-sm lit-btn-primary"
+                          onClick={() => {
+                            void api.openUniversityLogin?.({
+                              targetUrl: task.doi ? `https://doi.org/${task.doi}` : undefined,
+                            });
+                          }}
+                        >
+                          <Icon name="library" size={12} />
+                          在高校官网窗口认证
+                        </button>
+                      )}
+
+                      {task.projectSavedPath && task.targetProjectId && onOpenProjectWorkspace && (
+                        <button
+                          type="button"
+                          className="lit-btn lit-btn-sm"
+                          onClick={() => onOpenProjectWorkspace(task.targetProjectId!)}
+                        >
+                          <Icon name="folder" size={12} />
+                          在项目中查看
+                        </button>
+                      )}
 
                       {task.pdfPath && api && (
                         <button

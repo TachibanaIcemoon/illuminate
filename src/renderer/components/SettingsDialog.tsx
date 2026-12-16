@@ -45,8 +45,8 @@ const providers: Array<{ id: Provider; label: string }> = [
 ];
 
 const providerModelPresets: Readonly<Record<Provider, readonly string[]>> = {
-  deepseek: ["deepseek-chat", "deepseek-reasoner"],
-  openai: ["gpt-4o", "gpt-4o-mini", "gpt-4.1-mini"],
+  deepseek: ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1017", "glm-5.3", "glm-5.3-flash", "deepseek-chat", "deepseek-reasoner"],
+  openai: ["deepseek-v4.1-flash-1214", "glm-5.3", "glm-5.3-flash", "gpt-4o", "gpt-4o-mini", "gpt-4.1-mini"],
   claude: ["claude-sonnet-4-5", "claude-sonnet-4-20250514"],
   ollama: ["qwen2.5:14b", "llama3.1:8b", "qwen3:8b"],
 };

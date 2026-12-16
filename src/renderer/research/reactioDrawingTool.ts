@@ -12,6 +12,7 @@ const templateSmiles: Record<string, string> = {
 };
 const commonSmiles: Record<string, string> = {
   苯炔: templateSmiles.benzyne, 邻苯炔: templateSmiles.benzyne, 邻位苯炔: templateSmiles.benzyne,
+  本缺: templateSmiles.benzyne, 苯缺: templateSmiles.benzyne,
   苯: "c1ccccc1", 苯环: "c1ccccc1", 萘: "c1ccc2ccccc2c1", 吡啶: "n1ccccc1",
   呋喃: "o1cccc1", 噻吩: "s1cccc1", 环丙烷: "C1CC1", 环戊烷: "C1CCCC1", 环己烷: "C1CCCCC1",
   乙醇: "CCO", 甲醇: "CO", 乙醛: "CC=O", 丙酮: "CC(=O)C", 乙酸: "CC(=O)O",
@@ -35,7 +36,8 @@ export function localReactioRequest(topic: string, drawingSkill = true): Researc
   const name = content.replace(/[。.!！?？]+$/u, "")
     .replace(/(?:\s*(?:的)?\s*(?:二维|2d)?\s*(?:分子结构式|分子结构|分子|结构式|结构|图稿)|\s+(?:ring|molecule|structure))$/iu, "")
     .trim().toLowerCase();
-  if (Object.hasOwn(commonSmiles, name)) return call(commonSmiles[name], name === "苯" ? "苯环" : name);
+  if (Object.hasOwn(commonSmiles, name)) return call(commonSmiles[name],
+    name === "苯" ? "苯环" : (name === "本缺" || name === "苯缺") ? "苯炔" : name);
   if (Object.hasOwn(templateSmiles, name)) return call(templateSmiles[name],
     name === "benzene" ? "苯环" : templateSmiles[name]===templateSmiles.benzyne ? "苯炔" : name);
 

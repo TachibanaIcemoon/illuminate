@@ -55,6 +55,13 @@ import {
   type UnifiedLiteratureRecord,
 } from "../src/shared/literature/types.js";
 import { atomicWriteFile } from "./atomic-file.js";
+import { downloadCampusOrOpenPdf } from "./campus-pdf.js";
+import {
+  federatedSearchPapers,
+  lookupCitationsFederated,
+  searchSnippetsFederated,
+  verifyDoisFederated,
+} from "./federated-literature.js";
 
 const MAX_LOG_ENTRIES = 60;
 const MAX_OA_SUPPLEMENT_BYTES = 256 * 1024 * 1024;
@@ -1172,16 +1179,29 @@ export interface PaperSearchAdapterOptions {
 export class PaperSearchAdapter {
   private readonly runner: PaperSearchCommandRunner;
   private readonly fetchImpl: typeof fetch;
+  private readonly hasCustomRunner: boolean;
+  private readonly hasCustomFetch: boolean;
   private readonly env: NodeJS.ProcessEnv;
   private readonly platform: NodeJS.Platform;
   private readonly logs: PaperSearchLogEntry[] = [];
   private readonly activeControllers = new Set<AbortController>();
 
   constructor(options: PaperSearchAdapterOptions = {}) {
+    this.hasCustomRunner = Boolean(options.runner);
+    this.hasCustomFetch = Boolean(options.fetchImpl);
     this.runner = options.runner ?? defaultSpawnRunner;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.env = options.env ?? process.env;
     this.platform = options.platform ?? process.platform;
+  }
+
+  private hasCliAvailable(settings: LiteratureAdapterSettings): boolean {
+    if (this.hasCustomRunner) return true;
+    return resolvePaperSearchRuntime(settings.customCliPath, this.env, this.platform).installed;
+  }
+
+  private federatedFetch(): typeof fetch | undefined {
+    return this.hasCustomFetch ? this.fetchImpl : undefined;
   }
 
   getRecentLogs(): PaperSearchLogEntry[] {
@@ -2203,6 +2223,18 @@ export class PaperSearchAdapter {
       throw new Error("请输入检索词或 DOI。");
     }
 
+    if (!this.hasCliAvailable(settings) && request.mode !== "cnki") {
+      const t0 = Date.now();
+      const res = await federatedSearchPapers(request, { fetchImpl: this.federatedFetch() });
+      this.pushLog({
+        command: `federated-search "${rawQuery.slice(0, 80)}"`,
+        durationMs: Date.now() - t0,
+        ok: true,
+        summary: `内置五源并联检索返回 ${res.records.length} 篇去重文献（${res.sourcesUsed.join(", ")}）`,
+      });
+      return res;
+    }
+
     const extractedDoi = extractDoiQuery(rawQuery);
     const effectiveMode: LiteratureSearchMode =
       request.mode ?? (extractedDoi ? "doi" : "keyword");
@@ -2542,6 +2574,10 @@ export class PaperSearchAdapter {
       };
     }
 
+    if (!this.hasCliAvailable(settings)) {
+      return verifyDoisFederated(cleaned, { fetchImpl: this.federatedFetch() });
+    }
+
     const toolOut = await this.runTool(settings, "get_paper_by_doi", {
       dois: cleaned,
       platform: "all",
@@ -2591,6 +2627,10 @@ export class PaperSearchAdapter {
     const query = request.query.trim();
     if (!query) {
       throw new Error("请输入正文片段检索关键词或科研问题。");
+    }
+
+    if (!this.hasCliAvailable(settings)) {
+      return searchSnippetsFederated(request, { fetchImpl: this.federatedFetch() });
     }
 
     const configured = await this.isConfigKeyConfigured(settings, "SEMANTIC_SCHOLAR_API_KEY");
@@ -2901,6 +2941,10 @@ export class PaperSearchAdapter {
       throw new Error("请提供 DOI、arXiv ID 或 Paper ID 以追踪引文关系。");
     }
 
+    if (!this.hasCliAvailable(settings)) {
+      return lookupCitationsFederated(request, { fetchImpl: this.federatedFetch() });
+    }
+
     const lookupArgs: Record<string, unknown> = {
       ...(cleanDoi ? { doi: cleanDoi } : {}),
       ...(paperId ? { paperId } : {}),
@@ -3208,17 +3252,45 @@ export class PaperSearchAdapter {
       reviewObj && typeof reviewObj.reason === "string" ? reviewObj.reason : undefined;
 
     attempts.unshift(...publicAttempts);
-    if (!ok && cleanDoi && args.savePath && !args.folderName && !reviewNote) {
-      try {
-        const open=await openIndexedArticle(this.fetchImpl,cleanDoi,args.savePath,options?.signal);
-        if (open) {
-          attempts.push({stage:open.source,status:"ok",message:open.detail});
-          return {ok:true,pdfPath:open.path,attempts,supplements,isPreprint:open.isPreprint,
-            ...(typeof dataObj.runLog==="string"?{runLogDir:dataObj.runLog}:{})};
+    if (!ok && (cleanDoi || paperId) && args.savePath && !args.folderName && !reviewNote) {
+      if (!this.hasCustomRunner) {
+        try {
+          const campus = await downloadCampusOrOpenPdf({
+            doi: cleanDoi || undefined,
+            arxivId: /^10\.48550\/arxiv\.(.+)$/i.exec(cleanDoi)?.[1],
+            pmcid: args.pmcid,
+            saveRoot: args.savePath,
+            useEntitledAccess: args.useEntitledAccess !== false,
+            signal: options?.signal,
+            fetchImpl: this.federatedFetch(),
+          });
+          attempts.push(...campus.attempts);
+          if (campus.ok && campus.pdfPath) {
+            return {
+              ok: true,
+              pdfPath: campus.pdfPath,
+              attempts,
+              supplements,
+              isPreprint: campus.isPreprint,
+              ...(typeof dataObj.runLog === "string" ? { runLogDir: dataObj.runLog } : {}),
+            };
+          }
+        } catch (error) {
+          attempts.push(publicFailure("campus-oa", error));
         }
-        attempts.push({stage:"openalex-oa",status:"skipped",message:"没有匹配的可自动下载的开放全文。"});
-      } catch (error) {
-        attempts.push(publicFailure("openalex-oa",error));
+      }
+      if (cleanDoi) {
+        try {
+          const open=await openIndexedArticle(this.fetchImpl,cleanDoi,args.savePath,options?.signal);
+          if (open) {
+            attempts.push({stage:open.source,status:"ok",message:open.detail});
+            return {ok:true,pdfPath:open.path,attempts,supplements,isPreprint:open.isPreprint,
+              ...(typeof dataObj.runLog==="string"?{runLogDir:dataObj.runLog}:{})};
+          }
+          attempts.push({stage:"openalex-oa",status:"skipped",message:"没有匹配的可自动下载的开放全文。"});
+        } catch (error) {
+          attempts.push(publicFailure("openalex-oa",error));
+        }
       }
     }
     const failureClass = ok ? undefined : classifyDownloadFailure(attempts, out.message);

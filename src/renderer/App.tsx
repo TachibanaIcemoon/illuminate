@@ -23,6 +23,7 @@ import {
 
 import { useLibrary } from "./app/useLibrary";
 import { useLibraryCommands } from "./app/useLibraryCommands";
+import { useLiquidGlassMotion } from "./app/useLiquidGlassMotion";
 import { usePaperTasks } from "./app/usePaperTasks";
 import {
   useWorkspaceHistory,
@@ -33,6 +34,7 @@ import { AssistantPane } from "./components/AssistantPane";
 import { BrandMark } from "./components/BrandMark";
 import { Icon } from "./components/Icon";
 import { LibraryDialog } from "./components/LibraryDialog";
+import { LiquidGlassFilters } from "./components/LiquidGlassFilters";
 import {
   filterPapers,
   mergeImportedPapers,
@@ -106,6 +108,7 @@ export interface AppProps {
 }
 
 export default function App({ slots }: AppProps) {
+  useLiquidGlassMotion();
   const isDataPreview =
     new URLSearchParams(window.location.search).get("dataPreview") === "1";
   const [workspace, setWorkspace] = useState<WorkspaceID>(() => {
@@ -1070,6 +1073,33 @@ export default function App({ slots }: AppProps) {
     scratchDraft,
   ]);
 
+  const newConversationInProject = useCallback(
+    async (targetProjectID: string) => {
+      try {
+        projects.select(targetProjectID);
+        const id = await research.create(targetProjectID);
+        if (!research.selected && scratchDraft.trim()) {
+          research.updateDraft(id, scratchDraft);
+          setScratchDraft("");
+        }
+        navigate("research");
+      } catch (cause) {
+        setNotice({
+          kind: "error",
+          message: cause instanceof Error ? cause.message : "无法在所选项目新建对话。",
+        });
+      }
+    },
+    [
+      projects.select,
+      research.create,
+      research.selected,
+      research.updateDraft,
+      scratchDraft,
+      navigate,
+    ],
+  );
+
   const openResearchRun = useCallback(
     (id: string) => {
       setSelectedResearchRunID(id);
@@ -1423,6 +1453,7 @@ export default function App({ slots }: AppProps) {
 
   return (
     <div className="app-root">
+      <LiquidGlassFilters />
       {splash}
       {fileReview.dialog}
       <WindowToolbar
@@ -1498,6 +1529,9 @@ export default function App({ slots }: AppProps) {
           onCreateFolder={() => editFolder()}
           onEditFolder={editFolder}
           onNewConversation={() => void newConversation()}
+          onNewConversationInProject={(targetProjectID) =>
+            void newConversationInProject(targetProjectID)
+          }
           onSelectConversation={visitThread}
           onEditConversation={(conversation, kind) =>
             setConversationEditor({ kind, conversation })
@@ -1733,6 +1767,7 @@ export default function App({ slots }: AppProps) {
             onOpenInPreview={(paperID, folderID) => {
               void handleOpenInPreview(paperID, folderID);
             }}
+            onCreateLiteratureFolder={createLiteratureFolder}
             onOpenInLiterature={handleOpenInLiterature}
             onGenerateConcepts={
               !research.busy && (!task || task.kind === "concepts")

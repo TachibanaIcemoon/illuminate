@@ -18,6 +18,7 @@ import {
   type LiteratureZoteroSaveRequest,
   type OpenInPreviewRequest,
   type SchoolSetupRequest,
+  type UniversityPortalConfig,
 } from "../src/shared/literature/types.js";
 import type { IPCHandlerOptions } from "./ipc-handlers.js";
 import type { LiteratureStore } from "./literature-store.js";
@@ -128,6 +129,43 @@ export function registerLiteratureHandlers({
     literatureChannels.environment,
     (_event, options?: { validateKeys?: boolean }) =>
       getLiteratureStore().environment(options),
+  );
+
+  handle(literatureChannels.universitySessionStatus, () =>
+    getLiteratureStore().universitySessionStatus(),
+  );
+
+  handle(
+    literatureChannels.saveUniversityPortal,
+    (_event, config: Partial<UniversityPortalConfig>) => {
+      if (!config || typeof config !== "object" || Array.isArray(config)) {
+        throw new Error("高校门户配置参数格式无效。");
+      }
+      return getLiteratureStore().saveUniversityPortal(config);
+    },
+  );
+
+  handle(
+    literatureChannels.openUniversityLogin,
+    (
+      event,
+      options?: {
+        targetUrl?: string;
+        schoolName?: string;
+        portalUrl?: string;
+        proxyTemplate?: string;
+      },
+    ) => {
+      const parentWindow = assertTrustedWindow(event);
+      return getLiteratureStore().openUniversityLogin({
+        ...(options && typeof options === "object" ? options : {}),
+        parentWindow,
+      });
+    },
+  );
+
+  handle(literatureChannels.logoutUniversitySession, () =>
+    getLiteratureStore().logoutUniversitySession(),
   );
 
   handle(

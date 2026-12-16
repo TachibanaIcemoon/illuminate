@@ -100,6 +100,8 @@ export async function initializeApplicationServices({
   }
 
   const { allowMicrophone } = await import("./voice-input.js");
+  const { warmupLocalNeuralAsr } = await import("./local-neural-asr.js");
+  setTimeout(() => warmupLocalNeuralAsr(), 600).unref?.();
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     callback(permission === "media" && "mediaTypes" in details &&
       allowMicrophone(contents, details.isMainFrame, details.mediaTypes));

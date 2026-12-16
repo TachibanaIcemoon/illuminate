@@ -1,8 +1,15 @@
 export const defaultVoiceKey = "F8";
 export const holdDelay = 300;
+export const dedicatedHoldDelay = 45;
+export const tailPaddingMs = 150;
 
 export function voiceKeyAllowed(code: string) {
   return /^(?:F(?:[1-9]|1[0-9]|2[0-4])|Key[A-Z]|Digit[0-9]|Numpad[0-9]|Space|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash|Insert|ScrollLock|Pause|ControlRight|ShiftRight)$/.test(code);
+}
+
+/** Non-character hotkeys that can safely trigger dictation from anywhere in the workspace. */
+export function isDedicatedVoiceKey(code: string) {
+  return /^(?:F(?:[1-9]|1[0-9]|2[0-4])|Insert|ScrollLock|Pause|ControlRight|ShiftRight)$/.test(code);
 }
 
 export function keyCaption(code: string) {
@@ -23,12 +30,25 @@ export function insertSpeech(value: string, start: number, end: number, text: st
   return { value: updated, caret: start + text.length };
 }
 
+const HOMOPHONE_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/封面机(?!器|构|械)|封面肌|封面几|蜂面积|峰面机|峰面集|封面积/, "峰面积"],
+  [/本缺|苯缺/, "苯炔"],
+  [/二本甲酮|二人甲虫|二人甲酮|二苯甲同/, "二苯甲酮"],
+  [/二本甲醇|二人甲醇/, "二苯甲醇"],
+  [/洗脱机(?!器|构|械)|洗脱记/, "洗脱剂"],
+];
+
 // Offer a reviewable alternative for homophones. Never edit the ASR result,
 // the surrounding draft, chemical names or measurements without user input.
 export function speechSuggestion(text: string) {
-  const match = /封面机(?!器|构|械)|蜂面积|峰面机|峰面集|封面积/.exec(text);
-  if (!match) return;
-  return { from: match[0], to: "峰面积", index: match.index };
+  let earliest: { from: string; to: string; index: number } | undefined;
+  for (const [pattern, replacement] of HOMOPHONE_RULES) {
+    const match = pattern.exec(text);
+    if (match && (!earliest || match.index < earliest.index)) {
+      earliest = { from: match[0], to: replacement, index: match.index };
+    }
+  }
+  return earliest;
 }
 
 export function encodeMono(samples: Float32Array) {
@@ -46,5 +66,16 @@ export function encodeMono(samples: Float32Array) {
 export async function toSpeechPCM(audio: Blob) {
   const ctx = new OfflineAudioContext(1, 1, 16000);
   const decoded = await ctx.decodeAudioData(await audio.arrayBuffer());
-  return encodeMono(decoded.getChannelData(0));
+  if (decoded.numberOfChannels <= 1) {
+    return encodeMono(decoded.getChannelData(0));
+  }
+  const channels = decoded.numberOfChannels;
+  const mixed = new Float32Array(decoded.length);
+  for (let ch = 0; ch < channels; ch++) {
+    const data = decoded.getChannelData(ch);
+    for (let i = 0; i < decoded.length; i++) {
+      mixed[i] += data[i] / channels;
+    }
+  }
+  return encodeMono(mixed);
 }

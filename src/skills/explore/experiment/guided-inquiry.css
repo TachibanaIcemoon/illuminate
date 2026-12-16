@@ -1,0 +1,531 @@
+/* ==========================================================================
+   5-Step Guided Experiment Studio — Minimalist macOS 26 Liquid Glass + Codex
+   ========================================================================== */
+
+.gi-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(980px, 100%);
+  margin: 0 auto;
+  padding: 4px 0 36px;
+}
+
+/* Top Bar: 5-Step Segmented Pill Rail + Session Switcher */
+.gi-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gi-stepper {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--lg-rim-border, var(--line));
+  background: var(--lg-capsule-fill, var(--surface));
+  backdrop-filter: var(--lg-blur-card);
+  -webkit-backdrop-filter: var(--lg-blur-card);
+}
+
+.gi-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background 200ms var(--spring-snappy, ease),
+    color 180ms ease,
+    box-shadow 200ms ease;
+}
+
+.gi-step-pill[data-state="active"] {
+  background: var(--surface-solid, #ffffff);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 8%),
+    inset 0 0.5px 0 var(--lg-specular-top, transparent);
+}
+
+:root[data-theme="dark"] .gi-step-pill[data-state="active"] {
+  background: rgb(255 255 255 / 11%);
+}
+
+.gi-step-pill[data-state="done"] {
+  color: var(--ink-secondary, var(--graphite));
+}
+
+.gi-step-num {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 10.5px;
+  font-weight: 650;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.gi-step-pill[data-state="done"] .gi-step-num {
+  color: var(--signal-green);
+  background: color-mix(in srgb, var(--signal-green) 14%, transparent);
+}
+
+.gi-step-pill[data-state="active"] .gi-step-num {
+  color: var(--system-blue);
+  background: color-mix(in srgb, var(--system-blue) 14%, transparent);
+}
+
+/* Topic Input Bar */
+.gi-launcher {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.gi-launcher-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gi-topic-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-solid, var(--paper));
+  color: var(--ink);
+  font-size: 13.5px;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.gi-topic-input:focus {
+  outline: none;
+  border-color: var(--system-blue);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.gi-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gi-preset-chip {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--graphite);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease,
+    transform 160ms var(--spring-snappy, ease);
+}
+
+.gi-preset-chip:hover {
+  background: var(--lg-hover-pill, rgb(0 0 0 / 4%));
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+/* Clean Notices */
+.gi-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--lg-card-bg, var(--surface));
+  color: var(--graphite);
+  font-size: 12.5px;
+}
+
+.gi-notice[data-tone="error"] {
+  border-color: color-mix(in srgb, var(--danger) 32%, var(--line));
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.gi-notice-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.gi-notice-close:hover {
+  opacity: 1;
+}
+
+/* Stage Cards */
+.gi-card {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: gi-card-appear 260ms var(--spring-fluid, ease-out) both;
+}
+
+@keyframes gi-card-appear {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.gi-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gi-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.gi-step-badge {
+  width: 20px;
+  height: 20px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--graphite);
+  background: var(--lg-hover-pill, rgb(0 0 0 / 5%));
+}
+
+.gi-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--graphite);
+  background: var(--lg-hover-pill, rgb(0 0 0 / 4%));
+}
+
+.gi-textarea {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-solid, var(--paper));
+  color: var(--ink);
+  font: 13.5px/1.62 var(--font-ui);
+  resize: vertical;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.gi-textarea:focus {
+  outline: none;
+  border-color: var(--system-blue);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+/* Step 1: Compact Literature List */
+.gi-lit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.gi-lit-item {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.gi-lit-item:hover {
+  background: var(--lg-hover-pill, rgb(0 0 0 / 3%));
+}
+
+.gi-lit-item[data-selected="true"] {
+  background: color-mix(in srgb, var(--system-blue) 6%, transparent);
+  border-color: color-mix(in srgb, var(--system-blue) 18%, transparent);
+}
+
+.gi-lit-title {
+  font-size: 13px;
+  font-weight: 540;
+  color: var(--ink);
+  line-height: 1.38;
+}
+
+.gi-lit-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+/* Round Switcher Pills */
+.gi-round-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.gi-round-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--graphite);
+  font-size: 12px;
+  font-weight: 540;
+  cursor: pointer;
+  transition: all 160ms var(--spring-snappy, ease);
+}
+
+.gi-round-pill[data-active="true"] {
+  color: var(--ink);
+  background: var(--surface-solid, #ffffff);
+  border-color: var(--line-strong);
+  font-weight: 620;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
+}
+
+:root[data-theme="dark"] .gi-round-pill[data-active="true"] {
+  background: rgb(255 255 255 / 11%);
+}
+
+/* Matrix Table */
+.gi-matrix-wrap {
+  overflow-x: auto;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface-solid, var(--surface));
+}
+
+.gi-matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.gi-matrix-table th,
+.gi-matrix-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.gi-matrix-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.gi-matrix-table thead th {
+  background: color-mix(in srgb, var(--paper-subtle) 65%, transparent);
+  color: var(--muted);
+  font-weight: 580;
+  font-size: 11.5px;
+}
+
+.gi-matrix-table tr[data-best="true"] {
+  background: color-mix(in srgb, var(--signal-green) 8%, transparent);
+}
+
+.gi-cell-input {
+  width: 72px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.gi-cell-input:hover {
+  border-color: var(--line-strong);
+}
+
+.gi-cell-input:focus {
+  outline: none;
+  background: var(--surface-solid, var(--paper));
+  border-color: var(--system-blue);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+/* Compact Single-Row Feedback Bar */
+.gi-feedback-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper-subtle) 48%, transparent);
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.gi-feedback-bar[data-drag="true"] {
+  border-color: var(--system-blue);
+  background: var(--system-blue-soft);
+}
+
+.gi-feedback-input {
+  flex: 1 1 220px;
+  min-width: 180px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-solid, var(--paper));
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.gi-feedback-input:focus {
+  outline: none;
+  border-color: var(--system-blue);
+}
+
+/* KPI Strip & Effects */
+.gi-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 700px) {
+  .gi-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.gi-kpi-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-solid) 65%, transparent);
+}
+
+.gi-kpi-box small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.gi-kpi-box strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 16.5px;
+  font-weight: 660;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.gi-summary-box {
+  padding: 11px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper-subtle) 42%, transparent);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.gi-summary-box ul {
+  margin: 6px 0 0;
+  padding-left: 17px;
+  color: var(--graphite);
+}
+
+.gi-effect-row {
+  display: grid;
+  grid-template-columns: 96px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.gi-effect-bar {
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--line-strong) 55%, transparent);
+}
+
+.gi-effect-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--system-blue);
+}
+
+/* Step 5 Action Footer */
+.gi-loop-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.gi-bo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}

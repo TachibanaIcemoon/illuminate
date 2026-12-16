@@ -40,7 +40,7 @@ export const LITERATURE_NAV_EVENT = "illuminate:literature-navigate" as const;
 export const moduleDefinition: SkillModuleDefinition =
   LITERATURE_PLATFORM_MODULE;
 
-export interface LiteratureWorkspaceBaseProps {
+export interface LiteratureWorkspaceBaseProps extends WorkspaceModuleChromeProps {
   api?: LiteratureAPI;
   ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
   papers: readonly Paper[];
@@ -49,6 +49,7 @@ export interface LiteratureWorkspaceBaseProps {
   activeTab?: LiteratureTabID;
   onTabChange?: (tab: LiteratureTabID) => void;
   onOpenInPreview: (paperId: string, folderId?: string) => void;
+  onCreateLiteratureFolder?: (name: string) => PaperFolder;
   onOpenAppSettings?: () => void;
 }
 
@@ -72,6 +73,7 @@ export function LiteratureHubModuleWorkspace({
   activeTab,
   onTabChange,
   onOpenInPreview,
+  onCreateLiteratureFolder,
   onOpenAppSettings,
   ...chrome
 }: LiteratureHubModuleWorkspaceProps) {
@@ -96,7 +98,9 @@ export function LiteratureHubModuleWorkspace({
         activeTab,
         onTabChange,
         onOpenInPreview,
+        onCreateLiteratureFolder,
         onOpenAppSettings,
+        ...chrome,
       }),
     }),
   });

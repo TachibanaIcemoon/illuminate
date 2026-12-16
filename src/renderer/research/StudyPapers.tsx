@@ -11,6 +11,8 @@ interface PaperActions {
   study: StudyRecord;
   writable: boolean;
   expanded?: boolean;
+  projectID?: string;
+  projectName?: string;
   onOpenPaper?: (id: string) => void;
   onDownloads?: (tab?:"settings") => void;
   onDraft?:(value:string)=>void;
@@ -21,11 +23,11 @@ const statusName = {
 };
 const relevance = {direct:"直接相关",related:"相近体系",background:"背景资料"};
 
-export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownloads, onDraft }: PaperActions) {
+export function StudyPapers({ study, writable, expanded, projectID, projectName, onOpenPaper, onDownloads, onDraft }: PaperActions) {
   const { query, sources } = study;
   const [selected, setSelected] = useState<number[]>([]);
   const [supplements, setSupplements] = useState(false);
-  const [institution,setInstitution] = useState(false);
+  const [institution,setInstitution] = useState(true);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
   const [open, setOpen] = useState(expanded ?? study.kind === "search");
@@ -68,8 +70,14 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
     setBusy(true);
     setIssue("");
     try {
-      const added = await api.enqueueDownload(paperDownloadRequest(sources, publicOnly ?? selected,
-        publicOnly ? false : supplements, publicOnly ? false : institution));
+      const baseReq = paperDownloadRequest(sources, publicOnly ?? selected,
+        publicOnly ? false : supplements, publicOnly ? false : institution);
+      const added = await api.enqueueDownload({
+        ...baseReq,
+        targetProjectId: projectID,
+        targetProjectName: projectName,
+        autoImportToPreview: true,
+      });
       if (!added.length) throw new Error("未创建下载任务，请检查来源和下载设置。");
       setTasks(previous => [...added,...previous.filter(p=>!added.some(t=>t.taskId===p.taskId))]);
       setSelected(current=>publicOnly ? current.filter(i=>!publicOnly.includes(i)) : []);

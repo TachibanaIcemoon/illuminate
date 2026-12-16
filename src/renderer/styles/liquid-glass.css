@@ -1,0 +1,962 @@
+/* ==========================================================================
+   OpenAI Codex Layout × OpenHarmony Aesthetics × macOS 26 Liquid Glass
+   Seamless Translucent Sidebar ("侧透主实"), Optical Specular Rim, Spring Motion
+   ========================================================================== */
+
+:root {
+  --shell-inset: 8px;
+  --shell-gap: 4px;
+  --window-radius: 18px;
+  --tool-radius: 14px;
+
+  --dur-press: 100ms;
+  --dur-hover: 150ms;
+  --dur-morph: 260ms;
+
+  --lg-pointer-x: 50vw;
+  --lg-pointer-y: 18vh;
+
+  /* Optical Glass Tokens (Harmony BlurStyle.Regular / macOS 26 Tahoe) */
+  --lg-stage-bg: light-dark(rgb(255 255 255 / 93%), rgb(20 23 30 / 92%));
+  --lg-card-bg: light-dark(rgb(255 255 255 / 80%), rgb(25 29 38 / 74%));
+  --lg-capsule-bg: light-dark(rgb(255 255 255 / 74%), rgb(255 255 255 / 6.5%));
+  --lg-capsule-hover: light-dark(rgb(255 255 255 / 98%), rgb(255 255 255 / 11%));
+  --lg-active-row: light-dark(rgb(255 255 255 / 96%), rgb(255 255 255 / 10.5%));
+  --lg-specular: light-dark(rgb(255 255 255 / 96%), rgb(255 255 255 / 13%));
+  --lg-rim: light-dark(rgb(255 255 255 / 88%), rgb(255 255 255 / 9.5%));
+  --lg-outer-hairline: light-dark(rgb(24 36 49 / 6.5%), rgb(0 0 0 / 55%));
+
+  --lg-stage-shadow:
+    0 1px 3px light-dark(rgb(15 23 42 / 4%), rgb(0 0 0 / 35%)),
+    0 12px 36px -12px light-dark(rgb(15 23 42 / 8%), rgb(0 0 0 / 58%));
+  --lg-row-shadow:
+    0 1px 2.5px light-dark(rgb(15 23 42 / 6.5%), rgb(0 0 0 / 34%)),
+    0 0 0 0.5px light-dark(rgb(24 36 49 / 5%), rgb(255 255 255 / 8%));
+
+  --lg-blur: blur(32px) saturate(1.65);
+  --lg-blur-soft: blur(20px) saturate(1.45);
+  --lg-blur-card: blur(18px) saturate(1.4);
+}
+
+/* Luminous OpenHarmony Snowfield Gray / Tahoe Window Backdrop */
+.app-root {
+  background:
+    radial-gradient(
+      640px circle at var(--lg-pointer-x) var(--lg-pointer-y),
+      light-dark(rgb(255 255 255 / 62%), rgb(56 130 255 / 4.5%)),
+      transparent 68%
+    ),
+    radial-gradient(
+      ellipse 55% 45% at 8% 0%,
+      light-dark(rgb(225 232 244 / 45%), rgb(24 38 68 / 16%)),
+      transparent 82%
+    ),
+    linear-gradient(
+      180deg,
+      light-dark(#F2F4F7, #0C0E13) 0%,
+      light-dark(#ECEEF2, #090B0E) 100%
+    );
+}
+
+/* Reusable Optical Liquid Glass Cards */
+.lg-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--lg-card-bg);
+  box-shadow:
+    inset 0 1px 0 var(--lg-specular),
+    var(--shadow-low);
+  backdrop-filter: var(--lg-blur-card);
+  -webkit-backdrop-filter: var(--lg-blur-card);
+}
+
+/* ==========================================================================
+   Frameless Top Window Bar — Whisper-Clean Codex / HarmonyOS PC Chrome
+   ========================================================================== */
+
+.window-toolbar {
+  height: 38px;
+  min-height: 38px;
+  padding-inline: 10px;
+  gap: 6px;
+}
+
+.window-toolbar-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.window-toolbar-controls .icon-button,
+.window-toolbar-actions .icon-button,
+.window-menu-trigger {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--graphite);
+}
+
+.window-toolbar-controls .icon-button:hover:not(:disabled),
+.window-toolbar-actions .icon-button:hover:not(:disabled),
+.window-menu-trigger:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+/* Declutter top project switcher in titlebar */
+.window-toolbar .workspace-project-bar {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  min-height: 0 !important;
+  gap: 4px !important;
+}
+
+.window-toolbar .workspace-project-bar-label,
+.window-toolbar .workspace-project-bar-folder,
+.window-toolbar .workspace-project-bar-actions > .workspace-project-bar-btn,
+.window-toolbar .workspace-project-bar-actions > .workspace-project-bar-link {
+  display: none !important;
+}
+
+.window-toolbar .workspace-project-bar-select {
+  height: 26px !important;
+  min-width: 110px !important;
+  max-width: 180px !important;
+  padding: 0 8px !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--line) !important;
+  background: var(--lg-capsule-bg) !important;
+  color: var(--graphite) !important;
+  font-size: 12px !important;
+  font-weight: 530 !important;
+}
+
+.window-menu-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  min-width: 132px;
+  border: 1px solid var(--lg-rim);
+  border-radius: 14px;
+  background: var(--lg-stage-bg);
+  box-shadow:
+    inset 0 1px 0 var(--lg-specular),
+    var(--shadow-high);
+  backdrop-filter: var(--lg-blur) url(#lg-optical-refraction);
+  -webkit-backdrop-filter: var(--lg-blur);
+}
+
+.window-menu-popover button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.window-menu-popover button:hover {
+  background: var(--hover);
+}
+
+.window-toolbar .workspace-assistant-toggle,
+.window-toolbar .window-return,
+.window-toolbar .window-detail {
+  height: 27px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--lg-capsule-bg);
+  color: var(--graphite);
+  box-shadow: inset 0 1px 0 var(--lg-specular);
+  font-size: 12px;
+  font-weight: 540;
+}
+
+.window-toolbar .workspace-assistant-toggle:is(:hover, [data-active="true"]) {
+  color: var(--system-blue);
+  background: var(--lg-active-row);
+  border-color: color-mix(in srgb, var(--system-blue) 26%, var(--line));
+}
+
+/* ==========================================================================
+   "侧透主实" Shell Architecture (Codex Desktop × HarmonyOS SideBarContainer)
+   Left sidebar floats seamlessly on window backdrop; right stage is crisp sheet
+   ========================================================================== */
+
+.illuminate-shell {
+  padding: 0 var(--shell-inset) var(--shell-inset) 6px;
+  gap: 6px;
+}
+
+.illuminate-shell[data-navigation="expanded"] {
+  --navigation-width: clamp(236px, 18vw, 262px);
+}
+
+.illuminate-shell[data-navigation="compact"] {
+  --navigation-width: 56px;
+}
+
+/* Seamless borderless frosted sidebar — ZERO outer box clutter */
+.illuminate-shell > .sidebar {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Crisp elevated rounded Main Canvas & Companion Dock */
+.illuminate-shell .workspace-pane > .workspace-surface,
+.illuminate-shell[data-page="research"] .workspace-pane > .workspace-surface,
+.illuminate-shell > .paper-list-pane,
+.illuminate-shell > .workspace-ai-dock[data-open="true"] {
+  border-radius: var(--window-radius);
+  border: 1px solid var(--lg-rim);
+  background: var(--lg-stage-bg);
+  box-shadow:
+    inset 0 1px 0 var(--lg-specular),
+    0 0 0 0.5px var(--lg-outer-hairline),
+    var(--lg-stage-shadow);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+}
+
+/* Unified Tactile Buttons */
+.button {
+  min-height: 32px;
+  padding: 5px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.compact-button {
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.primary-button {
+  border-color: transparent;
+  color: #ffffff;
+  background: var(--system-blue);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 26%),
+    0 2px 8px -2px color-mix(in srgb, var(--system-blue) 42%, transparent);
+}
+
+.primary-button:hover:not(:disabled) {
+  color: #ffffff;
+  background: var(--system-blue-strong);
+}
+
+.secondary-button {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--lg-capsule-bg);
+  box-shadow: inset 0 1px 0 var(--lg-specular);
+}
+
+.secondary-button:hover:not(:disabled) {
+  background: var(--lg-capsule-hover);
+  border-color: var(--line-strong);
+}
+
+/* ==========================================================================
+   OpenAI Codex Left Sidebar — Flat, Orderly, Parallel [项目 | 最近] + 分区
+   ========================================================================== */
+
+.illuminate-shell .sidebar .brand-lockup {
+  min-height: 42px;
+  padding: 4px 12px 6px;
+}
+
+.illuminate-shell .sidebar .brand-lockup .brand-wordmark {
+  font-size: 16.5px;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+}
+
+/* Hide noisy web-preview banner bar in sidebar */
+.sidebar .preview-badge {
+  display: none;
+}
+
+/* Uniform flat top rows: 新对话 / 搜索 / 工具箱 (no noisy boxes or shortcut text) */
+.sidebar .sidebar-new-conversation {
+  padding: 0 6px 1px;
+}
+
+.sidebar .sidebar-new-conversation > .primary-button {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 33px;
+  padding: 4px 10px;
+  gap: 10px;
+  border: 0;
+  border-radius: 9px;
+  color: var(--ink);
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 530;
+}
+
+.sidebar .sidebar-new-conversation > .primary-button > svg {
+  color: var(--graphite);
+}
+
+.sidebar .sidebar-new-conversation > .primary-button:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+/* Hide noisy keyboard shortcut text inside narrow sidebar rows */
+.illuminate-shell .sidebar kbd {
+  display: none;
+}
+
+.illuminate-shell .sidebar .sidebar-find {
+  padding-inline: 6px;
+  gap: 1px;
+  margin-bottom: 6px;
+}
+
+.illuminate-shell .sidebar .sidebar-scroll {
+  padding-inline: 6px;
+}
+
+.illuminate-shell .sidebar :is(.sidebar-find > .sidebar-nav-item, .sidebar-footer > .sidebar-nav-item) {
+  min-height: 33px;
+  padding: 4px 10px;
+  gap: 10px;
+  border: 0;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--graphite);
+}
+
+.illuminate-shell .sidebar :is(.sidebar-find > .sidebar-nav-item, .sidebar-footer > .sidebar-nav-item):hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.illuminate-shell .sidebar .sidebar-footer {
+  padding: 6px;
+  border-top: 0;
+}
+
+/* Side-by-Side Liquid Glass Segmented Switch: [ 项目 | 最近 ] + [ ＋ 分区 ] */
+.codex-nav-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 8px;
+}
+
+.codex-seg {
+  position: relative;
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 2.5px;
+  border-radius: 10px;
+  background: light-dark(rgb(24 36 49 / 5.5%), rgb(255 255 255 / 6%));
+}
+
+.codex-seg-thumb {
+  position: absolute;
+  top: 2.5px;
+  bottom: 2.5px;
+  left: 2.5px;
+  width: calc((100% - 5px) / 2);
+  border-radius: 8px;
+  background: var(--lg-active-row);
+  box-shadow:
+    inset 0 1px 0 var(--lg-specular),
+    0 1px 3px light-dark(rgb(15 23 42 / 9%), rgb(0 0 0 / 42%));
+  pointer-events: none;
+  transition:
+    transform var(--dur-morph) var(--spring-snappy),
+    width var(--dur-morph) var(--spring-snappy);
+}
+
+.codex-seg[data-mode="projects"] .codex-seg-thumb {
+  transform: translateX(0%);
+}
+
+.codex-seg[data-mode="recents"] .codex-seg-thumb {
+  transform: translateX(100%);
+}
+
+.codex-seg[data-mode="parallel"] .codex-seg-thumb {
+  opacity: 0;
+}
+
+.codex-seg[data-mode="parallel"] {
+  gap: 3px;
+}
+
+.codex-seg[data-mode="parallel"] .codex-seg-btn {
+  background: var(--lg-active-row);
+  box-shadow:
+    inset 0 1px 0 var(--lg-specular),
+    0 1px 2px light-dark(rgb(15 23 42 / 7%), rgb(0 0 0 / 32%));
+}
+
+.codex-seg-btn {
+  position: relative;
+  z-index: 1;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--graphite);
+  font-size: 12px;
+  font-weight: 540;
+  text-align: center;
+  white-space: nowrap;
+  transition: color 150ms ease;
+}
+
+.codex-seg-btn[data-active="true"] {
+  color: var(--ink);
+  font-weight: 620;
+}
+
+.codex-new-sec-trigger {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--graphite);
+  font-size: 15px;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.codex-new-sec-trigger:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+/* Inline Section Creator Popover */
+.codex-sec-popover-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 4px 10px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--lg-stage-bg);
+  box-shadow: var(--shadow-medium);
+}
+
+.codex-sec-popover-card input {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.codex-sec-colors {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.codex-dot-choice {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+}
+
+.codex-dot-choice[data-selected="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: 1.5px;
+}
+
+/* Section Headers (置顶 / 分区 / 项目 / 最近) */
+.codex-group {
+  margin: 2px 0 8px;
+}
+
+.codex-group-head {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 4px;
+}
+
+.codex-group-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 590;
+  text-align: left;
+}
+
+.codex-group-toggle:hover {
+  color: var(--ink);
+}
+
+.codex-group-chevron {
+  opacity: 0.6;
+  transition: transform var(--dur-morph) var(--spring-snappy);
+}
+
+.codex-group[data-open="true"] > .codex-group-head .codex-group-chevron {
+  transform: rotate(90deg);
+}
+
+.codex-group-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+}
+
+.codex-group-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codex-group-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.codex-group-head:hover .codex-group-actions,
+.codex-group-head:focus-within .codex-group-actions {
+  opacity: 1;
+}
+
+.codex-group-icon-btn {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.codex-group-icon-btn:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+/* Spring Accordion Collapse */
+.codex-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur-morph) var(--spring-fluid),
+    opacity 160ms ease;
+}
+
+.codex-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.codex-collapse-inner {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Single-Line Project & Conversation Rows */
+.codex-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 1px 2px;
+  border-radius: 9px;
+  transition: background 140ms ease, box-shadow 160ms ease;
+}
+
+.codex-row-wrap:hover {
+  background: var(--hover);
+}
+
+.codex-row-wrap[data-active="true"] {
+  background: var(--lg-active-row);
+  box-shadow:
+    inset 0 1px 0 var(--lg-specular),
+    var(--lg-row-shadow);
+}
+
+.codex-disclosure-btn {
+  width: 20px;
+  height: 30px;
+  flex: 0 0 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px 0 0 7px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.codex-disclosure-btn:hover {
+  color: var(--ink);
+}
+
+.codex-disclosure-btn svg {
+  transition: transform var(--dur-morph) var(--spring-snappy);
+}
+
+.codex-project-node[data-expanded="true"] .codex-disclosure-btn svg {
+  transform: rotate(90deg);
+}
+
+.codex-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 31px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--graphite);
+  font-size: 13px;
+  font-weight: 480;
+  text-align: left;
+}
+
+.codex-project-node .codex-row-main {
+  padding-left: 2px;
+}
+
+.codex-row-wrap:hover .codex-row-main {
+  color: var(--ink);
+}
+
+.codex-row-wrap[data-active="true"] .codex-row-main {
+  color: var(--ink);
+  font-weight: 590;
+}
+
+.codex-row-main > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.codex-row-wrap[data-active="true"] .codex-row-main > svg {
+  color: var(--system-blue);
+}
+
+.codex-row-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codex-row-more {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+  margin-right: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.codex-row-wrap:hover .codex-row-more,
+.codex-row-wrap:focus-within .codex-row-more,
+.codex-row-more[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.codex-row-more:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.codex-nested-threads {
+  margin: 1px 0 5px 15px;
+  padding-left: 7px;
+  border-left: 1px solid var(--line-strong);
+}
+
+.codex-nested-add {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  min-height: 27px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+}
+
+.codex-nested-add:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+/* Context Menu Popover */
+.chat-actions-popup {
+  width: 188px;
+  padding: 5px;
+  border: 1px solid var(--lg-rim);
+  border-radius: 14px;
+  background: var(--lg-stage-bg);
+  box-shadow:
+    inset 0 1px 0 var(--lg-specular),
+    var(--shadow-high);
+  backdrop-filter: var(--lg-blur) url(#lg-optical-refraction);
+  -webkit-backdrop-filter: var(--lg-blur);
+}
+
+.chat-actions-popup > button {
+  min-height: 31px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  gap: 8px;
+}
+
+.chat-actions-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+.chat-actions-label {
+  padding: 4px 10px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   Main Conversation Stage — Calm, Spacious, Zero-Clutter Composer
+   ========================================================================== */
+
+.conversation-main[data-empty="true"] {
+  background: transparent;
+  justify-content: center;
+  padding-bottom: clamp(20px, 9vh, 84px);
+}
+
+.codex-empty-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 22px;
+  text-align: center;
+  animation: lg-fade-up 280ms var(--spring-fluid) both;
+}
+
+.codex-empty-hero h1 {
+  margin: 0;
+  font-size: clamp(22px, 2.3vw, 26px);
+  font-weight: 610;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.illuminate-shell .conversation-main[data-empty="true"] .conversation-composer {
+  padding-inline: max(20px, calc((100% - 700px) / 2));
+}
+
+.illuminate-shell .conversation-composer {
+  padding: 8px max(20px, calc((100% - 750px) / 2)) 20px;
+}
+
+.illuminate-shell .conversation-composer form {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xl);
+  background: var(--surface-raised);
+  box-shadow:
+    inset 0 1px 0 var(--lg-specular),
+    var(--shadow-medium);
+  backdrop-filter: var(--lg-blur-soft);
+  -webkit-backdrop-filter: var(--lg-blur-soft);
+  transition:
+    border-color 160ms ease,
+    box-shadow 200ms ease;
+}
+
+.illuminate-shell .conversation-composer form:focus-within {
+  border-color: color-mix(in srgb, var(--system-blue) 52%, var(--line-strong));
+  box-shadow:
+    inset 0 1px 0 var(--lg-specular),
+    0 0 0 3px var(--focus-ring),
+    var(--shadow-medium);
+}
+
+.illuminate-shell .conversation-composer textarea {
+  padding: 15px 18px 4px;
+  font-size: 14.5px;
+  line-height: 1.6;
+  background: transparent;
+}
+
+/* Streamlined Composer Footer & Native Select Cleanup */
+.composer-workspace {
+  margin-top: 6px;
+  padding-inline: 6px;
+  opacity: 0.78;
+  font-size: 12px;
+}
+
+.composer-workspace:hover {
+  opacity: 1;
+}
+
+.local-permission select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: transparent;
+  padding-right: 2px;
+}
+
+.research-composer-note {
+  display: none;
+}
+
+/* Quick Action Capsule Pills below Empty Composer */
+.codex-suggestion-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+  animation: lg-fade-up 340ms var(--spring-fluid) both;
+}
+
+.codex-pill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--lg-capsule-bg);
+  color: var(--graphite);
+  box-shadow: inset 0 1px 0 var(--lg-specular);
+  font-size: 12.5px;
+  font-weight: 530;
+  backdrop-filter: var(--lg-blur-soft);
+  transition:
+    transform 160ms var(--spring-snappy),
+    background 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.codex-pill-chip > svg {
+  color: var(--muted);
+  transition: color 160ms ease;
+}
+
+.codex-pill-chip:hover {
+  transform: translateY(-1px);
+  color: var(--ink);
+  background: var(--lg-capsule-hover);
+  border-color: var(--line-strong);
+  box-shadow:
+    inset 0 1px 0 var(--lg-specular),
+    var(--shadow-low);
+}
+
+.codex-pill-chip:hover > svg {
+  color: var(--system-blue);
+}
+
+.codex-pill-chip:active {
+  transform: scale(0.97);
+}
+
+/* Clean Message Bubbles */
+.illuminate-shell .conversation-message[data-role="user"] {
+  background: light-dark(#EBEFF6, #1F2532);
+  color: var(--ink);
+  border-radius: 18px 18px 5px 18px;
+}
+
+/* Unified Sub-Workspace Headers (Experiment, Literature, Spectroscopy) */
+.illuminate-shell :is(.experiment-header, .spec-unified-header, .lit-header) {
+  background: transparent;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+@keyframes lg-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

@@ -34,6 +34,7 @@ export interface SearchTabProps {
   records: readonly UnifiedLiteratureRecord[];
   papers: readonly Paper[];
   history: readonly LiteratureSearchHistoryEntry[];
+  targetProjectName?: string;
   externalRequest?: {
     seq: number;
     query?: string;
@@ -98,6 +99,7 @@ export function SearchTab({
   environment,
   records,
   history,
+  targetProjectName,
   externalRequest,
   findLinkedPreviewPaper,
   onRecordsMerged,
@@ -605,14 +607,10 @@ export function SearchTab({
           >
             <Icon name={mode === "natural" ? "spark" : "search"} size={15} />
             {searching
-              ? mode === "natural"
-                ? "DeepSeek 规划并检索中…"
-                : "多源检索中…"
+              ? "检索中…"
               : mode === "doi"
-                ? "精确检索 / 核验 DOI"
-                : mode === "natural"
-                  ? "智能规划检索"
-                  : "开始检索"}
+                ? "检索 DOI"
+                : "检索"}
           </button>
         </form>
 
@@ -915,7 +913,7 @@ export function SearchTab({
 
           <button
             type="button"
-            className="lit-btn lit-btn-sm"
+            className="lit-btn lit-btn-sm lit-btn-primary"
             disabled={
               (selectedRecords.length === 0 && displayedRecords.length === 0) || !api
             }
@@ -928,8 +926,10 @@ export function SearchTab({
             }}
           >
             <Icon name="import" size={13} />
-            批量加入下载队列
-            {selectedRecords.length > 0 ? ` (${selectedRecords.length})` : ""}
+            批量下载至「{scrub(targetProjectName || "当前项目")}」
+            {selectedRecords.length > 0
+              ? ` (${selectedRecords.length} 篇)`
+              : ` (前 ${Math.min(10, displayedRecords.length)} 篇)`}
           </button>
 
           <button

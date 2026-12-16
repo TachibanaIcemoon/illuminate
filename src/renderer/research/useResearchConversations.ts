@@ -625,7 +625,7 @@ export function useResearchConversations(options: ResearchOptions) {
             if (conversation.mode !== "workspace" || prior.localOnly)
               throw Error("当前对话未允许联网下载或保存资料。");
             setStatus("提交所选文献");
-            const jobs = await waitForOperation(api.literature.enqueueDownload(paperDownloadRequest(prior.sources,indices,false,wantsInstitution(topic))),signal);
+            const jobs = await waitForOperation(api.literature.enqueueDownload(paperDownloadRequest(prior.sources,indices,false,!/仅公开|不要.*(?:学校|机构)/.test(topic))),signal);
             if (!jobs.length) throw Error("下载队列没有接收任务，请查看文献下载设置。");
             await updateMessage(conversationID,response.id,m=>({...m,model:undefined,skillID:"literature",state:"complete",
               content:"已将 "+jobs.length+" 篇论文加入下载列表。可在文献卡片查看进度，全文就绪后点「阅读 PDF」。",
@@ -1054,6 +1054,7 @@ export function useResearchConversations(options: ResearchOptions) {
           skill?.id === "terminal" || next.context?.kind === "terminal"
             ? "处理终端与命令行操作时：需要运行命令时直接调用 terminal_run_command（省略 sessionId 时自动在当前焦点 PowerShell/CMD/SSH 终端实时执行并返回真实输出与退出码）；需要查看当前终端输出时调用 terminal_read_output。严禁虚构命令执行结果。"
             : "",
+          "文献深度调研自主策略（已接入校园网/EasyConnect VPN 与五源并联检索引擎 OpenAlex / EuropePMC / arXiv / PubMed / Crossref）：当用户要求深入检索、对比或调研文献时，放开手使用 paper_search_query 从多个互补英文关键词角度（如核心反应物/方法、催化机理、近三年高被引进展）发起多轮检索，必要时用 paper_citations 顺藤摸瓜追踪关键论文的施引与参考文献、用 paper_verify_doi 核验 DOI；若用户明确要求下载全文且处于可读写模式，调用 paper_download（默认开启 useEntitledAccess:true 走校园网/VPN 与 OA 通道）。严禁编造未在工具回执中出现的文献或 DOI。",
           planReaction ? reactionPlanningPrompt : "",
           localProposal ? "应用会在答复前附上这份候选或初探草案。请补充仍需确认的假设、适用范围和验证方法。\n" + localProposal : "",
         ].filter(Boolean).join("\n");
@@ -1244,7 +1245,7 @@ export function useResearchConversations(options: ResearchOptions) {
           return;
         }
 
-        for (let step = 0; step < 7; step += 1) {
+        for (let step = 0; step < 14; step += 1) {
           signal.throwIfAborted();
           setStatus("正在生成回复");
           let streamed = "";

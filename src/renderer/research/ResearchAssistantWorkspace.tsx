@@ -23,6 +23,11 @@ import {
   skillDraft, type ConversationSkill,
 } from "./conversationSkills";
 import { HplcConversationCard } from "./HplcConversationCard";
+import {
+  GUIDED_INQUIRY_HANDOFF_EVENT,
+  GUIDED_INQUIRY_HANDOFF_KEY,
+  type GuidedInquiryHandoffPayload,
+} from "../../skills/explore/experiment/GuidedInquiryStudio";
 import { StudyCard } from "./StudyCard";
 import { OutputCards } from "./OutputCards";
 import { previewWorkspacePath, WorkspaceFolder } from "./WorkspaceFolder";
@@ -430,10 +435,48 @@ export function ResearchAssistantWorkspace({
                 hplcAPI={hplcAPI}
                 studyCard={<><OutputCards message={message} projectID={message.sourceProjectID ?? projectID} onNavigate={onNavigate}/>
                   {message.study && <StudyCard message={message}
+                  projectID={message.sourceProjectID ?? projectID}
+                  projectName={selectedProject?.name}
                   onDetail={()=>onNavigate("research-runs",message.id,"study",projectID)}
                   onDownloads={tab=>onNavigate("literature",undefined,tab??"downloads",projectID)}
                   onSave={mode === "workspace" && !projectUnavailable ? () => controller.saveStudy(selected.id, message.id) : undefined}
                   onContinue={selected.messages.at(-1) === message && !draft.trim() && !controller.busy ? offerPrompt : undefined}
+                  onSubmitPrompt={selected.messages.at(-1) === message && !controller.busy ? (promptText) => {
+                    void run(() => controller.send(selected.id, promptText));
+                  } : undefined}
+                  onOpenGuidedStudio={(payload) => {
+                    const handoff: GuidedInquiryHandoffPayload = {
+                      topic: payload.topic,
+                      naturalLanguagePlan: payload.naturalLanguagePlan,
+                      autoGenerateMatrix: payload.autoGenerateMatrix,
+                      literature: (message.study?.sources ?? []).map((src, sIdx) => ({
+                        id: src.recordId || src.paperId || src.doi || `src-${sIdx + 1}`,
+                        title: src.title,
+                        authors: [],
+                        journal: src.journal,
+                        year: src.year,
+                        doi: src.doi,
+                        url: src.url,
+                        abstract: src.abstract,
+                        relevance: src.relevance ?? "related",
+                        selected: sIdx < 5,
+                      })),
+                    };
+                    try {
+                      window.sessionStorage.setItem(
+                        GUIDED_INQUIRY_HANDOFF_KEY,
+                        JSON.stringify(handoff),
+                      );
+                    } catch {
+                      // ignore storage quota errors
+                    }
+                    onNavigate("experiment", undefined, "overview", projectID);
+                    setTimeout(() => {
+                      window.dispatchEvent(
+                        new CustomEvent(GUIDED_INQUIRY_HANDOFF_EVENT, { detail: handoff }),
+                      );
+                    }, 40);
+                  }}
                   onAttach={selected.messages.at(-1) === message && mode === "workspace" && !controller.busy && !draftInvocation
                     ? () => attachments.open("hplc") : undefined}
                   onOpenPaper={(id) => onNavigate("library", id, undefined, projectID)}
@@ -443,7 +486,10 @@ export function ResearchAssistantWorkspace({
                 onOpenHplcBatch={(batchID,chart) => onNavigate("hplc", batchID,chart?"curve:"+message.id:"hplc", projectID)} />
             )) : (
               <div className="conversation-start">
-                <BrandMark variant="lockup" size={64} />
+                <div className="codex-empty-hero">
+                  <BrandMark variant="icon" size={42} />
+                  <h1>今天想探究什么？</h1>
+                </div>
               </div>
             )}
           </div>
@@ -601,6 +647,42 @@ export function ResearchAssistantWorkspace({
                 <Icon name="chevron" size={12}/>
               </label>
             </div>
+            {!hasMessages && (
+              <div className="codex-suggestion-pills" role="group" aria-label="快捷入口">
+                <button
+                  type="button"
+                  className="codex-pill-chip"
+                  onClick={() => onNavigate("experiment", undefined, "overview", projectID)}
+                >
+                  <Icon name="flask" size={14} />
+                  <span>设计实验</span>
+                </button>
+                <button
+                  type="button"
+                  className="codex-pill-chip"
+                  onClick={() => onNavigate("literature", undefined, "search", projectID)}
+                >
+                  <Icon name="library" size={14} />
+                  <span>文献下载</span>
+                </button>
+                <button
+                  type="button"
+                  className="codex-pill-chip"
+                  onClick={() => onNavigate("spectroscopy", undefined, "hplc-analysis", projectID)}
+                >
+                  <Icon name="chart" size={14} />
+                  <span>HPLC 分析</span>
+                </button>
+                <button
+                  type="button"
+                  className="codex-pill-chip"
+                  onClick={() => onNavigate("drawing", undefined, undefined, projectID)}
+                >
+                  <Icon name="molecule" size={14} />
+                  <span>结构绘制</span>
+                </button>
+              </div>
+            )}
             {!desktopAvailable && <p className="research-composer-note">桌面版可配置模型并运行研究技能。</p>}
           </div>
         </div>

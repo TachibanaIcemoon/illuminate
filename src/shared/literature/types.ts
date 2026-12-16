@@ -123,6 +123,10 @@ export interface UnifiedLiteratureRecord {
   previewPaperId?: string;
   /** Linked Paper.ids in Preview for PDF Supporting Information files */
   previewSupplementPaperIds?: string[];
+  /** Project IDs into which this paper's PDF has been filed */
+  projectIds?: string[];
+  /** Latest project-local saved PDF path */
+  projectSavedPath?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -349,6 +353,13 @@ export interface LiteratureDownloadEnqueueRequest {
   school?: string;
   savePath?: string;
   folderName?: string;
+  /** Target project ID so downloaded PDFs are automatically saved into the project folder */
+  targetProjectId?: string;
+  targetProjectName?: string;
+  /** Target Preview folder ID linked to the project */
+  targetFolderId?: string;
+  /** Automatically import downloaded PDF into Preview library under targetFolderId */
+  autoImportToPreview?: boolean;
 }
 
 export interface LiteratureDownloadAttempt {
@@ -380,6 +391,9 @@ export interface LiteratureDownloadTask {
   status: LiteratureDownloadTaskStatus;
   stageLabel: string;
   pdfPath?: string;
+  targetProjectId?: string;
+  targetProjectName?: string;
+  projectSavedPath?: string;
   supplements: LiteratureSupplementItem[];
   attempts: LiteratureDownloadAttempt[];
   isPreprint?: boolean;
@@ -663,8 +677,30 @@ export interface SchoolSetupResult {
   }>;
 }
 
+export interface UniversityPortalConfig {
+  schoolName: string;
+  portalUrl: string;
+  /** Optional EZProxy / WebVPN URL template, e.g. https://ezproxy.univ.edu.cn/login?url={url} */
+  proxyTemplate?: string;
+}
+
+export interface UniversityPortalSessionStatus {
+  loggedIn: boolean;
+  schoolName: string;
+  portalUrl: string;
+  proxyTemplate?: string;
+  cookieCount: number;
+  authenticatedDomains: string[];
+  windowOpen: boolean;
+  lastLoginAt?: string;
+}
+
 export const literatureChannels = {
   environment: "literature:environment",
+  universitySessionStatus: "literature:university-session-status",
+  saveUniversityPortal: "literature:save-university-portal",
+  openUniversityLogin: "literature:open-university-login",
+  logoutUniversitySession: "literature:logout-university-session",
   saveAdapterSettings: "literature:save-adapter-settings",
   pickDownloadDirectory: "literature:pick-download-directory",
   pickCliExecutable: "literature:pick-cli-executable",
@@ -713,6 +749,15 @@ export const literatureChannels = {
 
 export interface LiteratureAPI {
   environment(options?: { validateKeys?: boolean }): Promise<PaperSearchEnvironmentStatus>;
+  universitySessionStatus?(): Promise<UniversityPortalSessionStatus>;
+  saveUniversityPortal?(config: Partial<UniversityPortalConfig>): Promise<UniversityPortalSessionStatus>;
+  openUniversityLogin?(options?: {
+    targetUrl?: string;
+    schoolName?: string;
+    portalUrl?: string;
+    proxyTemplate?: string;
+  }): Promise<UniversityPortalSessionStatus>;
+  logoutUniversitySession?(): Promise<UniversityPortalSessionStatus>;
   saveAdapterSettings(patch: Partial<LiteratureAdapterSettings>): Promise<LiteratureAdapterSettings>;
   pickDownloadDirectory(): Promise<string | null>;
   pickCliExecutable(): Promise<string | null>;

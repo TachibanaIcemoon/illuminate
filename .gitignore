@@ -18,6 +18,7 @@ engines/
 docs/maintenance/
 environment-deployment/
 resources/atomic-runtime/
+resources/speech-models/
 resources/wavefunction-engine/*.exe
 resources/wavefunction-engine/*.dll
 resources/wavefunction-engine/bader/*.exe

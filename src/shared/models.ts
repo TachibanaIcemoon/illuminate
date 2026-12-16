@@ -77,7 +77,7 @@ export interface ProviderConfiguration {
   model: string;
 }
 
-export type VoiceEngine = "windows" | "deepseek";
+export type VoiceEngine = "sensevoice" | "windows" | "deepseek";
 
 export interface Preferences {
   provider: Provider;

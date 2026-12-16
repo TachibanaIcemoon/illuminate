@@ -24,8 +24,13 @@ import {
   type LiteratureTabID,
   type PaperSearchEnvironmentStatus,
   type UnifiedLiteratureRecord,
+  type UniversityPortalSessionStatus,
 } from "../../shared/literature/types";
 import type { Paper, PaperFolder, Preferences } from "../../shared/models";
+import type {
+  WorkspaceModuleChromeProps,
+  WorkspaceProjectBarProject,
+} from "../modules/shared/WorkspaceProjectBar";
 import { Icon, type IconName } from "../components/Icon";
 import { CitationsTab } from "./CitationsTab";
 import {
@@ -39,9 +44,10 @@ import "./literature.css";
 import { LiteratureSettingsTab } from "./LiteratureSettingsTab";
 import { MetricsTab } from "./MetricsTab";
 import { SearchTab } from "./SearchTab";
+import { UniversityPortalBar } from "./UniversityPortalBar";
 import { ZoteroTab } from "./ZoteroTab";
 
-export interface LiteratureWorkspaceProps {
+export interface LiteratureWorkspaceProps extends WorkspaceModuleChromeProps {
   api?: LiteratureAPI;
   ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
   papers: readonly Paper[];
@@ -50,6 +56,7 @@ export interface LiteratureWorkspaceProps {
   activeTab?: LiteratureTabID;
   onTabChange?: (tab: LiteratureTabID) => void;
   onOpenInPreview: (paperId: string, folderId?: string) => void;
+  onCreateLiteratureFolder?: (name: string) => PaperFolder;
   onOpenAppSettings?: () => void;
 }
 
@@ -83,7 +90,12 @@ export function LiteratureWorkspace({
   activeTab: controlledTab,
   onTabChange,
   onOpenInPreview,
+  onCreateLiteratureFolder,
   onOpenAppSettings,
+  projects,
+  projectID,
+  onCreateProject,
+  onOpenProjectWorkspace,
 }: LiteratureWorkspaceProps) {
   const blindReview = useSyncExternalStore(
     subscribeBlindReviewState,
@@ -116,13 +128,25 @@ export function LiteratureWorkspace({
 
   // Shared Literature state
   const [environment, setEnvironment] = useState<PaperSearchEnvironmentStatus>();
+  const [universitySession, setUniversitySession] =
+    useState<UniversityPortalSessionStatus>();
   const [records, setRecords] = useState<UnifiedLiteratureRecord[]>([]);
   const [downloads, setDownloads] = useState<LiteratureDownloadTask[]>([]);
   const [history, setHistory] = useState<LiteratureSearchHistoryEntry[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string>();
   const [targetPreviewFolderId, setTargetPreviewFolderId] = useState<string>("");
+  const [targetProjectId, setTargetProjectId] = useState<string>(
+    () => projects?.selectedID ?? projectID ?? "default-workspace",
+  );
   const [globalError, setGlobalError] = useState<string>();
   const [drawerBusy, setDrawerBusy] = useState(false);
+
+  useEffect(() => {
+    const incoming = projects?.selectedID ?? projectID;
+    if (incoming) {
+      setTargetProjectId(incoming);
+    }
+  }, [projects?.selectedID, projectID]);
 
   // Cross-tab navigation requests
   const navSeqRef = useRef(0);
@@ -223,13 +247,35 @@ export function LiteratureWorkspace({
     }
   }, [api]);
 
-  // Initial load
+  const refreshUniversitySession = useCallback(async () => {
+    if (!api?.universitySessionStatus) return;
+    try {
+      const status = await api.universitySessionStatus();
+      setUniversitySession(status);
+    } catch {
+      // optional outside Electron main runtime
+    }
+  }, [api]);
+
+  // Initial load + refresh university session when window regains focus
   useEffect(() => {
     if (!api) return;
     void refreshEnvironment(false);
+    void refreshUniversitySession();
     void refreshDownloadsAndRecords();
     void refreshHistory();
-  }, [api, refreshDownloadsAndRecords, refreshEnvironment, refreshHistory]);
+    const onFocus = () => {
+      void refreshUniversitySession();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [
+    api,
+    refreshDownloadsAndRecords,
+    refreshEnvironment,
+    refreshHistory,
+    refreshUniversitySession,
+  ]);
 
   // Listen to live download progress events & trigger 1-click auto Open in Preview
   useEffect(() => {
@@ -245,6 +291,16 @@ export function LiteratureWorkspace({
         (completedTask.status === "succeeded" || completedTask.status === "partial") &&
         completedTask.pdfPath
       ) {
+        if (completedTask.targetProjectId) {
+          window.dispatchEvent(
+            new CustomEvent("illuminate:workspace-documents-changed", {
+              detail: {
+                projectID: completedTask.targetProjectId,
+                namespace: "files",
+              },
+            }),
+          );
+        }
         const normDoi = normalizeLiteratureDoi(completedTask.doi);
         const wantsAutoOpen =
           pendingAutoPreviewIdsRef.current.has(completedTask.recordId) ||
@@ -413,6 +469,64 @@ export function LiteratureWorkspace({
     [api, mergeRecordsList, onOpenInPreview, papers, targetPreviewFolderId],
   );
 
+  const resolveTargetProjectContext = useCallback(async () => {
+    const activeProject = projects?.projects.find((p) => p.id === targetProjectId) as
+      | (WorkspaceProjectBarProject & { paperFolderIDs?: readonly string[] })
+      | undefined;
+    const projectName = activeProject?.name || "默认工作区";
+    let folderId = targetPreviewFolderId || activeProject?.paperFolderIDs?.[0];
+
+    if (!folderId && activeProject && onCreateLiteratureFolder) {
+      try {
+        const folderName =
+          activeProject.id === "default-workspace"
+            ? "默认工作区文献"
+            : `${activeProject.name} · 文献`;
+        const createdFolder = onCreateLiteratureFolder(folderName);
+        folderId = createdFolder.id;
+        const ctrlWithFolders = projects as
+          | (typeof projects & {
+              togglePaperFolder?: (
+                projectId: string,
+                folderId: string,
+                include: boolean,
+              ) => Promise<void> | void;
+            })
+          | undefined;
+        if (
+          ctrlWithFolders?.togglePaperFolder &&
+          !(activeProject.paperFolderIDs ?? []).includes(createdFolder.id)
+        ) {
+          await ctrlWithFolders.togglePaperFolder(
+            activeProject.id,
+            createdFolder.id,
+            true,
+          );
+        }
+      } catch {
+        // Folder auto-binding is best-effort
+      }
+    }
+
+    const entitledEnabled = Boolean(
+      universitySession?.loggedIn || environment?.school.enabled,
+    );
+
+    return {
+      targetProjectId,
+      targetProjectName: projectName,
+      targetFolderId: folderId,
+      entitledEnabled,
+    };
+  }, [
+    environment?.school.enabled,
+    onCreateLiteratureFolder,
+    projects,
+    targetPreviewFolderId,
+    targetProjectId,
+    universitySession?.loggedIn,
+  ]);
+
   const handleDownloadRecord = useCallback(
     async (record: UnifiedLiteratureRecord, openInPreviewAfter = false) => {
       if (!api) return;
@@ -423,6 +537,7 @@ export function LiteratureWorkspace({
         if (normDoi) pendingAutoPreviewIdsRef.current.add(normDoi);
       }
       try {
+        const ctx = await resolveTargetProjectContext();
         const tasks = await api.enqueueDownload({
           items: [
             {
@@ -439,8 +554,12 @@ export function LiteratureWorkspace({
           includeSupplements: true,
           discoverOpenAccessSupplements:
             environment?.adapterSettings.discoverOaSupplements ?? true,
-          useEntitledAccess: Boolean(environment?.school.enabled),
+          useEntitledAccess: ctx.entitledEnabled,
           useSciHub: environment?.adapterSettings.useSciHubFallback ?? false,
+          targetProjectId: ctx.targetProjectId,
+          targetProjectName: ctx.targetProjectName,
+          targetFolderId: ctx.targetFolderId,
+          autoImportToPreview: true,
         });
         setDownloads((prev) => {
           const map = new Map(prev.map((t) => [t.taskId, t]));
@@ -455,7 +574,7 @@ export function LiteratureWorkspace({
         setGlobalError(err instanceof Error ? err.message : String(err));
       }
     },
-    [api, environment, selectTab],
+    [api, environment, resolveTargetProjectContext, selectTab],
   );
 
   const handleBatchDownloadRecords = useCallback(
@@ -463,6 +582,7 @@ export function LiteratureWorkspace({
       if (!api || batch.length === 0) return;
       setGlobalError(undefined);
       try {
+        const ctx = await resolveTargetProjectContext();
         const tasks = await api.enqueueDownload({
           items: batch.map((record) => ({
             recordId: record.id,
@@ -477,8 +597,12 @@ export function LiteratureWorkspace({
           includeSupplements: true,
           discoverOpenAccessSupplements:
             environment?.adapterSettings.discoverOaSupplements ?? true,
-          useEntitledAccess: Boolean(environment?.school.enabled),
+          useEntitledAccess: ctx.entitledEnabled,
           useSciHub: environment?.adapterSettings.useSciHubFallback ?? false,
+          targetProjectId: ctx.targetProjectId,
+          targetProjectName: ctx.targetProjectName,
+          targetFolderId: ctx.targetFolderId,
+          autoImportToPreview: true,
         });
         setDownloads((prev) => {
           const map = new Map(prev.map((t) => [t.taskId, t]));
@@ -490,7 +614,7 @@ export function LiteratureWorkspace({
         setGlobalError(err instanceof Error ? err.message : String(err));
       }
     },
-    [api, environment, selectTab],
+    [api, environment, resolveTargetProjectContext, selectTab],
   );
 
   const handleQueueDoisFromZotero = useCallback(
@@ -498,11 +622,16 @@ export function LiteratureWorkspace({
       if (!api || dois.length === 0) return;
       setGlobalError(undefined);
       try {
+        const ctx = await resolveTargetProjectContext();
         await api.enqueueDownload({
           items: dois.map((doi) => ({ doi })),
           includeSupplements: true,
           discoverOpenAccessSupplements: true,
-          useEntitledAccess: Boolean(environment?.school.enabled),
+          useEntitledAccess: ctx.entitledEnabled,
+          targetProjectId: ctx.targetProjectId,
+          targetProjectName: ctx.targetProjectName,
+          targetFolderId: ctx.targetFolderId,
+          autoImportToPreview: true,
         });
         await refreshDownloadsAndRecords();
         selectTab("downloads");
@@ -510,7 +639,7 @@ export function LiteratureWorkspace({
         setGlobalError(err instanceof Error ? err.message : String(err));
       }
     },
-    [api, environment, refreshDownloadsAndRecords, selectTab],
+    [api, refreshDownloadsAndRecords, resolveTargetProjectContext, selectTab],
   );
 
   const jumpToSearch = useCallback(
@@ -636,22 +765,22 @@ export function LiteratureWorkspace({
             </span>
           )}
 
-          <button
-            type="button"
-            className="lit-cli-pill"
-            data-ready={api ? String(cliReady) : undefined}
-            onClick={() => jumpToSettings("cli")}
-            title="点击查看或配置外部 PaperSearch CLI 引擎"
-          >
-            <span className="lit-status-dot" />
-            <span>
-              {!api
-                ? "浏览器界面预览"
-                : cliReady
+          {(currentTab === "settings" || !cliReady) && api && (
+            <button
+              type="button"
+              className="lit-cli-pill"
+              data-ready={String(cliReady)}
+              onClick={() => jumpToSettings("cli")}
+              title="PaperSearch 引擎状态"
+            >
+              <span className="lit-status-dot" />
+              <span>
+                {cliReady
                   ? `PaperSearch v${cliVersionLabel} 就绪`
-                  : "未检测到 CLI · 点击配置"}
-            </span>
-          </button>
+                  : "配置检索 CLI"}
+              </span>
+            </button>
+          )}
 
           {api && (
             <button
@@ -675,13 +804,8 @@ export function LiteratureWorkspace({
         {!api && (
           <div className="lit-banner" data-tone="info" role="status">
             <div className="lit-banner-copy">
-              <Icon name="library" size={16} />
-              <div>
-                <strong>浏览器界面预览模式：</strong>
-                <span>
-                  浏览器预览支持浏览 Literature 各模块和离线拆解检索式。跨库检索、期刊指标、引文追踪、PDF/SI 下载与 Zotero 协同请使用已连接 PaperSearch CLI 的 illuminate Windows 桌面版。
-                </span>
-              </div>
+              <Icon name="library" size={15} />
+              <span>当前为浏览器预览模式；高校官网登录与全文批量下载请在桌面版中使用。</span>
             </div>
           </div>
         )}
@@ -702,6 +826,19 @@ export function LiteratureWorkspace({
           </div>
         )}
 
+        {(currentTab === "search" || currentTab === "downloads") && (
+          <UniversityPortalBar
+            api={api}
+            sessionStatus={universitySession}
+            onSessionUpdated={setUniversitySession}
+            projects={projects}
+            targetProjectId={targetProjectId}
+            onTargetProjectChange={setTargetProjectId}
+            onOpenProjectWorkspace={onOpenProjectWorkspace}
+            onCreateProject={onCreateProject}
+          />
+        )}
+
         {currentTab === "search" && (
           <SearchTab
             api={api}
@@ -710,6 +847,10 @@ export function LiteratureWorkspace({
             records={records}
             papers={papers}
             history={history}
+            targetProjectName={
+              projects?.projects.find((p) => p.id === targetProjectId)?.name ||
+              "当前项目"
+            }
             externalRequest={searchNavReq}
             findLinkedPreviewPaper={findLinkedPreviewPaper}
             onRecordsMerged={mergeRecordsList}
@@ -765,6 +906,14 @@ export function LiteratureWorkspace({
           <DownloadsTab
             api={api}
             environment={environment}
+            universitySession={universitySession}
+            targetProjectId={targetProjectId}
+            targetProjectName={
+              projects?.projects.find((p) => p.id === targetProjectId)?.name ||
+              "当前项目"
+            }
+            onResolveProjectContext={resolveTargetProjectContext}
+            onOpenProjectWorkspace={onOpenProjectWorkspace}
             records={records}
             tasks={downloads}
             papers={papers}

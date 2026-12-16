@@ -49,7 +49,7 @@ export const LITERATURE_AGENT_TOOL_DEFINITIONS: Readonly<
   paper_citations:
     '{"doi":"目标文献DOI","paperId":"可选PaperID","arxivId":"可选arXivID","relation":"both|citations|references"} 查询目标文献的真实参考文献（References）与施引文献（Citations）列表。',
   paper_download:
-    '{"items":[{"recordId":"可选文献recordId","doi":"可选DOI","paperId":"可选PaperID","title":"可选标题"}],"includeSupplements":true,"discoverOpenAccessSupplements":true,"useEntitledAccess":false,"folderName":"可选文件夹名"} 在工作区内修改模式下将合法授权文献全文 PDF 与补充材料（SI）加入 PaperSearch 下载队列。',
+    '{"items":[{"recordId":"可选文献recordId","doi":"可选DOI","paperId":"可选PaperID","title":"可选标题"}],"includeSupplements":true,"discoverOpenAccessSupplements":true,"useEntitledAccess":true,"folderName":"可选文件夹名"} 在工作区内修改模式下将开放获取或校园网/EasyConnect VPN 授权文献全文 PDF 与补充材料（SI）加入下载队列。',
   paper_open_in_preview:
     '{"recordId":"文献recordId","target":"main|supplement","supplementId":"可选SI附件id","folderId":"可选Preview文件夹id"} 将已下载或已关联本地 PDF 的 Literature 文献（主文或 SI 补充材料）导入并在相邻的 Preview 阅读器工作区打开。',
 };
@@ -564,9 +564,10 @@ export async function executeLiteratureAgentTool(
         typeof call.arguments.discoverOpenAccessSupplements === "boolean"
           ? call.arguments.discoverOpenAccessSupplements
           : true,
-      ...(typeof call.arguments.useEntitledAccess === "boolean"
-        ? { useEntitledAccess: call.arguments.useEntitledAccess }
-        : {}),
+      useEntitledAccess:
+        typeof call.arguments.useEntitledAccess === "boolean"
+          ? call.arguments.useEntitledAccess
+          : true,
       ...(typeof call.arguments.useSciHub === "boolean"
         ? { useSciHub: call.arguments.useSciHub }
         : {}),

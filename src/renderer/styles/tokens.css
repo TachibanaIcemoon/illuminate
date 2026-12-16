@@ -1,40 +1,103 @@
+/* ==========================================================================
+   Core Design Tokens & Base Reset
+   OpenAI Codex Layout × OpenHarmony Harmony Aesthetics × macOS 26 Liquid Glass
+   ========================================================================== */
+
 :root {
   color-scheme: light dark;
-  --paper: light-dark(#F8FAFF, #08101E);
-  --canvas: light-dark(#EEF3FA, #0D192E);
-  --surface: light-dark(#FFFFFF, #10203A);
-  --surface-raised: light-dark(#FFFFFF, #142847);
-  --ink: light-dark(#0A1D42, #F8FAFC);
-  --graphite: light-dark(#485E80, #B6CAE6);
-  --muted: light-dark(#607699, #97AFD1);
-  --system-blue: light-dark(#1466F2, #3B8BFF);
-  --system-blue-strong: light-dark(#0D50C4, #86B9FF);
-  --system-blue-soft: light-dark(#E8F2FF, #142F55);
-  --ice: light-dark(#18C8F5, #38E8FF);
-  --signal-green: light-dark(#13765B, #62DEBA);
-  --signal-green-soft: light-dark(#E3F6EF, #103C3C);
-  --warning: light-dark(#A43D2D, #FFACA5);
-  --warning-soft: light-dark(#FFF0ED, #3B242E);
-  --line: light-dark(#D8E6FA, #1B3459);
-  --line-strong: light-dark(#BACFEA, #34527B);
-  --hover: light-dark(#EAF3FF, #1A3459);
-  --selection: light-dark(#DCEBFF, #1C4072);
-  --focus: light-dark(#1466F2, #81BAFF);
-  --shadow-low: 0 3px 10px light-dark(rgb(19 66 130 / 7%), rgb(2 8 20 / 20%));
-  --shadow-high: 0 18px 58px light-dark(rgb(10 40 92 / 17%), rgb(0 6 20 / 46%));
-  --font-ui: "Segoe UI Variable", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
-  --radius-small: 5px;
-  --radius-medium: 10px;
+
+  /* 1. Base Surfaces — OpenHarmony Snowfield Gray (#F1F3F5) & Obsidian Dark (#0B0D11) */
+  --canvas: light-dark(#F1F3F6, #0B0D11);
+  --paper: light-dark(#F7F8FA, #111318);
+  --paper-subtle: light-dark(#EAECEF, #171A21);
+  --surface: light-dark(#FFFFFF, #161920);
+  --surface-solid: light-dark(#FFFFFF, #161920);
+  --surface-raised: light-dark(#FFFFFF, #1C2029);
+
+  /* 2. Semantic Ink — High-Contrast, Zero-Glare Typography */
+  --ink: light-dark(#182431, #F1F3F5);
+  --ink-secondary: light-dark(#56616E, #9FA7B4);
+  --graphite: light-dark(#56616E, #9FA7B4);
+  --muted: light-dark(#8993A0, #6C7482);
+  --text-muted: var(--muted);
+
+  /* 3. Brand & Signal Colors — OpenHarmony Cosmos Blue (#0A59F7) & Crisp Signals */
+  --system-blue: light-dark(#0A59F7, #3882FF);
+  --system-blue-strong: light-dark(#0046D1, #66A1FF);
+  --system-blue-soft: light-dark(rgb(10 89 247 / 8.5%), rgb(56 130 255 / 16%));
+  --ice: light-dark(#14A8F8, #38BDF8);
+  --ice-soft: light-dark(rgb(20 168 248 / 10%), rgb(56 189 248 / 15%));
+
+  --signal-green: light-dark(#15803D, #34D399);
+  --signal-green-soft: light-dark(rgb(21 128 61 / 9%), rgb(52 211 153 / 15%));
+  --warning: light-dark(#B45309, #FBBF24);
+  --warning-soft: light-dark(rgb(180 83 9 / 9%), rgb(251 191 36 / 15%));
+  --danger: light-dark(#DC2626, #F87171);
+  --danger-soft: light-dark(rgb(220 38 38 / 9%), rgb(248 113 113 / 15%));
+
+  /* 4. Hairlines & Interactive States */
+  --line: light-dark(rgb(24 36 49 / 7%), rgb(255 255 255 / 7.5%));
+  --line-strong: light-dark(rgb(24 36 49 / 12%), rgb(255 255 255 / 13%));
+  --hover: light-dark(rgb(24 36 49 / 4.5%), rgb(255 255 255 / 6%));
+  --selection: light-dark(rgb(10 89 247 / 10%), rgb(56 130 255 / 20%));
+  --focus: light-dark(#0A59F7, #66A1FF);
+  --focus-ring: light-dark(rgb(10 89 247 / 16%), rgb(56 130 255 / 24%));
+
+  /* 5. Shadows & Depth */
+  --shadow-low:
+    0 1px 2px light-dark(rgb(15 23 42 / 3.5%), rgb(0 0 0 / 32%)),
+    0 4px 14px -2px light-dark(rgb(15 23 42 / 4.5%), rgb(0 0 0 / 38%));
+  --shadow-medium:
+    0 2px 6px light-dark(rgb(15 23 42 / 4%), rgb(0 0 0 / 42%)),
+    0 12px 28px -6px light-dark(rgb(15 23 42 / 7%), rgb(0 0 0 / 54%));
+  --shadow-high:
+    0 8px 20px -4px light-dark(rgb(15 23 42 / 8%), rgb(0 0 0 / 54%)),
+    0 24px 60px -12px light-dark(rgb(15 23 42 / 15%), rgb(0 0 0 / 72%));
+
+  /* 6. Concentric Radii & Typography Scale (Required across all modules) */
+  --radius-small: 8px;
+  --radius-medium: 12px;
   --radius-large: 16px;
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 24px;
+
   --pane-title-size: 15px;
   --body-size: 14px;
   --label-size: 12px;
+
+  --font-ui: "HarmonyOS Sans SC", "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI Variable", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --font-reading: "HarmonyOS Sans SC", "SF Pro Text", "Inter", "PingFang SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Mono", Consolas, monospace;
+
+  /* 7. Gravity & Spring Motion Curves */
+  --spring-snappy: cubic-bezier(0.22, 1.08, 0.36, 1);
+  --spring-fluid: cubic-bezier(0.20, 0.80, 0.20, 1);
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-move: cubic-bezier(0.20, 0.78, 0.22, 1);
+  --motion-press: 100ms;
+  --motion-quick: 150ms;
+  --motion-panel: 240ms;
 }
 
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] {
+  color-scheme: light;
+}
 
-* {
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* ==========================================================================
+   Essential Global Resets & Accessibility Utilities
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -48,7 +111,6 @@ body,
 }
 
 body {
-  overflow: hidden;
   color: var(--ink);
   background: var(--canvas);
   font-family: var(--font-ui);
@@ -56,6 +118,7 @@ body {
   line-height: 1.55;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  overflow: hidden;
 }
 
 button,
@@ -68,7 +131,7 @@ textarea {
 
 button,
 select {
-  cursor: default;
+  cursor: pointer;
 }
 
 button:focus-visible,
@@ -85,7 +148,7 @@ input:disabled,
 select:disabled,
 textarea:disabled {
   cursor: default;
-  opacity: 0.56;
+  opacity: 0.52;
 }
 
 ::selection {
@@ -98,6 +161,7 @@ textarea:disabled {
   width: 1px !important;
   height: 1px !important;
   padding: 0 !important;
+  margin: -1px !important;
   overflow: hidden !important;
   clip: rect(0, 0, 0, 0) !important;
   white-space: nowrap !important;
@@ -109,9 +173,8 @@ textarea:disabled {
   *::before,
   *::after {
     scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
   }
 }
-

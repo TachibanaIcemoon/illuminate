@@ -34,10 +34,22 @@ export function statedFactors(goal: string): DesignFactor[] {
 export async function studyMatrix(goal: string, projectId: string): Promise<StudyMatrix | undefined> {
   const factors = statedFactors(goal);
   if (!factors.length) return;
+  const runCountMatch =
+    /(?:设置|设计|安排|开展|进行|拟设|共|总共|设立|做)\s*(\d{1,2})\s*组(?:反应|实验|条件|平行|筛选)?/i.exec(goal) ??
+    /(\d{1,2})\s*组(?:初筛|初步探索|首轮|探索|筛选)?(?:反应|实验)/i.exec(goal);
+  const explicitRuns = runCountMatch ? Math.min(32, Math.max(2, Number(runCountMatch[1]))) : undefined;
   const { generateDesignPlan } = await import("../../shared/unified-skills/doe-engine");
   const plan = generateDesignPlan({
-    projectId, title: "首轮条件筛选", method: "full_factorial", factors, fixedConditions: [],
-    reagents: [], centerPoints: 0, replicates: 1, randomize: false,
+    projectId,
+    title: "首轮条件筛选",
+    method: explicitRuns ? "latin_hypercube" : "full_factorial",
+    sampleCount: explicitRuns,
+    factors,
+    fixedConditions: [],
+    reagents: [],
+    centerPoints: 0,
+    replicates: 1,
+    randomize: false,
   });
   // Only the explicitly bounded factor grid belongs in the preview. Never take default volumes or reagents.
   return {

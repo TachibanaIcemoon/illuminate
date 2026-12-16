@@ -1,27 +1,18 @@
 /* Translucent navigation and input surfaces around an opaque, high-contrast reading area. */
 :root {
-  --shell-inset: 11px;
-  --shell-gap: 9px;
-  --window-radius: 21px;
-  --ink: light-dark(#12223e,#f6f9ff);
-  --graphite: light-dark(#52637b,#bfd0e6);
-  --muted: light-dark(#64748d,#9eb3cf);
-  --line: light-dark(#e0e9f5,#233d60);
-  --line-strong: light-dark(#cad9ec,#385771);
-  --glass-fill: light-dark(rgb(255 255 255 / 58%),rgb(12 26 46 / 63%));
-  --glass-rim: light-dark(rgb(255 255 255 / 86%),rgb(168 207 248 / 19%));
-  --glass-edge: light-dark(rgb(255 255 255 / 82%),rgb(158 216 255 / 10%));
-  --sheet: light-dark(rgb(255 255 255 / 92%),rgb(10 22 40 / 92%));
-  --sheet-hairline: light-dark(rgb(81 117 169 / 14%),rgb(162 208 255 / 14%));
-  --depth: 0 12px 42px -20px light-dark(rgb(27 71 127 / 23%),rgb(0 0 0 / 56%));
+  --shell-inset: 8px;
+  --shell-gap: 6px;
+  --window-radius: 18px;
+  --glass-fill: light-dark(rgb(255 255 255 / 66%), rgb(20 23 30 / 68%));
+  --glass-rim: light-dark(rgb(255 255 255 / 86%), rgb(255 255 255 / 10%));
+  --glass-edge: light-dark(rgb(255 255 255 / 90%), rgb(255 255 255 / 11%));
+  --sheet: light-dark(rgb(255 255 255 / 92%), rgb(19 22 28 / 92%));
+  --sheet-hairline: light-dark(rgb(24 36 49 / 7%), rgb(255 255 255 / 8%));
+  --depth: 0 10px 32px -14px light-dark(rgb(15 23 42 / 10%), rgb(0 0 0 / 54%));
 }
 
 .app-root {
-  background:
-    radial-gradient(ellipse 43% 68% at 7% -12%, light-dark(#c4e5ff,#143862), transparent 92%),
-    radial-gradient(ellipse 65% 65% at 103% 87%, light-dark(#cdeff8,#123847), transparent 91%),
-    radial-gradient(ellipse at 33% 118%, light-dark(#d7e5ff,#102342), transparent 76%),
-    var(--paper);
+  background: var(--canvas);
 }
 .window-toolbar { min-height: 40px; gap: 10px; font-size: 13px; }
 .window-toolbar .window-menu-button { color:var(--graphite); font-size:13px; }
@@ -236,10 +227,8 @@
 
 /* Conversation */
 .conversation-main[data-empty="true"] {
-  padding-bottom:clamp(12px,7vh,80px);
-  background:
-    radial-gradient(ellipse 56% 50% at 48% 45%,light-dark(rgb(223 242 255 / 54%),rgb(17 77 135 / 24%)), transparent),
-    radial-gradient(ellipse 32% 28% at 72% 31%,light-dark(rgb(192 242 255 / 23%),rgb(17 133 161 / 8%)), transparent);
+  padding-bottom: clamp(16px, 8vh, 76px);
+  background: transparent;
 }
 .illuminate-shell .conversation-main[data-empty="true"] .conversation-start { margin:0 0 19px; }
 .conversation-start .brand-mark { gap:14px; }

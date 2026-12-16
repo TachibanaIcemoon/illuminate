@@ -76,7 +76,7 @@ export function uniqueSources(sources: StudySource[]): StudySource[] {
 
 export function searchTerms(goal: string): string {
   const doi = extractNormalizedDois(goal);
-  if (doi.length === 1) return doi[0];
+  if (doi.length === 1 && goal.trim().length < 90) return doi[0];
   const focus = goal.split(/[。！\n]/)[0].slice(0, 360);
   if (/(?:\bHMF\b|羟甲基糠醛|hydroxymethylfurfural)/i.test(focus) && /氧化|oxidation|DFF|FDCA/i.test(focus)) {
     return ["5-hydroxymethylfurfural", "oxidation", ...(focus.match(/\b(?:DFF|FDCA|FFCA|HMFCA)\b/gi) ?? []).slice(0,2),
@@ -163,8 +163,8 @@ export async function findStudySources(
     progress("检索文献 · " + query);
     try {
       const primary = api.literature.search({
-        query, mode: doiMode ? "doi" : "keyword", maxResults: 16, verifyDois: false,
-        sources: ["openalex", "crossref", "europepmc"], year: plan.year, sortBy: plan.sortBy,
+        query, mode: doiMode ? "doi" : "keyword", maxResults: 24, verifyDois: false,
+        sources: ["openalex", "europepmc", "arxiv", "pubmed", "crossref"], year: plan.year, sortBy: plan.sortBy,
       });
       let found;
       try {
@@ -234,7 +234,7 @@ export async function findStudySources(
   // Score the complete, merged pool, including project papers. Do not reserve the first
   // slots for local results or for any one reaction family.
   const ordered = rankStudySources(goal, query, uniqueSources([...sourcePapers, ...results]).filter(inYears));
-  const candidates = ordered.slice(0, 10);
+  const candidates = ordered.slice(0, 12);
   if (specific && candidates.length && !candidates.some(exact))
     notices.push("这些题录中未找到同时提及底物和指定催化体系的记录，只适合作为类比线索。");
   if (!candidates.some(s => !s.localId && s.via !== "本地文献清单")) notices.push(completed ? "本次在线检索未发现可列出的匹配题录。" : "在线检索未完成，无法据此判断是否有相关论文。");

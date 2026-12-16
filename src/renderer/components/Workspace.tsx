@@ -91,6 +91,7 @@ export interface WorkspaceProps {
   onOpenPaper: (paperID: string) => void;
   onSelectPaper?: (paperID: string) => void;
   onOpenInPreview?: (paperID: string, folderID?: string) => void;
+  onCreateLiteratureFolder?: (name: string) => PaperFolder;
   onOpenInLiterature?: (doiOrTitle: string) => void;
   onGenerateConcepts?: (paperIDs: string[]) => Promise<void>;
   onCancelConceptGeneration?: () => void;
@@ -133,6 +134,7 @@ export function Workspace({
   onOpenPaper,
   onSelectPaper,
   onOpenInPreview,
+  onCreateLiteratureFolder,
   onOpenInLiterature,
   onGenerateConcepts,
   onCancelConceptGeneration,
@@ -291,6 +293,7 @@ export function Workspace({
                     onOpenInPreview={
                       onOpenInPreview ?? ((paperID) => onOpenPaper(paperID))
                     }
+                    onCreateLiteratureFolder={onCreateLiteratureFolder}
                     onOpenAppSettings={onOpenSettings}
                     {...mergedChrome}
                   />

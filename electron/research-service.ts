@@ -2,15 +2,33 @@ import type {
   GitHubReadmeResult,
   ResearchPaperSearchResult,
 } from "../src/shared/ipc.js";
+import { federatedSearchPapers } from "./federated-literature.js";
 
 const RESPONSE_LIMIT_BYTES = 4 * 1024 * 1024;
 const USER_AGENT = "illuminate-Windows (+https://github.com/TachibanaIcemoon/illuminate)";
 
 export async function searchResearchPapers(
   topicValue: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<ResearchPaperSearchResult[]> {
   const topic = requiredText(topicValue, "检索主题", 500);
+  if (!fetchImpl) {
+    try {
+      const federated = await federatedSearchPapers({ query: topic, maxResults: 12 });
+      if (federated.records.length > 0) {
+        return federated.records.map((rec) => ({
+          title: rec.title,
+          ...(rec.abstract ? { abstract: rec.abstract } : {}),
+          ...(rec.year ? { year: rec.year } : {}),
+          ...(rec.url ? { url: rec.url } : rec.doi ? { url: `https://doi.org/${rec.doi}` } : {}),
+          ...(rec.doi ? { paperId: rec.doi } : rec.paperId ? { paperId: rec.paperId } : {}),
+        }));
+      }
+    } catch {
+      // Fall through to legacy Semantic Scholar / Crossref path if needed.
+    }
+  }
+  const activeFetch = fetchImpl ?? fetch;
   const endpoint = new URL("https://api.semanticscholar.org/graph/v1/paper/search");
   endpoint.searchParams.set("query", topic);
   endpoint.searchParams.set("limit", "8");
@@ -18,10 +36,10 @@ export async function searchResearchPapers(
   const response = await fetchWithTimeout(
     endpoint,
     { headers: { accept: "application/json", "user-agent": USER_AGENT } },
-    fetchImpl,
+    activeFetch,
   );
   if (response.status === 429 || response.status >= 500) {
-    const fallback = await searchCrossref(topic, fetchImpl).catch(() => undefined);
+    const fallback = await searchCrossref(topic, activeFetch).catch(() => undefined);
     if (fallback?.length) return fallback;
   }
   ensureSuccessful(response, "论文检索");

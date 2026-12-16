@@ -43,6 +43,10 @@ const channels = {
 
 const literatureChannelMap = {
   environment: "literature:environment",
+  universitySessionStatus: "literature:university-session-status",
+  saveUniversityPortal: "literature:save-university-portal",
+  openUniversityLogin: "literature:open-university-login",
+  logoutUniversitySession: "literature:logout-university-session",
   saveAdapterSettings: "literature:save-adapter-settings",
   pickDownloadDirectory: "literature:pick-download-directory",
   pickCliExecutable: "literature:pick-cli-executable",
@@ -132,6 +136,10 @@ const api: IlluminateAPI = {
   },
   literature: {
     environment: (options) => ipcRenderer.invoke(literatureChannelMap.environment, options),
+    universitySessionStatus: () => ipcRenderer.invoke(literatureChannelMap.universitySessionStatus),
+    saveUniversityPortal: (config) => ipcRenderer.invoke(literatureChannelMap.saveUniversityPortal, config),
+    openUniversityLogin: (options) => ipcRenderer.invoke(literatureChannelMap.openUniversityLogin, options),
+    logoutUniversitySession: () => ipcRenderer.invoke(literatureChannelMap.logoutUniversitySession),
     saveAdapterSettings: (patch) => ipcRenderer.invoke(literatureChannelMap.saveAdapterSettings, patch),
     pickDownloadDirectory: () => ipcRenderer.invoke(literatureChannelMap.pickDownloadDirectory),
     pickCliExecutable: () => ipcRenderer.invoke(literatureChannelMap.pickCliExecutable),
