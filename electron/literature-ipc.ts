@@ -16,6 +16,7 @@ import {
   type LiteratureZoteroEditRequest,
   type LiteratureZoteroExportRequest,
   type LiteratureZoteroSaveRequest,
+  type LookupZoteroSyncRequest,
   type OpenInPreviewRequest,
   type PublicBibliographyVerifyRequest,
   type PublicPaperFetchPdfRequest,
@@ -534,6 +535,26 @@ export function registerLiteratureHandlers({
     }
     return getLiteratureStore().zoteroCommitEdit(approvalToken.trim());
   });
+
+  handle(
+    literatureChannels.lookupZoteroPreviewSync,
+    (_event, request: LookupZoteroSyncRequest) => {
+      if (!request || typeof request !== "object" || !Array.isArray(request.items)) {
+        throw new Error("Zotero 双向同步预览请求参数无效。");
+      }
+      return getLiteratureStore().lookupZoteroPreviewSync(request);
+    },
+  );
+
+  handle(
+    literatureChannels.lookupZoteroCommitSync,
+    (_event, approvalToken: string) => {
+      if (typeof approvalToken !== "string" || !approvalToken.trim()) {
+        throw new Error("缺少 Zotero 双向同步授权确认令牌。");
+      }
+      return getLiteratureStore().lookupZoteroCommitSync(approvalToken.trim());
+    },
+  );
 
   return {
     dispose() {

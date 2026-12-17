@@ -13,6 +13,7 @@ import {
   subscribeBlindReviewState,
 } from "../../shared/anonymize";
 import type { IlluminateAPI } from "../../shared/ipc";
+import type { LookupZoteroSyncItemInput } from "../../shared/literature/advancedLookupContracts";
 import {
   CITATION_STYLE_LABELS,
   buildPrismaLookupReviewMarkdown,
@@ -100,6 +101,15 @@ import {
   type PdfPageCacheStats,
   type PublicLiteratureCapableAPI,
 } from "./paperLookupEngine";
+import {
+  LookupSiAndTableCard,
+  LookupZoteroSyncCard,
+  type LookupSiSourceInput,
+} from "./LookupSiAndZoteroPanel";
+import {
+  LookupSotaBenchmarkCard,
+  LookupTopicWatchBar,
+} from "./LookupWatchAndSotaPanel";
 import "./paper-lookup.css";
 
 export type PaperLookupTabID =
@@ -305,6 +315,43 @@ function VenueMetricsBadge({
   );
 }
 
+function normalizeLookupSyncDoi(doi?: string): string {
+  if (!doi) return "";
+  return doi
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, "")
+    .replace(/^doi:\s*/, "")
+    .trim();
+}
+
+function normalizeLookupSyncTitle(title?: string): string {
+  if (!title) return "";
+  return title
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function formatVenueMetricNote(
+  venueMetrics?: PublicVenueMetrics,
+): string | undefined {
+  if (!venueMetrics) return undefined;
+  const parts: string[] = [];
+  if (venueMetrics.displayName) {
+    parts.push(venueMetrics.displayName);
+  }
+  if (typeof venueMetrics.twoYearMeanCitedness === "number") {
+    parts.push(`2yr 篇均被引 ${venueMetrics.twoYearMeanCitedness.toFixed(2)}`);
+  }
+  if (typeof venueMetrics.hIndex === "number") {
+    parts.push(`h-index ${venueMetrics.hIndex}`);
+  }
+  if (parts.length === 0) return undefined;
+  return `${parts.join(" · ")}（${venueMetrics.sourceLabel}）`;
+}
+
 export function PaperLookupWorkspace({
   papers,
   folders,
@@ -363,6 +410,20 @@ export function PaperLookupWorkspace({
   );
   const [webResponse, setWebResponse] =
     useState<PublicPaperLookupResponse | null>(initialWebResponse ?? null);
+  const webResponseRef = useRef<PublicPaperLookupResponse | null>(webResponse);
+  webResponseRef.current = webResponse;
+  const resolvedLiterature = useMemo<
+    (Partial<LiteratureAPI> & PublicLiteratureCapableAPI) | undefined
+  >(
+    () =>
+      literature ??
+      (typeof window !== "undefined"
+        ? (window.illuminate?.literature as
+            | (Partial<LiteratureAPI> & PublicLiteratureCapableAPI)
+            | undefined)
+        : undefined),
+    [literature],
+  );
   const [webSynthesisMarkdown, setWebSynthesisMarkdown] = useState<string>(() =>
     initialWebResponse
       ? buildDeterministicPublicLookupBrief(
@@ -1726,6 +1787,134 @@ export function PaperLookupWorkspace({
     [fetchedPreviewMap, literatureRecords, papers, scrub],
   );
 
+  const handleMergeWatchItems = useCallback(
+    (incomingItems: readonly PublicLookupPaperItem[]) => {
+      if (incomingItems.length === 0) return;
+
+      setPinnedPublicItems((prev) => {
+        const next = { ...prev };
+        for (const item of incomingItems) {
+          next[item.id] = item;
+        }
+        return next;
+      });
+
+      const currentResp = webResponseRef.current;
+      const fallbackQuery =
+        currentResp?.query ||
+        webQuery.trim() ||
+        incomingItems[0]?.matchedQueries[0] ||
+        incomingItems[0]?.title ||
+        "项目课题追踪新文献";
+
+      const base: PublicPaperLookupResponse = currentResp ?? {
+        query: fallbackQuery,
+        executedQueries:
+          webPlannedQueries.length > 0
+            ? [...webPlannedQueries]
+            : [fallbackQuery],
+        sourcesQueried: [...enabledSources],
+        items: [],
+        traces: [],
+        totalRawHits: 0,
+        deduplicatedCount: 0,
+        openAccessCount: 0,
+        retractedOrAlertCount: 0,
+        durationMs: 0,
+      };
+
+      const existingKeys = new Set(
+        base.items.map((existing) => makeLookupPaperKey(existing)),
+      );
+      const newlyMerged: PublicLookupPaperItem[] = [];
+      const newlyMergedKeys: string[] = [];
+
+      for (const item of incomingItems) {
+        const key = makeLookupPaperKey(item);
+        if (!existingKeys.has(key)) {
+          existingKeys.add(key);
+          newlyMerged.push(item);
+          newlyMergedKeys.push(key);
+        }
+      }
+
+      if (newlyMerged.length > 0 || currentResp === null) {
+        const nextItems = [...newlyMerged, ...base.items];
+        const openAccessCount = nextItems.filter(
+          (it) => it.isOpenAccess,
+        ).length;
+        const retractedOrAlertCount = nextItems.filter(
+          (it) =>
+            Boolean(it.isRetracted) ||
+            Boolean(it.editorialAlerts && it.editorialAlerts.length > 0),
+        ).length;
+        const nextResp: PublicPaperLookupResponse = {
+          ...base,
+          items: nextItems,
+          totalRawHits: Math.max(
+            base.totalRawHits + newlyMerged.length,
+            nextItems.length,
+          ),
+          deduplicatedCount: nextItems.length,
+          openAccessCount,
+          retractedOrAlertCount,
+        };
+        webResponseRef.current = nextResp;
+        setWebResponse(nextResp);
+        setWebSynthesisMarkdown(
+          buildDeterministicPublicLookupBrief(nextResp.query, nextResp.items),
+        );
+      }
+
+      if (newlyMergedKeys.length > 0) {
+        setIncrementalNewKeys((prev) => {
+          const keySet = new Set(prev);
+          for (const k of newlyMergedKeys) {
+            keySet.add(k);
+          }
+          return [...keySet];
+        });
+      }
+
+      setSelectedMatrixIds((prev) => {
+        let next = [...prev];
+        for (const item of incomingItems) {
+          const resolvedLocal =
+            fetchedPreviewMap[item.id] ??
+            item.localPreviewPaperId ??
+            findMatchingLocalPaperForLookupItem(
+              item,
+              papers,
+              literatureRecords,
+            )?.id;
+          const matrixKey = resolvedLocal ?? `pub:${item.id}`;
+          if (!next.includes(matrixKey) && !next.includes(`pub:${item.id}`)) {
+            next =
+              next.length >= 8
+                ? [...next.slice(1), matrixKey]
+                : [...next, matrixKey];
+          }
+        }
+        return next;
+      });
+    },
+    [
+      enabledSources,
+      fetchedPreviewMap,
+      literatureRecords,
+      papers,
+      webPlannedQueries,
+      webQuery,
+    ],
+  );
+
+  const handleMergeSingleWatchItem = useCallback(
+    (item: PublicLookupPaperItem) => {
+      handleMergeWatchItems([item]);
+    },
+    [handleMergeWatchItems],
+  );
+
   const handleSendToKnowledgeNetwork = useCallback(() => {
     const localIdSet = new Set<string>();
     for (const matId of selectedMatrixIds) {
@@ -1781,8 +1970,8 @@ export function PaperLookupWorkspace({
     webResponse?.items,
   ]);
 
-  // Tab 3: Structured Reaction Condition Extraction -> /design Handoff
-  const extractedReactionConditions = useMemo(() => {
+  // Tab 3: Structured Reaction Condition Extraction -> /design, /optimization, /spectrum, /draw Handoffs
+  const conditionSources = useMemo<ConditionExtractionSourceInput[]>(() => {
     void indexTick;
     if (matrixRows.length === 0) return [];
     const sources: ConditionExtractionSourceInput[] = [];
@@ -1868,8 +2057,412 @@ export function PaperLookupWorkspace({
       });
     });
 
-    return extractReactionConditionsFromSources(sources);
+    return sources;
   }, [allKnownPublicItems, indexTick, matrixRows, papers]);
+
+  const extractedReactionConditions = useMemo(
+    () => extractReactionConditionsFromSources(conditionSources),
+    [conditionSources],
+  );
+
+  const siAndTableSources = useMemo<LookupSiSourceInput[]>(() => {
+    void indexTick;
+    const out: LookupSiSourceInput[] = [];
+    const seen = new Set<string>();
+
+    const pushSource = (entry: LookupSiSourceInput) => {
+      const trimmed = entry.text.trim();
+      if (!trimmed) return;
+      const dedupKey = `${entry.paperId ?? entry.paperTitle}::${entry.pageNumber ?? "meta"}::${trimmed.slice(0, 180)}`;
+      if (seen.has(dedupKey)) return;
+      seen.add(dedupKey);
+      out.push({
+        ...entry,
+        text: trimmed,
+      });
+    };
+
+    for (const src of conditionSources) {
+      pushSource({
+        sourceRef: src.sourceRef,
+        paperId: src.paperId,
+        paperTitle: src.paperTitle,
+        pageNumber: src.pageNumber,
+        text: src.texts.filter(Boolean).join("\n"),
+      });
+    }
+
+    matrixRows.forEach((row, rIdx) => {
+      const refNum = rIdx + 1;
+      let localPaper: Paper | undefined;
+      if (row.sourceType === "paper") {
+        localPaper = papers.find((p) => p.id === row.paperId);
+      } else if (row.sourceType === "public-lookup") {
+        const pubItem = allKnownPublicItems.find(
+          (it) =>
+            `pub:${it.id}` === row.paperId ||
+            it.localPreviewPaperId === row.paperId ||
+            (row.doi && it.doi === row.doi),
+        );
+        if (pubItem) {
+          const localId =
+            fetchedPreviewMap[pubItem.id] ??
+            pubItem.localPreviewPaperId ??
+            findMatchingLocalPaperForLookupItem(
+              pubItem,
+              papers,
+              literatureRecords,
+            )?.id;
+          if (localId) {
+            localPaper = papers.find((p) => p.id === localId);
+          }
+          const pubText = [
+            ...pubItem.fullTextSnippets.map((s) => s.text),
+            pubItem.abstract ?? "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+          pushSource({
+            sourceRef: `[#${refNum}]`,
+            paperId: localPaper?.id,
+            paperTitle: row.title,
+            text: pubText,
+          });
+        }
+      }
+
+      if (localPaper) {
+        const meta = resolvePaperMetadata(localPaper, literatureRecords);
+        const cachedPages = getCachedPaperPages(localPaper) ?? [];
+        for (const pg of cachedPages.slice(0, 40)) {
+          pushSource({
+            sourceRef: `[#${refNum} p.${pg.pageNumber}]`,
+            paperId: localPaper.id,
+            paperTitle: row.title,
+            pageNumber: pg.pageNumber,
+            text: pg.text,
+          });
+        }
+
+        const linkedSupplements = papers.filter(
+          (p) =>
+            p.id !== localPaper!.id && p.parentPaperId === localPaper!.id,
+        );
+        for (const supp of linkedSupplements) {
+          const suppPages = getCachedPaperPages(supp) ?? [];
+          for (const pg of suppPages.slice(0, 40)) {
+            pushSource({
+              sourceRef: `[#${refNum} SI p.${pg.pageNumber}]`,
+              paperId: supp.id,
+              paperTitle: supp.title || row.title,
+              pageNumber: pg.pageNumber,
+              text: pg.text,
+            });
+          }
+          if (supp.notes?.trim()) {
+            pushSource({
+              sourceRef: `[#${refNum} SI]`,
+              paperId: supp.id,
+              paperTitle: supp.title || row.title,
+              text: supp.notes,
+            });
+          }
+        }
+
+        const metaAndNotes = [
+          meta.abstract ?? "",
+          localPaper.analysis?.summary ?? "",
+          localPaper.analysis?.figures ?? "",
+          localPaper.notes ?? "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        pushSource({
+          sourceRef: `[#${refNum}]`,
+          paperId: localPaper.id,
+          paperTitle: row.title,
+          text: metaAndNotes,
+        });
+      }
+    });
+
+    return out;
+  }, [
+    allKnownPublicItems,
+    conditionSources,
+    fetchedPreviewMap,
+    indexTick,
+    literatureRecords,
+    matrixRows,
+    papers,
+  ]);
+
+  const zoteroSyncItems = useMemo<LookupZoteroSyncItemInput[]>(() => {
+    const out: LookupZoteroSyncItemInput[] = [];
+    const seenDois = new Set<string>();
+    const seenTitles = new Set<string>();
+
+    const buildProtocolNotesForPaper = (params: {
+      readonly paperId?: string;
+      readonly normDoi: string;
+      readonly normTitle: string;
+    }): string | undefined => {
+      const matching = extractedReactionConditions.filter((cond) => {
+        if (params.paperId && cond.paperId && cond.paperId === params.paperId) {
+          return true;
+        }
+        if (
+          params.normDoi &&
+          cond.doi &&
+          normalizeLookupSyncDoi(cond.doi) === params.normDoi
+        ) {
+          return true;
+        }
+        if (
+          params.normTitle &&
+          normalizeLookupSyncTitle(cond.paperTitle) === params.normTitle
+        ) {
+          return true;
+        }
+        return false;
+      });
+      if (matching.length === 0) return undefined;
+      const lines = matching.slice(0, 4).map((cond) => {
+        const parts = [
+          cond.sourceRef,
+          [cond.catalyst, cond.catalystLoading].filter(Boolean).join(" "),
+          cond.solvent ? `溶剂 ${cond.solvent}` : "",
+          cond.temperatureRaw ? `温度 ${cond.temperatureRaw}` : "",
+          cond.timeRaw ? `时间 ${cond.timeRaw}` : "",
+          cond.lightOrOxidant ? `气氛/光源 ${cond.lightOrOxidant}` : "",
+          cond.yieldOrSelectivity ? `结果 ${cond.yieldOrSelectivity}` : "",
+        ].filter(Boolean);
+        return `- ${parts.join(" · ")}`;
+      });
+      return `## 文献实验条件摘录\n${lines.join("\n")}`;
+    };
+
+    const resolveLocalPdfPath = (params: {
+      readonly localPaper?: Paper;
+      readonly pubItem?: PublicLookupPaperItem;
+      readonly normDoi: string;
+      readonly normTitle: string;
+    }): string | undefined => {
+      if (params.pubItem?.localPdfPath?.trim()) {
+        return params.pubItem.localPdfPath.trim();
+      }
+      const runtimePaperPath = (
+        params.localPaper as
+          | (Paper & { readonly filePath?: string })
+          | undefined
+      )?.filePath;
+      if (runtimePaperPath?.trim()) {
+        return runtimePaperPath.trim();
+      }
+      const matchedRecord = literatureRecords.find((rec) => {
+        if (
+          params.localPaper?.literatureRecordId &&
+          rec.id === params.localPaper.literatureRecordId
+        ) {
+          return true;
+        }
+        if (
+          params.localPaper &&
+          rec.previewPaperId === params.localPaper.id
+        ) {
+          return true;
+        }
+        if (
+          params.normDoi &&
+          normalizeLookupSyncDoi(rec.doi) === params.normDoi
+        ) {
+          return true;
+        }
+        if (
+          params.normTitle &&
+          normalizeLookupSyncTitle(rec.title) === params.normTitle
+        ) {
+          return true;
+        }
+        return false;
+      });
+      if (matchedRecord?.pdfPath?.trim()) {
+        return matchedRecord.pdfPath.trim();
+      }
+      return undefined;
+    };
+
+    const tryAdd = (
+      entry: LookupZoteroSyncItemInput,
+      normDoi: string,
+      normTitle: string,
+    ) => {
+      if (out.length >= 50) return;
+      if (normDoi && seenDois.has(normDoi)) return;
+      if (normTitle && seenTitles.has(normTitle)) return;
+      if (normDoi) seenDois.add(normDoi);
+      if (normTitle) seenTitles.add(normTitle);
+      out.push(entry);
+    };
+
+    for (const row of matrixRows) {
+      if (out.length >= 50) break;
+      const normDoi = normalizeLookupSyncDoi(row.doi);
+      const normTitle = normalizeLookupSyncTitle(row.title);
+      if (!normTitle && !normDoi) continue;
+
+      const pubItem =
+        row.sourceType === "public-lookup"
+          ? allKnownPublicItems.find(
+              (it) =>
+                `pub:${it.id}` === row.paperId ||
+                it.localPreviewPaperId === row.paperId ||
+                (normDoi && normalizeLookupSyncDoi(it.doi) === normDoi),
+            )
+          : allKnownPublicItems.find(
+              (it) =>
+                it.localPreviewPaperId === row.paperId ||
+                (normDoi && normalizeLookupSyncDoi(it.doi) === normDoi),
+            );
+
+      const localPaper =
+        row.sourceType === "paper"
+          ? papers.find((p) => p.id === row.paperId)
+          : pubItem
+            ? (papers.find(
+                (p) =>
+                  p.id ===
+                  (fetchedPreviewMap[pubItem.id] ??
+                    pubItem.localPreviewPaperId),
+              ) ??
+              findMatchingLocalPaperForLookupItem(
+                pubItem,
+                papers,
+                literatureRecords,
+              ))
+            : undefined;
+
+      const isRetracted =
+        Boolean(row.isRetracted) ||
+        Boolean(
+          row.editorialAlerts?.some(
+            (a) => a.kind === "retracted" || a.kind === "withdrawn",
+          ),
+        );
+      const editorialAlertLabels =
+        row.editorialAlerts && row.editorialAlerts.length > 0
+          ? row.editorialAlerts.map((a) => a.label)
+          : undefined;
+
+      tryAdd(
+        {
+          doi: row.doi,
+          title: row.title,
+          authors: [...row.authors],
+          journal: row.journal,
+          year: row.year,
+          volume: row.volume,
+          issue: row.issue,
+          pages: row.pages,
+          url:
+            row.url ??
+            buildSafeExternalPaperUrl({ doi: row.doi, url: row.url }),
+          localPdfPath: resolveLocalPdfPath({
+            localPaper,
+            pubItem,
+            normDoi,
+            normTitle,
+          }),
+          isRetracted: isRetracted || undefined,
+          editorialAlertLabels,
+          protocolNotesMarkdown: buildProtocolNotesForPaper({
+            paperId: localPaper?.id ?? row.paperId,
+            normDoi,
+            normTitle,
+          }),
+          venueMetricNote: formatVenueMetricNote(row.venueMetrics),
+        },
+        normDoi,
+        normTitle,
+      );
+    }
+
+    for (const pubItem of webResponse?.items ?? []) {
+      if (out.length >= 50) break;
+      const normDoi = normalizeLookupSyncDoi(pubItem.doi);
+      const normTitle = normalizeLookupSyncTitle(pubItem.title);
+      if (!normTitle && !normDoi) continue;
+
+      const matchedLocalPaper =
+        papers.find(
+          (p) =>
+            p.id ===
+            (fetchedPreviewMap[pubItem.id] ?? pubItem.localPreviewPaperId),
+        ) ??
+        findMatchingLocalPaperForLookupItem(
+          pubItem,
+          papers,
+          literatureRecords,
+        );
+
+      const isRetracted =
+        Boolean(pubItem.isRetracted) ||
+        Boolean(
+          pubItem.editorialAlerts?.some(
+            (a) => a.kind === "retracted" || a.kind === "withdrawn",
+          ),
+        );
+      const editorialAlertLabels =
+        pubItem.editorialAlerts && pubItem.editorialAlerts.length > 0
+          ? pubItem.editorialAlerts.map((a) => a.label)
+          : undefined;
+
+      tryAdd(
+        {
+          doi: pubItem.doi,
+          title: pubItem.title,
+          authors: [...pubItem.authors],
+          journal: pubItem.journal,
+          year: pubItem.year,
+          volume: pubItem.volume,
+          issue: pubItem.issue,
+          pages: pubItem.pages,
+          url:
+            pubItem.url ??
+            buildSafeExternalPaperUrl({
+              doi: pubItem.doi,
+              url: pubItem.url,
+            }),
+          localPdfPath: resolveLocalPdfPath({
+            localPaper: matchedLocalPaper,
+            pubItem,
+            normDoi,
+            normTitle,
+          }),
+          isRetracted: isRetracted || undefined,
+          editorialAlertLabels,
+          protocolNotesMarkdown: buildProtocolNotesForPaper({
+            paperId: matchedLocalPaper?.id,
+            normDoi,
+            normTitle,
+          }),
+          venueMetricNote: formatVenueMetricNote(pubItem.venueMetrics),
+        },
+        normDoi,
+        normTitle,
+      );
+    }
+
+    return out;
+  }, [
+    allKnownPublicItems,
+    extractedReactionConditions,
+    fetchedPreviewMap,
+    literatureRecords,
+    matrixRows,
+    papers,
+    webResponse?.items,
+  ]);
 
   const handleHandoffConditionsToDesign = useCallback(() => {
     const topicQuery =
@@ -2510,6 +3103,18 @@ export function PaperLookupWorkspace({
                   </button>
                 </div>
               </section>
+
+              <LookupTopicWatchBar
+                projectId={effectiveProjectID}
+                currentQuery={webQuery}
+                currentKnownItems={webResponse?.items}
+                literature={resolvedLiterature}
+                localPapers={papers}
+                literatureRecords={literatureRecords}
+                onFeedback={setFeedbackBanner}
+                onMergeItems={handleMergeWatchItems}
+                onMergeSingleItem={handleMergeSingleWatchItem}
+              />
 
               {/* Empty Welcome State before first search */}
               {!webResponse && !webSearching && (
@@ -4551,6 +5156,26 @@ export function PaperLookupWorkspace({
                   </section>
                 </>
               )}
+
+              <LookupSotaBenchmarkCard
+                projectId={effectiveProjectID}
+                topicQuery={
+                  webQuery.trim() ||
+                  webResponse?.query ||
+                  query.trim() ||
+                  "文献催化反应体系"
+                }
+                extractedConditions={extractedReactionConditions}
+                onNavigateWorkspace={onNavigateWorkspace}
+                onFeedback={setFeedbackBanner}
+              />
+
+              <LookupSiAndTableCard
+                projectId={effectiveProjectID}
+                sources={siAndTableSources}
+                onNavigateWorkspace={onNavigateWorkspace}
+                onFeedback={setFeedbackBanner}
+              />
             </>
           )}
 
@@ -4737,6 +5362,12 @@ export function PaperLookupWorkspace({
                   </>
                 )}
               </section>
+
+              <LookupZoteroSyncCard
+                items={zoteroSyncItems}
+                literature={resolvedLiterature}
+                onFeedback={setFeedbackBanner}
+              />
 
               {/* Batch .bib / .ris / DOI Bibliography Verifier & OA Enrichment */}
               <section

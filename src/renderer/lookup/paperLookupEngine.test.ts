@@ -43,12 +43,14 @@ import {
   exportComparisonMatrixMarkdown,
   extractAndCachePaperPages,
   extractPdfPagesFromBytes,
+  formatAcademicInlineMarkup,
   getPaperLookupIndexStats,
   getPdfPageCacheStats,
   guardGroundedLookupDois,
   hydratePdfPageCacheFromIndexedDB,
   indexPapersBatch,
   listLookupSnapshots,
+  makeLookupPaperKey,
   makePersistentPdfPageCacheKey,
   parseLookupQuery,
   planAutonomousLookupQueries,
@@ -58,6 +60,7 @@ import {
   saveLookupSnapshot,
   searchAcrossPapers,
   seedPaperPagesCache,
+  stripXmlAndHtmlTags,
   synthesizePublicLookupBrief,
   togglePinLookupSnapshot,
 } from "./paperLookupEngine";
@@ -1589,5 +1592,227 @@ describe("paperLookupEngine", () => {
     expect(tab4Html).toContain("撤稿或勘误 1");
     expect(tab4Html).toContain("免费 OA 全文可用 1");
     expect(tab4Html).toContain("采纳官方题录并加入当前列表");
+  });
+
+  it("15. converts JATS/HTML sub/sup chemical formulas & Greek/numeric entities into Unicode, deduplicates via NFKC, and sanitizes IPC & browser lookup items", async () => {
+    // 1. Subscript, superscript, JATS namespace tags, and full 0-9 + - = ( ) character tables
+    expect(
+      formatAcademicInlineMarkup(
+        "Cascade Electric Field in ZnIn<sub>2</sub>S<sub>4</sub>/CuCo<sub>2</sub>O<sub>4</sub> Photocatalyst",
+      ),
+    ).toBe("Cascade Electric Field in ZnIn₂S₄/CuCo₂O₄ Photocatalyst");
+    expect(
+      stripXmlAndHtmlTags("MN<sub>4</sub> Single-Atom Catalysts"),
+    ).toBe("MN₄ Single-Atom Catalysts");
+    expect(formatAcademicInlineMarkup("Fe<sup>3+</sup>")).toBe("Fe³⁺");
+    expect(
+      formatAcademicInlineMarkup("&alpha;-Fe<sub>2</sub>O<sub>3</sub>"),
+    ).toBe("α-Fe₂O₃");
+    expect(
+      formatAcademicInlineMarkup(
+        "<jats:sub>0123456789+-=()</jats:sub> / <jats:sup>0123456789+-=()</jats:sup>",
+      ),
+    ).toBe("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ / ⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾");
+
+    // 2. Named & numeric HTML entities + inline formatting tags (`<i>`, `<b>`, `<em>`, `<scp>`, `<jats:italic>`)
+    expect(
+      formatAcademicInlineMarkup(
+        "<jats:italic>In Situ</jats:italic> <scp>l</scp>-Proline &amp; <i>N</i>,<i>N</i>-DMF Study: &Delta;G = &minus;14.2 kcal/mol at 80 &deg;C, 94.2 &plusmn; 1.5% (2 &times; 10<sup>4</sup> h<sup>&minus;1</sup>, &mu;M&ndash;mM, &#x03B3;-Al<sub>2</sub>O<sub>3</sub> &mdash; &#969;)",
+      ),
+    ).toBe(
+      "In Situ l-Proline & N,N-DMF Study: ΔG = −14.2 kcal/mol at 80 °C, 94.2 ± 1.5% (2 × 10⁴ h⁻¹, μM–mM, γ-Al₂O₃ — ω)",
+    );
+    expect(
+      formatAcademicInlineMarkup(
+        "<b>Selectivity</b> under <em>acidic</em> pH &lt; 7 and T &gt; 50 &deg;C",
+      ),
+    ).toBe("Selectivity under acidic pH < 7 and T > 50 °C");
+
+    // 3. NFKC canonical title key deduplication: `ZnIn₂S₄`, `ZnIn2S4`, and `ZnIn<sub>2</sub>S<sub>4</sub>` map to identical key
+    const keyUnicode = makeLookupPaperKey({
+      id: "k1",
+      title: "Cascade Electric Field in ZnIn₂S₄/CuCo₂O₄ Photocatalyst",
+    });
+    const keyAscii = makeLookupPaperKey({
+      id: "k2",
+      title: "Cascade Electric Field in ZnIn2S4/CuCo2O4 Photocatalyst",
+    });
+    const keyJats = makeLookupPaperKey({
+      id: "k3",
+      title:
+        "Cascade Electric Field in ZnIn<sub>2</sub>S<sub>4</sub>/CuCo<sub>2</sub>O<sub>4</sub> Photocatalyst",
+    });
+    expect(keyUnicode).toBe(
+      "title:cascadeelectricfieldinznin2s4cuco2o4photocatalyst",
+    );
+    expect(keyUnicode).toBe(keyAscii);
+    expect(keyUnicode).toBe(keyJats);
+    expect(
+      makeLookupPaperKey({ id: "s1", title: "ZnIn₂S₄" }),
+    ).toBe(makeLookupPaperKey({ id: "s2", title: "ZnIn2S4" }));
+    expect(
+      computeIncrementalNewPaperKeys(
+        [{ id: "p-prev", title: "Cascade Electric Field in ZnIn2S4/CuCo2O4 Photocatalyst" }],
+        [{ id: "p-next", title: "Cascade Electric Field in ZnIn₂S₄/CuCo₂O₄ Photocatalyst" }],
+      ),
+    ).toEqual([]);
+
+    // 4. IPC response sanitization in `runPublicPaperLookupClient` (both without and with localPapers)
+    const mockIpcLiterature = {
+      publicLookup: vi.fn(async (): Promise<PublicPaperLookupResponse> => ({
+        query: "ZnIn2S4 photocatalyst",
+        executedQueries: ["ZnIn2S4 photocatalyst"],
+        sourcesQueried: ["openalex", "crossref"],
+        items: [
+          {
+            id: "doi:10.1021/acscatal.6c01234",
+            title:
+              "Cascade Electric Field in ZnIn<sub>2</sub>S<sub>4</sub>/CuCo<sub>2</sub>O<sub>4</sub> Photocatalyst",
+            authors: ["Alice Smith", "J&uuml;rgen M&uuml;ller"],
+            year: 2026,
+            journal: "Industrial &amp; Engineering Chemistry Research",
+            doi: "10.1021/acscatal.6c01234",
+            isOpenAccess: true,
+            abstract:
+              "<jats:title>Abstract</jats:title><jats:p> Coupling &alpha;-Fe<sub>2</sub>O<sub>3</sub> and Fe<sup>3+</sup> sites boosted H<sub>2</sub> evolution at 25 &deg;C. </jats:p>",
+            fullTextSnippets: [
+              {
+                section: "<title>Results &amp; Discussion</title>",
+                text: "<p><i>In situ</i> XPS confirmed CuCo<sub>2</sub>O<sub>4</sub> charge transfer.</p>",
+                source: "europepmc-xml",
+              },
+            ],
+            matchedSources: ["openalex", "crossref"],
+            matchedQueries: ["ZnIn2S4 photocatalyst"],
+            relevanceScore: 96,
+          },
+          {
+            id: "oa:W_NO_DOI",
+            title:
+              "Interfacial &alpha;-Fe<sub>2</sub>O<sub>3</sub>/Fe<sup>3+</sup> Heterojunction for Water Splitting",
+            authors: ["Mei Wu"],
+            year: 2025,
+            isOpenAccess: false,
+            fullTextSnippets: [],
+            matchedSources: ["openalex"],
+            matchedQueries: ["ZnIn2S4 photocatalyst"],
+            relevanceScore: 84,
+          },
+        ],
+        traces: [],
+        totalRawHits: 2,
+        deduplicatedCount: 2,
+        openAccessCount: 1,
+        durationMs: 28,
+      })),
+    };
+
+    // Without localPapers: still sanitizes all IPC items cleanly!
+    const ipcNoLocal = await runPublicPaperLookupClient(
+      { query: "ZnIn2S4 photocatalyst" },
+      { literature: mockIpcLiterature },
+    );
+    expect(mockIpcLiterature.publicLookup).toHaveBeenCalledTimes(1);
+    expect(ipcNoLocal.items[0]?.title).toBe(
+      "Cascade Electric Field in ZnIn₂S₄/CuCo₂O₄ Photocatalyst",
+    );
+    expect(ipcNoLocal.items[0]?.journal).toBe(
+      "Industrial & Engineering Chemistry Research",
+    );
+    expect(ipcNoLocal.items[0]?.authors).toEqual([
+      "Alice Smith",
+      "Jürgen Müller",
+    ]);
+    expect(ipcNoLocal.items[0]?.abstract).toBe(
+      "Coupling α-Fe₂O₃ and Fe³⁺ sites boosted H₂ evolution at 25 °C.",
+    );
+    expect(ipcNoLocal.items[0]?.fullTextSnippets[0]).toEqual({
+      section: "Results & Discussion",
+      text: "In situ XPS confirmed CuCo₂O₄ charge transfer.",
+      source: "europepmc-xml",
+    });
+    expect(ipcNoLocal.items[1]?.title).toBe(
+      "Interfacial α-Fe₂O₃/Fe³⁺ Heterojunction for Water Splitting",
+    );
+
+    // With ASCII-titled local paper (no DOI): NFKC title matching links `α-Fe₂O₃/Fe³⁺` to `α-Fe2O3/Fe3+`!
+    const localAsciiPaper = makePaper({
+      id: "local-fe2o3",
+      title: "Interfacial α-Fe2O3/Fe3+ Heterojunction for Water Splitting",
+    });
+    const ipcWithLocal = await runPublicPaperLookupClient(
+      { query: "ZnIn2S4 photocatalyst" },
+      { literature: mockIpcLiterature, localPapers: [localAsciiPaper] },
+    );
+    expect(ipcWithLocal.items[1]?.localPreviewPaperId).toBe("local-fe2o3");
+
+    // 5. Client-side direct browser fetch also formats OpenAlex/Crossref HTML tags & fuses NFKC title variants
+    const mockChemFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("api.openalex.org/works")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                id: "https://openalex.org/W_ZNIN2S4",
+                display_name:
+                  "Cascade Electric Field in ZnIn<sub>2</sub>S<sub>4</sub>/CuCo<sub>2</sub>O<sub>4</sub> Photocatalyst",
+                publication_year: 2026,
+                authorships: [{ author: { display_name: "Bob Chen" } }],
+                primary_location: {
+                  source: { display_name: "ACS Applied Materials &amp; Interfaces" },
+                },
+                open_access: { is_oa: true },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("api.crossref.org/works")) {
+        return new Response(
+          JSON.stringify({
+            message: {
+              items: [
+                {
+                  title: [
+                    "Cascade Electric Field in ZnIn2S4/CuCo2O4 Photocatalyst",
+                  ],
+                  author: [{ given: "Bob", family: "Chen" }],
+                  "container-title": ["ACS Applied Materials &amp; Interfaces"],
+                  issued: { "date-parts": [[2026]] },
+                  abstract:
+                    "<jats:p>Achieved 96.4% selectivity over &alpha;-Fe<sub>2</sub>O<sub>3</sub>/Fe<sup>3+</sup> cocatalyst.</jats:p>",
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const browserRes = await runPublicPaperLookupClient(
+      {
+        query: "ZnIn2S4 photocatalyst",
+        sources: ["openalex", "crossref"],
+        includeFullTextSnippets: false,
+      },
+      { fetchFn: mockChemFetch },
+    );
+    expect(browserRes.items).toHaveLength(1);
+    expect(browserRes.items[0]?.title).toBe(
+      "Cascade Electric Field in ZnIn₂S₄/CuCo₂O₄ Photocatalyst",
+    );
+    expect(browserRes.items[0]?.journal).toBe(
+      "ACS Applied Materials & Interfaces",
+    );
+    expect(browserRes.items[0]?.abstract).toBe(
+      "Achieved 96.4% selectivity over α-Fe₂O₃/Fe³⁺ cocatalyst.",
+    );
+    expect(browserRes.items[0]?.matchedSources).toEqual(
+      expect.arrayContaining(["openalex", "crossref"]),
+    );
   });
 });

@@ -98,8 +98,8 @@ async function runOrchestrator() {
   const exitCode = await new Promise((resolveExit, rejectExit) => {
     const timer = setTimeout(() => {
       child.kill();
-      rejectExit(new Error("Paper Lookup desktop E2E smoke exceeded 180 seconds."));
-    }, 180_000);
+      rejectExit(new Error("Paper Lookup desktop E2E smoke exceeded 240 seconds."));
+    }, 240_000);
     child.once("error", (err) => {
       clearTimeout(timer);
       rejectExit(err);
@@ -153,22 +153,49 @@ async function createAcademicFixturePdf(destination, spec) {
       page.drawText(block.heading, {
         x: 52,
         y: cursorY,
-        size: 12.5,
+        size: 12,
         font: fontBold,
         color: rgb(0.06, 0.12, 0.24),
       });
-      cursorY -= 22;
-      for (const line of block.lines) {
+      cursorY -= 20;
+      if (block.table) {
+        const { colXs, headers, rows } = block.table;
+        headers.forEach((headerText, colIdx) => {
+          if (!headerText) return;
+          page.drawText(headerText, {
+            x: colXs[colIdx],
+            y: cursorY,
+            size: 9.5,
+            font: fontBold,
+            color: rgb(0.08, 0.14, 0.26),
+          });
+        });
+        cursorY -= 16;
+        for (const row of rows) {
+          row.forEach((cellText, colIdx) => {
+            if (!cellText) return;
+            page.drawText(cellText, {
+              x: colXs[colIdx],
+              y: cursorY,
+              size: 9.5,
+              font: fontBody,
+              color: rgb(0.12, 0.16, 0.22),
+            });
+          });
+          cursorY -= 16;
+        }
+      }
+      for (const line of block.lines ?? []) {
         page.drawText(line, {
           x: 52,
           y: cursorY,
-          size: 10.5,
+          size: 10,
           font: fontBody,
           color: rgb(0.12, 0.16, 0.22),
         });
-        cursorY -= 18;
+        cursorY -= 17;
       }
-      cursorY -= 14;
+      cursorY -= 12;
     }
   });
 
@@ -241,6 +268,35 @@ async function runElectronChild() {
             lines: [
               "The optimized Pd/C catalyst delivered 94.2% yield of DFF with 97.5% selectivity in 4 h.",
               "Kinetic isotope experiments confirmed beta-hydride elimination as rate-determining.",
+            ],
+          },
+          {
+            heading: "Table 1. Catalyst screening",
+            table: {
+              colXs: [52, 96, 162, 218, 290, 368, 430, 492],
+              headers: [
+                "Entry",
+                "Substrate",
+                "Product",
+                "Catalyst",
+                "Solvent",
+                "Temp (C)",
+                "Time (h)",
+                "Yield (%)",
+              ],
+              rows: [
+                ["1", "HMF", "DFF", "Pd/C", "Toluene/H2O", "80", "4", "94.2%"],
+                ["2", "HMF", "DFF", "CuOx/CeO2", "DMSO", "110", "6", "94%"],
+                ["3", "HMF", "DFF", "Au-Pd/TiO2", "1,4-Dioxane", "90", "5", "89.5%"],
+              ],
+            },
+          },
+          {
+            heading: "3.2 Product Spectral Characterization",
+            lines: [
+              "2,5-Diformylfuran (DFF): 1H NMR (400 MHz, CDCl3) delta 9.86 (s, 2H), 7.32 (s, 2H).",
+              "13C NMR (100 MHz, CDCl3) delta 179.2, 154.1, 119.4.",
+              "HRMS (ESI-TOF) m/z: [M + H]+ calcd for C6H5O3 125.0233; found 125.0236. HPLC: tR = 6.42 min (284 nm).",
             ],
           },
         ],
@@ -327,8 +383,37 @@ async function runElectronChild() {
             heading: "S2. HPLC External Standard Calibration Curve",
             lines: [
               "C18 column (4.6 x 250 mm), mobile phase MeCN/0.1% acetic acid (20:80), UV 284 nm.",
-              "DFF retention time tR = 8.42 min, linearity R2 = 0.9994 (0.05 - 5.0 mM).",
+              "DFF retention time tR = 6.42 min, linearity R2 = 0.9994 (0.05 - 5.0 mM).",
             ],
+          },
+          {
+            heading: "S3. Product Spectral Characterization (NMR, HRMS & HPLC)",
+            lines: [
+              "2,5-Diformylfuran (DFF): 1H NMR (400 MHz, CDCl3) delta 9.86 (s, 2H), 7.32 (s, 2H).",
+              "13C NMR (100 MHz, CDCl3) delta 179.2, 154.1, 119.4.",
+              "HRMS (ESI-TOF) m/z: [M + H]+ calcd for C6H5O3 125.0233; found 125.0236. HPLC: tR = 6.42 min (284 nm).",
+            ],
+          },
+          {
+            heading: "Table 1. Catalyst screening",
+            table: {
+              colXs: [52, 96, 162, 218, 290, 368, 430, 492],
+              headers: [
+                "Entry",
+                "Substrate",
+                "Product",
+                "Catalyst",
+                "Solvent",
+                "Temp (C)",
+                "Time (h)",
+                "Yield (%)",
+              ],
+              rows: [
+                ["1", "HMF", "DFF", "Pd/C", "Toluene/H2O", "80", "4", "94.2%"],
+                ["2", "HMF", "DFF", "CuOx/CeO2", "DMSO", "110", "6", "94%"],
+                ["3", "HMF", "DFF", "Au-Pd/TiO2", "1,4-Dioxane", "90", "5", "89.5%"],
+              ],
+            },
           },
         ],
       },
@@ -612,6 +697,15 @@ async function runElectronChild() {
             literatureRecordId: "rec-hmf-pdc-2025",
             parentPaperId: mainPaper?.id,
             attachmentRole: "supplement",
+            notes: [
+              "2,5-Diformylfuran (DFF): 1H NMR (400 MHz, CDCl3) delta 9.86 (s, 2H), 7.32 (s, 2H). 13C NMR (100 MHz, CDCl3) delta 179.2, 154.1, 119.4. HRMS (ESI-TOF) m/z: [M + H]+ calcd for C6H5O3 125.0233; found 125.0236. HPLC: tR = 6.42 min (284 nm).",
+              "",
+              "Table 1. Catalyst screening",
+              "Entry   Substrate   Product   Catalyst   Solvent   Temp (C)   Time (h)   Yield (%)",
+              "1   HMF   DFF   Pd/C   Toluene/H2O   80   4   94.2%",
+              "2   HMF   DFF   CuOx/CeO2   DMSO   110   6   94%",
+              "3   HMF   DFF   Au-Pd/TiO2   1,4-Dioxane   90   5   89.5%",
+            ].join("\\n"),
           };
         }
         if (p.filename.includes("hmf-ruceo2")) {
@@ -1279,6 +1373,414 @@ async function runElectronChild() {
   await captureFullWindow(window, shot10);
 
   // =========================================================================
+  // STEP 11B: PdfReader Split-Screen Bilingual Alignment & Table/SMILES OCSR
+  // =========================================================================
+  logStep("verify-pdf-bilingual-alignment-pane");
+  await runJs(
+    window,
+    `(() => {
+      const pill = document.querySelector('[data-testid="pdf-bilingual-split-pill"]');
+      if (!pill) throw new Error("pdf-bilingual-split-pill button missing in PdfReader toolbar.");
+      pill.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "PdfReader Bilingual Split Pane rendered aligned Chinese blocks & scientific term badges",
+    `(() => {
+      const pane = document.querySelector('[data-testid="pdf-bilingual-pane"]');
+      const block0 = document.querySelector('[data-testid="pdf-bilingual-block-0"]');
+      const termPills = pane?.querySelectorAll(".pdf-term-pill") ?? [];
+      return Boolean(pane && block0 && termPills.length >= 2);
+    })()`,
+    15_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      const block0 = document.querySelector('[data-testid="pdf-bilingual-block-0"]');
+      if (!block0) throw new Error("pdf-bilingual-block-0 missing.");
+      block0.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "First aligned bilingual block highlighted & synced with left PDF canvas",
+    `(() => {
+      const block0 = document.querySelector('[data-testid="pdf-bilingual-block-0"]');
+      return Boolean(
+        block0 &&
+        (block0.classList.contains("is-active") || block0.getAttribute("aria-pressed") === "true")
+      );
+    })()`,
+    8_000,
+  );
+  await delay(300);
+  const shot11 = join(evidenceDir, "paper-lookup-11-pdf-bilingual.png");
+  await captureFullWindow(window, shot11);
+
+  logStep("verify-pdf-table-and-smiles-ocsr-pane");
+  await runJs(
+    window,
+    `(() => {
+      const pill = document.querySelector('[data-testid="pdf-table-ocsr-split-pill"]');
+      if (!pill) throw new Error("pdf-table-ocsr-split-pill button missing in PdfReader toolbar.");
+      pill.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "PdfReader Table & Chemical OCSR Split Pane reconstructed Table 1 and recognized HMF/DFF SMILES",
+    `(() => {
+      const pane = document.querySelector('[data-testid="pdf-table-ocsr-pane"]');
+      if (!pane) return false;
+      const tableCard = pane.querySelector('[data-testid="pdf-ocsr-table-card-0"]');
+      const chemCard = pane.querySelector('[data-testid="pdf-ocsr-chemical-card-0"]');
+      const txt = pane.innerText ?? "";
+      return Boolean(
+        tableCard &&
+        chemCard &&
+        txt.includes("CuOx/CeO2") &&
+        (txt.includes("HMF") || txt.includes("DFF")) &&
+        txt.includes("C1=CC=C(C=O)O1")
+      );
+    })()`,
+    15_000,
+  );
+  await delay(300);
+  const shot12 = join(evidenceDir, "paper-lookup-12-pdf-table-ocsr.png");
+  await captureFullWindow(window, shot12);
+
+  // =========================================================================
+  // STEP 11C: Topic / ORCID / ISSN Watch Subscriptions & Delta Digest Card
+  // =========================================================================
+  logStep("verify-topic-watch-and-digest");
+  await revealToolbox(window);
+  await runJs(window, `(() => { document.querySelector('[data-tool="lookup"]').click(); return true; })()`);
+  await waitForRenderer(
+    window,
+    "Returned to PaperLookupWorkspace Tab 1 with Topic Watch panel",
+    `Boolean(
+      document.querySelector(".paper-lookup-root") &&
+      document.querySelector('[data-testid="paper-lookup-watch-panel"]')
+    )`,
+    15_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      const tb = document.querySelector(".toolbox-trigger");
+      if (tb?.getAttribute("aria-expanded") === "true") tb.click();
+      const input = document.querySelector('[data-testid="paper-lookup-watch-input"]');
+      if (!input) throw new Error("paper-lookup-watch-input missing.");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
+        input,
+        "HMF selective oxidation DFF catalyst"
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Watch add subscription button enabled",
+    `Boolean(document.querySelector('[data-testid="paper-lookup-watch-add-btn"]:not([disabled])'))`,
+    5_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-watch-add-btn"]').click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Topic watch subscription pill created",
+    `Boolean(document.querySelector('[data-testid="paper-lookup-watch-sub-pill"]'))`,
+    5_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      const runBtn = document.querySelector('[data-testid="paper-lookup-watch-run-btn"]');
+      if (!runBtn) throw new Error("paper-lookup-watch-run-btn missing.");
+      runBtn.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Project topic watch digest card generated and displayed",
+    `(() => {
+      const digest = document.querySelector('[data-testid="paper-lookup-watch-digest"]');
+      const runBtn = document.querySelector('[data-testid="paper-lookup-watch-run-btn"]');
+      return Boolean(
+        digest &&
+        digest.innerText.includes("项目课题追踪新文献简报") &&
+        runBtn &&
+        !runBtn.disabled
+      );
+    })()`,
+    45_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-watch-panel"]')?.scrollIntoView({ block: "start" });
+      return true;
+    })()`,
+  );
+  await delay(300);
+  const shot13 = join(evidenceDir, "paper-lookup-13-watch-digest.png");
+  await captureFullWindow(window, shot13);
+
+  // =========================================================================
+  // STEP 11D: Tab 4 Authorized Local Zotero Bidirectional Dry-Run Sync Preview
+  // =========================================================================
+  logStep("verify-zotero-bidirectional-dryrun-preview");
+  await runJs(
+    window,
+    `(() => {
+      const tab4 = [...document.querySelectorAll('[role="tab"]')]
+        .find((b) => b.textContent?.includes("标准引文与题录导出"));
+      if (!tab4) throw new Error("Tab 4 citations tab missing.");
+      tab4.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Tab 4 Zotero Sync Card mounted with items ready for Dry-Run preview",
+    `Boolean(
+      document.querySelector('[data-testid="paper-lookup-zotero-sync-card"]') &&
+      document.querySelector('[data-testid="paper-lookup-zotero-preview-btn"]:not([disabled])')
+    )`,
+    10_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      const colInput = document.querySelector('[data-testid="paper-lookup-zotero-collection-input"]');
+      if (colInput) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
+          colInput,
+          "HMF-选择性氧化课题"
+        );
+        colInput.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      return true;
+    })()`,
+  );
+  await delay(100);
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-zotero-preview-btn"]').click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Zotero Dry-Run authorization preview box rendered with #已核验DOI & Zotero/bundle status",
+    `(() => {
+      const box = document.querySelector(
+        '[data-testid="paper-lookup-zotero-dryrun-preview"], [data-testid="paper-lookup-zotero-dryrun-box"]'
+      );
+      if (!box) return false;
+      const txt = box.innerText ?? "";
+      return (
+        txt.includes("#已核验DOI") &&
+        (txt.includes(".ris") || txt.includes("CSL-JSON") || txt.includes("Zotero"))
+      );
+    })()`,
+    15_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-zotero-sync-card"]')?.scrollIntoView({ block: "center" });
+      return true;
+    })()`,
+  );
+  await delay(300);
+  const shot14 = join(evidenceDir, "paper-lookup-14-zotero-dryrun.png");
+  await captureFullWindow(window, shot14);
+
+  // =========================================================================
+  // STEP 11E: Tab 3 SI Spectral Fingerprints -> `/spectrum` Peak Verification
+  // =========================================================================
+  logStep("verify-si-fingerprints-handoff-to-spectrum");
+  await runJs(
+    window,
+    `(() => {
+      const tab3 = [...document.querySelectorAll('[role="tab"]')]
+        .find((b) => b.textContent?.includes("多篇横向对比矩阵"));
+      if (!tab3) throw new Error("Tab 3 matrix tab missing.");
+      tab3.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Tab 3 mounted with paper checkboxes",
+    `document.querySelectorAll(".paper-lookup-paper-check").length >= 3`,
+    10_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      for (const label of document.querySelectorAll(".paper-lookup-paper-check")) {
+        const txt = label.innerText ?? "";
+        const input = label.querySelector("input[type='checkbox']");
+        const shouldCheck =
+          txt.includes("Selective Aerobic Oxidation of HMF") ||
+          txt.includes("Supporting Information") ||
+          txt.includes("Visible-Light Photocatalytic Oxidation of HMF");
+        if (shouldCheck && input && !input.checked) {
+          input.click();
+        }
+      }
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Tab 3 renders LookupSotaBenchmarkCard & LookupSiAndTableCard with extracted SI fingerprints",
+    `(() => {
+      const sotaCard = document.querySelector('[data-testid="paper-lookup-sota-card"]');
+      const siCard = document.querySelector('[data-testid="paper-lookup-si-table-card"]');
+      const specBtn = document.querySelector('[data-testid="paper-lookup-handoff-spectrum"]');
+      return Boolean(sotaCard && siCard && specBtn && !specBtn.disabled);
+    })()`,
+    20_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-handoff-spectrum"]').click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "/spectrum workspace mounted LiteratureFingerprintPanel showing 1H NMR, HRMS, and HPLC badges",
+    `(() => {
+      const panel = document.querySelector('[data-testid="spectrum-literature-fingerprint-panel"]');
+      if (!panel) return false;
+      const card = panel.querySelector('[data-testid="spectrum-fp-compound-card"]');
+      const txt = panel.innerText ?? "";
+      return Boolean(
+        card &&
+        (txt.includes("¹H NMR") || txt.includes("1H NMR")) &&
+        txt.includes("HRMS") &&
+        txt.includes("HPLC") &&
+        txt.includes("9.86")
+      );
+    })()`,
+    15_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="spectrum-literature-fingerprint-panel"]')?.scrollIntoView({ block: "start" });
+      return true;
+    })()`,
+  );
+  await delay(350);
+  const shot15 = join(evidenceDir, "paper-lookup-15-spectrum-handoff.png");
+  await captureFullWindow(window, shot15);
+
+  // =========================================================================
+  // STEP 11F: Tab 3 Literature SOTA Benchmark -> `/optimization` Dual-Series Overlay
+  // =========================================================================
+  logStep("verify-sota-benchmark-handoff-to-optimization");
+  await revealToolbox(window);
+  await runJs(window, `(() => { document.querySelector('[data-tool="lookup"]').click(); return true; })()`);
+  await waitForRenderer(
+    window,
+    "Returned to PaperLookupWorkspace from Spectrum workspace",
+    `Boolean(document.querySelector(".paper-lookup-root"))`,
+    15_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      const tb = document.querySelector(".toolbox-trigger");
+      if (tb?.getAttribute("aria-expanded") === "true") tb.click();
+      const tab3 = [...document.querySelectorAll('[role="tab"]')]
+        .find((b) => b.textContent?.includes("多篇横向对比矩阵"));
+      if (!tab3) throw new Error("Tab 3 matrix tab missing.");
+      tab3.click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Tab 3 mounted for optimization SOTA handoff",
+    `document.querySelectorAll(".paper-lookup-paper-check").length >= 3`,
+    10_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      for (const label of document.querySelectorAll(".paper-lookup-paper-check")) {
+        const txt = label.innerText ?? "";
+        const input = label.querySelector("input[type='checkbox']");
+        const shouldCheck =
+          txt.includes("Selective Aerobic Oxidation of HMF") ||
+          txt.includes("Visible-Light Photocatalytic Oxidation of HMF");
+        if (shouldCheck && input && !input.checked) {
+          input.click();
+        }
+      }
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "Tab 3 SOTA benchmark card ready for /optimization handoff",
+    `(() => {
+      const btn = document.querySelector('[data-testid="paper-lookup-handoff-optimization"]');
+      return Boolean(btn && !btn.disabled);
+    })()`,
+    20_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="paper-lookup-handoff-optimization"]').click();
+      return true;
+    })()`,
+  );
+  await waitForRenderer(
+    window,
+    "/optimization workspace mounted LiteratureSotaOverlayCard with dual-series SVG chart & Discussion copy button",
+    `(() => {
+      const card = document.querySelector('[data-testid="optimization-sota-overlay-card"]');
+      if (!card) return false;
+      const svg = card.querySelector('[data-testid="optimization-sota-svg-chart"]');
+      const litMarkers = svg?.querySelectorAll('[data-series="literature"]') ?? [];
+      const copyBtn = card.querySelector('[data-testid="optimization-sota-copy-discussion"]');
+      return Boolean(svg && litMarkers.length >= 1 && copyBtn);
+    })()`,
+    15_000,
+  );
+  await runJs(
+    window,
+    `(() => {
+      document.querySelector('[data-testid="optimization-sota-overlay-card"]')?.scrollIntoView({ block: "start" });
+      return true;
+    })()`,
+  );
+  await delay(350);
+  const shot16 = join(evidenceDir, "paper-lookup-16-optimization-sota.png");
+  await captureFullWindow(window, shot16);
+
+  // =========================================================================
   // STEP 7: Zero-Key `/lookup` Execution Directly in Main Chat (`新对话`)
   // =========================================================================
   logStep("verify-zero-key-chat-slash-lookup");
@@ -1345,7 +1847,26 @@ async function runElectronChild() {
     liveWebLookupCount: webLookupSummary.cardCount,
     liveWebVerifiedDois: webLookupSummary.doiCount,
     liveFetchedPdfSource: liveFetchResult.source,
-    screenshots: [shot1, shot1b, shot2, shot3, shot3b, shot4, shot5, shot6, shot7, shot8, shot9, shot10],
+    screenshots: [
+      shot1,
+      shot1b,
+      shot2,
+      shot3,
+      shot3b,
+      shot4,
+      shot5,
+      shot6,
+      shot7,
+      shot8,
+      shot9,
+      shot10,
+      shot11,
+      shot12,
+      shot13,
+      shot14,
+      shot15,
+      shot16,
+    ],
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 

@@ -1,0 +1,422 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ANONYMIZED_CUSTOM_TERM,
+  ANONYMIZED_INSTITUTION_EN,
+  ANONYMIZED_INSTITUTION_ZH,
+  setBlindReviewState,
+} from "../../shared/anonymize";
+import type { PdfPositionedTextAtom } from "../../shared/literature/advancedLookupContracts";
+import type { Paper } from "../../shared/models";
+import {
+  BILINGUAL_ALIGN_SPLIT_ID,
+  PdfBilingualAndTablePane,
+  TABLE_OCSR_SPLIT_ID,
+} from "./PdfBilingualAndTablePane";
+import { clearBilingualTranslationCache } from "./pdfBilingualAlign";
+
+function makeMockPaper(overrides: Partial<Paper> = {}): Paper {
+  return {
+    id: "paper-hmf-bilingual-01",
+    filename: "hmf-oxidation-2026.pdf",
+    title: "Selective Aerobic Oxidation of HMF to DFF over Au-Pd/TiO2",
+    pageCount: 8,
+    addedAt: 790_000_000,
+    lastPage: 1,
+    isFavorite: false,
+    bookmarks: [],
+    messages: [],
+    notes: "",
+    reports: {},
+    doi: "10.1021/acscatal.6c00101",
+    authors: ["Alice Smith", "Bob Chen"],
+    journal: "ACS Catalysis",
+    year: 2026,
+    ...overrides,
+  };
+}
+
+describe("PdfBilingualAndTablePane", () => {
+  beforeEach(() => {
+    setBlindReviewState({ enabled: false, customTerms: [] });
+    clearBilingualTranslationCache();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setBlindReviewState({ enabled: false, customTerms: [] });
+    clearBilingualTranslationCache();
+  });
+
+  it("1. renders 'bilingual' mode with multi-paragraph plain text segmentation, offline glossary Chinese structural translations, role badges, anchored scientific term pills, and AI translate button", () => {
+    expect(BILINGUAL_ALIGN_SPLIT_ID).toBe("__bilingual_align__");
+    expect(TABLE_OCSR_SPLIT_ID).toBe("__table_ocsr__");
+
+    const academicPageText = [
+      "Selective Aerobic Oxidation of 5-Hydroxymethylfurfural (HMF) over Au-Pd/TiO2 Catalysts",
+      "",
+      "Abstract: Herein, we report the selective oxidation of 5-hydroxymethylfurfural (HMF) into 2,5-diformylfuran (DFF) in MeCN under mild reaction conditions [1, 2].",
+      "",
+      "2. Experimental Section",
+      "",
+      "General procedure for catalytic evaluation: HMF (1.0 mmol) and Au-Pd/TiO2 (25 mg) were stirred in MeCN (5 mL) at 80 °C for 4 h, purified by column chromatography, and characterized by 1H NMR and HRMS.",
+      "",
+      "3. Results and Discussion",
+      "",
+      "As summarized in Table 1, the catalytic performance was evaluated in detail, affording DFF in 94.5% isolated yield with 98.2% selectivity and high turnover frequency (TOF).",
+      "",
+      "Figure 1: Time-course conversion profile of HMF over bimetallic Au-Pd/TiO2 nanoparticles.",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(
+      createElement(PdfBilingualAndTablePane, {
+        mode: "bilingual",
+        pageNumber: 1,
+        paper: makeMockPaper(),
+        positionedAtoms: [],
+        plainPageText: academicPageText,
+        onHighlightAnchor: vi.fn(),
+        projectId: "proj-pdf-qa",
+      }),
+    );
+
+    expect(html).toContain('data-testid="pdf-bilingual-pane"');
+    expect(html).toContain('data-testid="pdf-bilingual-ai-translate-btn"');
+    expect(html).toContain("AI 深度学术精译本页");
+    expect(html).toContain("离线术语锚定精读");
+    expect(html).toContain("展开英文原文");
+
+    // Multi-paragraph segmentation & structural role classification badges
+    expect(html).toContain('data-testid="pdf-bilingual-block-0"');
+    expect(html).toContain('data-testid="pdf-bilingual-block-1"');
+    expect(html).toContain('data-testid="pdf-bilingual-block-2"');
+    expect(html).toContain('data-testid="pdf-bilingual-block-3"');
+    expect(html).toContain('data-testid="pdf-bilingual-block-4"');
+    expect(html).toContain("论文标题");
+    expect(html).toContain("摘要");
+    expect(html).toContain("章节标题");
+    expect(html).toContain("实验方法");
+    expect(html).toContain("结果讨论");
+    expect(html).toContain("图表题注");
+
+    // Offline glossary structural Chinese translations & preserved metrics/citations
+    expect(html).toContain("本文中，我们报道了");
+    expect(html).toContain("5-羟甲基糠醛 (HMF)");
+    expect(html).toContain("2,5-二甲醛基呋喃 (DFF)");
+    expect(html).toContain("[1, 2]");
+    expect(html).toContain("2. 实验与方法");
+    expect(html).toContain("3. 结果与讨论");
+    expect(html).toContain("94.5%");
+    expect(html).toContain("98.2%");
+    expect(html).toContain("图 1：");
+
+    // Anchored scientific terminology pills across all 4 categories
+    expect(html).toContain("pdf-term-pill--catalyst");
+    expect(html).toContain("pdf-term-pill--chemical");
+    expect(html).toContain("pdf-term-pill--metric");
+    expect(html).toContain("pdf-term-pill--method");
+    expect(html).toContain("Au-Pd/TiO2 · 金-钯/二氧化钛双金属催化剂");
+    expect(html).toContain("HMF · 5-羟甲基糠醛");
+    expect(html).toContain("DFF · 2,5-二甲醛基呋喃");
+    expect(html).toContain("MeCN · 乙腈");
+    expect(html).toContain("1H NMR · 核磁共振氢谱");
+    expect(html).toContain("isolated yield · 分离收率");
+  });
+
+  it("2. segments 2-column positioned PdfPositionedTextAtom[] items in reading order with vertical page-position ratios", () => {
+    const twoColumnAtoms: PdfPositionedTextAtom[] = [
+      // Top full-width banner (spans across splitX ~ 300)
+      {
+        str: "Bimetallic Pd(OAc)2 and Au-Pd/TiO2 Systems for Selective HMF Valorization",
+        x: 54,
+        y: 735,
+        width: 490,
+        height: 16,
+      },
+      {
+        str: "Abstract: In this work, we investigate aerobic oxidation of HMF to FDCA and DFF in H2O.",
+        x: 54,
+        y: 702,
+        width: 490,
+        height: 10.5,
+      },
+      // Left column: Experimental paragraph (x = 54..274)
+      {
+        str: "Experimental Section",
+        x: 54,
+        y: 640,
+        width: 120,
+        height: 12,
+      },
+      {
+        str: "HMF (2.0 mmol) and Pd(OAc)2 (5 mol%) were stirred in MeCN (10 mL) at 80 °C.",
+        x: 54,
+        y: 616,
+        width: 222,
+        height: 10,
+      },
+      {
+        str: "The product was purified by recrystallization and analyzed by HPLC.",
+        x: 54,
+        y: 602,
+        width: 218,
+        height: 10,
+      },
+      // Right column: Results paragraph (x = 318..540)
+      {
+        str: "Results and Discussion",
+        x: 318,
+        y: 640,
+        width: 132,
+        height: 12,
+      },
+      {
+        str: "Table 1 summarizes the catalytic activity, where conversion reached 99.1% with 95.4% selectivity.",
+        x: 318,
+        y: 616,
+        width: 224,
+        height: 10,
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(PdfBilingualAndTablePane, {
+        mode: "bilingual",
+        pageNumber: 1,
+        paper: makeMockPaper(),
+        positionedAtoms: twoColumnAtoms,
+        plainPageText: "",
+        onHighlightAnchor: vi.fn(),
+        pageHeightPt: 792,
+      }),
+    );
+
+    expect(html).toContain('data-testid="pdf-bilingual-pane"');
+    expect(html).toContain("页位 ");
+    expect(html).toContain("Pd(OAc)2 · 醋酸钯");
+    expect(html).toContain("HPLC · 高效液相色谱");
+    expect(html).toContain("FDCA · 2,5-呋喃二甲酸");
+
+    // Verify reading order: Experimental (left column) appears before Results (right column)
+    const expIdx = html.indexOf("实验与方法");
+    const resIdx = html.indexOf("结果与讨论");
+    expect(expIdx).toBeGreaterThan(-1);
+    expect(resIdx).toBeGreaterThan(expIdx);
+  });
+
+  it("3. scrubs Chinese/English university names and custom author/lab sensitive strings in 'bilingual' mode when blind-review mode is active", () => {
+    setBlindReviewState({
+      enabled: true,
+      customTerms: ["Prof. Zhang Wei", "KeyLab-Secret-702"],
+    });
+
+    const sensitiveAcademicText = [
+      "Abstract: Researchers at 清华大学化学系 and Stanford University led by Prof. Zhang Wei in KeyLab-Secret-702 developed an Au-Pd/TiO2 catalyst.",
+      "",
+      "Herein, we report selective oxidation of HMF to DFF in MeCN at 80 °C in 96.0% yield, conducted at 复旦大学化学与分子工程学院 and University of Oxford.",
+    ].join("\n");
+
+    const scrubbedHtml = renderToStaticMarkup(
+      createElement(PdfBilingualAndTablePane, {
+        mode: "bilingual",
+        pageNumber: 2,
+        paper: makeMockPaper({
+          title: "Confidential Study from 清华大学化学系 by Prof. Zhang Wei",
+        }),
+        positionedAtoms: [],
+        plainPageText: sensitiveAcademicText,
+        onHighlightAnchor: vi.fn(),
+      }),
+    );
+
+    expect(scrubbedHtml).toContain('data-testid="pdf-bilingual-pane"');
+    expect(scrubbedHtml).not.toContain("清华大学");
+    expect(scrubbedHtml).not.toContain("复旦大学");
+    expect(scrubbedHtml).not.toContain("Stanford University");
+    expect(scrubbedHtml).not.toContain("University of Oxford");
+    expect(scrubbedHtml).not.toContain("Prof. Zhang Wei");
+    expect(scrubbedHtml).not.toContain("KeyLab-Secret-702");
+
+    expect(scrubbedHtml).toContain(ANONYMIZED_INSTITUTION_ZH);
+    expect(scrubbedHtml).toContain(ANONYMIZED_INSTITUTION_EN);
+    expect(scrubbedHtml).toContain(ANONYMIZED_CUSTOM_TERM);
+
+    // Core scientific terms and metrics remain intact under blind review
+    expect(scrubbedHtml).toContain("Au-Pd/TiO2 · 金-钯/二氧化钛双金属催化剂");
+    expect(scrubbedHtml).toContain("HMF · 5-羟甲基糠醛");
+    expect(scrubbedHtml).toContain("DFF · 2,5-二甲醛基呋喃");
+    expect(scrubbedHtml).toContain("96.0%");
+  });
+
+  it("4. renders graceful empty and atom-extraction loading states in 'bilingual' mode with disabled AI button", () => {
+    const loadingHtml = renderToStaticMarkup(
+      createElement(PdfBilingualAndTablePane, {
+        mode: "bilingual",
+        pageNumber: 3,
+        paper: makeMockPaper(),
+        positionedAtoms: [],
+        plainPageText: "   ",
+        onHighlightAnchor: vi.fn(),
+        isExtractingAtoms: true,
+      }),
+    );
+
+    expect(loadingHtml).toContain('data-testid="pdf-bilingual-pane"');
+    expect(loadingHtml).toContain("正在提取第 3 页双栏版式与术语…");
+    expect(loadingHtml).toMatch(
+      /data-testid="pdf-bilingual-ai-translate-btn"[^>]*disabled/,
+    );
+
+    const emptyHtml = renderToStaticMarkup(
+      createElement(PdfBilingualAndTablePane, {
+        mode: "bilingual",
+        pageNumber: 3,
+        paper: makeMockPaper(),
+        positionedAtoms: [],
+        plainPageText: "",
+        onHighlightAnchor: vi.fn(),
+        isExtractingAtoms: false,
+      }),
+    );
+
+    expect(emptyHtml).toContain("第 3 页暂无可分段的英文文本");
+  });
+
+  it("5. renders 'table-ocsr' mode from positioned atoms, reconstructs multi-column screening table (Entry / Catalyst / Solvent / Temp / Yield), recognizes HMF / DFF / Pd(OAc)2 with verbatim SMILES, and exposes CSV + /design + /draw action buttons", () => {
+    const screeningTableAtoms: PdfPositionedTextAtom[] = [
+      // Caption row
+      {
+        str: "Table 1. Catalytic oxidation of HMF to DFF under various conditions",
+        x: 60,
+        y: 680,
+        width: 390,
+        height: 11,
+      },
+      // Header row: Entry | Catalyst | Solvent | Temp (°C) | Yield (%)
+      { str: "Entry", x: 60, y: 652, width: 34, height: 10 },
+      { str: "Catalyst", x: 130, y: 652, width: 60, height: 10 },
+      { str: "Solvent", x: 240, y: 652, width: 52, height: 10 },
+      { str: "Temp (°C)", x: 340, y: 652, width: 62, height: 10 },
+      { str: "Yield (%)", x: 440, y: 652, width: 56, height: 10 },
+      // Row 1: 1 | Pd(OAc)2 | MeCN | 80 | 94%
+      { str: "1", x: 60, y: 632, width: 12, height: 10 },
+      { str: "Pd(OAc)2", x: 130, y: 632, width: 54, height: 10 },
+      { str: "MeCN", x: 240, y: 632, width: 36, height: 10 },
+      { str: "80", x: 340, y: 632, width: 18, height: 10 },
+      { str: "94%", x: 440, y: 632, width: 26, height: 10 },
+      // Row 2: 2 | Au-Pd/TiO2 | DMF | 100 | 97%
+      { str: "2", x: 60, y: 614, width: 12, height: 10 },
+      { str: "Au-Pd/TiO2", x: 130, y: 614, width: 66, height: 10 },
+      { str: "DMF", x: 240, y: 614, width: 30, height: 10 },
+      { str: "100", x: 340, y: 614, width: 24, height: 10 },
+      { str: "97%", x: 440, y: 614, width: 26, height: 10 },
+      // Row 3 (intentionally omits Solvent cell to verify empty-cell column alignment): 3 | CuBr2 | [empty] | 60 | 68%
+      { str: "3", x: 60, y: 596, width: 12, height: 10 },
+      { str: "CuBr2", x: 130, y: 596, width: 38, height: 10 },
+      { str: "60", x: 340, y: 596, width: 18, height: 10 },
+      { str: "68%", x: 440, y: 596, width: 26, height: 10 },
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(PdfBilingualAndTablePane, {
+        mode: "table-ocsr",
+        pageNumber: 4,
+        paper: makeMockPaper(),
+        positionedAtoms: screeningTableAtoms,
+        plainPageText:
+          "Substrate 5-hydroxymethylfurfural (HMF) was oxidized to 2,5-diformylfuran (DFF) using Pd(OAc)2 in MeCN.",
+        onHighlightAnchor: vi.fn(),
+        projectId: "proj-pdf-qa",
+      }),
+    );
+
+    expect(html).toContain('data-testid="pdf-table-ocsr-pane"');
+    expect(html).toContain("重构表格 1");
+    expect(html).toContain('data-testid="pdf-ocsr-table-card-0"');
+    expect(html).toContain("3 行 × 5 列");
+
+    // Reconstructed table headers & cells
+    expect(html).toContain("<th>Entry</th>");
+    expect(html).toContain("<th>Catalyst</th>");
+    expect(html).toContain("<th>Solvent</th>");
+    expect(html).toContain("<th>Temp (°C)</th>");
+    expect(html).toContain("<th>Yield (%)</th>");
+    expect(html).toContain("<td>Pd(OAc)2</td>");
+    expect(html).toContain("<td>Au-Pd/TiO2</td>");
+    expect(html).toContain("<td>CuBr2</td>");
+    expect(html).toContain("<td></td>");
+    expect(html).toContain("<td>94%</td>");
+    expect(html).toContain("<td>97%</td>");
+
+    // Reaction SMILES inferred from caption ("oxidation of HMF to DFF")
+    expect(html).toContain("Entry 1:");
+    expect(html).toContain("OCC1=CC=C(C=O)O1&gt;&gt;O=CC1=CC=C(C=O)O1");
+
+    // Verbatim chemical structure recognition (HMF, DFF, Pd(OAc)2, MeCN)
+    expect(html).toContain('data-testid="pdf-ocsr-chemical-card-0"');
+    expect(html).toContain("5-Hydroxymethylfurfural (HMF)");
+    expect(html).toContain("OCC1=CC=C(C=O)O1");
+    expect(html).toContain("C6H6O3");
+    expect(html).toContain("2,5-Diformylfuran (DFF)");
+    expect(html).toContain("O=CC1=CC=C(C=O)O1");
+    expect(html).toContain("C6H4O3");
+    expect(html).toContain("Pd(OAc)2");
+    expect(html).toContain("CC(=O)O[Pd]OC(C)=O");
+    expect(html).toContain("C4H6O4Pd");
+    expect(html).toContain("MeCN");
+    expect(html).toContain("CC#N");
+
+    // CSV download + /design + /draw action buttons
+    expect(html).toContain('data-testid="pdf-table-download-csv-0"');
+    expect(html).toContain("下载表格 CSV");
+    expect(html).toContain('data-testid="pdf-table-handoff-design-0"');
+    expect(html).toContain("将表格条件送入 /design 实验设计");
+    expect(html).toContain('data-testid="pdf-chem-handoff-draw-0"');
+    expect(html).toContain("送入 /draw 绘图");
+  });
+
+  it("6. reconstructs plain-text screening tables when positionedAtoms are empty and handles empty table-ocsr pages cleanly", () => {
+    const plainTablePage = [
+      "Table 2. Solvent and Catalyst Screening for HMF Oxidation to DFF",
+      "| Entry | Catalyst | Solvent | Temp | Yield |",
+      "| 1 | Pd(OAc)2 | MeCN | 80 °C | 92% |",
+      "| 2 | TEMPO | Toluene | 70 °C | 88% |",
+    ].join("\n");
+
+    const plainHtml = renderToStaticMarkup(
+      createElement(PdfBilingualAndTablePane, {
+        mode: "table-ocsr",
+        pageNumber: 5,
+        paper: makeMockPaper(),
+        positionedAtoms: [],
+        plainPageText: plainTablePage,
+        onHighlightAnchor: vi.fn(),
+      }),
+    );
+
+    expect(plainHtml).toContain('data-testid="pdf-table-ocsr-pane"');
+    expect(plainHtml).toContain('data-testid="pdf-ocsr-table-card-0"');
+    expect(plainHtml).toContain("2 行 × 5 列");
+    expect(plainHtml).toContain("CC(=O)O[Pd]OC(C)=O");
+    expect(plainHtml).toContain("CC1(C)CCCC(C)(C)N1[O]");
+    expect(plainHtml).toContain('data-testid="pdf-table-download-csv-0"');
+    expect(plainHtml).toContain('data-testid="pdf-table-handoff-design-0"');
+    expect(plainHtml).toContain('data-testid="pdf-chem-handoff-draw-0"');
+
+    const emptyHtml = renderToStaticMarkup(
+      createElement(PdfBilingualAndTablePane, {
+        mode: "table-ocsr",
+        pageNumber: 6,
+        paper: makeMockPaper(),
+        positionedAtoms: [],
+        plainPageText: "",
+        onHighlightAnchor: vi.fn(),
+        isExtractingAtoms: false,
+      }),
+    );
+
+    expect(emptyHtml).toContain("第 6 页未检出多列对齐表格");
+    expect(emptyHtml).toContain("第 6 页暂未识别到已知化学物名称或缩写");
+  });
+});

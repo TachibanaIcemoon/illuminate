@@ -91,6 +91,8 @@ const literatureChannelMap = {
   zoteroCommitSave: "literature:zotero-commit-save",
   zoteroPreviewEdit: "literature:zotero-preview-edit",
   zoteroCommitEdit: "literature:zotero-commit-edit",
+  lookupZoteroPreviewSync: "literature:lookup-zotero-preview-sync",
+  lookupZoteroCommitSync: "literature:lookup-zotero-commit-sync",
 } as const satisfies typeof literatureChannels;
 
 const unifiedSkillsChannelMap = {
@@ -189,6 +191,10 @@ const api: IlluminateAPI = {
     zoteroCommitSave: (approvalToken) => ipcRenderer.invoke(literatureChannelMap.zoteroCommitSave, approvalToken),
     zoteroPreviewEdit: (request) => ipcRenderer.invoke(literatureChannelMap.zoteroPreviewEdit, request),
     zoteroCommitEdit: (approvalToken) => ipcRenderer.invoke(literatureChannelMap.zoteroCommitEdit, approvalToken),
+    lookupZoteroPreviewSync: (request) =>
+      ipcRenderer.invoke(literatureChannelMap.lookupZoteroPreviewSync, request),
+    lookupZoteroCommitSync: (approvalToken) =>
+      ipcRenderer.invoke(literatureChannelMap.lookupZoteroCommitSync, approvalToken),
   },
   terminal: {
     profiles: () => ipcRenderer.invoke("terminal:profiles"),

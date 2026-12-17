@@ -500,6 +500,11 @@
   background: var(--hover);
 }
 
+.paper-lookup-action-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
 .paper-lookup-action-btn--primary {
   border-color: color-mix(in srgb, var(--system-blue) 55%, var(--line));
   background: var(--system-blue-soft);
@@ -687,6 +692,7 @@
 
 .paper-lookup-ai-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1419,4 +1425,138 @@
   color: #b45309;
   font-size: 11.8px;
   line-height: 1.45;
+}
+
+/* ==========================================================================
+   Wave 2 macOS 26 Liquid Glass Sub-Panels:
+   - LookupTopicWatchBar ([data-testid="paper-lookup-watch-panel"])
+   - LookupSotaBenchmarkCard ([data-testid="paper-lookup-sota-card"])
+   - LookupSiAndTableCard ([data-testid="paper-lookup-si-table-card"])
+   - LookupZoteroSyncCard ([data-testid="paper-lookup-zotero-sync-card"])
+   ========================================================================== */
+
+[data-testid="paper-lookup-watch-panel"],
+[data-testid="paper-lookup-sota-card"],
+[data-testid="paper-lookup-si-table-card"],
+[data-testid="paper-lookup-zotero-sync-card"] {
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--system-blue) 22%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, rgba(255, 255, 255, 0.82) 76%, var(--surface)) 0%,
+    color-mix(in srgb, var(--surface) 90%, var(--system-blue-soft)) 100%
+  );
+  backdrop-filter: blur(18px) saturate(148%);
+  -webkit-backdrop-filter: blur(18px) saturate(148%);
+  box-shadow:
+    0 10px 26px rgba(15, 23, 42, 0.045),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62);
+}
+
+/* Topic / ORCID / ISSN Watch Subscription Pills & Digest Card */
+
+[data-testid="paper-lookup-watch-sub-pill"] {
+  gap: 5px;
+  padding: 3px 6px 3px 7px;
+  background: color-mix(in srgb, rgba(255, 255, 255, 0.82) 70%, var(--surface));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+[data-testid="paper-lookup-watch-sub-pill"][data-active="true"] {
+  border-color: color-mix(in srgb, var(--system-blue) 56%, var(--line));
+  background: color-mix(in srgb, var(--system-blue-soft) 72%, rgba(255, 255, 255, 0.82));
+}
+
+[data-testid="paper-lookup-watch-digest"],
+[data-testid="paper-lookup-zotero-dryrun-preview"] {
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--system-blue) 32%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, rgba(255, 255, 255, 0.82) 80%, var(--system-blue-soft)) 0%,
+    color-mix(in srgb, var(--surface) 94%, var(--paper)) 100%
+  );
+  box-shadow:
+    0 6px 18px rgba(15, 23, 42, 0.035),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+/* SOTA Benchmark Dual-Series Scatter Chart Container */
+
+[data-testid="paper-lookup-sota-card"] .paper-lookup-table-wrap {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, rgba(255, 255, 255, 0.82) 84%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58);
+}
+
+[data-testid="paper-lookup-sota-svg"] {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  overflow: visible;
+}
+
+[data-testid="paper-lookup-sota-diamond"],
+[data-testid="paper-lookup-measured-circle"] {
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+[data-testid="paper-lookup-sota-diamond"]:hover,
+[data-testid="paper-lookup-measured-circle"]:hover {
+  opacity: 0.88;
+}
+
+/* SI Spectral Fingerprints & Chemical SMILES / Reconstructed Table Card */
+
+[data-testid="paper-lookup-si-fingerprint-item"] {
+  border-color: color-mix(in srgb, var(--system-blue) 18%, var(--line));
+  background: color-mix(in srgb, rgba(255, 255, 255, 0.82) 72%, var(--surface));
+  transition: border-color 130ms ease, box-shadow 130ms ease;
+}
+
+[data-testid="paper-lookup-si-fingerprint-item"]:hover {
+  border-color: color-mix(in srgb, var(--system-blue) 42%, var(--line));
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--system-blue) 8%, transparent);
+}
+
+[data-testid="paper-lookup-si-table-card"] .paper-lookup-query-chip {
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 4px 10px;
+  line-height: 1.35;
+}
+
+[data-testid="paper-lookup-si-table-card"] .paper-lookup-query-chip code {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: Cascadia Mono, Consolas, ui-monospace, monospace;
+}
+
+/* Zotero Authorized Commit Status Banner */
+
+[data-testid="paper-lookup-zotero-commit-result"] {
+  border-color: color-mix(in srgb, var(--signal-green) 42%, var(--line));
+  background: color-mix(in srgb, var(--signal-green-soft) 72%, rgba(255, 255, 255, 0.82));
+  color: var(--ink);
+}
+
+@media (max-width: 860px) {
+  [data-testid="paper-lookup-watch-panel"] .paper-lookup-scope-row,
+  [data-testid="paper-lookup-zotero-sync-card"] .paper-lookup-scope-row {
+    align-items: stretch;
+  }
+
+  [data-testid="paper-lookup-watch-panel"] .paper-lookup-inline-filter,
+  [data-testid="paper-lookup-zotero-sync-card"] .paper-lookup-inline-filter {
+    min-width: 0;
+    width: 100%;
+  }
 }

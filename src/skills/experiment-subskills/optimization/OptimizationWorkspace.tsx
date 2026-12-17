@@ -4,6 +4,14 @@ import {
   useUnifiedProjectData,
 } from "../../../core/data/unifiedDataClient";
 import {
+  ILLUMINATE_LITERATURE_BENCHMARK_HANDOFF_EVENT,
+  type LiteratureBenchmarkHandoffPayload,
+} from "../../../shared/literature/advancedLookupContracts";
+import {
+  consumeLiteratureBenchmarkHandoff,
+  extractMeasuredPointsFromUnifiedSnapshot,
+} from "../../../shared/literature/sotaBenchmarkDiagnosis";
+import {
   applyCampaignHumanReview,
   createBenzophenonePhotoreductionBenchmarkCampaign,
   createSuzukiMiyauraBenchmarkCampaign,
@@ -30,6 +38,10 @@ import {
   probeAvailableOptimizationEngines,
   runCampaignViaPreferredRuntime,
 } from "./executor";
+import {
+  LiteratureSotaOverlayCard,
+  mapCampaignObservationsToMeasuredPoints,
+} from "./LiteratureSotaOverlayCard";
 import "./optimization.css";
 
 export interface OptimizationWorkspaceProps {
@@ -154,6 +166,10 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
     text: string;
     tone: "info" | "success" | "warning";
   } | null>(null);
+  const [sotaHandoff, setSotaHandoff] =
+    useState<LiteratureBenchmarkHandoffPayload | null>(
+      () => consumeLiteratureBenchmarkHandoff() ?? null,
+    );
 
   // Visualization selectors
   const [paretoAxisX, setParetoAxisX] = useState<string>("");
@@ -213,6 +229,40 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
       mounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    const pending = consumeLiteratureBenchmarkHandoff();
+    if (pending && pending.sotaPoints.length > 0) {
+      setSotaHandoff(pending);
+    }
+    if (typeof window === "undefined") return;
+    const handleBenchmarkHandoff = (event: Event) => {
+      const incoming =
+        consumeLiteratureBenchmarkHandoff() ??
+        (event as CustomEvent<LiteratureBenchmarkHandoffPayload | undefined>).detail;
+      if (incoming && incoming.sotaPoints.length > 0) {
+        setSotaHandoff(incoming);
+      }
+    };
+    window.addEventListener(
+      ILLUMINATE_LITERATURE_BENCHMARK_HANDOFF_EVENT,
+      handleBenchmarkHandoff,
+    );
+    return () => {
+      window.removeEventListener(
+        ILLUMINATE_LITERATURE_BENCHMARK_HANDOFF_EVENT,
+        handleBenchmarkHandoff,
+      );
+    };
+  }, []);
+
+  const measuredBenchmarkPoints = useMemo(() => {
+    const fromActiveCampaign = mapCampaignObservationsToMeasuredPoints(campaign);
+    if (fromActiveCampaign.length > 0) {
+      return fromActiveCampaign;
+    }
+    return extractMeasuredPointsFromUnifiedSnapshot(unified.snapshot);
+  }, [campaign.observations, campaign.variables, campaign.objectives, unified.snapshot]);
 
   // Sync default stored campaign when project switches and current campaign belongs to a different project
   useEffect(() => {
@@ -856,6 +906,15 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
             关闭
           </button>
         </div>
+      )}
+
+      {sotaHandoff && sotaHandoff.sotaPoints.length > 0 && (
+        <LiteratureSotaOverlayCard
+          topicTitle={sotaHandoff.topicQuery || campaign.title}
+          sotaPoints={sotaHandoff.sotaPoints}
+          measuredPoints={measuredBenchmarkPoints}
+          onDismiss={() => setSotaHandoff(null)}
+        />
       )}
 
       {/* 2. Engine & Acquisition Configurator */}

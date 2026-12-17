@@ -13,9 +13,11 @@ import {
   buildEuropePmcQueryString,
   buildPubmedEsearchUrl,
   computeBibliographyTitleSimilarity,
+  decodeXmlAndHtmlEntities,
   deduplicateAndFusePublicItems,
   extractEuropePmcJatsSnippets,
   fetchPublicPaperPdf,
+  normalizeTitleComparisonKey,
   parseArxivAtomXml,
   parseCrossrefWorksPayload,
   parseDblpSearchPayload,
@@ -1553,5 +1555,90 @@ describe("public-paper-lookup zero-key academic API parsers and fusion engine", 
       isOpenAccess: true,
       openAccessPdfUrl: "https://pubs.acs.org/doi/pdf/10.1021/acscatal.4c01234.pdf",
     });
+  });
+
+  it("converts inline JATS/HTML subscripts, superscripts, and scientific named entities into clean Unicode while preserving NFKC title comparison keys", () => {
+    expect(stripJatsAndHtmlMarkup("MN<sub>4</sub>")).toBe("MN₄");
+    expect(stripJatsAndHtmlMarkup("Ti<sub>3</sub>AlC<sub>2</sub>")).toBe("Ti₃AlC₂");
+    expect(
+      stripJatsAndHtmlMarkup("ZnIn<sub>2</sub>S<sub>4</sub>/CuCo<sub>2</sub>O<sub>4</sub>"),
+    ).toBe("ZnIn₂S₄/CuCo₂O₄");
+    expect(stripJatsAndHtmlMarkup("Fe<sup>3+</sup>")).toBe("Fe³⁺");
+    expect(stripJatsAndHtmlMarkup("10<sup>-4</sup> M")).toBe("10⁻⁴ M");
+    expect(stripJatsAndHtmlMarkup("10<sup>&minus;4</sup> M")).toBe("10⁻⁴ M");
+    expect(stripJatsAndHtmlMarkup("&alpha;-MnO<sub>2</sub>")).toBe("α-MnO₂");
+
+    // JATS-prefixed sub/sup with parentheses, signs, and stoichiometric variables (n, i, x)
+    expect(
+      stripJatsAndHtmlMarkup(
+        "<jats:p>Li<jats:sub>(1-x)</jats:sub>Ni<jats:sub>x</jats:sub>O<jats:sub>2</jats:sub>, C<jats:sub>n</jats:sub>H<jats:sub>2n+2</jats:sub>, [Fe(CN)<jats:sub>6</jats:sub>]<jats:sup>4-</jats:sup>, x<jats:sub>i</jats:sub> = 2<jats:sup>(n-1)</jats:sup>, and e<jats:sup>i</jats:sup>/10<jats:sup>x</jats:sup>.</jats:p>",
+      ),
+    ).toBe("Li₍₁₋ₓ₎NiₓO₂, CₙH₂ₙ₊₂, [Fe(CN)₆]⁴⁻, xᵢ = 2⁽ⁿ⁻¹⁾, and eⁱ/10ˣ.");
+
+    // Multi-word / multi-letter text inside sub/sup keeps letters intact, converts digits, and strips inner tags cleanly
+    expect(
+      stripJatsAndHtmlMarkup("T<sub>max</sub> and E<sub><italic>in situ</italic> stage 2</sub>"),
+    ).toBe("Tmax and Ein situ stage ₂");
+
+    // Scientific named HTML/XML entities (including case-sensitive &delta; vs &Delta;)
+    expect(
+      decodeXmlAndHtmlEntities(
+        "&alpha; &beta; &gamma; &delta; &Delta; &mu; &lambda; &deg; &plusmn; &times; &ndash; &mdash;&nbsp;end",
+      ),
+    ).toBe("α β γ δ Δ μ λ ° ± × – — end");
+
+    expect(
+      stripJatsAndHtmlMarkup(
+        "<jats:p>&Delta;G = &minus;0.68 &plusmn; 0.04 eV under &lambda;&nbsp;=&nbsp;420&ndash;650&nbsp;nm (2.5&nbsp;&times;&nbsp;10<sup>-3</sup>&nbsp;M, 80&nbsp;&deg;C)&mdash;via &beta;/&gamma;-phase &mu;-oxo Ti<sub>3</sub>AlC<sub>2</sub>.</jats:p>",
+      ),
+    ).toBe(
+      "ΔG = −0.68 ± 0.04 eV under λ = 420–650 nm (2.5 × 10⁻³ M, 80 °C)—via β/γ-phase μ-oxo Ti₃AlC₂.",
+    );
+
+    // NFKC normalization ensures Unicode subscripts/superscripts match plain ASCII formulas identically
+    expect(normalizeTitleComparisonKey("ZnIn<sub>2</sub>S<sub>4</sub>")).toBe(
+      normalizeTitleComparisonKey("ZnIn2S4"),
+    );
+    expect(normalizeTitleComparisonKey("ZnIn₂S₄")).toBe(
+      normalizeTitleComparisonKey("ZnIn2S4"),
+    );
+    expect(
+      normalizeTitleComparisonKey("ZnIn<sub>2</sub>S<sub>4</sub>/CuCo<sub>2</sub>O<sub>4</sub>"),
+    ).toBe(normalizeTitleComparisonKey("ZnIn2S4/CuCo2O4"));
+    expect(
+      normalizeTitleComparisonKey("Fe<sup>3+</sup>-Doped &alpha;-MnO<sub>2</sub> Catalysts"),
+    ).toBe(normalizeTitleComparisonKey("Fe3+-doped α-MnO2 catalysts"));
+
+    // Multi-source title fusion merges ASCII OpenAlex title with JATS Crossref title and prefers formatted Unicode subscripts
+    const fused = deduplicateAndFusePublicItems([
+      ...parseOpenAlexWorksPayload({
+        results: [
+          {
+            id: "https://openalex.org/W999111222",
+            display_name: "Photocatalytic H2 Evolution over ZnIn2S4/CuCo2O4 Heterojunctions",
+            publication_year: 2025,
+          },
+        ],
+      }),
+      ...parseCrossrefWorksPayload({
+        message: {
+          items: [
+            {
+              DOI: "10.1021/acscatal.5c09999",
+              title: [
+                "Photocatalytic H<sub>2</sub> Evolution over ZnIn<sub>2</sub>S<sub>4</sub>/CuCo<sub>2</sub>O<sub>4</sub> Heterojunctions",
+              ],
+              issued: { "date-parts": [[2025]] },
+            },
+          ],
+        },
+      }),
+    ]);
+
+    expect(fused).toHaveLength(1);
+    expect(fused[0].matchedSources).toEqual(["openalex", "crossref"]);
+    expect(fused[0].title).toBe(
+      "Photocatalytic H₂ Evolution over ZnIn₂S₄/CuCo₂O₄ Heterojunctions",
+    );
   });
 });

@@ -6,6 +6,16 @@
 - 选择云端并保存后，松开按键时仅上传本次录音。沿用 DeepSeek 官方密钥，按录音时长计费。失败时显示原因，不自动重试或切换服务。
 - 转写结果先进入输入框。部分「峰面积」同音误识别会显示可选纠正按钮，点击才替换。
 
+### Paper Lookup & Cross-Module Research Loop (feature/paper-lookup-and-reading)
+
+- **7 Zero-Key Global Open Academic Databases & Citation Integrity（七大免密钥公开学术源与引文零幻觉核验）**：完善一级工具 **论文查阅（`/lookup`）**，通过兼容 Windows 系统代理的无痕网络通道并发检索 **`OpenAlex`**、**`Crossref`**、**`Europe PMC`**（含开放获取 JATS XML 实验与结果段落提取）、**`PubMed (NCBI E-Utilities)`**、**`arXiv`**、**`Semantic Scholar`** 与 **`DBLP`**，按规范化 DOI 与标题融合去重；提供 **撤稿/勘误红色预警（Retraction / Erratum Alert）**、显式标注非商业 JIF 的 **OpenAlex 公开期刊指标**（2 年篇均被引与 `h-index`）、多篇 **引文滚雪球双向追踪 `-> /knowledge` 知识网络**、**批量 `.bib` / `.ris` / DOI 幻觉引文核验雷达**、**6 种标准引文格式**（`GB/T 7714-2015`、`ACS`、`APA 7th`、`BibTeX`、`RIS`、`CSL-JSON`）与 **PRISMA 检索方法学 Markdown 报告导出**。
+- **PDF / SI Multi-Column Table Reconstruction & Chemical OCSR（多栏表格重构 `-> /design` 与 150+ 化学结构识别 `-> /draw`）**：新增基于 PDF 坐标聚类与纯文本回退的原生多栏筛选表格重构引擎（一键导出 `CSV`，或将筛选条件与因子范围一键送入 **`/design`** 生成首轮 DoE 实验矩阵草案），并内置 150+ 常见化学物、催化剂与 IUPAC 离线结构识别（OCSR），自动提取分子式、`SMILES` 与 `reactionSmiles` 一键送入 **`/draw`** Reactio 二维画布。
+- **SI Spectral Characterization Fingerprints `-> /spectrum`（补充材料谱图指纹提取与实测峰残差核验）**：自动从 SI 文本或 PDF 提取 **`1H NMR`**、**`13C NMR`**、**`HRMS`**、**`IR`** 与 **`HPLC tR`** 表征指纹，支持一键推送至 **`/spectrum`** 与本地实测峰表实时匹配、计算残差并核验产物归属。
+- **`PdfReader` Split-Screen Bilingual Reading, Page OCSR & Protocol Drawer（PDF 三态双栏精读与实验步骤卡）**：阅读器在 **正文 PDF ↔ SI PDF / 同篇跨页并排对照** 基础上，新增 **正文 PDF ↔ 段落级双语学术精读对照**（智能识别单/双栏学术版式，内置 220+ 科学术语彩色锚定胶囊、可选按页缓存的 `AI 深度学术精译本页` 与离线无缝回退、点击中文段落反向高亮左侧英文 PDF 原句，并同步支持盲审脱敏过滤）与 **正文 PDF ↔ 本页表格 CSV / 化学 SMILES 解析面板**，配合 `Ctrl+Shift+P` 结构化实验步骤卡片（Protocol Card）抽屉与 `[p.X]` 页码胶囊跳页。
+- **Project Topic / ORCID / ISSN Watch Subscriptions（项目课题 / 作者 ORCID / 期刊 ISSN 追踪简报）**：新增项目级多维文献追踪订阅栏，支持按课题关键词、作者 `ORCID` 或期刊 `ISSN` 订阅并一键巡检生成 **《项目课题追踪新文献简报》**（未读 `NEW` 增量标记、一键并入当前查阅结果或导出 `.md` 简报）。
+- **Measured vs Literature SOTA Benchmark Overlay & `-> /optimization`（实测 vs 文献 SOTA 基准诊断与贝叶斯优化联动）**：自动关联项目统一实验库中的实测结果与文献提取的 SOTA 反应条件，绘制双序列散点叠绘图，输出产率差距与反应条件温和度诊断、一键生成可引用 `Discussion` 对比段落，并支持一键推送至 **`/optimization`** 叠加文献 SOTA 基准层。
+- **Authorized Local Zotero Bidirectional Incremental Sync & Natural-Language AI Tools（本地 Zotero 授权双向增量同步与开放对话工具）**：新增强制 10 分钟有效期 **`Dry-Run` 变更预览授权** 的本地 Zotero 双向增量同步，自动写入 `#已核验DOI` / `#⚠️撤稿预警` / `#含实验步骤卡` 标签、本地 PDF 附件与实验步骤笔记，Zotero 关闭或只读时支持无损导出 `.ris` 与 `CSL-JSON` 兼容包；同时向主对话与右侧 AI 助手开放 `lookup_extract_table_and_smiles`、`lookup_extract_si_fingerprints`、`lookup_watch_digest` 与 `lookup_diagnose_sota_benchmark` 四个跨模块自然语言工具。
+
 ## 0.14.1-alpha · 2026-12-15
 
 - 修复 Windows 听写在录音末尾继续读取、丢掉已识别短句的问题。一次处理整段录音，保留停顿前后的语句。

@@ -20,6 +20,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { PDFHighlight } from "../../shared/ipc";
+import type { PdfPositionedTextAtom } from "../../shared/literature/advancedLookupContracts";
 import {
   ILLUMINATE_PDF_JUMP_EVENT,
   dispatchPdfSelectionAction,
@@ -27,6 +28,14 @@ import {
   type PdfSelectionLookupAction,
 } from "../../shared/literature/pdfEvents";
 import type { Paper } from "../../shared/models";
+import {
+  BILINGUAL_ALIGN_SPLIT_ID,
+  BILINGUAL_ALIGN_SPLIT_LABEL,
+  PdfBilingualAndTablePane,
+  TABLE_OCSR_SPLIT_ID,
+  TABLE_OCSR_SPLIT_LABEL,
+  type PdfSmartSplitMode,
+} from "./PdfBilingualAndTablePane";
 import {
   ILLUMINATE_PDF_TOGGLE_SPLIT_EVENT,
   SAME_PAPER_SPLIT_ID,
@@ -231,6 +240,56 @@ const isArrayLikeNumberCollection = (value: unknown): value is ArrayLike<number>
   "length" in value &&
   typeof (value as { length?: unknown }).length === "number";
 
+const isSmartSplitTargetId = (
+  targetId: string | undefined,
+): targetId is typeof BILINGUAL_ALIGN_SPLIT_ID | typeof TABLE_OCSR_SPLIT_ID =>
+  targetId === BILINGUAL_ALIGN_SPLIT_ID || targetId === TABLE_OCSR_SPLIT_ID;
+
+const extractPositionedAtomsFromTextContent = (
+  items: readonly unknown[],
+): PdfPositionedTextAtom[] => {
+  const atoms: PdfPositionedTextAtom[] = [];
+  for (const rawItem of items) {
+    if (!isTextItem(rawItem)) {
+      continue;
+    }
+    const item = rawItem as {
+      str: string;
+      hasEOL?: boolean;
+      width?: unknown;
+      height?: unknown;
+      transform?: unknown;
+    };
+    const transform = isArrayLikeNumberCollection(item.transform)
+      ? Array.from(item.transform, Number)
+      : [];
+    const x = Number.isFinite(transform[4]) ? transform[4] : 0;
+    const y = Number.isFinite(transform[5]) ? transform[5] : 0;
+    const width =
+      typeof item.width === "number" && Number.isFinite(item.width)
+        ? item.width
+        : undefined;
+    const height =
+      typeof item.height === "number" &&
+      Number.isFinite(item.height) &&
+      item.height > 0
+        ? item.height
+        : Number.isFinite(transform[3]) && Math.abs(transform[3]) > 0
+          ? Math.abs(transform[3])
+          : undefined;
+
+    atoms.push({
+      str: item.str,
+      x,
+      y,
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
+      ...(typeof item.hasEOL === "boolean" ? { hasEOL: item.hasEOL } : {}),
+    });
+  }
+  return atoms;
+};
+
 const appendPersistedHighlights = (
   annotations: readonly unknown[],
   viewport: PdfPageViewport,
@@ -349,12 +408,17 @@ export function PdfReader({
     [companionPapers, defaultSplitPaperId, isSecondarySplitPane, paper],
   );
   const defaultSplitTarget = useMemo(
-    () => resolveInitialSplitTargetId(companionChoices, defaultSplitPaperId),
+    () =>
+      isSmartSplitTargetId(defaultSplitPaperId)
+        ? defaultSplitPaperId
+        : resolveInitialSplitTargetId(companionChoices, defaultSplitPaperId),
     [companionChoices, defaultSplitPaperId],
   );
   const [splitTargetId, setSplitTargetId] = useState<string>(
     () => defaultSplitTarget,
   );
+  const splitTargetIdRef = useRef(splitTargetId);
+  splitTargetIdRef.current = splitTargetId;
   const prevPrimarySplitSeedRef = useRef(
     `${paper.id}::${defaultSplitPaperId ?? ""}`,
   );
@@ -377,18 +441,30 @@ export function PdfReader({
       const detail = (
         event as CustomEvent<PdfToggleSplitDetail | undefined>
       ).detail;
-      if (detail?.targetPaperId) {
-        setSplitTargetId(detail.targetPaperId);
+      const requestedTarget = detail?.targetPaperId;
+      if (requestedTarget) {
+        setSplitTargetId(requestedTarget);
       } else {
         setSplitTargetId((current) =>
+          isSmartSplitTargetId(current) ||
           companionChoices.some((choice) => choice.id === current)
             ? current
             : defaultSplitTarget,
         );
       }
-      setSplitOpen((prev) =>
-        typeof detail?.open === "boolean" ? detail.open : !prev,
-      );
+      setSplitOpen((prev) => {
+        if (typeof detail?.open === "boolean") {
+          return detail.open;
+        }
+        if (
+          requestedTarget &&
+          prev &&
+          splitTargetIdRef.current !== requestedTarget
+        ) {
+          return true;
+        }
+        return !prev;
+      });
     };
     window.addEventListener(ILLUMINATE_PDF_TOGGLE_SPLIT_EVENT, handleToggleSplit);
     return () => {
@@ -398,6 +474,26 @@ export function PdfReader({
       );
     };
   }, [companionChoices, defaultSplitTarget, isSecondarySplitPane]);
+
+  const activeSmartSplitMode: PdfSmartSplitMode | null = isSecondarySplitPane
+    ? null
+    : splitTargetId === BILINGUAL_ALIGN_SPLIT_ID
+      ? "bilingual"
+      : splitTargetId === TABLE_OCSR_SPLIT_ID
+        ? "table-ocsr"
+        : null;
+
+  const toggleSmartSplitMode = useCallback(
+    (targetId: typeof BILINGUAL_ALIGN_SPLIT_ID | typeof TABLE_OCSR_SPLIT_ID) => {
+      if (splitOpen && splitTargetIdRef.current === targetId) {
+        setSplitOpen(false);
+      } else {
+        setSplitTargetId(targetId);
+        setSplitOpen(true);
+      }
+    },
+    [splitOpen],
+  );
 
   const activeSplitChoice = useMemo(() => {
     if (isSecondarySplitPane || companionChoices.length === 0) {
@@ -440,6 +536,109 @@ export function PdfReader({
   const searchMatches = useMemo(
     () => findPdfTextMatches(pageTexts, searchQuery),
     [pageTexts, searchQuery],
+  );
+  const [activePageAtoms, setActivePageAtoms] = useState<PdfPositionedTextAtom[]>(
+    [],
+  );
+  const [activePageHeightPt, setActivePageHeightPt] = useState<
+    number | undefined
+  >(undefined);
+  const [activePageExtractedText, setActivePageExtractedText] = useState("");
+  const [isExtractingAtoms, setIsExtractingAtoms] = useState(false);
+
+  useEffect(() => {
+    if (
+      isSecondarySplitPane ||
+      !splitOpen ||
+      activeSmartSplitMode === null ||
+      !pdfDocument
+    ) {
+      setActivePageAtoms([]);
+      setActivePageHeightPt(undefined);
+      setActivePageExtractedText("");
+      setIsExtractingAtoms(false);
+      return;
+    }
+
+    let cancelled = false;
+    setActivePageAtoms([]);
+    setActivePageExtractedText("");
+    setIsExtractingAtoms(true);
+
+    const loadPositionedPageAtoms = async () => {
+      try {
+        const clamped = clampPageNumber(pageNumber, pdfDocument.numPages);
+        const page = await pdfDocument.getPage(clamped);
+        if (cancelled) {
+          return;
+        }
+        let heightPt: number | undefined;
+        try {
+          const vp = page.getViewport({ scale: 1, rotation: 0 });
+          if (vp && Number.isFinite(vp.height) && vp.height > 0) {
+            heightPt = vp.height;
+          }
+        } catch {
+          heightPt = undefined;
+        }
+        const textContent = await page.getTextContent();
+        if (cancelled) {
+          return;
+        }
+        setActivePageAtoms(
+          extractPositionedAtomsFromTextContent(textContent.items),
+        );
+        setActivePageHeightPt(heightPt);
+        setActivePageExtractedText(pageTextFromItems(textContent.items));
+      } catch {
+        if (!cancelled) {
+          setActivePageAtoms([]);
+          setActivePageHeightPt(undefined);
+          setActivePageExtractedText("");
+        }
+      } finally {
+        if (!cancelled) {
+          setIsExtractingAtoms(false);
+        }
+      }
+    };
+
+    void loadPositionedPageAtoms();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeSmartSplitMode,
+    isSecondarySplitPane,
+    pageNumber,
+    pdfDocument,
+    splitOpen,
+  ]);
+
+  const handleHighlightAnchor = useCallback(
+    (snippet: string) => {
+      const trimmed = snippet.trim();
+      if (!trimmed) {
+        return;
+      }
+      if (searchQuery.trim() === trimmed) {
+        const matchOnCurrentPage = searchMatches.findIndex(
+          (match) => match.pageNumber === pageNumber,
+        );
+        if (matchOnCurrentPage >= 0) {
+          setCurrentMatchIndex(matchOnCurrentPage);
+        }
+        return;
+      }
+      pendingExternalJumpRef.current = {
+        paperId: paper.id,
+        pageNumber,
+        searchQuery: trimmed,
+      };
+      setSearchQuery(trimmed);
+    },
+    [pageNumber, paper.id, searchMatches, searchQuery],
   );
   const indexedPagesWithNumbers = useMemo(
     () =>
@@ -1643,6 +1842,34 @@ export function PdfReader({
               >
                 双栏对照
               </button>
+              <button
+                className={`pdf-reader__button pdf-reader__smart-pill${
+                  splitOpen && activeSmartSplitMode === "bilingual"
+                    ? " is-active"
+                    : ""
+                }`}
+                type="button"
+                data-testid="pdf-bilingual-split-pill"
+                aria-pressed={splitOpen && activeSmartSplitMode === "bilingual"}
+                title={BILINGUAL_ALIGN_SPLIT_LABEL}
+                onClick={() => toggleSmartSplitMode(BILINGUAL_ALIGN_SPLIT_ID)}
+              >
+                双语精读
+              </button>
+              <button
+                className={`pdf-reader__button pdf-reader__smart-pill${
+                  splitOpen && activeSmartSplitMode === "table-ocsr"
+                    ? " is-active"
+                    : ""
+                }`}
+                type="button"
+                data-testid="pdf-table-ocsr-split-pill"
+                aria-pressed={splitOpen && activeSmartSplitMode === "table-ocsr"}
+                title={TABLE_OCSR_SPLIT_LABEL}
+                onClick={() => toggleSmartSplitMode(TABLE_OCSR_SPLIT_ID)}
+              >
+                表格/SMILES
+              </button>
             </div>
           </>
         )}
@@ -2017,10 +2244,17 @@ export function PdfReader({
     return readerSection;
   }
 
+  const selectedSplitTargetValue =
+    activeSmartSplitMode === "bilingual"
+      ? BILINGUAL_ALIGN_SPLIT_ID
+      : activeSmartSplitMode === "table-ocsr"
+        ? TABLE_OCSR_SPLIT_ID
+        : activeSplitChoice?.id ?? SAME_PAPER_SPLIT_ID;
+
   return (
     <div className={hostClassName}>
       {readerSection}
-      {splitOpen && activeSplitChoice && (
+      {splitOpen && (activeSmartSplitMode !== null || activeSplitChoice !== null) && (
         <div
           className="pdf-split-secondary-pane"
           data-testid="pdf-split-secondary-pane"
@@ -2031,15 +2265,43 @@ export function PdfReader({
               className="pdf-split-target-select"
               aria-label="选择对照文档"
               data-testid="pdf-split-target-select"
-              value={activeSplitChoice.id}
+              value={selectedSplitTargetValue}
               onChange={(event) => setSplitTargetId(event.target.value)}
             >
+              <option value={BILINGUAL_ALIGN_SPLIT_ID}>
+                {BILINGUAL_ALIGN_SPLIT_LABEL}
+              </option>
+              <option value={TABLE_OCSR_SPLIT_ID}>
+                {TABLE_OCSR_SPLIT_LABEL}
+              </option>
               {companionChoices.map((choice) => (
                 <option key={choice.id} value={choice.id}>
                   {choice.label}
                 </option>
               ))}
             </select>
+            <div className="pdf-split-header-pills" role="group" aria-label="快速切换智能对照模式">
+              <button
+                type="button"
+                className={`pdf-split-header-pill${
+                  activeSmartSplitMode === "bilingual" ? " is-active" : ""
+                }`}
+                data-testid="pdf-split-header-bilingual-pill"
+                onClick={() => setSplitTargetId(BILINGUAL_ALIGN_SPLIT_ID)}
+              >
+                双语
+              </button>
+              <button
+                type="button"
+                className={`pdf-split-header-pill${
+                  activeSmartSplitMode === "table-ocsr" ? " is-active" : ""
+                }`}
+                data-testid="pdf-split-header-table-pill"
+                onClick={() => setSplitTargetId(TABLE_OCSR_SPLIT_ID)}
+              >
+                表格/结构
+              </button>
+            </div>
             <button
               className="pdf-reader__button pdf-split-close-btn"
               type="button"
@@ -2050,17 +2312,32 @@ export function PdfReader({
             </button>
           </header>
           <div className="pdf-split-secondary-body">
-            <PdfReader
-              key={splitTargetKey}
-              paper={resolvedTargetPaper}
-              isSecondarySplitPane={true}
-              primarySplitPaperId={paper.id}
-              initialPageOverride={
-                isSamePaperSplit
-                  ? Math.min(Math.max(1, pageCount), pageNumber + 1)
-                  : undefined
-              }
-            />
+            {activeSmartSplitMode !== null ? (
+              <PdfBilingualAndTablePane
+                mode={activeSmartSplitMode}
+                pageNumber={pageNumber}
+                paper={paper}
+                positionedAtoms={activePageAtoms}
+                plainPageText={
+                  pageTexts[pageNumber - 1] ?? activePageExtractedText
+                }
+                pageHeightPt={activePageHeightPt}
+                isExtractingAtoms={isExtractingAtoms}
+                onHighlightAnchor={handleHighlightAnchor}
+              />
+            ) : (
+              <PdfReader
+                key={splitTargetKey}
+                paper={resolvedTargetPaper}
+                isSecondarySplitPane={true}
+                primarySplitPaperId={paper.id}
+                initialPageOverride={
+                  isSamePaperSplit
+                    ? Math.min(Math.max(1, pageCount), pageNumber + 1)
+                    : undefined
+                }
+              />
+            )}
           </div>
         </div>
       )}

@@ -1,11 +1,32 @@
-import type { IlluminateAPI, ProjectFilesAPI } from "../../shared/ipc";
+import type {
+  IlluminateAPI,
+  ProjectFilesAPI,
+  ResearchPaperSearchResult,
+} from "../../shared/ipc";
+import type {
+  CompoundSpectralFingerprint,
+  LiteratureDrawHandoffPayload,
+  LiteratureSotaPoint,
+  LiteratureWatchKind,
+  MeasuredExperimentPoint,
+  MeasuredPeakComparisonInput,
+  RecognizedChemicalEntity,
+  ReconstructedPdfTable,
+} from "../../shared/literature/advancedLookupContracts";
+import type { UnifiedLiteratureRecord } from "../../shared/literature/types";
 import type { Paper, PaperFolder } from "../../shared/models";
 import { knownKeys } from "../ai/toolContracts";
+import type { WorkspaceID } from "../components/libraryState";
+import type { PublicLiteratureCapableAPI } from "../lookup/paperLookupEngine";
 import type { WorkspaceProject } from "../projects/types";
 import type { ProjectController } from "../projects/useProjects";
 import { argumentString, boundedJSON } from "./context";
 import { LITERATURE_AGENT_TOOL_DEFINITIONS } from "./literatureAgentTools";
-import type { ResearchAgentMode, ResearchToolCall } from "./types";
+import type {
+  ConversationContext,
+  ResearchAgentMode,
+  ResearchToolCall,
+} from "./types";
 
 export const PROJECT_FOLDER_TOOL_NAMES = [
   "get_project_local_folder",
@@ -35,6 +56,19 @@ export function isProjectFolderToolName(tool: string): tool is ProjectFolderTool
   return (PROJECT_FOLDER_TOOL_NAMES as readonly string[]).includes(tool);
 }
 
+export const LOOKUP_ADVANCED_TOOL_NAMES = [
+  "lookup_extract_table_and_smiles",
+  "lookup_extract_si_fingerprints",
+  "lookup_watch_digest",
+  "lookup_diagnose_sota_benchmark",
+] as const;
+
+export type LookupAdvancedToolName = (typeof LOOKUP_ADVANCED_TOOL_NAMES)[number];
+
+export function isLookupAdvancedToolName(tool: string): tool is LookupAdvancedToolName {
+  return (LOOKUP_ADVANCED_TOOL_NAMES as readonly string[]).includes(tool);
+}
+
 export const OPEN_SKILL_TOOL_DEFINITIONS: Readonly<Record<string, string>> = {
   get_project_local_folder:
     '{"directory":""} 查询项目工作文件夹的关联状态，并列出其中的顶层或指定子目录文件。',
@@ -50,6 +84,14 @@ export const OPEN_SKILL_TOOL_DEFINITIONS: Readonly<Record<string, string>> = {
     '{"query":"课题、科学问题、关键词或 DOI","expandedQueries":["可选补充英文/机理检索词"],"openAccessOnly":false,"limit":12,"citationStyle":"gbt7714|acs|apa|bibtex|ris|csljson"} 优先并发调用 OpenAlex、Crossref、Europe PMC、PubMed (NCBI)、arXiv、Semantic Scholar、DBLP 七大免密钥公开学术接口检索去重论文、撤稿/勘误预警、OpenAlex 公开期刊指标、开放全文段落与标准引文。',
   lookup_paper_passages:
     '{"query":"检索词或双引号精确短语","folderId":"可选文献文件夹id或名称","paperId":"可选指定论文id","limit":12,"citationStyle":"gbt7714|acs|apa|bibtex|ris|csljson"} 跨本地论文 PDF 全文页码、导读摘要、核心概念与笔记检索原文片段，返回带 [p.X] 页码出处的原文证据与标准格式引文。',
+  lookup_extract_table_and_smiles:
+    '{"text":"可选直接传入论文/SI表格或实验段落文本","paperId":"可选指定本地论文id","handoffToDraw":false} 从论文/SI 文本或本地 PDF 缓存页中重建实验筛选表格（表头、行、CSV、反应条目）并识别化学物质标准名、SMILES、分子式与角色（绝不编造未知 SMILES），可选一键推送至 /draw 化学绘图。',
+  lookup_extract_si_fingerprints:
+    '{"text":"可选直接传入SI核磁/质谱/HPLC表征文本","paperId":"可选指定本地论文id","measuredPeaks":[{"position":7.82,"unit":"ppm"}],"handoffToSpectrum":false} 提取文献或 SI 中的 1H NMR、13C NMR、HRMS、IR、HPLC tR 真实谱学指纹，支持与实测峰位列表（measuredPeaks）执行容差匹配，并可一键推送至 /spectrum 实测核验。',
+  lookup_watch_digest:
+    '{"action":"run|subscribe|list","kind":"topic|author|journal","query":"课题关键词、作者ORCID或期刊ISSN","label":"可选订阅显示名"} 查看当前项目的课题关键词、作者 ORCID 或期刊 ISSN 文献追踪订阅与最新巡检简报（list），新增/更新订阅（subscribe），或立即调用公开学术接口生成增量新文献巡检简报（run）。',
+  lookup_diagnose_sota_benchmark:
+    '{"text":"可选文献反应条件段落","measuredYieldPercent":88,"measuredTemperatureC":80,"measuredTimeHours":4,"measuredSolvent":"water","measuredCatalyst":"Fe-N-C","handoffToOptimization":false} 提取文献反应条件与 SOTA 产率基准，结合项目统一存储实测记录或显式实测参数执行多维对标诊断并生成论文 Discussion 对标段落，可选一键推送至 /optimization 条件优化。',
   ...LITERATURE_AGENT_TOOL_DEFINITIONS,
   terminal_list_sessions:
     "{} 列出当前已打开的 PowerShell / CMD / SSH 终端会话标签及当前焦点会话。",
@@ -79,7 +121,7 @@ export const OPEN_NATURAL_LANGUAGE_TOOL_SPEC = [
   "【全工作区开放自然语言技能目录（无需 / 命令前缀，可直接按用户自然语言意图自由组合调用）】",
   "- 项目与本地文件夹（/project）：list_projects、get_project_local_folder、bind_project_local_folder、list_project_files、search_project_files、read_project_file、analyze_project_file、create_project_directory、write_project_file、edit_project_file、list_project_assets、inspect_asset、create_project、save_note",
   "- 探索 · Experiment 主控与专职实验技能（/experiment、/design、/separate、/optimization）：experiment_plan_workflow、experiment_run_workflow、design_generate_plan（首轮 DoE 因子设计与配液 SOP）、separate_plan_purification（TLC 洗脱剂推荐与硅胶柱层析梯度）、optimization_recommend_next（多目标高斯过程与 EDBO+/Atlas 贝叶斯优化），兼容历史反应工具 list_reaction_projects、read_reaction_project、create_photoreaction_bo_project、backfill_hplc_to_reaction、screen_reaction_conditions、rank_reaction_conditions",
-  "- 文献与资料 · 论文查阅（/lookup 公开学术接口自主论文查阅）：public_paper_lookup（优先并发查询 OpenAlex / Crossref / Europe PMC / PubMed / arXiv / Semantic Scholar / DBLP 七大免密钥公开学术库，融合去重 DOI、撤稿/勘误预警、OpenAlex 公开期刊指标、开放全文段落与 6 种标准引文）、lookup_paper_passages（跨本地论文与 SI PDF 秒级全文检索 [p.X] 原文片段与标准引文）",
+  "- 文献与资料 · 论文查阅（/lookup 公开学术接口自主论文查阅与跨模块实验闭环）：public_paper_lookup（优先并发查询 OpenAlex / Crossref / Europe PMC / PubMed / arXiv / Semantic Scholar / DBLP 七大免密钥公开学术库，融合去重 DOI、撤稿/勘误预警、OpenAlex 公开期刊指标、开放全文段落与 6 种标准引文）、lookup_paper_passages（跨本地论文与 SI PDF 秒级全文检索 [p.X] 原文片段与标准引文）、lookup_extract_table_and_smiles（重建论文/SI 实验表格 CSV 与化学物质 SMILES 识别，可直推 /draw 二维绘图）、lookup_extract_si_fingerprints（提取 SI 1H/13C NMR、HRMS、IR、HPLC tR 谱学指纹并与实测峰核验，可直推 /spectrum）、lookup_watch_digest（课题关键词 / 作者 ORCID / 期刊 ISSN 文献追踪订阅与增量新文献巡检简报）、lookup_diagnose_sota_benchmark（实测产率条件与文献 SOTA 基准多维对标诊断、生成论文 Discussion 对比段落并可直推 /optimization 条件优化）",
   "- 探索 · Literature（/literature PaperSearch 权威多源学术文献平台）：paper_search_query（多源文献检索与自动 DOI 核验）、paper_verify_doi（批量 DOI 真实性核验）、paper_search_snippets（论文正文 Full Text 片段检索）、paper_journal_metrics（期刊影响因子 IF 与 JCR/中科院/新锐分区查询）、paper_citations（参考文献与施引文献网络）、paper_download（合法授权全文 PDF 与 SI 补充材料下载）、paper_open_in_preview（一键导入并在 Preview 阅读器打开）、search_literature",
   "- 探索 · Draw（/draw 二维化学绘图）：reactio_draw（传入分子 SMILES 或反应 SMILES 新建图稿）、reactio_import（导入 CDX/CDXML）",
   "- 探索 · Model（/model 三维原子建模）：modeling_tool（晶体/分子构建、对称性、位点与几何测量）",
@@ -512,4 +554,1064 @@ export async function executeUnifiedExperimentTool(
   }
 
   throw new Error(`未知的统一实验技能工具：${call.tool}`);
+}
+
+export interface LookupAdvancedToolContext {
+  projectID: string;
+  mode: ResearchAgentMode;
+  conversationContext?: ConversationContext;
+  getCurrentProjects(): readonly WorkspaceProject[];
+  papers: readonly Paper[];
+  api?: Partial<IlluminateAPI>;
+  citations?: ResearchPaperSearchResult[];
+  onNavigate?: (
+    workspace: WorkspaceID,
+    id?: string,
+    namespace?: string,
+    projectID?: string,
+  ) => void;
+  signal: AbortSignal;
+}
+
+interface GroundedLookupTextSegment {
+  readonly sourceRef: string;
+  readonly paperId?: string;
+  readonly paperTitle: string;
+  readonly doi?: string;
+  readonly pageNumber?: number;
+  readonly text: string;
+}
+
+function parseOptionalStringArg(
+  args: Readonly<Record<string, unknown>>,
+  key: string,
+  maxLength: number,
+): string | undefined {
+  const raw = args[key];
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string") {
+    throw new Error(`工具参数 ${key} 须为字符串。`);
+  }
+  if (raw.length > maxLength) {
+    throw new Error(`工具参数 ${key} 过长（上限 ${maxLength} 字符）。`);
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function parseOptionalBooleanArg(
+  args: Readonly<Record<string, unknown>>,
+  key: string,
+  defaultValue = false,
+): boolean {
+  const raw = args[key];
+  if (raw === undefined) return defaultValue;
+  if (typeof raw !== "boolean") {
+    throw new Error(`工具参数 ${key} 须为布尔值。`);
+  }
+  return raw;
+}
+
+function parseOptionalFiniteNumberArg(
+  args: Readonly<Record<string, unknown>>,
+  key: string,
+  bounds?: { min?: number; max?: number; exclusiveMin?: boolean },
+): number | undefined {
+  const raw = args[key];
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    throw new Error(`工具参数 ${key} 须为有效数值。`);
+  }
+  if (bounds?.min !== undefined) {
+    if (bounds.exclusiveMin ? raw <= bounds.min : raw < bounds.min) {
+      throw new Error(
+        `工具参数 ${key} 超出允许下界（${bounds.exclusiveMin ? ">" : ">="} ${bounds.min}）。`,
+      );
+    }
+  }
+  if (bounds?.max !== undefined && raw > bounds.max) {
+    throw new Error(`工具参数 ${key} 超出允许上界（<= ${bounds.max}）。`);
+  }
+  return raw;
+}
+
+async function collectGroundedLookupTextSegments(
+  call: ResearchToolCall,
+  context: LookupAdvancedToolContext,
+  currentProject: WorkspaceProject,
+): Promise<{
+  readonly segments: GroundedLookupTextSegment[];
+  readonly inspectedPaperIds: string[];
+}> {
+  const directText = parseOptionalStringArg(call.arguments, "text", 120_000);
+  const requestedPaperId = parseOptionalStringArg(call.arguments, "paperId", 200);
+
+  let targetPapers: Paper[] = [];
+  if (requestedPaperId) {
+    const matched = context.papers.find((p) => p.id === requestedPaperId);
+    if (!matched && !directText) {
+      throw new Error(`本地资料库中找不到指定的论文（${requestedPaperId}）。`);
+    }
+    if (matched) {
+      targetPapers = [matched];
+    }
+  } else if (!directText) {
+    if (context.conversationContext?.kind === "paper") {
+      const boundPaper = context.papers.find(
+        (p) => p.id === context.conversationContext?.sourceID,
+      );
+      targetPapers = boundPaper ? [boundPaper] : context.papers.slice(0, 5);
+    } else if (context.conversationContext?.kind === "folder") {
+      targetPapers = context.papers
+        .filter((p) => p.folderID === context.conversationContext?.sourceID)
+        .slice(0, 5);
+    } else {
+      const linkedPapers = context.papers.filter(
+        (p) =>
+          Boolean(p.folderID && currentProject.paperFolderIDs.includes(p.folderID)),
+      );
+      targetPapers = (
+        linkedPapers.length > 0 ? linkedPapers : context.papers
+      ).slice(0, 5);
+    }
+  }
+
+  const {
+    findLinkedLiteratureRecord,
+    getCachedPaperPages,
+    indexPapersBatch,
+  } = await import("../lookup/paperLookupEngine");
+  context.signal.throwIfAborted();
+
+  let literatureRecords: UnifiedLiteratureRecord[] = [];
+  if (typeof context.api?.literature?.listRecords === "function") {
+    try {
+      const loaded = await context.api.literature.listRecords();
+      if (Array.isArray(loaded)) {
+        literatureRecords = loaded;
+      }
+    } catch {
+      /* Optional LiteratureStore in unit tests / offline mode */
+    }
+  }
+  context.signal.throwIfAborted();
+
+  const uncachedPapers = targetPapers.filter((p) => !getCachedPaperPages(p));
+  if (
+    uncachedPapers.length > 0 &&
+    typeof context.api?.pdf?.read === "function"
+  ) {
+    try {
+      await indexPapersBatch(
+        uncachedPapers,
+        (id) => context.api!.pdf!.read(id),
+        { maxPapers: 5, signal: context.signal },
+      );
+    } catch {
+      /* Non-fatal if PDF bytes are unavailable in test fixtures */
+    }
+  }
+  context.signal.throwIfAborted();
+
+  const segments: GroundedLookupTextSegment[] = [];
+  if (directText) {
+    const refPaper = requestedPaperId
+      ? context.papers.find((p) => p.id === requestedPaperId)
+      : undefined;
+    segments.push({
+      sourceRef: refPaper ? `[${refPaper.title}]` : "[直接传入文本]",
+      paperId: refPaper?.id ?? requestedPaperId,
+      paperTitle: refPaper?.title ?? "直接传入文献文本",
+      doi: refPaper?.doi,
+      pageNumber: 1,
+      text: directText,
+    });
+  }
+
+  for (const paper of targetPapers) {
+    const linked = findLinkedLiteratureRecord(paper, literatureRecords);
+    const resolvedDoi = paper.doi ?? linked?.doi;
+    const cachedPages = getCachedPaperPages(paper);
+    if (cachedPages && cachedPages.length > 0) {
+      for (const page of cachedPages.slice(0, 30)) {
+        if (page.text.trim()) {
+          segments.push({
+            sourceRef: `[${paper.title} p.${page.pageNumber}]`,
+            paperId: paper.id,
+            paperTitle: paper.title,
+            doi: resolvedDoi,
+            pageNumber: page.pageNumber,
+            text: page.text,
+          });
+        }
+      }
+    }
+
+    const metaParts = [
+      linked?.abstract,
+      paper.analysis?.summary,
+      paper.analysis?.figures,
+      paper.notes,
+    ].filter(
+      (part): part is string =>
+        typeof part === "string" && part.trim().length > 0,
+    );
+    if (metaParts.length > 0) {
+      segments.push({
+        sourceRef: `[${paper.title}]`,
+        paperId: paper.id,
+        paperTitle: paper.title,
+        doi: resolvedDoi,
+        text: metaParts.join("\n"),
+      });
+    }
+  }
+
+  return {
+    segments,
+    inspectedPaperIds: targetPapers.map((p) => p.id),
+  };
+}
+
+function parseMeasuredPeaksArg(
+  raw: unknown,
+): MeasuredPeakComparisonInput[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new Error("工具参数 measuredPeaks 须为数组。");
+  }
+  return raw.slice(0, 200).map((entry, idx) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`measuredPeaks[${idx}] 须为包含 position 与 unit 的对象。`);
+    }
+    const rec = entry as Record<string, unknown>;
+    if (typeof rec.position !== "number" || !Number.isFinite(rec.position)) {
+      throw new Error(`measuredPeaks[${idx}].position 须为有限数值。`);
+    }
+    const rawUnit = typeof rec.unit === "string" ? rec.unit.trim().toLowerCase() : "";
+    let unit: MeasuredPeakComparisonInput["unit"];
+    if (rawUnit === "ppm") {
+      unit = "ppm";
+    } else if (rawUnit === "min" || rawUnit === "tr") {
+      unit = "min";
+    } else if (rawUnit === "cm-1" || rawUnit === "cm⁻¹") {
+      unit = "cm-1";
+    } else if (rawUnit === "m/z" || rawUnit === "mz") {
+      unit = "m/z";
+    } else {
+      throw new Error(
+        `measuredPeaks[${idx}].unit 仅支持 "ppm"、"min"、"cm-1" 或 "m/z"。`,
+      );
+    }
+    const label =
+      typeof rec.label === "string" && rec.label.trim()
+        ? rec.label.trim().slice(0, 80)
+        : undefined;
+    const areaPercent =
+      typeof rec.areaPercent === "number" && Number.isFinite(rec.areaPercent)
+        ? rec.areaPercent
+        : undefined;
+    return {
+      position: rec.position,
+      unit,
+      ...(label ? { label } : {}),
+      ...(areaPercent !== undefined ? { areaPercent } : {}),
+    };
+  });
+}
+
+function inferWatchKindFromQuery(rawQuery: string): LiteratureWatchKind {
+  if (/\b\d{4}-\d{4}-\d{4}-\d{3}[\dXx]\b/.test(rawQuery) || /orcid/i.test(rawQuery)) {
+    return "author";
+  }
+  if (/^(?:e?-?issn\s*[:：]?\s*)?\d{4}-?\d{3}[\dXx]$/i.test(rawQuery.trim())) {
+    return "journal";
+  }
+  return "topic";
+}
+
+/**
+ * `getCachedPaperPages` normalizes whitespace into single spaces per page for
+ * passage search. Before running `reconstructTablesFromPlainText`, restore
+ * collapsed pipe-table or numbered-entry row breaks on single-line page text.
+ */
+function prepareTextForTableReconstruction(rawText: string): string {
+  if (rawText.includes("\n")) {
+    return rawText;
+  }
+  let normalized = rawText;
+  if ((normalized.match(/\|/g) ?? []).length >= 6 && /\|\s+\|/.test(normalized)) {
+    normalized = normalized
+      .replace(/([^|\s])\s+(\|\s*[^|]+\|)/, "$1\n$2")
+      .replace(/\|\s+\|/g, "|\n|");
+    return normalized;
+  }
+  if (
+    /\bTable\s+S?\d+\b/i.test(normalized) &&
+    /\bEntry\b/i.test(normalized) &&
+    /\d+(?:\.\d+)?\s*%/.test(normalized)
+  ) {
+    normalized = normalized
+      .replace(
+        /\s+(?=\bEntry\s+(?:Substrate|Catalyst|Solvent|Compound|Reactant|Product|Temp)\b)/i,
+        "\n",
+      )
+      .replace(
+        /(%\s*(?:yield|conv(?:ersion)?|sel(?:ectivity)?|ee)?)\s+(?=(?:Entry\s*)?\d{1,2}[a-z]?\s+\S)/gi,
+        "$1\n",
+      );
+  }
+  return normalized;
+}
+
+export async function executeLookupAdvancedTool(
+  call: ResearchToolCall,
+  context: LookupAdvancedToolContext,
+): Promise<string> {
+  context.signal.throwIfAborted();
+  const activeProjects = context
+    .getCurrentProjects()
+    .filter((item) => !item.archivedAt);
+  const currentProject = activeProjects.find(
+    (item) => item.id === context.projectID,
+  );
+  if (!currentProject) {
+    throw new Error("当前项目已归档或不可用。");
+  }
+
+  if (call.tool === "lookup_extract_table_and_smiles") {
+    knownKeys(call.arguments, ["text", "paperId", "handoffToDraw"]);
+    const handoffToDraw = parseOptionalBooleanArg(
+      call.arguments,
+      "handoffToDraw",
+      false,
+    );
+    const { segments, inspectedPaperIds } =
+      await collectGroundedLookupTextSegments(call, context, currentProject);
+    context.signal.throwIfAborted();
+
+    if (segments.length === 0) {
+      return boundedJSON({
+        ok: true,
+        hasInput: false,
+        inspectedPaperIds,
+        tableCount: 0,
+        chemicalCount: 0,
+        tables: [],
+        recognizedChemicals: [],
+        handoffTriggered: false,
+        message:
+          "当前未提供论文/SI 文本，且当前项目或资料库中暂无可提取文本的本地论文。请传入 text 参数或先导入论文 PDF 后重试（绝不编造任何实验表格或化学 SMILES）。",
+      });
+    }
+
+    const {
+      recognizeChemicalEntitiesInText,
+      reconstructTablesFromPlainText,
+      requestLiteratureDrawHandoff,
+    } = await import("../../shared/literature/pdfTableOcsr");
+    context.signal.throwIfAborted();
+
+    const reconstructedTables: ReconstructedPdfTable[] = [];
+    const chemicalMap = new Map<string, RecognizedChemicalEntity>();
+
+    for (const seg of segments) {
+      const tables = reconstructTablesFromPlainText({
+        paperId: seg.paperId,
+        paperTitle: seg.paperTitle,
+        pageNumber: seg.pageNumber ?? 1,
+        text: prepareTextForTableReconstruction(seg.text),
+      });
+      for (const tbl of tables) {
+        reconstructedTables.push(tbl);
+        for (const ent of tbl.recognizedChemicals) {
+          const key = `${ent.canonicalName}::${ent.smiles}::${ent.role}`;
+          if (!chemicalMap.has(key)) {
+            chemicalMap.set(key, ent);
+          }
+        }
+      }
+
+      const entities = recognizeChemicalEntitiesInText(
+        seg.text,
+        seg.pageNumber,
+      );
+      for (const ent of entities) {
+        const key = `${ent.canonicalName}::${ent.smiles}::${ent.role}`;
+        if (!chemicalMap.has(key)) {
+          chemicalMap.set(key, ent);
+        }
+      }
+    }
+
+    const recognizedChemicals = [...chemicalMap.values()];
+    let handoffTriggered = false;
+    let handoffPayload: LiteratureDrawHandoffPayload | undefined;
+
+    if (handoffToDraw) {
+      for (const tbl of reconstructedTables) {
+        const entryWithSmiles = tbl.reactionEntries.find(
+          (e) =>
+            Boolean(e.reactionSmiles || e.productSmiles || e.substrateSmiles),
+        );
+        if (entryWithSmiles) {
+          const primarySmiles =
+            entryWithSmiles.productSmiles ||
+            entryWithSmiles.substrateSmiles ||
+            entryWithSmiles.reactionSmiles!;
+          const label =
+            entryWithSmiles.substrateName && entryWithSmiles.productName
+              ? `${entryWithSmiles.substrateName} → ${entryWithSmiles.productName}`
+              : entryWithSmiles.productName ||
+                entryWithSmiles.substrateName ||
+                `Entry ${entryWithSmiles.entryLabel}`;
+          handoffPayload = {
+            label,
+            smiles: primarySmiles,
+            ...(entryWithSmiles.reactionSmiles
+              ? { reactionSmiles: entryWithSmiles.reactionSmiles }
+              : {}),
+            sourceRef: `[${tbl.paperTitle} p.${tbl.pageNumber}]`,
+            paperTitle: tbl.paperTitle,
+            createdAt: Date.now(),
+          };
+          break;
+        }
+      }
+
+      if (!handoffPayload && recognizedChemicals.length > 0) {
+        const preferred =
+          recognizedChemicals.find(
+            (c) =>
+              (c.role === "product" || c.role === "substrate") &&
+              Boolean(c.smiles),
+          ) ?? recognizedChemicals.find((c) => Boolean(c.smiles));
+        if (preferred) {
+          const primarySeg = segments[0]!;
+          handoffPayload = {
+            label: preferred.canonicalName,
+            smiles: preferred.smiles,
+            ...(preferred.molecularFormula
+              ? { molecularFormula: preferred.molecularFormula }
+              : {}),
+            sourceRef:
+              preferred.pageNumber !== undefined
+                ? `[${primarySeg.paperTitle} p.${preferred.pageNumber}]`
+                : primarySeg.sourceRef,
+            paperTitle: primarySeg.paperTitle,
+            createdAt: Date.now(),
+          };
+        }
+      }
+
+      if (handoffPayload) {
+        requestLiteratureDrawHandoff(handoffPayload);
+        const { dispatchSkillRouteNavigate } = await import("../../core/routing");
+        dispatchSkillRouteNavigate({ skillId: "draw" });
+        context.onNavigate?.(
+          "drawing",
+          undefined,
+          undefined,
+          context.projectID,
+        );
+        handoffTriggered = true;
+      }
+    }
+
+    return boundedJSON({
+      ok: true,
+      hasInput: true,
+      inspectedPaperIds,
+      sourceSegmentCount: segments.length,
+      tableCount: reconstructedTables.length,
+      chemicalCount: recognizedChemicals.length,
+      tables: reconstructedTables.map((tbl) => ({
+        id: tbl.id,
+        paperId: tbl.paperId,
+        paperTitle: tbl.paperTitle,
+        pageNumber: tbl.pageNumber,
+        caption: tbl.caption,
+        headers: tbl.headers,
+        rows: tbl.rows,
+        csvText: tbl.csvText,
+        markdownTable: tbl.markdownTable,
+        reactionEntries: tbl.reactionEntries,
+      })),
+      recognizedChemicals: recognizedChemicals.map((ent) => ({
+        rawToken: ent.rawToken,
+        canonicalName: ent.canonicalName,
+        smiles: ent.smiles,
+        molecularFormula: ent.molecularFormula,
+        role: ent.role,
+        confidence: ent.confidence,
+        pageNumber: ent.pageNumber,
+      })),
+      handoffTriggered,
+      ...(handoffPayload ? { drawHandoff: handoffPayload } : {}),
+      ...(reconstructedTables.length === 0 && recognizedChemicals.length === 0
+        ? {
+            message:
+              "在当前文本或论文缓存中未检出可重建的实验表格或已知词典/IUPAC 化学实体（绝不编造未知 SMILES）。",
+          }
+        : {}),
+    });
+  }
+
+  if (call.tool === "lookup_extract_si_fingerprints") {
+    knownKeys(call.arguments, [
+      "text",
+      "paperId",
+      "measuredPeaks",
+      "handoffToSpectrum",
+    ]);
+    const handoffToSpectrum = parseOptionalBooleanArg(
+      call.arguments,
+      "handoffToSpectrum",
+      false,
+    );
+    const measuredPeaks = parseMeasuredPeaksArg(call.arguments.measuredPeaks);
+    const { segments, inspectedPaperIds } =
+      await collectGroundedLookupTextSegments(call, context, currentProject);
+    context.signal.throwIfAborted();
+
+    if (segments.length === 0) {
+      return boundedJSON({
+        ok: true,
+        hasInput: false,
+        inspectedPaperIds,
+        fingerprintCount: 0,
+        fingerprints: [],
+        ...(measuredPeaks ? { matchReports: [] } : {}),
+        handoffTriggered: false,
+        message:
+          "当前未提供 SI 表征文本，且当前项目或资料库中暂无可提取文本的本地论文。请传入 text 参数或先导入含表征数据的论文/SI PDF 后重试（绝不编造任何核磁、质谱或色谱峰位）。",
+      });
+    }
+
+    const {
+      extractSpectralFingerprintsFromTexts,
+      matchFingerprintAgainstMeasuredPeaks,
+      requestLiteratureSpectrumHandoff,
+    } = await import("../../shared/literature/siSpectrumFingerprints");
+    context.signal.throwIfAborted();
+
+    const fingerprints: CompoundSpectralFingerprint[] =
+      extractSpectralFingerprintsFromTexts(
+        segments.map((seg) => ({
+          sourceRef: seg.sourceRef,
+          paperId: seg.paperId,
+          paperTitle: seg.paperTitle,
+          pageNumber: seg.pageNumber,
+          text: seg.text,
+        })),
+      );
+
+    const matchReports =
+      measuredPeaks && measuredPeaks.length > 0
+        ? fingerprints.map((fp) =>
+            matchFingerprintAgainstMeasuredPeaks(fp, measuredPeaks),
+          )
+        : undefined;
+
+    let handoffTriggered = false;
+    if (handoffToSpectrum && fingerprints.length > 0) {
+      const sourceSummary = `${fingerprints.length} 组文献 SI 谱学指纹（${fingerprints
+        .slice(0, 3)
+        .map((fp) => `${fp.compoundName} ${fp.sourceRef}`)
+        .join("；")}）`;
+      requestLiteratureSpectrumHandoff({
+        projectId: context.projectID,
+        fingerprints,
+        sourceSummary,
+        createdAt: Date.now(),
+      });
+      const { dispatchSkillRouteNavigate } = await import("../../core/routing");
+      dispatchSkillRouteNavigate({
+        skillId: "spectrum",
+        subpageId: "peak-integration",
+      });
+      context.onNavigate?.(
+        "spectroscopy",
+        undefined,
+        undefined,
+        context.projectID,
+      );
+      handoffTriggered = true;
+    }
+
+    return boundedJSON({
+      ok: true,
+      hasInput: true,
+      inspectedPaperIds,
+      sourceSegmentCount: segments.length,
+      fingerprintCount: fingerprints.length,
+      fingerprints,
+      ...(matchReports !== undefined
+        ? {
+            measuredPeakCount: measuredPeaks?.length ?? 0,
+            matchReports,
+          }
+        : {}),
+      handoffTriggered,
+      ...(fingerprints.length === 0
+        ? {
+            message:
+              "在当前文本或论文缓存中未检出明确的 1H NMR、13C NMR、HRMS、IR 或 HPLC tR 谱学表征记录。",
+          }
+        : {}),
+    });
+  }
+
+  if (call.tool === "lookup_watch_digest") {
+    knownKeys(call.arguments, [
+      "action",
+      "kind",
+      "query",
+      "label",
+      "forceAll",
+      "intervalHours",
+    ]);
+    const rawAction = parseOptionalStringArg(call.arguments, "action", 24);
+    const action = (rawAction ?? "list").toLowerCase();
+    if (action !== "list" && action !== "subscribe" && action !== "run") {
+      throw new Error('action 参数仅支持 "list"、"subscribe" 或 "run"。');
+    }
+
+    const rawKind = parseOptionalStringArg(call.arguments, "kind", 24);
+    let explicitKind: LiteratureWatchKind | undefined;
+    if (rawKind !== undefined) {
+      const lowered = rawKind.toLowerCase();
+      if (
+        lowered !== "topic" &&
+        lowered !== "author" &&
+        lowered !== "journal"
+      ) {
+        throw new Error('kind 参数仅支持 "topic"、"author" 或 "journal"。');
+      }
+      explicitKind = lowered;
+    }
+
+    const queryArg = parseOptionalStringArg(call.arguments, "query", 400);
+    const labelArg = parseOptionalStringArg(call.arguments, "label", 160);
+    const forceAll = parseOptionalBooleanArg(call.arguments, "forceAll", true);
+    const intervalHours = parseOptionalFiniteNumberArg(
+      call.arguments,
+      "intervalHours",
+      { min: 1, max: 8760 },
+    );
+
+    const {
+      getLatestProjectWatchDigest,
+      listWatchSubscriptions,
+      runProjectWatchDigestCheck,
+      upsertWatchSubscription,
+    } = await import("../lookup/topicWatchStore");
+    context.signal.throwIfAborted();
+
+    if (action === "list") {
+      const subscriptions = listWatchSubscriptions(context.projectID);
+      const latestDigest = getLatestProjectWatchDigest(context.projectID);
+      const totalUnreadNewCount = subscriptions.reduce(
+        (sum, sub) => sum + sub.unreadNewCount,
+        0,
+      );
+      return boundedJSON({
+        action: "list",
+        projectId: context.projectID,
+        subscriptionCount: subscriptions.length,
+        totalUnreadNewCount,
+        subscriptions,
+        latestDigest: latestDigest ?? null,
+        message:
+          subscriptions.length > 0
+            ? `当前项目共有 ${subscriptions.length} 项文献追踪订阅（未读新增 ${totalUnreadNewCount} 篇）。`
+            : '当前项目尚未配置文献追踪订阅。可通过 action="subscribe" 传入课题关键词、作者 ORCID 或期刊 ISSN 添加订阅。',
+      });
+    }
+
+    if (action === "subscribe") {
+      const query = queryArg ?? argumentString(call, "query", 400);
+      const kind = explicitKind ?? inferWatchKindFromQuery(query);
+      const subscription = upsertWatchSubscription({
+        projectId: context.projectID,
+        kind,
+        label: labelArg ?? query,
+        queryOrIdentifier: query,
+        ...(intervalHours !== undefined ? { intervalHours } : {}),
+      });
+      const subscriptions = listWatchSubscriptions(context.projectID);
+      return boundedJSON({
+        action: "subscribe",
+        projectId: context.projectID,
+        subscription,
+        subscriptionCount: subscriptions.length,
+        message: `已为项目「${currentProject.name}」保存文献追踪订阅「${subscription.label}」（类型：${subscription.kind}）。`,
+      });
+    }
+
+    // action === "run"
+    let subscribedNow = undefined;
+    if (queryArg) {
+      const kind = explicitKind ?? inferWatchKindFromQuery(queryArg);
+      subscribedNow = upsertWatchSubscription({
+        projectId: context.projectID,
+        kind,
+        label: labelArg ?? queryArg,
+        queryOrIdentifier: queryArg,
+        ...(intervalHours !== undefined ? { intervalHours } : {}),
+      });
+    }
+
+    const { runPublicPaperLookupClient } = await import(
+      "../lookup/paperLookupEngine"
+    );
+    context.signal.throwIfAborted();
+
+    let literatureRecords: UnifiedLiteratureRecord[] = [];
+    if (typeof context.api?.literature?.listRecords === "function") {
+      try {
+        const loaded = await context.api.literature.listRecords();
+        if (Array.isArray(loaded)) {
+          literatureRecords = loaded;
+        }
+      } catch {
+        /* Optional LiteratureStore in tests */
+      }
+    }
+
+    const litApi = context.api?.literature as
+      | PublicLiteratureCapableAPI
+      | undefined;
+    const digest = await runProjectWatchDigestCheck({
+      projectId: context.projectID,
+      forceAll,
+      lookupFn: async (req) => {
+        context.signal.throwIfAborted();
+        const res = await runPublicPaperLookupClient(
+          {
+            query: req.query,
+            expandedQueries: req.expandedQueries,
+            limit: req.limit ?? 15,
+            includeFullTextSnippets: false,
+          },
+          {
+            literature: litApi,
+            localPapers: context.papers,
+            literatureRecords,
+          },
+        );
+        return { items: res.items };
+      },
+    });
+    context.signal.throwIfAborted();
+
+    if (context.citations) {
+      for (const entry of digest.entries) {
+        for (const item of entry.newItems) {
+          const citationEntry: ResearchPaperSearchResult = {
+            title: item.title,
+            ...(item.abstract ? { abstract: item.abstract } : {}),
+            ...(item.year !== undefined ? { year: item.year } : {}),
+            url:
+              item.url ??
+              (item.doi ? `https://doi.org/${item.doi}` : undefined),
+            paperId: item.doi ?? item.arxivId ?? item.pmcid ?? item.id,
+          };
+          if (
+            !context.citations.some(
+              (prior) =>
+                (prior.paperId ?? prior.url ?? prior.title) ===
+                (citationEntry.paperId ??
+                  citationEntry.url ??
+                  citationEntry.title),
+            )
+          ) {
+            context.citations.push(citationEntry);
+          }
+        }
+      }
+    }
+
+    const subscriptions = listWatchSubscriptions(context.projectID);
+    return boundedJSON({
+      action: "run",
+      projectId: context.projectID,
+      ...(subscribedNow ? { upsertedSubscription: subscribedNow } : {}),
+      subscriptionCount: subscriptions.length,
+      totalSubscriptionsChecked: digest.totalSubscriptionsChecked,
+      totalNewCount: digest.totalNewCount,
+      digest,
+      subscriptions,
+    });
+  }
+
+  if (call.tool === "lookup_diagnose_sota_benchmark") {
+    knownKeys(call.arguments, [
+      "text",
+      "paperId",
+      "topicTitle",
+      "measuredYieldPercent",
+      "measuredSelectivityPercent",
+      "measuredTemperatureC",
+      "measuredTimeHours",
+      "measuredSolvent",
+      "measuredCatalyst",
+      "handoffToOptimization",
+    ]);
+    const handoffToOptimization = parseOptionalBooleanArg(
+      call.arguments,
+      "handoffToOptimization",
+      false,
+    );
+    const explicitTopic = parseOptionalStringArg(
+      call.arguments,
+      "topicTitle",
+      240,
+    );
+    const measuredYieldPercent = parseOptionalFiniteNumberArg(
+      call.arguments,
+      "measuredYieldPercent",
+      { min: 0, max: 100 },
+    );
+    const measuredSelectivityPercent = parseOptionalFiniteNumberArg(
+      call.arguments,
+      "measuredSelectivityPercent",
+      { min: 0, max: 100 },
+    );
+    const measuredTemperatureC = parseOptionalFiniteNumberArg(
+      call.arguments,
+      "measuredTemperatureC",
+      { min: -150, max: 1500 },
+    );
+    const measuredTimeHours = parseOptionalFiniteNumberArg(
+      call.arguments,
+      "measuredTimeHours",
+      { min: 0, max: 10_000, exclusiveMin: true },
+    );
+    const measuredSolvent = parseOptionalStringArg(
+      call.arguments,
+      "measuredSolvent",
+      120,
+    );
+    const measuredCatalyst = parseOptionalStringArg(
+      call.arguments,
+      "measuredCatalyst",
+      120,
+    );
+
+    const { segments, inspectedPaperIds } =
+      await collectGroundedLookupTextSegments(call, context, currentProject);
+    context.signal.throwIfAborted();
+
+    const [
+      { extractReactionConditionsFromSources },
+      {
+        diagnoseMeasuredVsLiteratureSota,
+        extractLiteratureSotaPoints,
+        extractMeasuredPointsFromUnifiedSnapshot,
+        requestLiteratureBenchmarkHandoff,
+      },
+      { reconstructTablesFromPlainText },
+    ] = await Promise.all([
+      import("../../shared/literature/designHandoff"),
+      import("../../shared/literature/sotaBenchmarkDiagnosis"),
+      import("../../shared/literature/pdfTableOcsr"),
+    ]);
+    context.signal.throwIfAborted();
+
+    // Expand multi-entry benchmark lists where >= 2 individual lines each carry `%` yields
+    const conditionSources: Array<{
+      sourceRef: string;
+      paperTitle: string;
+      doi?: string;
+      paperId?: string;
+      pageNumber?: number;
+      texts: readonly string[];
+    }> = [];
+
+    for (const seg of segments) {
+      const nonEmptyLines = seg.text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const pctLines = nonEmptyLines.filter(
+        (l) => !l.includes("|") && /\d+(?:\.\d+)?\s*[%％]/.test(l),
+      );
+      if (pctLines.length >= 2) {
+        pctLines.forEach((line, idx) => {
+          const bracketTag = /^(\[[^\]]{1,48}\])\s*/.exec(line)?.[1];
+          conditionSources.push({
+            sourceRef:
+              bracketTag ??
+              (seg.sourceRef === "[直接传入文本]"
+                ? `[文献基准 #${idx + 1}]`
+                : `${seg.sourceRef}#${idx + 1}`),
+            paperTitle: seg.paperTitle,
+            doi: seg.doi,
+            paperId: seg.paperId,
+            pageNumber: seg.pageNumber,
+            texts: [line],
+          });
+        });
+      } else {
+        conditionSources.push({
+          sourceRef: seg.sourceRef,
+          paperTitle: seg.paperTitle,
+          doi: seg.doi,
+          paperId: seg.paperId,
+          pageNumber: seg.pageNumber,
+          texts: [seg.text],
+        });
+      }
+    }
+
+    const rawConditions = extractReactionConditionsFromSources(
+      conditionSources,
+    ).map((row) => {
+      if (row.yieldOrSelectivity) return row;
+      const srcMatch = conditionSources.find(
+        (s) => s.sourceRef === row.sourceRef,
+      );
+      const joined = srcMatch ? srcMatch.texts.join(" ") : "";
+      const fallbackYield =
+        /\b((?:yield|conversion)\s*[:=]\s*\d{1,3}(?:\.\d+)?\s*[%％])/i.exec(
+          joined,
+        )?.[1] ??
+        /\b(\d{1,3}(?:\.\d+)?\s*[%％]\s*(?:[A-Za-z0-9-]+\s+){0,2}(?:yield|conversion))\b/i.exec(
+          joined,
+        )?.[1] ??
+        /(\d{1,3}(?:\.\d+)?\s*[%％]\s*(?:产率|收率|转化率))/.exec(joined)?.[1];
+      return fallbackYield
+        ? { ...row, yieldOrSelectivity: fallbackYield.trim() }
+        : row;
+    });
+
+    const literaturePoints: LiteratureSotaPoint[] =
+      extractLiteratureSotaPoints(rawConditions);
+
+    // Also harvest numeric SOTA points from any reconstructed screening tables if prose conditions missed them
+    if (literaturePoints.length === 0) {
+      for (const seg of segments) {
+        const tables = reconstructTablesFromPlainText({
+          paperId: seg.paperId,
+          paperTitle: seg.paperTitle,
+          pageNumber: seg.pageNumber ?? 1,
+          text: prepareTextForTableReconstruction(seg.text),
+        });
+        for (const tbl of tables) {
+          for (const entry of tbl.reactionEntries) {
+            if (typeof entry.yieldPercent === "number") {
+              literaturePoints.push({
+                id: `tbl-sota-${literaturePoints.length + 1}`,
+                sourceRef: `[${tbl.paperTitle} p.${tbl.pageNumber} #${entry.entryLabel}]`,
+                paperTitle: tbl.paperTitle,
+                ...(seg.doi ? { doi: seg.doi } : {}),
+                ...(entry.catalyst ? { catalyst: entry.catalyst } : {}),
+                ...(entry.solvent ? { solvent: entry.solvent } : {}),
+                ...(entry.temperatureC !== undefined
+                  ? { temperatureC: entry.temperatureC }
+                  : {}),
+                ...(entry.timeHours !== undefined
+                  ? { timeHours: entry.timeHours }
+                  : {}),
+                yieldPercent: entry.yieldPercent,
+                ...(entry.selectivityPercent !== undefined
+                  ? { selectivityPercent: entry.selectivityPercent }
+                  : {}),
+              });
+            }
+          }
+        }
+      }
+    }
+
+    let snapshot: unknown;
+    if (typeof context.api?.unifiedSkills?.loadProjectSnapshot === "function") {
+      snapshot = await context.api.unifiedSkills.loadProjectSnapshot(
+        context.projectID,
+      );
+    } else {
+      try {
+        const { unifiedDataClient } = await import("../../core/data");
+        snapshot = await unifiedDataClient.loadProjectSnapshot(
+          context.projectID,
+        );
+      } catch {
+        snapshot = undefined;
+      }
+    }
+    context.signal.throwIfAborted();
+
+    const snapshotMeasuredPoints = snapshot
+      ? extractMeasuredPointsFromUnifiedSnapshot(snapshot)
+      : [];
+
+    const measuredPoints: MeasuredExperimentPoint[] = [];
+    if (measuredYieldPercent !== undefined) {
+      measuredPoints.push({
+        runId: "chat-measured-1",
+        label: "当前实测条件",
+        source: "optimization",
+        yieldPercent: measuredYieldPercent,
+        ...(measuredSelectivityPercent !== undefined
+          ? { selectivityPercent: measuredSelectivityPercent }
+          : {}),
+        ...(measuredTemperatureC !== undefined
+          ? { temperatureC: measuredTemperatureC }
+          : {}),
+        ...(measuredTimeHours !== undefined
+          ? { timeHours: measuredTimeHours }
+          : {}),
+        ...(measuredSolvent ? { solvent: measuredSolvent } : {}),
+        ...(measuredCatalyst ? { catalyst: measuredCatalyst } : {}),
+      });
+    }
+    measuredPoints.push(...snapshotMeasuredPoints);
+
+    const topicTitle =
+      explicitTopic ||
+      (segments[0] && segments[0].paperTitle !== "直接传入文献文本"
+        ? segments[0].paperTitle
+        : currentProject.name) ||
+      "目标反应体系";
+
+    const diagnosis = diagnoseMeasuredVsLiteratureSota({
+      topicTitle,
+      literaturePoints,
+      measuredPoints,
+    });
+
+    let handoffTriggered = false;
+    if (handoffToOptimization && literaturePoints.length > 0) {
+      requestLiteratureBenchmarkHandoff({
+        projectId: context.projectID,
+        topicQuery: topicTitle,
+        sotaPoints: literaturePoints,
+        createdAt: Date.now(),
+      });
+      const { dispatchSkillRouteNavigate } = await import("../../core/routing");
+      dispatchSkillRouteNavigate({
+        skillId: "experiment",
+        subpageId: "optimization",
+      });
+      context.onNavigate?.(
+        "experiment",
+        undefined,
+        undefined,
+        context.projectID,
+      );
+      handoffTriggered = true;
+    }
+
+    return boundedJSON({
+      ...diagnosis,
+      inspectedPaperIds,
+      extractedConditionCount: rawConditions.length,
+      literaturePointCount: literaturePoints.length,
+      measuredPointCount: measuredPoints.length,
+      handoffTriggered,
+    });
+  }
+
+  throw new Error(`未知的论文查阅跨模块工具：${call.tool}`);
 }

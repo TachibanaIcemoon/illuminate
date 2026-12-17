@@ -686,9 +686,11 @@ export function normalizeDoi(raw: string | undefined): string | undefined {
 }
 
 function normalizeTitleKey(raw: string | undefined): string {
-  return (raw ?? "")
+  if (!raw) return "";
+  return formatAcademicInlineMarkup(raw)
+    .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "")
     .trim();
 }
 
@@ -739,10 +741,17 @@ export function resolvePaperMetadata(
   const linked = findLinkedLiteratureRecord(paper, records);
   const authors =
     paper.authors && paper.authors.length > 0
-      ? paper.authors.map((a) => a.trim()).filter(Boolean)
-      : linked?.authors?.map((a) => a.trim()).filter(Boolean) ?? [];
-  const journal =
+      ? paper.authors
+          .map((a) => formatAcademicInlineMarkup(a.trim()) || a.trim())
+          .filter(Boolean)
+      : linked?.authors
+          ?.map((a) => formatAcademicInlineMarkup(a.trim()) || a.trim())
+          .filter(Boolean) ?? [];
+  const rawJournal =
     paper.journal?.trim() || linked?.journal?.trim() || undefined;
+  const journal = rawJournal
+    ? formatAcademicInlineMarkup(rawJournal) || undefined
+    : undefined;
   const year =
     (typeof paper.year === "number" && paper.year > 1500
       ? paper.year
@@ -758,11 +767,19 @@ export function resolvePaperMetadata(
         .replace(/^doi:\s*/i, "")
         .trim() || undefined
     : undefined;
+  const rawTitle = paper.title?.trim() || linked?.title?.trim() || undefined;
+  const title = rawTitle
+    ? formatAcademicInlineMarkup(rawTitle) || paper.filename
+    : paper.filename;
+  const rawAbstract = linked?.abstract?.trim() || undefined;
+  const abstract = rawAbstract
+    ? formatAcademicInlineMarkup(rawAbstract) || undefined
+    : undefined;
 
   return {
     id: paper.id,
     paperId: paper.id,
-    title: paper.title?.trim() || linked?.title?.trim() || paper.filename,
+    title,
     authors,
     journal,
     year,
@@ -771,7 +788,7 @@ export function resolvePaperMetadata(
     volume: linked?.volume?.trim() || undefined,
     issue: linked?.issue?.trim() || undefined,
     pages: linked?.pages?.trim() || undefined,
-    abstract: linked?.abstract?.trim() || undefined,
+    abstract,
     keywords: linked?.keywords,
     linkedRecord: linked,
   };
@@ -1660,22 +1677,32 @@ export function buildPaperComparisonMatrix(
       if (rec.previewPaperId && rows.some((r) => r.paperId === rec.previewPaperId)) {
         continue;
       }
+      const cleanRecTitle = formatAcademicInlineMarkup(rec.title) || rec.title;
+      const cleanRecAbstract = rec.abstract
+        ? formatAcademicInlineMarkup(rec.abstract)
+        : "";
+      const cleanRecJournal = rec.journal
+        ? formatAcademicInlineMarkup(rec.journal) || undefined
+        : undefined;
+      const cleanRecAuthors = rec.authors
+        .map((a) => formatAcademicInlineMarkup(a) || a.trim())
+        .filter(Boolean);
       const metrics = extractQuantitativeMetricsFromSegments(
-        rec.abstract ? [{ text: rec.abstract }] : [],
+        cleanRecAbstract ? [{ text: cleanRecAbstract }] : [],
         6,
       );
       const concepts =
         rec.keywords && rec.keywords.length > 0
           ? rec.keywords.slice(0, 6)
-          : extractFallbackConceptsFromText(`${rec.title} ${rec.abstract}`, 5);
+          : extractFallbackConceptsFromText(`${cleanRecTitle} ${cleanRecAbstract}`, 5);
 
       rows.push({
         paperId: rec.previewPaperId || `lit:${rec.id}`,
-        title: rec.title,
-        authors: rec.authors,
-        authorsLabel: formatAuthorsShort(rec.authors),
+        title: cleanRecTitle,
+        authors: cleanRecAuthors,
+        authorsLabel: formatAuthorsShort(cleanRecAuthors),
         year: rec.year,
-        journal: rec.journal || undefined,
+        journal: cleanRecJournal,
         doi: rec.doi || undefined,
         url: rec.url,
         volume: rec.volume,
@@ -1684,8 +1711,8 @@ export function buildPaperComparisonMatrix(
         keyConcepts: concepts,
         detectedMetrics: metrics.map((m) => m.label),
         detectedMetricItems: metrics,
-        coreSummary: rec.abstract
-          ? `${cleanMarkdownToSynopsis(rec.abstract, 220)} [题录摘要]`
+        coreSummary: cleanRecAbstract
+          ? `${cleanMarkdownToSynopsis(cleanRecAbstract, 220)} [题录摘要]`
           : "暂无题录摘要",
         bookmarkPages: [],
         bookmarksAndNotes: "仅题录（尚未导入本地 PDF）",
@@ -1708,7 +1735,8 @@ export function buildPaperComparisonMatrix(
       ),
     ]);
 
-    for (const pubItem of options.publicLookupItems) {
+    for (const rawPubItem of options.publicLookupItems) {
+      const pubItem = sanitizePublicLookupPaperItem(rawPubItem);
       if (
         requestedPubIds.size > 0 &&
         !requestedPubIds.has(pubItem.id) &&
@@ -2292,8 +2320,9 @@ export async function planAutonomousLookupQueries(
 }
 
 export function publicLookupItemToCitationInput(
-  item: PublicLookupPaperItem,
+  rawItem: PublicLookupPaperItem,
 ): CitationSourceInput {
+  const item = sanitizePublicLookupPaperItem(rawItem);
   return {
     id: item.id,
     title: item.title,
@@ -2407,8 +2436,9 @@ export function guardGroundedLookupDois(
 
 export function buildDeterministicPublicLookupBrief(
   goal: string,
-  items: readonly PublicLookupPaperItem[],
+  rawItems: readonly PublicLookupPaperItem[],
 ): string {
+  const items = rawItems.map(sanitizePublicLookupPaperItem);
   const cleanGoal = goal.trim() || "当前检索课题";
   if (items.length === 0) {
     return [
@@ -2543,12 +2573,13 @@ export function buildDeterministicPublicLookupBrief(
  */
 export async function synthesizePublicLookupBrief(
   goal: string,
-  items: readonly PublicLookupPaperItem[],
+  rawItems: readonly PublicLookupPaperItem[],
   ai?: Pick<IlluminateAPI["ai"], "generate">,
 ): Promise<{
   markdown: string;
   usedAI: boolean;
 }> {
+  const items = rawItems.map(sanitizePublicLookupPaperItem);
   const deterministic = buildDeterministicPublicLookupBrief(goal, items);
   if (items.length === 0 || !ai || typeof ai.generate !== "function") {
     return { markdown: deterministic, usedAI: false };
@@ -2632,18 +2663,469 @@ function reconstructOpenAlexAbstract(
   return positioned.map(([, w]) => w).join(" ").replace(/\s+/g, " ").trim() || undefined;
 }
 
-function stripXmlAndHtmlTags(raw: string | undefined): string {
-  if (!raw) return "";
-  return raw
-    .replace(/<jats:title[^>]*>[\s\S]*?<\/jats:title>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\s+/g, " ")
-    .trim();
+const SUBSCRIPT_CHAR_MAP: Readonly<Record<string, string>> = {
+  "0": "₀",
+  "1": "₁",
+  "2": "₂",
+  "3": "₃",
+  "4": "₄",
+  "5": "₅",
+  "6": "₆",
+  "7": "₇",
+  "8": "₈",
+  "9": "₉",
+  "+": "₊",
+  "-": "₋",
+  "\u2212": "₋",
+  "\u2013": "₋",
+  "=": "₌",
+  "(": "₍",
+  ")": "₎",
+};
+
+const SUPERSCRIPT_CHAR_MAP: Readonly<Record<string, string>> = {
+  "0": "⁰",
+  "1": "¹",
+  "2": "²",
+  "3": "³",
+  "4": "⁴",
+  "5": "⁵",
+  "6": "⁶",
+  "7": "⁷",
+  "8": "⁸",
+  "9": "⁹",
+  "+": "⁺",
+  "-": "⁻",
+  "\u2212": "⁻",
+  "\u2013": "⁻",
+  "=": "⁼",
+  "(": "⁽",
+  ")": "⁾",
+};
+
+const NAMED_ACADEMIC_HTML_ENTITIES: Readonly<Record<string, string>> = {
+  // Lowercase Greek
+  alpha: "α",
+  beta: "β",
+  gamma: "γ",
+  delta: "δ",
+  epsilon: "ε",
+  varepsilon: "ε",
+  epsi: "ε",
+  zeta: "ζ",
+  eta: "η",
+  theta: "θ",
+  vartheta: "ϑ",
+  thetasym: "ϑ",
+  iota: "ι",
+  kappa: "κ",
+  varkappa: "ϰ",
+  lambda: "λ",
+  mu: "μ",
+  micro: "μ",
+  nu: "ν",
+  xi: "ξ",
+  omicron: "ο",
+  pi: "π",
+  piv: "ϖ",
+  varpi: "ϖ",
+  rho: "ρ",
+  varrho: "ϱ",
+  sigma: "σ",
+  sigmaf: "ς",
+  varsigma: "ς",
+  tau: "τ",
+  upsilon: "υ",
+  upsih: "ϒ",
+  phi: "φ",
+  varphi: "ϕ",
+  phiv: "ϕ",
+  chi: "χ",
+  psi: "ψ",
+  omega: "ω",
+  // Uppercase Greek
+  Alpha: "Α",
+  Beta: "Β",
+  Gamma: "Γ",
+  Delta: "Δ",
+  Epsilon: "Ε",
+  Zeta: "Ζ",
+  Eta: "Η",
+  Theta: "Θ",
+  Iota: "Ι",
+  Kappa: "Κ",
+  Lambda: "Λ",
+  Mu: "Μ",
+  Nu: "Ν",
+  Xi: "Ξ",
+  Omicron: "Ο",
+  Pi: "Π",
+  Rho: "Ρ",
+  Sigma: "Σ",
+  Tau: "Τ",
+  Upsilon: "Υ",
+  Phi: "Φ",
+  Chi: "Χ",
+  Psi: "Ψ",
+  Omega: "Ω",
+  // Scientific, chemical & math symbols
+  deg: "°",
+  plusmn: "±",
+  pm: "±",
+  times: "×",
+  divide: "÷",
+  minus: "−",
+  plus: "+",
+  equals: "=",
+  ndash: "–",
+  mdash: "—",
+  nbsp: " ",
+  ensp: " ",
+  emsp: " ",
+  thinsp: " ",
+  middot: "·",
+  centerdot: "·",
+  sdot: "⋅",
+  bull: "•",
+  hellip: "…",
+  prime: "′",
+  Prime: "″",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  apos: "'",
+  quot: '"',
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  ne: "≠",
+  neq: "≠",
+  le: "≤",
+  leq: "≤",
+  ge: "≥",
+  geq: "≥",
+  approx: "≈",
+  asymp: "≈",
+  sim: "∼",
+  equiv: "≡",
+  propto: "∝",
+  infin: "∞",
+  rarr: "→",
+  rightarrow: "→",
+  xrarr: "⟶",
+  larr: "←",
+  leftarrow: "←",
+  harr: "↔",
+  leftrightarrow: "↔",
+  rlhar: "⇌",
+  rightleftharpoons: "⇌",
+  uarr: "↑",
+  darr: "↓",
+  rArr: "⇒",
+  hArr: "⇔",
+  angst: "Å",
+  Aring: "Å",
+  aring: "å",
+  permil: "‰",
+  radic: "√",
+  part: "∂",
+  nabla: "∇",
+  sum: "∑",
+  prod: "∏",
+  int: "∫",
+  sup1: "¹",
+  sup2: "²",
+  sup3: "³",
+  frac12: "½",
+  frac14: "¼",
+  frac34: "¾",
+  reg: "®",
+  copy: "©",
+  trade: "™",
+  // Common accented Latin characters in author/chemical names
+  aacute: "á",
+  Aacute: "Á",
+  agrave: "à",
+  Agrave: "À",
+  acirc: "â",
+  Acirc: "Â",
+  auml: "ä",
+  Auml: "Ä",
+  atilde: "ã",
+  Atilde: "Ã",
+  ccedil: "ç",
+  Ccedil: "Ç",
+  eacute: "é",
+  Eacute: "É",
+  egrave: "è",
+  Egrave: "È",
+  ecirc: "ê",
+  Ecirc: "Ê",
+  euml: "ë",
+  Euml: "Ë",
+  iacute: "í",
+  Iacute: "Í",
+  igrave: "ì",
+  Igrave: "Ì",
+  icirc: "î",
+  Icirc: "Î",
+  iuml: "ï",
+  Iuml: "Ï",
+  ntilde: "ñ",
+  Ntilde: "Ñ",
+  oacute: "ó",
+  Oacute: "Ó",
+  ograve: "ò",
+  Ograve: "Ò",
+  ocirc: "ô",
+  Ocirc: "Ô",
+  ouml: "ö",
+  Ouml: "Ö",
+  otilde: "õ",
+  Otilde: "Õ",
+  oslash: "ø",
+  Oslash: "Ø",
+  szlig: "ß",
+  uacute: "ú",
+  Uacute: "Ú",
+  ugrave: "ù",
+  Ugrave: "Ù",
+  ucirc: "û",
+  Ucirc: "Û",
+  uuml: "ü",
+  Uuml: "Ü",
+  yacute: "ý",
+  Yacute: "Ý",
+  yuml: "ÿ",
+};
+
+const CASE_INSENSITIVE_ENTITY_KEYS = new Set([
+  "amp",
+  "lt",
+  "gt",
+  "quot",
+  "apos",
+  "nbsp",
+  "ensp",
+  "emsp",
+  "thinsp",
+  "ndash",
+  "mdash",
+  "deg",
+  "plusmn",
+  "times",
+  "divide",
+  "minus",
+  "micro",
+  "middot",
+  "bull",
+  "hellip",
+  "lsquo",
+  "rsquo",
+  "ldquo",
+  "rdquo",
+  "copy",
+  "reg",
+  "trade",
+]);
+
+function decodeAcademicHtmlEntities(text: string): string {
+  if (!text || !text.includes("&")) return text;
+  return text
+    .replace(/&#[xX]([0-9a-fA-F]{1,6});/g, (_match, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) &&
+        code > 0 &&
+        code <= 0x10ffff &&
+        !(code >= 0xd800 && code <= 0xdfff)
+        ? String.fromCodePoint(code)
+        : " ";
+    })
+    .replace(/&#(\d{1,7});/g, (_match, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) &&
+        code > 0 &&
+        code <= 0x10ffff &&
+        !(code >= 0xd800 && code <= 0xdfff)
+        ? String.fromCodePoint(code)
+        : " ";
+    })
+    .replace(/&([a-zA-Z][a-zA-Z0-9]{1,30});/g, (full, name: string) => {
+      const exact = NAMED_ACADEMIC_HTML_ENTITIES[name];
+      if (exact !== undefined) return exact;
+      const lower = name.toLowerCase();
+      if (CASE_INSENSITIVE_ENTITY_KEYS.has(lower)) {
+        return NAMED_ACADEMIC_HTML_ENTITIES[lower] ?? full;
+      }
+      return full;
+    });
+}
+
+function mapFormulaScriptChars(
+  rawInner: string,
+  table: Readonly<Record<string, string>>,
+): string {
+  const tagless = rawInner.replace(
+    /<\/?[a-zA-Z][a-zA-Z0-9:_-]*(?:\s[^<>]*)?\/?>/g,
+    "",
+  );
+  const decoded = decodeAcademicHtmlEntities(tagless).trim();
+  if (!decoded) return "";
+  let out = "";
+  for (const ch of decoded) {
+    out += table[ch] ?? ch;
+  }
+  return out;
+}
+
+/**
+ * Formats JATS XML and HTML inline academic markup in titles, abstracts, and journals:
+ * - Converts `<sub...>...</sub>` / `<jats:sub>...</jats:sub>` (`0-9 + - = ( )`) to Unicode subscripts (`₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎`)
+ * - Converts `<sup...>...</sup>` / `<jats:sup>...</jats:sup>` (`0-9 + - = ( )`) to Unicode superscripts (`⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾`)
+ * - Decodes named & numeric HTML entities (`&alpha;`..`&omega;`, `&Delta;`, `&mu;`, `&deg;`, `&plusmn;`, `&times;`, `&#x...;`, `&#...;`)
+ * - Strips remaining inline/block JATS & HTML tags cleanly without leaving raw `<...>` markup.
+ */
+export function formatAcademicInlineMarkup(raw: string): string {
+  if (typeof raw !== "string" || !raw) return "";
+
+  let working = raw
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<\?[\s\S]*?\?>/g, " ")
+    .replace(/<!DOCTYPE[^>]*>/gi, " ");
+
+  // Heal double-encoded HTML/XML entities (e.g. `&amp;alpha;` or `&amp;lt;sub&amp;gt;`)
+  if (working.includes("&amp;")) {
+    working = working.replace(
+      /(?:&amp;)+(#(?:[xX][0-9a-fA-F]{1,6}|\d{1,7});|[a-zA-Z][a-zA-Z0-9]{1,30};)/g,
+      "&$1",
+    );
+  }
+
+  // Unescape double-escaped known JATS/HTML inline & block formatting tags while leaving math `&lt; 7` untouched
+  if (/&lt;/i.test(working)) {
+    working = working.replace(
+      /&lt;(\/?(?:(?:jats|mml):)?(?:sub|sup|i|b|em|strong|scp|small|span|u|italic|bold|underline|roman|monospace|sc|p|title|sec|br|div|li|tr)\b[^&<>]{0,80})&gt;/gi,
+      "<$1>",
+    );
+  }
+
+  // Strip boilerplate JATS `<jats:title>Abstract</jats:title>` headings and preserve custom subheadings
+  working = working
+    .replace(
+      /<(?:jats:)?title\b[^>]*>\s*(?:abstract|summary|graphical\s+abstract|摘要)\s*:?\s*<\/(?:jats:)?title\s*>/gi,
+      " ",
+    )
+    .replace(
+      /<(?:jats:)?title\b[^>]*>([\s\S]*?)<\/(?:jats:)?title\s*>(?=\s*\S)/gi,
+      (_m, inner: string) => {
+        const trimmedInner = inner.trim();
+        if (!trimmedInner) return " ";
+        return /[:.!?：。！？]$/.test(trimmedInner)
+          ? ` ${trimmedInner} `
+          : ` ${trimmedInner}: `;
+      },
+    )
+    .replace(
+      /<(?:jats:)?title\b[^>]*>([\s\S]*?)<\/(?:jats:)?title\s*>/gi,
+      " $1 ",
+    );
+
+  // Convert JATS/MathML/HTML `<sub>` and `<sup>` (up to 3 passes for nested tags, plus flat pass)
+  for (let pass = 0; pass < 3; pass += 1) {
+    if (!/<(?:(?:jats|mml):)?(?:sub|sup)\b/i.test(working)) break;
+    working = working
+      .replace(
+        /<(?:(?:jats|mml):)?sub\b[^>]*>((?:(?!<(?:(?:jats|mml):)?(?:sub|sup)\b)[\s\S])*?)<\/(?:(?:jats|mml):)?sub\s*>/gi,
+        (_m, inner: string) => mapFormulaScriptChars(inner, SUBSCRIPT_CHAR_MAP),
+      )
+      .replace(
+        /<(?:(?:jats|mml):)?sup\b[^>]*>((?:(?!<(?:(?:jats|mml):)?(?:sub|sup)\b)[\s\S])*?)<\/(?:(?:jats|mml):)?sup\s*>/gi,
+        (_m, inner: string) => mapFormulaScriptChars(inner, SUPERSCRIPT_CHAR_MAP),
+      );
+  }
+  working = working
+    .replace(
+      /<(?:(?:jats|mml):)?sub\b[^>]*>([\s\S]*?)<\/(?:(?:jats|mml):)?sub\s*>/gi,
+      (_m, inner: string) => mapFormulaScriptChars(inner, SUBSCRIPT_CHAR_MAP),
+    )
+    .replace(
+      /<(?:(?:jats|mml):)?sup\b[^>]*>([\s\S]*?)<\/(?:(?:jats|mml):)?sup\s*>/gi,
+      (_m, inner: string) => mapFormulaScriptChars(inner, SUPERSCRIPT_CHAR_MAP),
+    );
+
+  // Separate block-level elements with a space, then strip all remaining inline formatting tags (`<i>`, `<scp>`, `<jats:italic>`, etc.)
+  working = working
+    .replace(
+      /<\/?(?:jats:)?(?:p|sec|br|div|li|ul|ol|tr|td|th|table|blockquote|h[1-6]|hr)\b[^<>]*\/?>/gi,
+      " ",
+    )
+    .replace(/<\/?[a-zA-Z][a-zA-Z0-9:_-]*(?:\s[^<>]*)?\/?>/g, "");
+
+  return decodeAcademicHtmlEntities(working).replace(/\s+/g, " ").trim();
+}
+
+export function stripXmlAndHtmlTags(raw: string | undefined): string {
+  if (typeof raw !== "string" || !raw) return "";
+  return formatAcademicInlineMarkup(raw);
+}
+
+export function sanitizePublicLookupPaperItem(
+  item: PublicLookupPaperItem,
+): PublicLookupPaperItem {
+  const cleanTitle = formatAcademicInlineMarkup(item.title) || item.title.trim();
+  const cleanJournal =
+    item.journal !== undefined
+      ? formatAcademicInlineMarkup(item.journal) || undefined
+      : undefined;
+  const cleanAbstract =
+    item.abstract !== undefined
+      ? formatAcademicInlineMarkup(item.abstract) || undefined
+      : undefined;
+  const cleanAuthors = Array.isArray(item.authors)
+    ? item.authors
+        .map((a) => formatAcademicInlineMarkup(a) || a.trim())
+        .filter(Boolean)
+    : [];
+  const cleanSnippets = Array.isArray(item.fullTextSnippets)
+    ? item.fullTextSnippets.map((snip) => ({
+        ...snip,
+        section: formatAcademicInlineMarkup(snip.section) || snip.section,
+        text: formatAcademicInlineMarkup(snip.text),
+      }))
+    : [];
+  const cleanVenueMetrics =
+    item.venueMetrics && item.venueMetrics.displayName
+      ? {
+          ...item.venueMetrics,
+          displayName:
+            formatAcademicInlineMarkup(item.venueMetrics.displayName) ||
+            item.venueMetrics.displayName,
+        }
+      : item.venueMetrics;
+
+  const sanitized: PublicLookupPaperItem = {
+    ...item,
+    title: cleanTitle,
+    authors: cleanAuthors,
+    fullTextSnippets: cleanSnippets,
+    ...(cleanVenueMetrics !== undefined ? { venueMetrics: cleanVenueMetrics } : {}),
+  };
+
+  if (cleanJournal !== undefined) {
+    (sanitized as { journal?: string }).journal = cleanJournal;
+  } else if ("journal" in sanitized) {
+    delete (sanitized as { journal?: string }).journal;
+  }
+
+  if (cleanAbstract !== undefined) {
+    (sanitized as { abstract?: string }).abstract = cleanAbstract;
+  } else if ("abstract" in sanitized) {
+    delete (sanitized as { abstract?: string }).abstract;
+  }
+
+  return sanitized;
 }
 
 function extractEuropePmcJatsSnippets(
@@ -2766,7 +3248,13 @@ function parseOpenAlexWorkToPartial(
   w: Record<string, unknown>,
   query: string,
 ): RawPartialPaper | undefined {
-  const title = String(w.display_name ?? w.title ?? "").trim();
+  const title = stripXmlAndHtmlTags(
+    typeof w.display_name === "string"
+      ? w.display_name
+      : typeof w.title === "string"
+        ? w.title
+        : "",
+  );
   if (!title) return undefined;
   const doi = normalizeDoi(typeof w.doi === "string" ? w.doi : undefined);
   const rawId = typeof w.id === "string" ? w.id.trim() : "";
@@ -2784,13 +3272,19 @@ function parseOpenAlexWorkToPartial(
     : [];
   const authors = authorships
     .map((a) =>
-      String(
-        (a.author as Record<string, unknown> | undefined)?.display_name ?? "",
-      ).trim(),
+      stripXmlAndHtmlTags(
+        String(
+          (a.author as Record<string, unknown> | undefined)?.display_name ?? "",
+        ),
+      ),
     )
     .filter(Boolean);
   const primaryLoc = w.primary_location as Record<string, unknown> | undefined;
   const srcObj = primaryLoc?.source as Record<string, unknown> | undefined;
+  const cleanSourceName =
+    typeof srcObj?.display_name === "string"
+      ? stripXmlAndHtmlTags(srcObj.display_name) || undefined
+      : undefined;
   const biblio = w.biblio as Record<string, unknown> | undefined;
   const oaObj = w.open_access as Record<string, unknown> | undefined;
   const bestOa = w.best_oa_location as Record<string, unknown> | undefined;
@@ -2805,9 +3299,10 @@ function parseOpenAlexWorkToPartial(
   const pmcidMatch = rawPmc.match(/(PMC\d+)/i);
   const rawPmid = typeof idsObj?.pmid === "string" ? idsObj.pmid : "";
   const pmidMatch = rawPmid.match(/(\d{4,10})\/?$/);
-  const abstract = reconstructOpenAlexAbstract(
+  const rawAbstract = reconstructOpenAlexAbstract(
     w.abstract_inverted_index as Record<string, unknown> | undefined,
   );
+  const abstract = rawAbstract ? stripXmlAndHtmlTags(rawAbstract) || undefined : undefined;
 
   const isRetracted = Boolean(w.is_retracted === true);
   const editorialAlerts: PublicEditorialAlert[] = [];
@@ -2845,9 +3340,7 @@ function parseOpenAlexWorkToPartial(
     venueMetrics = {
       ...(typeof srcObj?.id === "string" ? { sourceId: srcObj.id } : {}),
       ...(typeof srcObj?.issn_l === "string" ? { issn: srcObj.issn_l } : {}),
-      ...(typeof srcObj?.display_name === "string"
-        ? { displayName: srcObj.display_name }
-        : {}),
+      ...(cleanSourceName ? { displayName: cleanSourceName } : {}),
       ...(twoYr !== undefined ? { twoYearMeanCitedness: twoYr } : {}),
       ...(hIndex !== undefined ? { hIndex } : {}),
       ...(typeof srcObj?.works_count === "number"
@@ -2867,7 +3360,7 @@ function parseOpenAlexWorkToPartial(
     title,
     authors,
     year: typeof w.publication_year === "number" ? w.publication_year : undefined,
-    journal: typeof srcObj?.display_name === "string" ? srcObj.display_name : undefined,
+    journal: cleanSourceName,
     issn: typeof srcObj?.issn_l === "string" ? srcObj.issn_l : undefined,
     volume: typeof biblio?.volume === "string" ? biblio.volume : undefined,
     issue: typeof biblio?.issue === "string" ? biblio.issue : undefined,
@@ -2971,9 +3464,19 @@ async function querySinglePublicSourceBrowser(
         const doi = normalizeDoi(typeof w.DOI === "string" ? w.DOI : undefined);
         const rawAuthors = Array.isArray(w.author) ? (w.author as Array<Record<string, unknown>>) : [];
         const authors = rawAuthors
-          .map((a) => [a.given, a.family].filter((x) => typeof x === "string" && x.trim()).join(" ").trim())
+          .map((a) =>
+            stripXmlAndHtmlTags(
+              [a.given, a.family]
+                .filter((x) => typeof x === "string" && x.trim())
+                .join(" "),
+            ),
+          )
           .filter(Boolean);
         const containers = Array.isArray(w["container-title"]) ? w["container-title"] : [];
+        const cleanJournal =
+          typeof containers[0] === "string"
+            ? stripXmlAndHtmlTags(containers[0]) || undefined
+            : undefined;
         const issued = (w.issued as { "date-parts"?: unknown[][] } | undefined)?.["date-parts"];
         const yearVal = issued?.[0]?.[0];
         const links = Array.isArray(w.link) ? (w.link as Array<Record<string, unknown>>) : [];
@@ -3027,7 +3530,7 @@ async function querySinglePublicSourceBrowser(
           title,
           authors,
           year: typeof yearVal === "number" ? yearVal : undefined,
-          journal: typeof containers[0] === "string" ? containers[0] : undefined,
+          journal: cleanJournal,
           volume: typeof w.volume === "string" ? w.volume : undefined,
           issue: typeof w.issue === "string" ? w.issue : undefined,
           pages: typeof w.page === "string" ? w.page : undefined,
@@ -3068,12 +3571,15 @@ async function querySinglePublicSourceBrowser(
         const doi = normalizeDoi(typeof r.doi === "string" ? r.doi : undefined);
         const authorArr = (r.authorList as { author?: Array<Record<string, unknown>> } | undefined)?.author ?? [];
         const authors = authorArr
-          .map((a) => String(a.fullName ?? "").trim())
+          .map((a) => stripXmlAndHtmlTags(String(a.fullName ?? "")))
           .filter(Boolean);
-        const journalTitle = (
+        const rawJournalTitle = (
           (r.journalInfo as { journal?: { title?: string } } | undefined)?.journal?.title ??
           (typeof r.journalTitle === "string" ? r.journalTitle : undefined)
         );
+        const journalTitle = rawJournalTitle
+          ? stripXmlAndHtmlTags(rawJournalTitle) || undefined
+          : undefined;
         const yearNum = Number(r.pubYear);
         const pmcid =
           typeof r.pmcid === "string" && /^PMC[1-9]\d{1,11}$/i.test(r.pmcid)
@@ -3274,7 +3780,7 @@ async function querySinglePublicSourceBrowser(
           ? (rec.authors as Array<Record<string, unknown>>)
           : [];
         const authors = rawAuthors
-          .map((a) => String(a.name ?? "").trim())
+          .map((a) => stripXmlAndHtmlTags(String(a.name ?? "")))
           .filter(Boolean);
         const articleIds = Array.isArray(rec.articleids)
           ? (rec.articleids as Array<Record<string, unknown>>)
@@ -3323,10 +3829,13 @@ async function querySinglePublicSourceBrowser(
           });
         }
 
-        const journal =
+        const rawJournal =
           (typeof rec.fulljournalname === "string" && rec.fulljournalname.trim()) ||
           (typeof rec.source === "string" && rec.source.trim()) ||
           undefined;
+        const journal = rawJournal
+          ? stripXmlAndHtmlTags(rawJournal) || undefined
+          : undefined;
 
         items.push({
           source,
@@ -3420,9 +3929,11 @@ async function querySinglePublicSourceBrowser(
             : [];
         const authors = rawAuthorList
           .map((a) => {
-            if (typeof a === "string") return a.trim();
+            if (typeof a === "string") return stripXmlAndHtmlTags(a);
             if (a && typeof a === "object" && "text" in a) {
-              return String((a as { text?: unknown }).text ?? "").trim();
+              return stripXmlAndHtmlTags(
+                String((a as { text?: unknown }).text ?? ""),
+              );
             }
             return "";
           })
@@ -3432,11 +3943,14 @@ async function querySinglePublicSourceBrowser(
         );
         const yearNum = Number(info.year);
         const venueRaw = info.venue;
-        const journal = Array.isArray(venueRaw)
+        const rawVenue = Array.isArray(venueRaw)
           ? venueRaw.map((v) => String(v)).join(" / ")
           : typeof venueRaw === "string" && venueRaw.trim()
             ? venueRaw.trim()
             : undefined;
+        const journal = rawVenue
+          ? stripXmlAndHtmlTags(rawVenue) || undefined
+          : undefined;
         const eeRaw = Array.isArray(info.ee) ? info.ee[0] : info.ee;
         const eeUrl =
           typeof eeRaw === "string" && eeRaw.startsWith("https://")
@@ -3508,7 +4022,9 @@ async function querySinglePublicSourceBrowser(
     };
     const items: RawPartialPaper[] = [];
     for (const p of s2Data.data ?? []) {
-      const title = String(p.title ?? "").trim();
+      const title = stripXmlAndHtmlTags(
+        typeof p.title === "string" ? p.title : "",
+      );
       if (!title) continue;
       const extIds = (p.externalIds as Record<string, unknown> | undefined) ?? {};
       const doi = normalizeDoi(typeof extIds.DOI === "string" ? extIds.DOI : undefined);
@@ -3520,9 +4036,14 @@ async function querySinglePublicSourceBrowser(
         source,
         query,
         title,
-        authors: rawAuthors.map((a) => String(a.name ?? "").trim()).filter(Boolean),
+        authors: rawAuthors
+          .map((a) => stripXmlAndHtmlTags(String(a.name ?? "")))
+          .filter(Boolean),
         year: typeof p.year === "number" ? p.year : undefined,
-        journal: typeof p.venue === "string" && p.venue.trim() ? p.venue.trim() : undefined,
+        journal:
+          typeof p.venue === "string" && p.venue.trim()
+            ? stripXmlAndHtmlTags(p.venue) || undefined
+            : undefined,
         doi,
         arxivId,
         url: doi ? `https://doi.org/${doi}` : undefined,
@@ -3530,7 +4051,10 @@ async function querySinglePublicSourceBrowser(
           typeof oaPdf === "string" && oaPdf.startsWith("https://") ? oaPdf : undefined,
         isOpenAccess: Boolean(p.isOpenAccess || oaPdf),
         citationCount: typeof p.citationCount === "number" ? p.citationCount : undefined,
-        abstract: typeof p.abstract === "string" && p.abstract.trim() ? p.abstract.trim() : undefined,
+        abstract:
+          typeof p.abstract === "string" && p.abstract.trim()
+            ? stripXmlAndHtmlTags(p.abstract) || undefined
+            : undefined,
       });
     }
     return {
@@ -3658,6 +4182,12 @@ export async function browserFetchPublicPaperLookup(
     if (existing) {
       existing.matchedSources.add(raw.source);
       existing.matchedQueries.add(raw.query);
+      if (
+        /[₀-₉₊₋₌₍₎⁰-⁹⁺⁻⁼⁽⁾]/u.test(raw.title) &&
+        !/[₀-₉₊₋₌₍₎⁰-⁹⁺⁻⁼⁽⁾]/u.test(existing.title)
+      ) {
+        existing.title = raw.title;
+      }
       if (!existing.doi && doiKey) {
         existing.doi = doiKey;
         byDoi.set(doiKey, existing);
@@ -3757,6 +4287,7 @@ export async function browserFetchPublicPaperLookup(
 
   const queryKeywords = executedQueries
     .join(" ")
+    .normalize("NFKC")
     .toLowerCase()
     .split(/[\s,，;；]+/)
     .map((t) => t.trim())
@@ -3808,8 +4339,9 @@ export async function browserFetchPublicPaperLookup(
       ...item.fullTextSnippets.map((s) => s.text),
     ]
       .join(" ")
+      .normalize("NFKC")
       .toLowerCase();
-    const titleLower = item.title.toLowerCase();
+    const titleLower = item.title.normalize("NFKC").toLowerCase();
     let keywordScore = 0;
     for (const kw of queryKeywords) {
       if (titleLower.includes(kw)) keywordScore += 12;
@@ -3842,7 +4374,7 @@ export async function browserFetchPublicPaperLookup(
             ]
           : [];
 
-    return {
+    return sanitizePublicLookupPaperItem({
       id: item.id,
       title: item.title,
       authors: item.authors,
@@ -3875,7 +4407,7 @@ export async function browserFetchPublicPaperLookup(
       matchedSources: [...item.matchedSources],
       matchedQueries: [...item.matchedQueries],
       relevanceScore,
-    };
+    });
   });
 
   scoredItems.sort(
@@ -3930,15 +4462,18 @@ export async function runPublicPaperLookupClient(
       ? await lit.publicLookup(request)
       : await browserFetchPublicPaperLookup(request, options.fetchFn);
 
-  if (!options.localPapers || options.localPapers.length === 0) {
-    return response;
-  }
-
-  const enrichedItems = response.items.map((item) => {
-    if (item.localPreviewPaperId) return item;
+  const sanitizedItems = response.items.map((rawItem) => {
+    const item = sanitizePublicLookupPaperItem(rawItem);
+    if (
+      item.localPreviewPaperId ||
+      !options.localPapers ||
+      options.localPapers.length === 0
+    ) {
+      return item;
+    }
     const matchedLocal = findMatchingLocalPaperForLookupItem(
       item,
-      options.localPapers!,
+      options.localPapers,
       options.literatureRecords,
     );
     return matchedLocal
@@ -3948,7 +4483,7 @@ export async function runPublicPaperLookupClient(
 
   return {
     ...response,
-    items: enrichedItems,
+    items: sanitizedItems,
   };
 }
 
@@ -4100,17 +4635,25 @@ export function listLookupSnapshots(projectId: string): PaperLookupSnapshot[] {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    const valid = parsed.filter(
-      (item): item is PaperLookupSnapshot =>
-        Boolean(
-          item &&
-            typeof item === "object" &&
-            typeof (item as PaperLookupSnapshot).id === "string" &&
-            typeof (item as PaperLookupSnapshot).query === "string" &&
-            (item as PaperLookupSnapshot).response &&
-            Array.isArray((item as PaperLookupSnapshot).response.items),
-        ),
-    );
+    const valid = parsed
+      .filter(
+        (item): item is PaperLookupSnapshot =>
+          Boolean(
+            item &&
+              typeof item === "object" &&
+              typeof (item as PaperLookupSnapshot).id === "string" &&
+              typeof (item as PaperLookupSnapshot).query === "string" &&
+              (item as PaperLookupSnapshot).response &&
+              Array.isArray((item as PaperLookupSnapshot).response.items),
+          ),
+      )
+      .map((snap) => ({
+        ...snap,
+        response: {
+          ...snap.response,
+          items: snap.response.items.map(sanitizePublicLookupPaperItem),
+        },
+      }));
     return sortAndTrimSnapshots(valid);
   } catch {
     return [];
@@ -4132,7 +4675,11 @@ export function saveLookupSnapshot(input: {
   const existing = listLookupSnapshots(projectId);
   const now = Date.now();
 
-  const incomingKeys = input.response.items.map(makeLookupPaperKey);
+  const sanitizedResponse: PublicPaperLookupResponse = {
+    ...input.response,
+    items: input.response.items.map(sanitizePublicLookupPaperItem),
+  };
+  const incomingKeys = sanitizedResponse.items.map(makeLookupPaperKey);
 
   const matchIdx = input.snapshotId
     ? existing.findIndex((s) => s.id === input.snapshotId)
@@ -4150,7 +4697,7 @@ export function saveLookupSnapshot(input: {
       ...prev,
       query: cleanQuery,
       normalizedQuery,
-      response: input.response,
+      response: sanitizedResponse,
       selectedMatrixIds:
         input.selectedMatrixIds ?? prev.selectedMatrixIds,
       seenPaperKeys: mergedKeys,
@@ -4172,7 +4719,7 @@ export function saveLookupSnapshot(input: {
       projectId,
       query: cleanQuery,
       normalizedQuery,
-      response: input.response,
+      response: sanitizedResponse,
       selectedMatrixIds: [...(input.selectedMatrixIds ?? [])],
       seenPaperKeys: [...new Set(incomingKeys)],
       pinned: Boolean(input.pinned),
@@ -4247,7 +4794,7 @@ function partialToLookupPaperItem(raw: RawPartialPaper): PublicLookupPaperItem {
             },
           ]
         : [];
-  return {
+  return sanitizePublicLookupPaperItem({
     id: doiKey
       ? `doi:${doiKey}`
       : raw.openAlexId
@@ -4288,7 +4835,7 @@ function partialToLookupPaperItem(raw: RawPartialPaper): PublicLookupPaperItem {
     relevanceScore: Math.round(
       (20 + Math.min(24, Math.log10((raw.citationCount ?? 0) + 1) * 8)) * 10,
     ) / 10,
-  };
+  });
 }
 
 export async function browserFetchPublicSnowball(
@@ -4513,24 +5060,27 @@ export async function runPublicPaperSnowballClient(
       ? await lit.publicSnowball(request)
       : await browserFetchPublicSnowball(request, options.fetchFn);
 
-  if (!options.localPapers || options.localPapers.length === 0) {
-    return response;
-  }
-
   const enrichNodes = (nodes: readonly PublicSnowballNode[]) =>
     nodes.map((node) => {
-      if (node.item.localPreviewPaperId) return node;
+      const cleanItem = sanitizePublicLookupPaperItem(node.item);
+      if (
+        cleanItem.localPreviewPaperId ||
+        !options.localPapers ||
+        options.localPapers.length === 0
+      ) {
+        return { ...node, item: cleanItem };
+      }
       const matched = findMatchingLocalPaperForLookupItem(
-        node.item,
-        options.localPapers!,
+        cleanItem,
+        options.localPapers,
         options.literatureRecords,
       );
       return matched
         ? {
             ...node,
-            item: { ...node.item, localPreviewPaperId: matched.id },
+            item: { ...cleanItem, localPreviewPaperId: matched.id },
           }
-        : node;
+        : { ...node, item: cleanItem };
     });
 
   return {
@@ -4544,9 +5094,10 @@ export async function runPublicPaperSnowballClient(
 
 function computeTitleTokenSimilarity(a: string, b: string): number {
   const tokenize = (s: string) =>
-    s
+    formatAcademicInlineMarkup(s)
+      .normalize("NFKC")
       .toLowerCase()
-      .replace(/[^a-z0-9\u4e00-\u9fff]+/gu, " ")
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
       .split(/\s+/)
       .filter((t) => t.length >= 2 && !DOMAIN_STOPWORDS.has(t));
   const tokA = new Set(tokenize(a));
@@ -4750,30 +5301,40 @@ export async function runPublicBibliographyVerifyClient(
       ? await lit.publicVerifyBibliography(request)
       : await browserVerifyPublicBibliography(request, options.fetchFn);
 
-  if (!options.localPapers || options.localPapers.length === 0) {
-    return response;
-  }
-
   return {
     ...response,
     results: response.results.map((entry) => {
-      if (!entry.matchedPaper || entry.matchedPaper.localPreviewPaperId) {
+      if (!entry.matchedPaper) {
         return entry;
       }
+      const cleanMatched = sanitizePublicLookupPaperItem(entry.matchedPaper);
+      if (
+        cleanMatched.localPreviewPaperId ||
+        !options.localPapers ||
+        options.localPapers.length === 0
+      ) {
+        return {
+          ...entry,
+          matchedPaper: cleanMatched,
+        };
+      }
       const matchedLocal = findMatchingLocalPaperForLookupItem(
-        entry.matchedPaper,
-        options.localPapers!,
+        cleanMatched,
+        options.localPapers,
         options.literatureRecords,
       );
       return matchedLocal
         ? {
             ...entry,
             matchedPaper: {
-              ...entry.matchedPaper,
+              ...cleanMatched,
               localPreviewPaperId: matchedLocal.id,
             },
           }
-        : entry;
+        : {
+            ...entry,
+            matchedPaper: cleanMatched,
+          };
     }),
   };
 }

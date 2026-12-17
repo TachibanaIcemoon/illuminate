@@ -8,6 +8,12 @@ export const PAPERSEARCH_TESTED_VERSION = "0.9.1";
 export const PAPERSEARCH_TESTED_COMMIT = "9f51ddc439790b7e1d074da55a1602d4b28c77de";
 
 export * from "./publicLookupTypes.js";
+export * from "./advancedLookupContracts.js";
+import type {
+  LookupZoteroSyncCommitResult,
+  LookupZoteroSyncDryRunResult,
+  LookupZoteroSyncRequest,
+} from "./advancedLookupContracts.js";
 import type {
   PublicBibliographyVerifyRequest,
   PublicBibliographyVerifyResponse,
@@ -725,6 +731,8 @@ export const literatureChannels = {
   zoteroCommitSave: "literature:zotero-commit-save",
   zoteroPreviewEdit: "literature:zotero-preview-edit",
   zoteroCommitEdit: "literature:zotero-commit-edit",
+  lookupZoteroPreviewSync: "literature:lookup-zotero-preview-sync",
+  lookupZoteroCommitSync: "literature:lookup-zotero-commit-sync",
 } as const;
 
 export interface LiteratureAPI {
@@ -787,4 +795,10 @@ export interface LiteratureAPI {
   zoteroCommitSave(approvalToken: string): Promise<Record<string, unknown>>;
   zoteroPreviewEdit(request: LiteratureZoteroEditRequest): Promise<LiteratureZoteroDryRunPreview>;
   zoteroCommitEdit(approvalToken: string): Promise<Record<string, unknown>>;
+  lookupZoteroPreviewSync?(
+    request: LookupZoteroSyncRequest,
+  ): Promise<LookupZoteroSyncDryRunResult>;
+  lookupZoteroCommitSync?(
+    approvalToken: string,
+  ): Promise<LookupZoteroSyncCommitResult>;
 }

@@ -185,31 +185,234 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function decodeXmlAndHtmlEntities(text: string): string {
+const NAMED_XML_HTML_ENTITIES = new Map<string, string>([
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", " "],
+  ["thinsp", " "],
+  ["ensp", " "],
+  ["emsp", " "],
+  // Greek letters (case-sensitive)
+  ["alpha", "α"],
+  ["Alpha", "Α"],
+  ["beta", "β"],
+  ["Beta", "Β"],
+  ["gamma", "γ"],
+  ["Gamma", "Γ"],
+  ["delta", "δ"],
+  ["Delta", "Δ"],
+  ["epsilon", "ε"],
+  ["Epsilon", "Ε"],
+  ["varepsilon", "ε"],
+  ["zeta", "ζ"],
+  ["Zeta", "Ζ"],
+  ["eta", "η"],
+  ["Eta", "Η"],
+  ["theta", "θ"],
+  ["Theta", "Θ"],
+  ["vartheta", "θ"],
+  ["iota", "ι"],
+  ["Iota", "Ι"],
+  ["kappa", "κ"],
+  ["Kappa", "Κ"],
+  ["lambda", "λ"],
+  ["Lambda", "Λ"],
+  ["mu", "μ"],
+  ["Mu", "Μ"],
+  ["micro", "μ"],
+  ["nu", "ν"],
+  ["Nu", "Ν"],
+  ["xi", "ξ"],
+  ["Xi", "Ξ"],
+  ["omicron", "ο"],
+  ["Omicron", "Ο"],
+  ["pi", "π"],
+  ["Pi", "Π"],
+  ["rho", "ρ"],
+  ["Rho", "Ρ"],
+  ["sigma", "σ"],
+  ["Sigma", "Σ"],
+  ["sigmaf", "ς"],
+  ["tau", "τ"],
+  ["Tau", "Τ"],
+  ["upsilon", "υ"],
+  ["Upsilon", "Υ"],
+  ["phi", "φ"],
+  ["Phi", "Φ"],
+  ["varphi", "φ"],
+  ["chi", "χ"],
+  ["Chi", "Χ"],
+  ["psi", "ψ"],
+  ["Psi", "Ψ"],
+  ["omega", "ω"],
+  ["Omega", "Ω"],
+  // Scientific, mathematical & typographic symbols
+  ["deg", "°"],
+  ["plusmn", "±"],
+  ["pm", "±"],
+  ["times", "×"],
+  ["divide", "÷"],
+  ["minus", "−"],
+  ["plus", "+"],
+  ["equals", "="],
+  ["ndash", "–"],
+  ["mdash", "—"],
+  ["middot", "·"],
+  ["centerdot", "·"],
+  ["bull", "•"],
+  ["hellip", "…"],
+  ["prime", "′"],
+  ["Prime", "″"],
+  ["le", "≤"],
+  ["leq", "≤"],
+  ["ge", "≥"],
+  ["geq", "≥"],
+  ["ne", "≠"],
+  ["neq", "≠"],
+  ["asymp", "≈"],
+  ["approx", "≈"],
+  ["sim", "∼"],
+  ["equiv", "≡"],
+  ["prop", "∝"],
+  ["infin", "∞"],
+  ["rarr", "→"],
+  ["larr", "←"],
+  ["harr", "↔"],
+  ["rArr", "⇒"],
+  ["lArr", "⇐"],
+  ["hArr", "⇔"],
+  ["angst", "Å"],
+  ["aring", "å"],
+  ["Aring", "Å"],
+  ["permil", "‰"],
+  ["sup1", "¹"],
+  ["sup2", "²"],
+  ["sup3", "³"],
+  ["frac12", "½"],
+  ["frac14", "¼"],
+  ["frac34", "¾"],
+  ["lsquo", "‘"],
+  ["rsquo", "’"],
+  ["ldquo", "“"],
+  ["rdquo", "”"],
+]);
+
+const SUBSCRIPT_CHAR_MAP: Readonly<Record<string, string>> = {
+  "0": "₀",
+  "1": "₁",
+  "2": "₂",
+  "3": "₃",
+  "4": "₄",
+  "5": "₅",
+  "6": "₆",
+  "7": "₇",
+  "8": "₈",
+  "9": "₉",
+  "+": "₊",
+  "-": "₋",
+  "−": "₋",
+  "–": "₋",
+  "=": "₌",
+  "(": "₍",
+  ")": "₎",
+};
+
+const SUBSCRIPT_VAR_LETTER_MAP: Readonly<Record<string, string>> = {
+  i: "ᵢ",
+  n: "ₙ",
+  x: "ₓ",
+};
+
+const SUPERSCRIPT_CHAR_MAP: Readonly<Record<string, string>> = {
+  "0": "⁰",
+  "1": "¹",
+  "2": "²",
+  "3": "³",
+  "4": "⁴",
+  "5": "⁵",
+  "6": "⁶",
+  "7": "⁷",
+  "8": "⁸",
+  "9": "⁹",
+  "+": "⁺",
+  "-": "⁻",
+  "−": "⁻",
+  "–": "⁻",
+  "=": "⁼",
+  "(": "⁽",
+  ")": "⁾",
+};
+
+const SUPERSCRIPT_VAR_LETTER_MAP: Readonly<Record<string, string>> = {
+  i: "ⁱ",
+  n: "ⁿ",
+  x: "ˣ",
+};
+
+export function decodeXmlAndHtmlEntities(text: string): string {
   return text
     .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&#x([0-9a-fA-F]{1,6});/g, (_match, hex: string) => {
+    .replace(/&([a-zA-Z][a-zA-Z0-9]{1,15});/g, (full, name: string) => {
+      const exact = NAMED_XML_HTML_ENTITIES.get(name);
+      if (exact !== undefined) return exact;
+      if (name === name.toUpperCase()) {
+        const titleCased = name[0] + name.slice(1).toLowerCase();
+        const titleHit = NAMED_XML_HTML_ENTITIES.get(titleCased);
+        if (titleHit !== undefined) return titleHit;
+      }
+      const lowerHit = NAMED_XML_HTML_ENTITIES.get(name.toLowerCase());
+      return lowerHit !== undefined ? lowerHit : full;
+    })
+    .replace(/&#x([0-9a-fA-F]{1,6});/gi, (_match, hex: string) => {
       const code = Number.parseInt(hex, 16);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+      return Number.isFinite(code) &&
+        code > 0 &&
+        code <= 0x10ffff &&
+        (code < 0xd800 || code > 0xdfff)
         ? String.fromCodePoint(code)
         : " ";
     })
     .replace(/&#(\d{1,7});/g, (_match, dec: string) => {
       const code = Number.parseInt(dec, 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+      return Number.isFinite(code) &&
+        code > 0 &&
+        code <= 0x10ffff &&
+        (code < 0xd800 || code > 0xdfff)
         ? String.fromCodePoint(code)
         : " ";
     });
 }
 
+function formatInlineScriptText(
+  innerXml: string,
+  charMap: Readonly<Record<string, string>>,
+  varLetterMap: Readonly<Record<string, string>>,
+): string {
+  const withoutInnerTags = innerXml.replace(
+    /<\/?[a-zA-Z][a-zA-Z0-9:-]*(?:\s[^>]*)?>/g,
+    "",
+  );
+  const decoded = decodeXmlAndHtmlEntities(withoutInnerTags).trim();
+  if (!decoded) return "";
+  const withVars = decoded.replace(
+    /(?<![a-zA-Z])([inx])(?![a-zA-Z])/g,
+    (_m, ch: string) => varLetterMap[ch] ?? ch,
+  );
+  let out = "";
+  for (const ch of withVars) {
+    out += charMap[ch] ?? ch;
+  }
+  return out
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
 /**
  * Strips JATS XML (`<jats:title>Abstract</jats:title>`, `<jats:p>`, etc.) and HTML tags
- * into clean, single-spaced readable text.
+ * into clean, single-spaced readable text while preserving chemical subscripts/superscripts.
  */
 export function stripJatsAndHtmlMarkup(raw: unknown): string {
   if (typeof raw !== "string" || !raw.trim()) return "";
@@ -217,7 +420,18 @@ export function stripJatsAndHtmlMarkup(raw: unknown): string {
     /<(?:jats:)?title\b[^>]*>\s*(?:abstract|summary|graphical abstract|摘要)\s*<\/(?:jats:)?title\s*>/gi,
     " ",
   );
-  const formattedSubheadings = withoutAbstractHeading.replace(
+  const withInlineScripts = withoutAbstractHeading
+    .replace(
+      /<(?:(?:jats|mml):)?sup(?:\s[^>]*)?>([\s\S]*?)<\/(?:(?:jats|mml):)?sup\s*>/gi,
+      (_m, inner: string) =>
+        formatInlineScriptText(inner, SUPERSCRIPT_CHAR_MAP, SUPERSCRIPT_VAR_LETTER_MAP),
+    )
+    .replace(
+      /<(?:(?:jats|mml):)?sub(?:\s[^>]*)?>([\s\S]*?)<\/(?:(?:jats|mml):)?sub\s*>/gi,
+      (_m, inner: string) =>
+        formatInlineScriptText(inner, SUBSCRIPT_CHAR_MAP, SUBSCRIPT_VAR_LETTER_MAP),
+    );
+  const formattedSubheadings = withInlineScripts.replace(
     /<(?:jats:)?title\b[^>]*>([\s\S]*?)<\/(?:jats:)?title\s*>/gi,
     (_m, inner: string) => {
       const heading = inner.replace(/<[^>]+>/g, " ").trim();
@@ -1125,6 +1339,10 @@ function classifySectionBucket(section: string): "methods" | "results" | "discus
 function cleanJatsBodyParagraph(rawParagraphXml: string): string {
   // Remove inline bibliographic superscript citation numbers so prose reads cleanly
   const withoutBibRefs = rawParagraphXml
+    .replace(
+      /<(?:jats:)?sup(?:\s[^>]*)?>(?:\s|[,;–\-()[\]]|<xref\b[^>]*ref-type\s*=\s*["'](?:bibr|fn)["'][^>]*>[\s\S]*?<\/xref\s*>)*?<xref\b[^>]*ref-type\s*=\s*["'](?:bibr|fn)["'][^>]*>[\s\S]*?<\/xref\s*>(?:\s|[,;–\-()[\]]|<xref\b[^>]*ref-type\s*=\s*["'](?:bibr|fn)["'][^>]*>[\s\S]*?<\/xref\s*>)*<\/(?:jats:)?sup\s*>/gi,
+      "",
+    )
     .replace(/<xref\b[^>]*ref-type\s*=\s*["'](?:bibr|fn)["'][^>]*>[\s\S]*?<\/xref\s*>/gi, "")
     .replace(/<(?:table-wrap|fig|disp-formula|supplementary-material)\b[\s\S]*?<\/(?:table-wrap|fig|disp-formula|supplementary-material)\s*>/gi, " ");
   const text = stripJatsAndHtmlMarkup(withoutBibRefs)
@@ -1232,8 +1450,8 @@ export function extractEuropePmcJatsSnippets(
       if (seenTextKeys.has(dedupKey)) continue;
       seenTextKeys.add(dedupKey);
 
-      const lowerText = paragraphText.toLowerCase();
-      const lowerSec = section.toLowerCase();
+      const lowerText = paragraphText.normalize("NFKC").toLowerCase();
+      const lowerSec = section.normalize("NFKC").toLowerCase();
       let score = 0;
       for (const kw of keywords) {
         if (lowerText.includes(kw)) score += 4;
@@ -2609,6 +2827,8 @@ function choosePreferredJournal(a?: string, b?: string): string | undefined {
   return jb.length > ja.length ? jb : ja;
 }
 
+const UNICODE_SCRIPT_CHAR_RE = /[\u00b2\u00b3\u00b9\u02e3\u1d62\u2070-\u2099]/u;
+
 function choosePreferredTitle(a: string, b: string): string {
   const ta = a.trim();
   const tb = b.trim();
@@ -2617,6 +2837,14 @@ function choosePreferredTitle(a: string, b: string): string {
   const isAllCaps = (s: string) => s.length >= 10 && s === s.toUpperCase() && s !== s.toLowerCase();
   if (isAllCaps(ta) && !isAllCaps(tb)) return tb;
   if (!isAllCaps(ta) && isAllCaps(tb)) return ta;
+  const aHasScript = UNICODE_SCRIPT_CHAR_RE.test(ta);
+  const bHasScript = UNICODE_SCRIPT_CHAR_RE.test(tb);
+  if (
+    aHasScript !== bHasScript &&
+    normalizeTitleComparisonKey(ta) === normalizeTitleComparisonKey(tb)
+  ) {
+    return bHasScript ? tb : ta;
+  }
   return tb.length > ta.length ? tb : ta;
 }
 

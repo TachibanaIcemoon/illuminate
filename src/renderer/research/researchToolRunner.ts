@@ -26,8 +26,10 @@ import {
   isLiteratureAgentToolName,
 } from "./literatureAgentTools";
 import {
+  executeLookupAdvancedTool,
   executeProjectFolderTool,
   executeUnifiedExperimentTool,
+  isLookupAdvancedToolName,
   isProjectFolderToolName,
   isUnifiedExperimentToolName,
 } from "./openSkillCatalog";
@@ -185,6 +187,20 @@ export function createResearchToolRunner({
         api,
         citations,
         getCurrentProjects,
+        onNavigate: currentOptions.onNavigate,
+        signal,
+      });
+    }
+    if (isLookupAdvancedToolName(call.tool)) {
+      return executeLookupAdvancedTool(call, {
+        projectID: conversation.projectID,
+        mode: conversation.mode,
+        conversationContext:
+          getConversation()?.context ?? conversation.context,
+        getCurrentProjects,
+        papers: currentOptions.papers,
+        api,
+        citations,
         onNavigate: currentOptions.onNavigate,
         signal,
       });

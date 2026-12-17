@@ -41,6 +41,9 @@ import type {
   LiteratureZoteroSaveRequest,
   LiteratureZoteroStatus,
   LiteratureZoteroTag,
+  LookupZoteroSyncCommitResult,
+  LookupZoteroSyncDryRunResult,
+  LookupZoteroSyncRequest,
   OpenInPreviewRequest,
   OpenInPreviewResult,
   PaperSearchEnvironmentStatus,
@@ -79,6 +82,11 @@ import {
   verifyDoisViaPublicApis,
 } from "./public-paper-lookup.js";
 import { resolveWithinRoot } from "./validation.js";
+import {
+  clearPendingLookupZoteroSyncsForStore,
+  commitLookupZoteroSync,
+  prepareLookupZoteroSyncPreview,
+} from "./zotero-lookup-sync.js";
 
 const MAX_SEARCH_HISTORY = 50;
 const MAX_DOWNLOAD_HISTORY = 300;
@@ -480,6 +488,93 @@ export class LiteratureStore {
     return this.mutate(async () => {
       const state = await this.ensureStateLoadedUnlocked();
       return state.records.map((rec) => ({
+        ...rec,
+        authors: [...rec.authors],
+        sources: [...rec.sources],
+        supplements: rec.supplements.map((s) => ({ ...s })),
+      }));
+    });
+  }
+
+  async upsertRecords(
+    incomingRecords: readonly UnifiedLiteratureRecord[],
+  ): Promise<UnifiedLiteratureRecord[]> {
+    if (incomingRecords.length === 0) return [];
+
+    const library = await this.libraryStore.load().catch(() => undefined);
+    const previewByDoi = new Map<string, string>();
+    if (library) {
+      for (const paper of library.papers as PreviewLinkedPaper[]) {
+        if (paper.attachmentRole === "supplement") continue;
+        const norm = normalizeDoi(paper.doi);
+        if (norm && !previewByDoi.has(norm)) {
+          previewByDoi.set(norm, paper.id);
+        }
+      }
+    }
+
+    return this.mutate(async () => {
+      const state = await this.ensureStateLoadedUnlocked();
+      const now = new Date().toISOString();
+      const resolvedOut: UnifiedLiteratureRecord[] = [];
+
+      for (const rawIncoming of incomingRecords) {
+        const norm = normalizeDoi(rawIncoming.doi);
+        const linkedPreviewId = norm ? previewByDoi.get(norm) : undefined;
+        const incoming: UnifiedLiteratureRecord = linkedPreviewId
+          ? {
+              ...rawIncoming,
+              previewPaperId: rawIncoming.previewPaperId ?? linkedPreviewId,
+            }
+          : rawIncoming;
+
+        const existingIdx = this.findMatchingRecordIndex(state.records, incoming);
+        if (existingIdx >= 0) {
+          const existing = state.records[existingIdx];
+          let merged = mergeLiteratureRecords(existing, incoming, now);
+
+          const existingTitle = existing.title.trim();
+          const incomingTitle = incoming.title.trim();
+          if (
+            incomingTitle &&
+            incomingTitle.toLowerCase() !== "untitled" &&
+            (existingTitle === "待下载文献" ||
+              existingTitle === "公开全文文献" ||
+              (norm && normalizeDoi(existingTitle) === norm))
+          ) {
+            merged = { ...merged, title: incomingTitle };
+          }
+          if (incoming.volume) {
+            merged = { ...merged, volume: incoming.volume };
+          }
+          if (incoming.issue) {
+            merged = { ...merged, issue: incoming.issue };
+          }
+          if (incoming.pages) {
+            merged = { ...merged, pages: incoming.pages };
+          }
+          if (incoming.pdfPath && existsSync(incoming.pdfPath)) {
+            merged = {
+              ...merged,
+              pdfPath: incoming.pdfPath,
+              ...(incoming.pdfSha256 ? { pdfSha256: incoming.pdfSha256 } : {}),
+              downloadStatus: "downloaded",
+              downloadSource:
+                merged.downloadSource ?? incoming.downloadSource ?? "local-linked",
+            };
+          }
+
+          state.records[existingIdx] = merged;
+          resolvedOut.push(merged);
+        } else {
+          const created = mergeLiteratureRecords(undefined, incoming, now);
+          state.records.unshift(created);
+          resolvedOut.push(created);
+        }
+      }
+
+      await this.persistStateUnlocked();
+      return resolvedOut.map((rec) => ({
         ...rec,
         authors: [...rec.authors],
         sources: [...rec.sources],
@@ -2632,6 +2727,18 @@ export class LiteratureStore {
     return committed.data;
   }
 
+  async lookupZoteroPreviewSync(
+    request: LookupZoteroSyncRequest,
+  ): Promise<LookupZoteroSyncDryRunResult> {
+    return prepareLookupZoteroSyncPreview(this, request);
+  }
+
+  async lookupZoteroCommitSync(
+    approvalToken: string,
+  ): Promise<LookupZoteroSyncCommitResult> {
+    return commitLookupZoteroSync(this, approvalToken);
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const controller of this.activeTaskControllers.values()) {
@@ -2641,6 +2748,7 @@ export class LiteratureStore {
     this.activeCnkiTasks.clear();
     this.taskRuntimeOptions.clear();
     this.zoteroApprovals.clear();
+    clearPendingLookupZoteroSyncsForStore(this);
     this.downloadListeners.clear();
     this.libraryChangeListeners.clear();
     this.adapter.dispose();
