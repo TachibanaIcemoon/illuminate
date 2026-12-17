@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   decomposeGoalDeterministically,
   ensureSpecialistExecutorsRegistered,
@@ -29,6 +29,8 @@ import {
   type UnifiedExperimentRecord,
 } from "../../../shared/unified-skills/types";
 import { DesignWorkspace } from "../../experiment-subskills/design";
+import { ElectroPhotoCatalysisPanel } from "./ElectroPhotoCatalysisPanel";
+import { KineticsAndGibbsPanel } from "./KineticsAndGibbsPanel";
 import "./experiment.css";
 
 const LazySeparateWorkspace = lazy(() =>
@@ -189,8 +191,68 @@ export function ExperimentWorkspace({
   const [newExpTitle, setNewExpTitle] = useState("");
   const [newExpSummary, setNewExpSummary] = useState("");
   const [goalInput, setGoalInput] = useState("");
-  const [professional,setProfessional] = useState(false);
-  useEffect(()=>{setProfessional(false);},[effectiveProjectId,activeSubpage]);
+  const hasAnyPendingLiteratureHandoff = useCallback((): boolean => {
+    try {
+      if (typeof window === "undefined" || !window.sessionStorage) return false;
+      return Boolean(
+        window.sessionStorage.getItem("illuminate:pending-literature-design-handoff") ||
+          window.sessionStorage.getItem("illuminate:pending-literature-benchmark-handoff"),
+      );
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const handoffForcedProfessionalRef = useRef<boolean>(hasAnyPendingLiteratureHandoff());
+  const [professional, setProfessional] = useState<boolean>(
+    () => handoffForcedProfessionalRef.current,
+  );
+  const [showScientificWorkbench, setShowScientificWorkbench] = useState(false);
+  const [scientificWorkbenchSection, setScientificWorkbenchSection] = useState<
+    "all" | "kinetics" | "electro-photo"
+  >("all");
+  const preserveProfessionalOnOverviewRef = useRef(false);
+  const lastProjectIdRef = useRef(effectiveProjectId);
+  useEffect(() => {
+    if (lastProjectIdRef.current !== effectiveProjectId) {
+      lastProjectIdRef.current = effectiveProjectId;
+      handoffForcedProfessionalRef.current = hasAnyPendingLiteratureHandoff();
+    } else if (hasAnyPendingLiteratureHandoff()) {
+      handoffForcedProfessionalRef.current = true;
+    }
+    if (preserveProfessionalOnOverviewRef.current) {
+      preserveProfessionalOnOverviewRef.current = false;
+      return;
+    }
+    if (handoffForcedProfessionalRef.current) {
+      setProfessional(true);
+      return;
+    }
+    setProfessional(false);
+  }, [effectiveProjectId, activeSubpage, hasAnyPendingLiteratureHandoff]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const enableProfessionalForHandoff = () => {
+      handoffForcedProfessionalRef.current = true;
+      setProfessional(true);
+    };
+    window.addEventListener("illuminate:literature-design-handoff", enableProfessionalForHandoff);
+    window.addEventListener(
+      "illuminate:literature-benchmark-handoff",
+      enableProfessionalForHandoff,
+    );
+    return () => {
+      window.removeEventListener(
+        "illuminate:literature-design-handoff",
+        enableProfessionalForHandoff,
+      );
+      window.removeEventListener(
+        "illuminate:literature-benchmark-handoff",
+        enableProfessionalForHandoff,
+      );
+    };
+  }, []);
   const [busyAction, setBusyAction] = useState<string>("");
   const [statusBanner, setStatusBanner] = useState<string>("");
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
@@ -624,6 +686,24 @@ export function ExperimentWorkspace({
           </div>
 
           <div className="experiment-context-controls">
+            {guiding && (
+              <button
+                className="button secondary-button compact-button"
+                type="button"
+                data-testid="experiment-toggle-scientific-workbench"
+                onClick={() => {
+                  if (activeSubpage !== "overview") {
+                    preserveProfessionalOnOverviewRef.current = true;
+                    selectSubpage("overview");
+                  }
+                  setProfessional(true);
+                  setShowScientificWorkbench(true);
+                }}
+              >
+                <Icon name="chart" size={14} />
+                <span>物理化学动力学 · 电催化与光催化数值工作台</span>
+              </button>
+            )}
             {canGuide && <button className="button secondary-button compact-button guide-mode" type="button"
               onClick={()=>setProfessional(value=>!value)}>
               <Icon name={professional?"spark":"sliders"} size={14}/>{professional?"返回引导设计":"专业模式"}
@@ -932,6 +1012,120 @@ export function ExperimentWorkspace({
                 </button>
               </div>
               ) : null}
+
+              <article
+                className="exp-glass-card"
+                data-testid="experiment-scientific-workbench-drawer"
+              >
+                <div
+                  className="exp-card-header"
+                  style={{ marginBottom: showScientificWorkbench ? 12 : 0 }}
+                >
+                  <div>
+                    <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <Icon name="chart" size={16} />
+                      <span>物理化学动力学 · 电催化与光催化数值工作台</span>
+                    </h3>
+                    <p>
+                      按需展开多路径 Gibbs 自由能剖面与 Arrhenius/Eyring/KIE 过渡态拟合器，以及光催化表观量子产率 (AQY) 作用光谱与电催化 Tafel / FE / C_dl-ECSA / Randles EIS 复阻抗工作台。
+                    </p>
+                  </div>
+                  <div className="exp-btn-row">
+                    <button
+                      type="button"
+                      className={`button compact-button ${
+                        showScientificWorkbench ? "secondary-button" : "primary-button"
+                      }`}
+                      data-testid="experiment-toggle-scientific-workbench"
+                      aria-expanded={showScientificWorkbench}
+                      onClick={() => setShowScientificWorkbench((prev) => !prev)}
+                    >
+                      <Icon name={showScientificWorkbench ? "chevron" : "spark"} size={14} />
+                      <span>
+                        {showScientificWorkbench ? "收起数值工作台" : "打开数值工作台"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {showScientificWorkbench && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                    <div
+                      className="exp-preset-chips"
+                      role="tablist"
+                      aria-label="切换物理化学与光电催化工作台视图"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={scientificWorkbenchSection === "all"}
+                        className="exp-chip"
+                        style={
+                          scientificWorkbenchSection === "all"
+                            ? {
+                                borderColor: "var(--exp-accent-border)",
+                                background: "var(--exp-accent-soft)",
+                                color: "var(--exp-accent)",
+                                fontWeight: 620,
+                              }
+                            : undefined
+                        }
+                        onClick={() => setScientificWorkbenchSection("all")}
+                      >
+                        全部展开 (Gibbs · Eyring/KIE · AQY · Tafel/EIS)
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={scientificWorkbenchSection === "kinetics"}
+                        className="exp-chip"
+                        style={
+                          scientificWorkbenchSection === "kinetics"
+                            ? {
+                                borderColor: "var(--exp-accent-border)",
+                                background: "var(--exp-accent-soft)",
+                                color: "var(--exp-accent)",
+                                fontWeight: 620,
+                              }
+                            : undefined
+                        }
+                        onClick={() => setScientificWorkbenchSection("kinetics")}
+                      >
+                        自由能剖面与过渡态动力学 (Gibbs · Arrhenius · Eyring · KIE)
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={scientificWorkbenchSection === "electro-photo"}
+                        className="exp-chip"
+                        style={
+                          scientificWorkbenchSection === "electro-photo"
+                            ? {
+                                borderColor: "var(--exp-accent-border)",
+                                background: "var(--exp-accent-soft)",
+                                color: "var(--exp-accent)",
+                                fontWeight: 620,
+                              }
+                            : undefined
+                        }
+                        onClick={() => setScientificWorkbenchSection("electro-photo")}
+                      >
+                        光催化 AQY 与电催化阻抗工作台 (AQY · Tafel · FE · ECSA · EIS)
+                      </button>
+                    </div>
+
+                    {(scientificWorkbenchSection === "all" ||
+                      scientificWorkbenchSection === "kinetics") && <KineticsAndGibbsPanel />}
+
+                    {(scientificWorkbenchSection === "all" ||
+                      scientificWorkbenchSection === "electro-photo") && (
+                      <ElectroPhotoCatalysisPanel
+                        initialReactionTitle={activeExperiment?.title}
+                      />
+                    )}
+                  </div>
+                )}
+              </article>
 
               <details className="focus-details exp-lineage-details">
                 <summary>项目数据关联{loading && " · 同步中…"}</summary>

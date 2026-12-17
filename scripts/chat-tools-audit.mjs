@@ -39,6 +39,31 @@ export async function auditFixtures({run,mock,directory,dialog}) {
   const papers = records.map(r=>({...r,id:"doi:"+r.doi}));
   const services = {
     "literature:search": {records,sourcesUsed:["crossref"]},
+    "literature:list-records": [],
+    "literature:public-lookup": {
+      query: "QA probe",
+      executedQueries: ["QA probe"],
+      sourcesQueried: ["openalex", "crossref"],
+      items: [{
+        id: "lookup0",
+        title: "QA probe 0",
+        authors: ["Test"],
+        year: 2024,
+        journal: "QA Journal",
+        doi,
+        isOpenAccess: true,
+        matchedSources: ["openalex", "crossref"],
+        matchedQueries: ["QA probe"],
+        relevanceScore: 1,
+        fullTextSnippets: [],
+        abstract: "Synthetic lookup abstract",
+      }],
+      traces: [{ source: "openalex", query: "QA probe", status: "ok", count: 1, durationMs: 5 }],
+      totalRawHits: 1,
+      deduplicatedCount: 1,
+      openAccessCount: 1,
+      durationMs: 5,
+    },
     "literature:verify-dois": {found:records,lookupFailed:[],notFound:[]},
     "literature:snippets": {items:[{paper:records[0],text:"QA probe",source:"abstract"}]},
     "literature:metrics": {configured:true,rows:[{journal:"QA",status:"not_found"}]},
@@ -76,6 +101,18 @@ export async function audit(env) {
     paper_verify_doi:"核验 DOI "+doi,paper_search_snippets:"寻找 probe 对应的正文片段",
     paper_journal_metrics:"查询 QA 期刊的分区",paper_citations:"列出 "+doi+" 的参考文献",
     paper_download:"下载 DOI "+doi+" 的全文",paper_open_in_preview:"请在阅读器里打开 QA probe 0",
+    public_paper_lookup:"通过公开学术接口查阅并核验 QA probe 论文",
+    lookup_paper_passages:"检索已导入条目中 PROBE 对应的正文片段与页码",
+    lookup_extract_table_and_smiles:"解析实验筛选段落并提取表格与 SMILES 结构式",
+    lookup_extract_si_fingerprints:"提取补充材料中的核磁谱学指纹并核验化学位移",
+    lookup_watch_digest:"查看课题追踪订阅清单与巡检简报",
+    lookup_diagnose_sota_benchmark:"对标实测产率与 SOTA 基准数值差距",
+    compute_kinetics_and_gibbs:"根据多温度速率常数拟合阿伦尼乌斯活化能与艾林焓熵",
+    simulate_hrms_and_deconvolve:"模拟分子式 C6H4O3 加合离子的高分辨质谱同位素包络",
+    compute_stoichiometry_and_green_metrics:"核算 1 mmol 规模试剂称量质量与 CHEM21 绿色化学指标",
+    evaluate_electro_and_photocatalysis:"基于 420 nm 辐照功率与产物毫摩尔数计算表观量子产率 AQY",
+    audit_literature_conflicts_and_si:"核验表征段落的核磁谱学完整性与跨来源证据冲突",
+    export_fair_rocrate_provenance:"导出课题 FAIR RO-Crate 溯源归档包与 SHA-256 摘要",
     analyze_data:"统计 series 的数据表",analyze_spectrum:"对拉曼光谱做寻峰",spectrum_interpretation:"解读拉曼谱图",
     analyze_molecule:"统计分子轨迹 RMSD",analyze_volume:"分析电子密度网格沿 Z 轴的平面平均",
     reactio_draw:"新建一份甲醇的二维图稿",reactio_import:"导入 drawing.cdxml 图稿",
@@ -197,6 +234,12 @@ export async function audit(env) {
   await test("paper_journal_metrics",{journals:["QA"]});
   await test("paper_citations",{doi});
   await test("paper_download",{items:[{doi}]},"下载这篇论文",/queued/);
+  await test("public_paper_lookup",{query:"QA probe"},"公开学术接口查阅论文",/qaprobe/i);
+  await test("lookup_paper_passages",{query:"PROBE",paperId:paper.id},"检索论文原文片段",/PROBE/i);
+  await test("lookup_extract_table_and_smiles",{text:"Entry | Catalyst | Solvent | Yield\n1 | Pd(OAc)2 | toluene | 92%"},"提取文献表格与结构",/toluene|92/i);
+  await test("lookup_extract_si_fingerprints",{text:"Compound 1: 1H NMR (400 MHz, CDCl3) delta 7.82 (d, J = 8.0 Hz, 2H), 3.91 (s, 3H)."},"提取补充材料谱学指纹",/7\.82/);
+  await test("lookup_watch_digest",{action:"list"},"查看文献追踪订阅",/"action":\s*"list"/);
+  await test("lookup_diagnose_sota_benchmark",{text:"[Lit 1] Pd/C in water at 80 °C for 4 h gave 94% yield.",measuredYieldPercent:88,measuredTemperatureC:60,measuredTimeHours:2,measuredSolvent:"water"},"诊断实测与文献基准差距",/94|88/);
   for (const path of ["series.csv","Raman.csv","molecule.xyz","density.cube","drawing.cdxml"]) await test("analyze_project_file",{path},"分析 "+path);
   const assets = await test("list_project_assets");
   const rows=Array.isArray(assets)?assets:assets.entries ?? assets.firstValues ?? [];
@@ -234,6 +277,12 @@ export async function audit(env) {
   await test("separate_plan_purification",{title:"QA separation",crudeMassMg:150});
   await test("optimization_recommend_next",{title:"QA next",batchSize:3});
   await test("experiment_run_workflow",{goal});
+  await test("compute_kinetics_and_gibbs",{points:[{temperatureK:300,rateConstant:0.012},{temperatureK:320,rateConstant:0.048},{temperatureK:340,rateConstant:0.165}]},"拟合阿伦尼乌斯与艾林参数",/activationEnergy|deltaH|Eyring|Arrhenius/i);
+  await test("simulate_hrms_and_deconvolve",{formula:"C6H4O3",adduct:"[M+H]+"},"模拟高分辨质谱同位素包络",/125\.02/);
+  await test("compute_stoichiometry_and_green_metrics",{solvent:"water",limitingSubstrateMmol:1,reagents:[{name:"HMF",role:"limiting_substrate",phase:"solid",molecularWeightGPerMol:126.11,equivalents:1}]},"计算化学计量称量与绿色化学指标",/126\.1|recommended|HMF/i);
+  await test("evaluate_electro_and_photocatalysis",{wavelengthNm:420,irradianceMwPerCm2:10,illuminatedAreaCm2:1,irradiationTimeSec:3600,productMmol:0.05,electronsPerMolecule:2},"计算表观量子产率",/aqyPercent|photon/i);
+  await test("audit_literature_conflicts_and_si",{text:"Compound A: 1H NMR (400 MHz, CDCl3) delta 9.86 (s, 2H). 13C NMR (100 MHz, CDCl3) delta 179.2."},"审查补充材料合规性与证据冲突",/readinessScore|nmr|compliance|conflict/i);
+  await test("export_fair_rocrate_provenance",{topicQuery:"HMF oxidation"},"导出科研溯源归档包",/ro-crate|sha256|SHA256/i);
   const existingSessions=await run(async()=> (await window.illuminate.terminal.listSessions()).map(s=>s.id));
   await test("terminal_open_session",{shell:"cmd"},"打开 CMD 终端");
   await test("terminal_list_sessions",{},"查看终端会话");
@@ -251,7 +300,7 @@ export async function audit(env) {
   await test("paper_open_in_preview",{recordId},"打开论文");
   const missing=[...catalog].filter(tool=>!passed.has(tool));
   console.log("CHAT TOOL AUDIT",passed.size,"passed",catalog.size,"advertised",missing,"missing",failures,"failed");
-  assert(catalog.size>=61);
+  assert(catalog.size>=73);
   assert.deepEqual(missing,[]);
   assert.deepEqual([...passed].filter(tool=>!catalog.has(tool)),[]);
   assert.deepEqual(failures,[]);

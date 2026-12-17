@@ -7,6 +7,18 @@ import {
   type PhotocatalysisMechanisticRegime,
   type UvVisAbsorptionPoint,
 } from "../../../shared/scientific-engines/photocatalysisAqy";
+import {
+  analyzeElectrocatalysisPolarization,
+  computeCdlAndEcsa,
+  computeFaradaicEfficiency,
+  DEFAULT_SPECIFIC_CAPACITANCE_MF_PER_CM2,
+  fitRandlesNyquistImpedance,
+  OER_EQUILIBRIUM_POTENTIAL_V_VS_RHE,
+  type CdlScanRatePoint,
+  type NyquistImpedancePoint,
+  type PolarizationPoint,
+  type RandlesNyquistFitResult,
+} from "../../../shared/scientific-engines/electrocatalysisMetrics";
 
 export interface ElectroPhotoCatalysisPanelProps {
   /** Optional initial reaction or project title passed from ExperimentWorkspace. */
@@ -179,6 +191,421 @@ const PHOTOCATALYSIS_PRESETS: readonly PhotocatalysisPreset[] = [
 
 const COMMON_LED_WAVELENGTHS_NM = [365, 395, 420, 455, 525, 660] as const;
 
+interface ElectrocatalysisPreset {
+  readonly id: string;
+  readonly badge: string;
+  readonly systemLabel: string;
+  readonly equilibriumPotentialVvsRHE: string;
+  readonly solutionResistanceOhmCm2: string;
+  readonly irCompensationFraction: string;
+  readonly lsvText: string;
+  readonly fe: {
+    readonly electronsTransferred: string;
+    readonly productMmol: string;
+    readonly totalChargeCoulombs: string;
+  };
+  readonly ecsa: {
+    readonly geometricAreaCm2: string;
+    readonly specificCsMfPerCm2: string;
+    readonly cvScanText: string;
+  };
+  readonly eisText: string;
+}
+
+const ELECTROCATALYSIS_PRESETS: readonly ElectrocatalysisPreset[] = [
+  {
+    id: "nife-ldh-oer",
+    badge: "碱性 OER 析氧极化与阻抗 (NiFe-LDH / NF, 1.0 M KOH, 4e⁻)",
+    systemLabel: "NiFe-LDH Nanosheets · Alkaline OER (1.0 M KOH)",
+    equilibriumPotentialVvsRHE: String(OER_EQUILIBRIUM_POTENTIAL_V_VS_RHE),
+    solutionResistanceOhmCm2: "1.80",
+    irCompensationFraction: "1.0",
+    lsvText: [
+      "1.424, 0.8",
+      "1.437, 1.5",
+      "1.452, 3.0",
+      "1.471, 6.0",
+      "1.487, 10.0",
+      "1.512, 18.0",
+      "1.538, 28.0",
+      "1.593, 50.0",
+      "1.705, 100.0",
+    ].join("\n"),
+    fe: {
+      electronsTransferred: "4",
+      productMmol: "0.455",
+      totalChargeCoulombs: "181.2",
+    },
+    ecsa: {
+      geometricAreaCm2: "1.0",
+      specificCsMfPerCm2: String(DEFAULT_SPECIFIC_CAPACITANCE_MF_PER_CM2),
+      cvScanText: [
+        "20, 0.252",
+        "40, 0.498",
+        "60, 0.746",
+        "80, 0.992",
+        "100, 1.240",
+      ].join("\n"),
+    },
+    eisText: [
+      "1000, 1.80, 0.06",
+      "200, 1.81, 0.32",
+      "50, 1.93, 1.26",
+      "20, 2.57, 2.99",
+      "10, 4.39, 5.04",
+      "5.13, 8.00, 6.20",
+      "2.5, 11.82, 4.88",
+      "1.0, 13.75, 2.33",
+      "0.2, 14.18, 0.48",
+    ].join("\n"),
+  },
+  {
+    id: "hmfor-nico2o4",
+    badge: "HMF → FDCA 电催化氧化 (NiCo₂O₄ / CFP, 10 mM HMF, 6e⁻)",
+    systemLabel: "NiCo₂O₄ Spinel · HMF → FDCA Electrooxidation (6e⁻)",
+    equilibriumPotentialVvsRHE: "0.300",
+    solutionResistanceOhmCm2: "2.20",
+    irCompensationFraction: "1.0",
+    lsvText: [
+      "1.217, 0.8",
+      "1.235, 1.6",
+      "1.254, 3.2",
+      "1.278, 6.4",
+      "1.296, 10.0",
+      "1.327, 18.0",
+      "1.360, 28.0",
+      "1.426, 50.0",
+      "1.562, 100.0",
+    ].join("\n"),
+    fe: {
+      electronsTransferred: "6",
+      productMmol: "0.192",
+      totalChargeCoulombs: "114.2",
+    },
+    ecsa: {
+      geometricAreaCm2: "1.0",
+      specificCsMfPerCm2: String(DEFAULT_SPECIFIC_CAPACITANCE_MF_PER_CM2),
+      cvScanText: [
+        "20, 0.365",
+        "40, 0.728",
+        "60, 1.090",
+        "80, 1.454",
+        "100, 1.816",
+      ].join("\n"),
+    },
+    eisText: [
+      "1000, 2.20, 0.05",
+      "200, 2.21, 0.25",
+      "50, 2.32, 0.98",
+      "20, 2.92, 2.24",
+      "10, 4.45, 3.55",
+      "6.38, 6.10, 3.90",
+      "3.0, 8.59, 2.94",
+      "1.0, 9.81, 1.20",
+      "0.2, 9.99, 0.24",
+    ].join("\n"),
+  },
+];
+
+function parsePolarizationLsvText(raw: string): PolarizationPoint[] {
+  const lines = raw
+    .split(/\r?\n|;/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const pts: PolarizationPoint[] = [];
+  lines.forEach((line, idx) => {
+    if (idx === 0 && /[a-zA-Z\u4e00-\u9fa5]/.test(line) && !/^[-+\d.]/.test(line)) {
+      return;
+    }
+    const parts = line.split(/[,\t\s]+/).filter(Boolean);
+    if (parts.length < 2) return;
+    const eV = Number(parts[0]);
+    const jMa = Number(parts[1]);
+    if (Number.isFinite(eV) && Number.isFinite(jMa)) {
+      pts.push({ potentialVvsRHE: eV, currentDensityMaPerCm2: jMa });
+    }
+  });
+  return pts;
+}
+
+function parseCdlScanRateText(raw: string): CdlScanRatePoint[] {
+  const lines = raw
+    .split(/\r?\n|;/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const pts: CdlScanRatePoint[] = [];
+  lines.forEach((line, idx) => {
+    if (idx === 0 && /[a-zA-Z\u4e00-\u9fa5]/.test(line) && !/^[-+\d.]/.test(line)) {
+      return;
+    }
+    const parts = line.split(/[,\t\s]+/).filter(Boolean);
+    if (parts.length >= 3) {
+      const nu = Number(parts[0]);
+      const ja = Number(parts[1]);
+      const jc = Number(parts[2]);
+      if (Number.isFinite(nu) && Number.isFinite(ja) && Number.isFinite(jc)) {
+        pts.push({ scanRateMvPerSec: nu, jAnodicMaPerCm2: ja, jCathodicMaPerCm2: jc });
+      }
+    } else if (parts.length >= 2) {
+      const nu = Number(parts[0]);
+      const halfDj = Number(parts[1]);
+      if (Number.isFinite(nu) && Number.isFinite(halfDj)) {
+        pts.push({ scanRateMvPerSec: nu, halfDeltaJMaPerCm2: halfDj });
+      }
+    }
+  });
+  return pts;
+}
+
+function parseNyquistImpedanceText(raw: string): NyquistImpedancePoint[] {
+  const lines = raw
+    .split(/\r?\n|;/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const pts: NyquistImpedancePoint[] = [];
+  lines.forEach((line, idx) => {
+    if (idx === 0 && /[a-zA-Z\u4e00-\u9fa5]/.test(line) && !/^[-+\d.]/.test(line)) {
+      return;
+    }
+    const parts = line.split(/[,\t\s]+/).filter(Boolean);
+    if (parts.length < 3) return;
+    const freq = Number(parts[0]);
+    const zRe = Number(parts[1]);
+    const zImNeg = Number(parts[2]);
+    if (Number.isFinite(freq) && Number.isFinite(zRe) && Number.isFinite(zImNeg)) {
+      pts.push({ frequencyHz: freq, zRealOhm: zRe, zImagNegOhm: zImNeg });
+    }
+  });
+  return pts;
+}
+
+function formatCapacitanceReadable(cdlFarad: number): string {
+  if (!Number.isFinite(cdlFarad)) return "—";
+  if (cdlFarad >= 1e-3) {
+    return `${(cdlFarad * 1e3).toFixed(2)} mF`;
+  }
+  if (cdlFarad >= 1e-6) {
+    return `${(cdlFarad * 1e6).toFixed(1)} μF`;
+  }
+  return `${cdlFarad.toExponential(2)} F`;
+}
+
+function RandlesNyquistSvgPlot({ fit }: { readonly fit: RandlesNyquistFitResult }) {
+  const width = 480;
+  const height = 256;
+  const padL = 52;
+  const padR = 20;
+  const padT = 30;
+  const padB = 40;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const allReals = [
+    fit.rsOhm,
+    fit.rsOhm + fit.rctOhm,
+    ...fit.fittedPoints.flatMap((p) => [p.zRealOhm, p.fittedZRealOhm]),
+  ];
+  const allImags = [
+    0,
+    fit.circleRadiusOhm,
+    ...fit.fittedPoints.flatMap((p) => [p.zImagNegOhm, p.fittedZImagNegOhm]),
+  ];
+
+  const minReal = Math.min(...allReals);
+  const maxReal = Math.max(...allReals);
+  const spanReal = Math.max(maxReal - minReal, 0.5);
+  const xBaseMin = minReal <= 0.7 * spanReal ? Math.min(0, minReal) : minReal - 0.12 * spanReal;
+  const xBaseMax = maxReal + 0.08 * Math.max(maxReal - xBaseMin, 1);
+
+  const maxImag = Math.max(...allImags, 0.25);
+  const yBaseMin = 0;
+  const yBaseMax = maxImag * 1.24;
+
+  // Isotropic 1:1 Ohm/px scaling so the Randles Nyquist arc is a true geometric semicircle
+  const ohmPerPx = Math.max(
+    (xBaseMax - xBaseMin) / plotW,
+    (yBaseMax - yBaseMin) / plotH,
+  );
+  const xCenterPlot = 0.5 * (xBaseMin + xBaseMax);
+  const xMin =
+    minReal >= 0
+      ? Math.max(0, xCenterPlot - 0.5 * ohmPerPx * plotW)
+      : xCenterPlot - 0.5 * ohmPerPx * plotW;
+  const xMax = xMin + ohmPerPx * plotW;
+  const yMin = 0;
+  const yMax = ohmPerPx * plotH;
+
+  const toX = (zRe: number) => padL + ((zRe - xMin) / (xMax - xMin)) * plotW;
+  const toY = (zImNeg: number) => padT + plotH - ((zImNeg - yMin) / (yMax - yMin)) * plotH;
+
+  const arcSteps = 64;
+  const arcCoords: string[] = [];
+  for (let i = 0; i <= arcSteps; i += 1) {
+    const theta = (i / arcSteps) * Math.PI;
+    const zRe = fit.circleCenterRealOhm - fit.circleRadiusOhm * Math.cos(theta);
+    const zIm = fit.circleRadiusOhm * Math.sin(theta);
+    arcCoords.push(
+      `${i === 0 ? "M" : "L"} ${toX(zRe).toFixed(2)} ${toY(zIm).toFixed(2)}`,
+    );
+  }
+  const semicirclePath = arcCoords.join(" ");
+
+  const xTicks = [0, 1, 2, 3, 4].map((i) => xMin + (i / 4) * (xMax - xMin));
+  const yTicks = [0, 1, 2, 3].map((i) => yMin + (i / 3) * (yMax - yMin));
+
+  const apexX = toX(fit.circleCenterRealOhm);
+  const apexY = toY(fit.circleRadiusOhm);
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      style={{ width: "100%", height: "auto", display: "block" }}
+      role="img"
+      aria-label="Randles 等效电路 EIS Nyquist 复阻抗拟合曲线"
+      data-testid="electro-nyquist-svg"
+    >
+      <rect x={0} y={0} width={width} height={height} fill="#ffffff" rx={10} />
+      <text
+        x={padL}
+        y={19}
+        fontSize={11.5}
+        fontWeight={650}
+        fill="#0f172a"
+        fontFamily="system-ui, -apple-system, sans-serif"
+      >
+        {`Randles EIS Nyquist (-Z'' vs Z') · Rs = ${fit.rsOhm.toFixed(2)} Ω, Rct = ${fit.rctOhm.toFixed(2)} Ω`}
+      </text>
+
+      {yTicks.map((yt, idx) => {
+        const py = toY(yt);
+        return (
+          <g key={`nyq-y-${idx}`}>
+            <line
+              x1={padL}
+              y1={py}
+              x2={padL + plotW}
+              y2={py}
+              stroke="#e2e8f0"
+              strokeDasharray="3 3"
+              strokeWidth={1}
+            />
+            <text
+              x={padL - 6}
+              y={py + 3.5}
+              textAnchor="end"
+              fontSize={10}
+              fill="#64748b"
+              fontFamily="ui-monospace, SFMono-Regular, monospace"
+            >
+              {yt.toFixed(1)}
+            </text>
+          </g>
+        );
+      })}
+
+      {xTicks.map((xt, idx) => {
+        const px = toX(xt);
+        return (
+          <g key={`nyq-x-${idx}`}>
+            <line
+              x1={px}
+              y1={padT}
+              x2={px}
+              y2={padT + plotH}
+              stroke="#f1f5f9"
+              strokeWidth={1}
+            />
+            <text
+              x={px}
+              y={padT + plotH + 14}
+              textAnchor="middle"
+              fontSize={10}
+              fill="#64748b"
+              fontFamily="ui-monospace, SFMono-Regular, monospace"
+            >
+              {xt.toFixed(1)}
+            </text>
+          </g>
+        );
+      })}
+
+      <rect
+        x={padL}
+        y={padT}
+        width={plotW}
+        height={plotH}
+        fill="none"
+        stroke="#cbd5e1"
+        strokeWidth={1.1}
+      />
+
+      {/* Theoretical Fitted Randles Semicircle */}
+      <path d={semicirclePath} fill="none" stroke="#2563eb" strokeWidth={2.2} />
+
+      {/* Characteristic Apex f_max Guide */}
+      <line
+        x1={apexX}
+        y1={toY(0)}
+        x2={apexX}
+        y2={apexY}
+        stroke="#93c5fd"
+        strokeDasharray="3 3"
+        strokeWidth={1.1}
+      />
+      <circle cx={apexX} cy={apexY} r={4} fill="#1d4ed8" />
+      <text
+        x={apexX}
+        y={Math.max(padT + 12, apexY - 8)}
+        textAnchor="middle"
+        fontSize={9.5}
+        fontWeight={600}
+        fill="#1d4ed8"
+        fontFamily="ui-monospace, SFMono-Regular, monospace"
+      >
+        {`f_max = ${fit.characteristicFrequencyHz.toFixed(2)} Hz`}
+      </text>
+
+      {/* Experimental Nyquist Impedance Points */}
+      {fit.fittedPoints.map((pt, idx) => (
+        <circle
+          key={`nyq-pt-${idx}`}
+          cx={toX(pt.zRealOhm)}
+          cy={toY(pt.zImagNegOhm)}
+          r={4}
+          fill="#ea580c"
+          stroke="#ffffff"
+          strokeWidth={1.3}
+        />
+      ))}
+
+      {/* Axis Labels */}
+      <text
+        x={padL + plotW / 2}
+        y={height - 7}
+        textAnchor="middle"
+        fontSize={11}
+        fontWeight={600}
+        fill="#334155"
+        fontFamily="system-ui, -apple-system, sans-serif"
+      >
+        {"Z' / Ω (Real Impedance)"}
+      </text>
+      <text
+        x={14}
+        y={padT + plotH / 2}
+        textAnchor="middle"
+        fontSize={11}
+        fontWeight={600}
+        fill="#334155"
+        fontFamily="system-ui, -apple-system, sans-serif"
+        transform={`rotate(-90 14 ${padT + plotH / 2})`}
+      >
+        {"-Z'' / Ω"}
+      </text>
+    </svg>
+  );
+}
+
 const REGIME_BADGE_META: Readonly<
   Record<
     PhotocatalysisMechanisticRegime,
@@ -299,6 +726,123 @@ export const ElectroPhotoCatalysisPanel: React.FC<ElectroPhotoCatalysisPanelProp
   const [actionRows, setActionRows] = useState<readonly EditableActionRow[]>(defaultPreset.rows);
   const [uvVisText, setUvVisText] = useState<string>(defaultPreset.uvVisText);
   const [exportFeedback, setExportFeedback] = useState<string>("");
+
+  // Electrocatalysis Polarization (Tafel) · FE · Cdl/ECSA · Randles EIS State
+  const defaultElectroPreset = ELECTROCATALYSIS_PRESETS[0]!;
+  const [activeElectroPresetId, setActiveElectroPresetId] = useState<string>(
+    defaultElectroPreset.id,
+  );
+  const [electroEqPotential, setElectroEqPotential] = useState<string>(
+    defaultElectroPreset.equilibriumPotentialVvsRHE,
+  );
+  const [electroRsOhmCm2, setElectroRsOhmCm2] = useState<string>(
+    defaultElectroPreset.solutionResistanceOhmCm2,
+  );
+  const [electroIrFraction, setElectroIrFraction] = useState<string>(
+    defaultElectroPreset.irCompensationFraction,
+  );
+  const [electroLsvText, setElectroLsvText] = useState<string>(defaultElectroPreset.lsvText);
+
+  const [feElectrons, setFeElectrons] = useState<string>(
+    defaultElectroPreset.fe.electronsTransferred,
+  );
+  const [feProductMmol, setFeProductMmol] = useState<string>(
+    defaultElectroPreset.fe.productMmol,
+  );
+  const [feTotalChargeC, setFeTotalChargeC] = useState<string>(
+    defaultElectroPreset.fe.totalChargeCoulombs,
+  );
+
+  const [ecsaGeoAreaCm2, setEcsaGeoAreaCm2] = useState<string>(
+    defaultElectroPreset.ecsa.geometricAreaCm2,
+  );
+  const [ecsaSpecificCs, setEcsaSpecificCs] = useState<string>(
+    defaultElectroPreset.ecsa.specificCsMfPerCm2,
+  );
+  const [ecsaCvScanText, setEcsaCvScanText] = useState<string>(
+    defaultElectroPreset.ecsa.cvScanText,
+  );
+
+  const [electroEisText, setElectroEisText] = useState<string>(defaultElectroPreset.eisText);
+
+  const handleLoadElectroPreset = useCallback((preset: ElectrocatalysisPreset) => {
+    setActiveElectroPresetId(preset.id);
+    setElectroEqPotential(preset.equilibriumPotentialVvsRHE);
+    setElectroRsOhmCm2(preset.solutionResistanceOhmCm2);
+    setElectroIrFraction(preset.irCompensationFraction);
+    setElectroLsvText(preset.lsvText);
+    setFeElectrons(preset.fe.electronsTransferred);
+    setFeProductMmol(preset.fe.productMmol);
+    setFeTotalChargeC(preset.fe.totalChargeCoulombs);
+    setEcsaGeoAreaCm2(preset.ecsa.geometricAreaCm2);
+    setEcsaSpecificCs(preset.ecsa.specificCsMfPerCm2);
+    setEcsaCvScanText(preset.ecsa.cvScanText);
+    setElectroEisText(preset.eisText);
+  }, []);
+
+  const polarizationEvaluation = useMemo(() => {
+    try {
+      const pts = parsePolarizationLsvText(electroLsvText);
+      const result = analyzeElectrocatalysisPolarization({
+        points: pts,
+        equilibriumPotentialVvsRHE: Number(electroEqPotential),
+        solutionResistanceOhmCm2: Number(electroRsOhmCm2),
+        irCompensationFraction: Number(electroIrFraction),
+      });
+      return { ok: true as const, result };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }, [electroLsvText, electroEqPotential, electroRsOhmCm2, electroIrFraction]);
+
+  const feEvaluation = useMemo(() => {
+    try {
+      const result = computeFaradaicEfficiency({
+        electronsTransferred: Number(feElectrons),
+        productMmol: Number(feProductMmol),
+        totalChargeCoulombs: Number(feTotalChargeC),
+      });
+      return { ok: true as const, result };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }, [feElectrons, feProductMmol, feTotalChargeC]);
+
+  const ecsaEvaluation = useMemo(() => {
+    try {
+      const pts = parseCdlScanRateText(ecsaCvScanText);
+      const result = computeCdlAndEcsa({
+        points: pts,
+        geometricAreaCm2: Number(ecsaGeoAreaCm2),
+        specificCsMfPerCm2: Number(ecsaSpecificCs),
+      });
+      return { ok: true as const, result };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }, [ecsaCvScanText, ecsaGeoAreaCm2, ecsaSpecificCs]);
+
+  const nyquistEvaluation = useMemo(() => {
+    try {
+      const pts = parseNyquistImpedanceText(electroEisText);
+      const result = fitRandlesNyquistImpedance(pts);
+      return { ok: true as const, result };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }, [electroEisText]);
 
   const handleLoadPreset = useCallback((preset: PhotocatalysisPreset) => {
     setActivePresetId(preset.id);
@@ -1061,6 +1605,433 @@ export const ElectroPhotoCatalysisPanel: React.FC<ElectroPhotoCatalysisPanelProp
             {parsedUvVis.parseWarning && (
               <div style={{ fontSize: 11, color: "#b45309" }}>{parsedUvVis.parseWarning}</div>
             )}
+          </div>
+        </div>
+      </div>
+
+      {/* Block 3: Integrated Electrocatalysis Polarization (Tafel) · FE · Cdl/ECSA · Randles EIS Nyquist Workbench */}
+      <div
+        data-testid="experiment-electrocatalysis-metrics-card"
+        style={{
+          marginTop: 4,
+          padding: "16px 16px",
+          borderRadius: 13,
+          border: "1px solid var(--exp-accent-border)",
+          background: "var(--exp-surface-subtle)",
+          display: "flex",
+          flexDirection: "column",
+          gap: 14,
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "flex-start",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span className="experiment-command-pill">
+                Electrocatalysis · Tafel · FE · Cdl/ECSA · Randles EIS
+              </span>
+              <h4 style={{ margin: 0, fontSize: 14, fontWeight: 650 }}>
+                电催化极化 Tafel 自动寻优 · 法拉第效率 (FE) · C_dl/ECSA · Randles EIS Nyquist 复阻抗拟合
+              </h4>
+            </div>
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--exp-muted)" }}>
+              内置 iR 溶液欧姆压降补偿与对数插值过电位 (η₁₀/η₅₀/η₁₀₀)、最高 R² 连续动力学区间 Tafel 斜率自动搜索、库仑法拉第效率、双电层电容 ECSA 活性面积及 Levenberg–Marquardt 复阻抗半圆拟合。
+            </p>
+          </div>
+
+          <div className="exp-preset-chips" role="group" aria-label="电催化典型体系预设">
+            {ELECTROCATALYSIS_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="exp-chip"
+                data-testid={`electro-preset-${preset.id}`}
+                style={
+                  activeElectroPresetId === preset.id
+                    ? {
+                        borderColor: "var(--exp-accent-border)",
+                        background: "var(--exp-accent-soft)",
+                        color: "var(--exp-accent)",
+                        fontWeight: 620,
+                      }
+                    : undefined
+                }
+                onClick={() => handleLoadElectroPreset(preset)}
+              >
+                {preset.badge}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Unified Electrocatalysis Live KPI Summary Grid */}
+        <div className="exp-kpi-grid" data-testid="electro-summary-kpis">
+          <div className="exp-kpi-card" style={{ cursor: "default" }}>
+            <span className="exp-kpi-label">iR 校正过电位 η₁₀ / Tafel 斜率</span>
+            <span className="exp-kpi-value" data-testid="electro-eta10-tafel-kpi">
+              {polarizationEvaluation.ok
+                ? `${
+                    polarizationEvaluation.result.eta10Mv !== null
+                      ? `${polarizationEvaluation.result.eta10Mv.toFixed(1)} mV`
+                      : "—"
+                  } · ${polarizationEvaluation.result.tafelSlopeMvPerDec.toFixed(1)} mV/dec`
+                : "待校验"}
+            </span>
+            <span className="exp-kpi-meta">
+              {polarizationEvaluation.ok
+                ? `η₅₀=${
+                    polarizationEvaluation.result.eta50Mv !== null
+                      ? polarizationEvaluation.result.eta50Mv.toFixed(0)
+                      : "—"
+                  } mV, η₁₀₀=${
+                    polarizationEvaluation.result.eta100Mv !== null
+                      ? polarizationEvaluation.result.eta100Mv.toFixed(0)
+                      : "—"
+                  } mV · R²=${polarizationEvaluation.result.tafelRSquared.toFixed(4)}`
+                : polarizationEvaluation.error}
+            </span>
+          </div>
+
+          <div className="exp-kpi-card" style={{ cursor: "default" }}>
+            <span className="exp-kpi-label">法拉第效率 Faradaic Efficiency</span>
+            <span className="exp-kpi-value" data-testid="electro-fe-percent">
+              {feEvaluation.ok
+                ? `${feEvaluation.result.faradaicEfficiencyPercent.toFixed(2)}%`
+                : "待校验"}
+            </span>
+            <span className="exp-kpi-meta">
+              {feEvaluation.ok
+                ? `Q_theo = ${feEvaluation.result.theoreticalProductChargeCoulombs.toFixed(1)} C / Q_tot = ${feEvaluation.result.totalChargeCoulombs.toFixed(1)} C (${feEvaluation.result.electronsTransferred}e⁻)`
+                : feEvaluation.error}
+            </span>
+          </div>
+
+          <div className="exp-kpi-card" style={{ cursor: "default" }}>
+            <span className="exp-kpi-label">双电层电容 C_dl &amp; 活性面积 ECSA</span>
+            <span className="exp-kpi-value" data-testid="electro-cdl-ecsa-kpi">
+              {ecsaEvaluation.ok
+                ? `${ecsaEvaluation.result.cdlMfPerCm2.toFixed(2)} mF/cm² · ${ecsaEvaluation.result.ecsaCm2.toFixed(1)} cm²`
+                : "待校验"}
+            </span>
+            <span className="exp-kpi-meta">
+              {ecsaEvaluation.ok
+                ? `粗糙度因子 RF = ${ecsaEvaluation.result.roughnessFactor.toFixed(0)}× · R² = ${ecsaEvaluation.result.rSquared.toFixed(4)}`
+                : ecsaEvaluation.error}
+            </span>
+          </div>
+
+          <div className="exp-kpi-card" style={{ cursor: "default" }}>
+            <span className="exp-kpi-label">Randles 电荷转移阻抗 R_ct</span>
+            <span className="exp-kpi-value" data-testid="electro-rct-kpi">
+              {nyquistEvaluation.ok
+                ? `R_ct = ${nyquistEvaluation.result.rctOhm.toFixed(2)} Ω`
+                : "待校验"}
+            </span>
+            <span className="exp-kpi-meta">
+              {nyquistEvaluation.ok
+                ? `R_s = ${nyquistEvaluation.result.rsOhm.toFixed(2)} Ω · C_dl = ${formatCapacitanceReadable(nyquistEvaluation.result.cdlFarad)} · RMSE = ${nyquistEvaluation.result.rmseOhm.toFixed(3)} Ω`
+                : nyquistEvaluation.error}
+            </span>
+          </div>
+        </div>
+
+        {/* Two-Column Detailed Inputs + Randles Nyquist Semicircle SVG */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))",
+            gap: 14,
+            alignItems: "start",
+          }}
+        >
+          {/* Left Column: LSV Polarization + FE + Cdl/ECSA Inputs */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {/* LSV Polarization & Tafel Box */}
+            <div
+              style={{
+                padding: "12px 14px",
+                borderRadius: 11,
+                border: "1px solid var(--exp-glass-border)",
+                background: "var(--exp-glass-card)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                  flexWrap: "wrap",
+                }}
+              >
+                <strong style={{ fontSize: 12.5 }}>
+                  A. 极化曲线 LSV (E_RHE, j) 与自动最优 Tafel 窗口
+                </strong>
+                {polarizationEvaluation.ok && (
+                  <span className="experiment-command-pill">
+                    窗口 [{polarizationEvaluation.result.linearWindowStartJ.toFixed(1)},{" "}
+                    {polarizationEvaluation.result.linearWindowEndJ.toFixed(1)}] mA/cm² (
+                    {polarizationEvaluation.result.linearWindowPointCount} 点) · j₀ ={" "}
+                    {polarizationEvaluation.result.exchangeCurrentDensityMaPerCm2.toExponential(2)}{" "}
+                    mA/cm²
+                  </span>
+                )}
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                  gap: 8,
+                }}
+              >
+                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 11 }}>
+                  <span>平衡电位 E_eq (V vs RHE)</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    className="exp-input"
+                    aria-label="热力学平衡电位 E_eq (V vs RHE)"
+                    data-testid="electro-input-eeq"
+                    value={electroEqPotential}
+                    onChange={(e) => setElectroEqPotential(e.target.value)}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 11 }}>
+                  <span>溶液电阻 R_s (Ω·cm²)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min={0}
+                    className="exp-input"
+                    aria-label="溶液内阻 Rs (Ω·cm²)"
+                    data-testid="electro-input-rs"
+                    value={electroRsOhmCm2}
+                    onChange={(e) => setElectroRsOhmCm2(e.target.value)}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 11 }}>
+                  <span>iR 补偿比例 (0–1)</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min={0}
+                    max={1}
+                    className="exp-input"
+                    aria-label="iR 补偿系数"
+                    value={electroIrFraction}
+                    onChange={(e) => setElectroIrFraction(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <textarea
+                className="exp-launcher-textarea"
+                style={{
+                  minHeight: 88,
+                  fontFamily: "var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
+                  fontSize: 11.5,
+                }}
+                aria-label="LSV 极化曲线数据 (E_V_vs_RHE, j_mA_cm2)"
+                data-testid="electro-lsv-textarea"
+                placeholder={"每行输入：电位 E (V vs RHE), 电流密度 j (mA/cm²)\n例如：1.487, 10.0"}
+                value={electroLsvText}
+                onChange={(e) => setElectroLsvText(e.target.value)}
+              />
+            </div>
+
+            {/* Faradaic Efficiency & Cdl/ECSA Box */}
+            <div
+              style={{
+                padding: "12px 14px",
+                borderRadius: 11,
+                border: "1px solid var(--exp-glass-border)",
+                background: "var(--exp-glass-card)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <strong style={{ fontSize: 12.5 }}>
+                B. 恒电位电解法拉第效率 (FE) 与双电层电容 ECSA 核算
+              </strong>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))",
+                  gap: 8,
+                }}
+              >
+                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 11 }}>
+                  <span>转移电子数 n</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min={1}
+                    className="exp-input"
+                    aria-label="法拉第效率电子转移数 n"
+                    data-testid="electro-fe-electrons"
+                    value={feElectrons}
+                    onChange={(e) => setFeElectrons(e.target.value)}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 11 }}>
+                  <span>产物生成量 (mmol)</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    className="exp-input"
+                    aria-label="电解定量产物 mmol"
+                    data-testid="electro-fe-product-mmol"
+                    value={feProductMmol}
+                    onChange={(e) => setFeProductMmol(e.target.value)}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 11 }}>
+                  <span>累计电量 Q (C)</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min={0.001}
+                    className="exp-input"
+                    aria-label="累计通过总电荷量 Q (C)"
+                    data-testid="electro-fe-charge-c"
+                    value={feTotalChargeC}
+                    onChange={(e) => setFeTotalChargeC(e.target.value)}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 11 }}>
+                  <span>几何面积 A (cm²)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min={0.01}
+                    className="exp-input"
+                    aria-label="电极几何面积 cm²"
+                    value={ecsaGeoAreaCm2}
+                    onChange={(e) => setEcsaGeoAreaCm2(e.target.value)}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 11 }}>
+                  <span>比电容 C_s (mF/cm²)</span>
+                  <input
+                    type="number"
+                    step="0.005"
+                    min={0.001}
+                    className="exp-input"
+                    aria-label="基准比电容 Cs (mF/cm²)"
+                    value={ecsaSpecificCs}
+                    onChange={(e) => setEcsaSpecificCs(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              {feEvaluation.ok && feEvaluation.result.exceedsTheoreticalLimit && (
+                <div className="exp-approval-box" role="alert" style={{ fontSize: 11.5 }}>
+                  警告：当前核算 FE ({feEvaluation.result.faradaicEfficiencyPercent.toFixed(1)}%) 超过
+                  100% 热力学电荷守恒上限，请核查产物定量校准曲线或非电化学背景反应贡献。
+                </div>
+              )}
+
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11 }}>
+                <span>非库仑区 CV 扫速序列：扫速 ν (mV/s), 电容电流半差 Δj/2 (mA/cm²) [或 ν, j_a, j_c]</span>
+                <textarea
+                  className="exp-launcher-textarea"
+                  style={{
+                    minHeight: 72,
+                    fontFamily: "var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
+                    fontSize: 11.5,
+                  }}
+                  aria-label="CV 扫速电容电流数据"
+                  data-testid="electro-cdl-textarea"
+                  value={ecsaCvScanText}
+                  onChange={(e) => setEcsaCvScanText(e.target.value)}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Right Column: Randles EIS Nyquist SVG Curve & Complex Impedance Input */}
+          <div
+            style={{
+              padding: "12px 14px",
+              borderRadius: 11,
+              border: "1px solid var(--exp-glass-border)",
+              background: "var(--exp-glass-card)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                flexWrap: "wrap",
+              }}
+            >
+              <strong style={{ fontSize: 12.5 }}>
+                C. Randles 等效电路 EIS Nyquist 半圆非线性拟合
+              </strong>
+              {nyquistEvaluation.ok && (
+                <span
+                  className="exp-status-badge"
+                  data-status={nyquistEvaluation.result.converged ? "completed" : "waiting_approval"}
+                  data-testid="electro-nyquist-convergence-badge"
+                >
+                  {nyquistEvaluation.result.converged
+                    ? `✓ Gauss–Newton 已收敛 (${nyquistEvaluation.result.iterations} 步)`
+                    : `迭代 ${nyquistEvaluation.result.iterations} 步`}
+                </span>
+              )}
+            </div>
+
+            {nyquistEvaluation.ok ? (
+              <div
+                style={{
+                  borderRadius: 10,
+                  border: "1px solid var(--exp-glass-border)",
+                  background: "#ffffff",
+                  overflow: "hidden",
+                }}
+              >
+                <RandlesNyquistSvgPlot fit={nyquistEvaluation.result} />
+              </div>
+            ) : (
+              <div className="exp-approval-box" role="alert" style={{ fontSize: 12 }}>
+                EIS Nyquist 拟合校验提示：{nyquistEvaluation.error}
+              </div>
+            )}
+
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11 }}>
+              <span>EIS 复阻抗三列实测数据：频率 f (Hz), 实部 Z&apos; (Ω), 负虚部 -Z&apos;&apos; (Ω)</span>
+              <textarea
+                className="exp-launcher-textarea"
+                style={{
+                  minHeight: 100,
+                  fontFamily: "var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
+                  fontSize: 11.5,
+                }}
+                aria-label="EIS Nyquist 复阻抗三列数据 (f_Hz, Z_real_Ohm, Z_imag_neg_Ohm)"
+                data-testid="electro-eis-textarea"
+                value={electroEisText}
+                onChange={(e) => setElectroEisText(e.target.value)}
+              />
+            </label>
           </div>
         </div>
       </div>

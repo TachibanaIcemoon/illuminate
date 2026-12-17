@@ -1,6 +1,16 @@
 import { useMemo, useState } from "react";
 import { Icon } from "../../../renderer/components/Icon";
 import {
+  HRMS_JOURNAL_5PPM_LIMIT,
+  SUPPORTED_HRMS_ADDUCTS,
+  simulateIsotopeEnvelope,
+  verifyMeasuredHrmsAgainstFormula,
+  type HrmsAdduct,
+  type HrmsFormulaVerificationResult,
+  type MeasuredHrmsPeak,
+  type SimulatedIsotopeEnvelope,
+} from "../../../shared/scientific-engines/hrmsIsotopeEnvelope";
+import {
   computeAlsBaseline,
   deconvolveOverlappingPeaks,
   evaluatePeakProfile,
@@ -26,6 +36,8 @@ export interface IsotopeAndDeconvPanelProps {
   readonly defaultCalibrationSlope?: number;
   /** Optional concentration unit label for LOD/LOQ display (default: "mM"). */
   readonly concentrationUnit?: string;
+  /** When true, keeps the built-in benchmark selected initially even if external workspace XY is supplied. */
+  readonly defaultToPreset?: boolean;
   /** Optional callback to push deconvolved sub-peaks back to the parent workspace. */
   readonly onApplyDeconvolvedPeaks?: (peaks: readonly DeconvolvedPeak[]) => void;
   /** Optional dismiss handler when rendered as a collapsible workbench dock. */
@@ -202,6 +214,84 @@ function buildBuiltinPresets(): readonly BuiltinSpectrumPreset[] {
 }
 
 const BUILTIN_PRESETS = buildBuiltinPresets();
+
+interface BuiltinHrmsPreset {
+  readonly id: string;
+  readonly label: string;
+  readonly subtitle: string;
+  readonly formula: string;
+  readonly adduct: HrmsAdduct;
+  readonly defaultMeasuredText: string;
+}
+
+function formatSyntheticMeasuredHrmsText(
+  formula: string,
+  adduct: HrmsAdduct,
+  ppmShift: number,
+  minRelIntensityPct: number,
+): string {
+  const sim = simulateIsotopeEnvelope({ formula, adduct });
+  const factor = 1 + ppmShift * 1e-6;
+  return sim.peaks
+    .filter((pk) => pk.relativeIntensity >= minRelIntensityPct)
+    .map((pk, idx) => {
+      const shiftedMz = pk.mz * factor;
+      // Subtle deterministic detector count variation (±0.25%) while preserving 100% base peak
+      const jitter = pk.relativeIntensity >= 99.99 ? 1.0 : 1 + ((idx % 3) - 1) * 0.0025;
+      const measuredInt = Math.max(0.01, pk.relativeIntensity * jitter);
+      return `${shiftedMz.toFixed(5)}, ${measuredInt.toFixed(2)}`;
+    })
+    .join("\n");
+}
+
+function buildBuiltinHrmsPresets(): readonly BuiltinHrmsPreset[] {
+  return [
+    {
+      id: "dff-c6h4o3-mh",
+      label: "DFF C6H4O3 [M+H]+ (2,5-二甲酰基呋喃)",
+      subtitle: "HMF 选择性催化氧化主产物 · 有机 C/H/O 同位素精细簇与 5.0 ppm 期刊投稿合规核验",
+      formula: "C6H4O3",
+      adduct: "[M+H]+",
+      defaultMeasuredText: formatSyntheticMeasuredHrmsText("C6H4O3", "[M+H]+", 1.44, 0.05),
+    },
+    {
+      id: "bromobenzaldehyde-c7h5bro-mh",
+      label: "4-Bromobenzaldehyde C7H5BrO [M+H]+ (⁷⁹Br/⁸¹Br 双峰簇)",
+      subtitle: "偶联反应芳基溴底物 · ⁷⁹Br (50.69%) / ⁸¹Br (49.31%) 特征 ~1:1 M/M+2 同位素双峰核验",
+      formula: "C7H5BrO",
+      adduct: "[M+H]+",
+      defaultMeasuredText: formatSyntheticMeasuredHrmsText("C7H5BrO", "[M+H]+", -1.18, 0.15),
+    },
+    {
+      id: "pdoac2-c4h6o4pd-mna",
+      label: "Pd(OAc)2 C4H6O4Pd [M+Na]+ (¹⁰²..¹¹⁰Pd 六同位素簇)",
+      subtitle: "均相乙酸钯钠加合离子 · 6 种天然钯同位素与配体离散卷积多重峰包络及余弦相似度核验",
+      formula: "C4H6O4Pd",
+      adduct: "[M+Na]+",
+      defaultMeasuredText: formatSyntheticMeasuredHrmsText("C4H6O4Pd", "[M+Na]+", 1.82, 0.25),
+    },
+  ];
+}
+
+const HRMS_BUILTIN_PRESETS = buildBuiltinHrmsPresets();
+
+function parseMeasuredHrmsPeaksText(raw: string): MeasuredHrmsPeak[] {
+  const lines = raw
+    .split(/\r?\n|;/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"));
+  const peaks: MeasuredHrmsPeak[] = [];
+  for (const line of lines) {
+    const parts = line.split(/[,\t\s]+/).filter(Boolean);
+    if (parts.length === 0) continue;
+    const mz = Number(parts[0]);
+    const intensity = parts.length >= 2 ? Number(parts[1]) : 100;
+    if (Number.isFinite(mz) && mz > 0 && Number.isFinite(intensity) && intensity > 0) {
+      peaks.push({ mz, intensity });
+    }
+  }
+  return peaks;
+}
 
 function parseCsvXYText(raw: string): { readonly x: number[]; readonly y: number[] } | null {
   const lines = raw
@@ -453,6 +543,201 @@ export function exportDeconvolutionReportCsv(params: {
   return [header, ...rows].join("\n");
 }
 
+export function exportHrmsVerificationCsv(params: {
+  readonly envelope: SimulatedIsotopeEnvelope;
+  readonly verification: HrmsFormulaVerificationResult | null;
+}): string {
+  const { envelope, verification } = params;
+  const header = [
+    "PeakIndex",
+    "Formula",
+    "IonFormula",
+    "Adduct",
+    "Charge",
+    "CalcMz",
+    "CalcRelativeIntensity(%)",
+    "NaturalProbability",
+    "FoundMz",
+    "FoundNormalizedIntensity(%)",
+    "PpmError",
+    "Matched",
+    "PassesJournal5PpmRule",
+    "CosineSimilarity",
+  ].join(",");
+
+  const adductStr = envelope.adduct ?? "ion";
+  if (verification) {
+    const rows = verification.matchedClusterPeaks.map((mp, idx) =>
+      [
+        idx + 1,
+        envelope.formula,
+        envelope.ionFormula,
+        adductStr,
+        envelope.charge,
+        mp.calcMz.toFixed(6),
+        mp.calcRelativeIntensity.toFixed(4),
+        mp.probability.toFixed(6),
+        mp.foundMz !== null ? mp.foundMz.toFixed(6) : "",
+        mp.matched ? mp.foundNormalizedIntensity.toFixed(4) : "0",
+        mp.ppmError !== null ? mp.ppmError.toFixed(3) : "",
+        mp.matched ? "true" : "false",
+        verification.passesJournal5PpmRule ? "true" : "false",
+        verification.cosineSimilarity.toFixed(6),
+      ].join(","),
+    );
+    return [header, ...rows].join("\n");
+  }
+
+  const rows = envelope.peaks.map((pk, idx) =>
+    [
+      idx + 1,
+      envelope.formula,
+      envelope.ionFormula,
+      adductStr,
+      envelope.charge,
+      pk.mz.toFixed(6),
+      pk.relativeIntensity.toFixed(4),
+      pk.probability.toFixed(6),
+      "",
+      "",
+      "",
+      "false",
+      "",
+      "",
+    ].join(","),
+  );
+  return [header, ...rows].join("\n");
+}
+
+export function renderHrmsIsotopeStickSvg(params: {
+  readonly envelope: SimulatedIsotopeEnvelope;
+  readonly verification: HrmsFormulaVerificationResult | null;
+  readonly measuredPeaks: readonly MeasuredHrmsPeak[];
+}): string {
+  const { envelope, verification, measuredPeaks } = params;
+  const width = 840;
+  const height = 278;
+  const padL = 62;
+  const padR = 26;
+  const padT = 38;
+  const padB = 42;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const visibleTheo = envelope.peaks.filter((p) => p.relativeIntensity >= 0.05);
+  const theoPeaks = visibleTheo.length > 0 ? visibleTheo : envelope.peaks.slice(0, 12);
+  if (theoPeaks.length === 0) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"></svg>`;
+  }
+
+  let minMz = theoPeaks[0]!.mz;
+  let maxMz = theoPeaks[theoPeaks.length - 1]!.mz;
+  for (const mp of measuredPeaks) {
+    if (Math.abs(mp.mz - envelope.monoisotopicMz) <= 25) {
+      if (mp.mz < minMz) minMz = mp.mz;
+      if (mp.mz > maxMz) maxMz = mp.mz;
+    }
+  }
+  const rawSpan = Math.max(maxMz - minMz, 1.6);
+  const padMz = Math.max(0.75, rawSpan * 0.16);
+  const xMin = minMz - padMz;
+  const xMax = maxMz + padMz;
+  const xSpan = Math.max(xMax - xMin, 1e-6);
+
+  const mapX = (mz: number): number => padL + ((mz - xMin) / xSpan) * plotW;
+  const mapY = (relPct: number): number =>
+    padT + plotH - (Math.max(0, Math.min(108, relPct)) / 108) * plotH;
+  const baseY = mapY(0);
+
+  const hasMeasured = measuredPeaks.length > 0;
+  const maxMeasRaw = measuredPeaks.reduce((m, p) => (p.intensity > m ? p.intensity : m), 0);
+  const theoOffset = hasMeasured ? -2.6 : 0;
+  const measOffset = 2.6;
+
+  const yTicks = [0, 25, 50, 75, 100]
+    .map((pct) => {
+      const py = mapY(pct);
+      return [
+        `<line x1="${padL}" y1="${py.toFixed(2)}" x2="${padL + plotW}" y2="${py.toFixed(2)}" stroke="#e2e8f0" stroke-dasharray="3 3" />`,
+        `<text x="${padL - 8}" y="${(py + 3.5).toFixed(2)}" text-anchor="end" font-size="10.5" fill="#475569">${pct}%</text>`,
+      ].join("\n");
+    })
+    .join("\n");
+
+  const xTicks = Array.from({ length: 6 }, (_, i) => {
+    const frac = i / 5;
+    const mzVal = xMin + frac * xSpan;
+    const px = padL + frac * plotW;
+    return [
+      `<line x1="${px.toFixed(2)}" y1="${baseY.toFixed(2)}" x2="${px.toFixed(2)}" y2="${(baseY + 4).toFixed(2)}" stroke="#64748b" />`,
+      `<text x="${px.toFixed(2)}" y="${(baseY + 17).toFixed(2)}" text-anchor="middle" font-size="10.5" fill="#475569">${mzVal.toFixed(2)}</text>`,
+    ].join("\n");
+  }).join("\n");
+
+  const theoSticks = theoPeaks
+    .map((pk) => {
+      const sx = mapX(pk.mz) + theoOffset;
+      const sy = mapY(pk.relativeIntensity);
+      const showLabel = pk.relativeIntensity >= 4.5 || Math.abs(pk.mz - envelope.monoisotopicMz) < 1e-4;
+      return [
+        `<line x1="${sx.toFixed(2)}" y1="${baseY.toFixed(2)}" x2="${sx.toFixed(2)}" y2="${sy.toFixed(2)}" stroke="#2563eb" stroke-width="3.2" stroke-linecap="round" />`,
+        `<circle cx="${sx.toFixed(2)}" cy="${sy.toFixed(2)}" r="2.8" fill="#2563eb" />`,
+        showLabel
+          ? `<text x="${sx.toFixed(2)}" y="${Math.max(padT + 10, sy - 6).toFixed(2)}" text-anchor="middle" font-size="9.8" font-weight="600" fill="#1d4ed8">${pk.mz.toFixed(4)} (${pk.relativeIntensity.toFixed(1)}%)</text>`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    })
+    .join("\n");
+
+  const measSticks = hasMeasured
+    ? measuredPeaks
+        .filter((mp) => mp.mz >= xMin && mp.mz <= xMax)
+        .map((mp) => {
+          const normPct = maxMeasRaw > 0 ? (mp.intensity / maxMeasRaw) * 100 : 0;
+          const sx = mapX(mp.mz) + measOffset;
+          const sy = mapY(normPct);
+          const color =
+            verification && verification.passesJournal5PpmRule ? "#059669" : "#d97706";
+          return [
+            `<line x1="${sx.toFixed(2)}" y1="${baseY.toFixed(2)}" x2="${sx.toFixed(2)}" y2="${sy.toFixed(2)}" stroke="${color}" stroke-width="3.0" stroke-linecap="round" />`,
+            `<circle cx="${sx.toFixed(2)}" cy="${sy.toFixed(2)}" r="2.6" fill="${color}" />`,
+          ].join("\n");
+        })
+        .join("\n")
+    : "";
+
+  const adductLabel =
+    envelope.adduct ??
+    (envelope.charge > 0
+      ? `[M]${envelope.charge > 1 ? envelope.charge : ""}+`
+      : envelope.charge < 0
+        ? `[M]${Math.abs(envelope.charge) > 1 ? Math.abs(envelope.charge) : ""}-`
+        : "[M]");
+
+  const headerRight =
+    verification && Number.isFinite(verification.monoisotopicPpmError)
+      ? `蓝棒: IUPAC 理论簇 / 绿橙棒: 实测 HRMS · Δ = ${verification.monoisotopicPpmError >= 0 ? "+" : ""}${verification.monoisotopicPpmError.toFixed(2)} ppm · Cosine = ${verification.cosineSimilarity.toFixed(4)}`
+      : "蓝棒: IUPAC/NIST 理论精细同位素簇 (相对丰度 %)";
+
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="HRMS Isotope Stick Spectrum ${escapeXml(envelope.formula)}">`,
+    `  <rect width="${width}" height="${height}" fill="#ffffff" rx="10" />`,
+    `  <text x="${padL}" y="22" font-size="12.2" font-weight="700" fill="#0f172a">${escapeXml(envelope.formula)} ${escapeXml(adductLabel)} (离子式 ${escapeXml(envelope.ionFormula)}) · 理论单同位素 m/z = ${envelope.monoisotopicMz.toFixed(5)}</text>`,
+    `  <text x="${width - padR}" y="22" text-anchor="end" font-size="10.8" fill="#475569">${escapeXml(headerRight)}</text>`,
+    yTicks,
+    xTicks,
+    `  <rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="none" stroke="#cbd5e1" />`,
+    `  <line x1="${padL}" y1="${baseY.toFixed(2)}" x2="${padL + plotW}" y2="${baseY.toFixed(2)}" stroke="#64748b" stroke-width="1.1" />`,
+    theoSticks,
+    measSticks,
+    `  <text x="16" y="${(padT + plotH * 0.5).toFixed(1)}" transform="rotate(-90 16 ${(padT + plotH * 0.5).toFixed(1)})" text-anchor="middle" font-size="11" fill="#334155">Relative Intensity (%)</text>`,
+    `  <text x="${padL + plotW * 0.5}" y="${height - 7}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">m/z (Da/e)</text>`,
+    `</svg>`,
+  ].join("\n");
+}
+
 export function IsotopeAndDeconvPanel({
   initialX,
   initialY,
@@ -461,6 +746,7 @@ export function IsotopeAndDeconvPanel({
   yUnitLabel,
   defaultCalibrationSlope,
   concentrationUnit = "mM",
+  defaultToPreset = false,
   onApplyDeconvolvedPeaks,
   onDismiss,
 }: IsotopeAndDeconvPanelProps) {
@@ -470,7 +756,7 @@ export function IsotopeAndDeconvPanel({
 
   const defaultPreset = BUILTIN_PRESETS[0]!;
   const [sourceMode, setSourceMode] = useState<string>(() =>
-    hasExternalSpectrum ? "workspace" : defaultPreset.id,
+    hasExternalSpectrum && !defaultToPreset ? "workspace" : defaultPreset.id,
   );
   const [customCsvOpen, setCustomCsvOpen] = useState<boolean>(false);
   const [customCsvText, setCustomCsvText] = useState<string>("");
@@ -488,8 +774,117 @@ export function IsotopeAndDeconvPanel({
     String(defaultCalibrationSlope ?? defaultPreset.defaultSlope),
   );
   const [noiseWindowInput, setNoiseWindowInput] = useState<string>(() =>
-    hasExternalSpectrum ? "" : defaultPreset.defaultNoiseWindow,
+    hasExternalSpectrum && !defaultToPreset ? "" : defaultPreset.defaultNoiseWindow,
   );
+
+  // =========================================================================
+  // Integrated IUPAC HRMS Isotope Fine-Envelope Simulator & 5.0 ppm Verifier
+  // =========================================================================
+  const defaultHrmsPreset = HRMS_BUILTIN_PRESETS[0]!;
+  const [hrmsPresetId, setHrmsPresetId] = useState<string>(defaultHrmsPreset.id);
+  const [hrmsFormula, setHrmsFormula] = useState<string>(defaultHrmsPreset.formula);
+  const [hrmsAdductMode, setHrmsAdductMode] = useState<HrmsAdduct | "formula_charge">(
+    defaultHrmsPreset.adduct,
+  );
+  const [hrmsResolutionDa, setHrmsResolutionDa] = useState<number>(0.002);
+  const [hrmsTolerancePpm, setHrmsTolerancePpm] = useState<number>(10.0);
+  const [hrmsMeasuredText, setHrmsMeasuredText] = useState<string>(
+    defaultHrmsPreset.defaultMeasuredText,
+  );
+  const [selectedHrmsPeakIdx, setSelectedHrmsPeakIdx] = useState<number>(0);
+
+  const handleSelectHrmsPreset = (presetId: string) => {
+    setHrmsPresetId(presetId);
+    const found = HRMS_BUILTIN_PRESETS.find((p) => p.id === presetId);
+    if (found) {
+      setHrmsFormula(found.formula);
+      setHrmsAdductMode(found.adduct);
+      setHrmsMeasuredText(found.defaultMeasuredText);
+      setSelectedHrmsPeakIdx(0);
+    }
+  };
+
+  const parsedMeasuredHrmsPeaks = useMemo(
+    () => parseMeasuredHrmsPeaksText(hrmsMeasuredText),
+    [hrmsMeasuredText],
+  );
+
+  const hrmsEvaluation = useMemo((): {
+    readonly envelope: SimulatedIsotopeEnvelope | null;
+    readonly verification: HrmsFormulaVerificationResult | null;
+    readonly error: string | null;
+  } => {
+    const trimmedFormula = hrmsFormula.trim();
+    if (!trimmedFormula) {
+      return { envelope: null, verification: null, error: "请输入有效的分子式（如 C6H4O3、C7H5BrO、C4H6O4Pd）。" };
+    }
+    try {
+      const adductOpt = hrmsAdductMode === "formula_charge" ? undefined : hrmsAdductMode;
+      if (parsedMeasuredHrmsPeaks.length > 0) {
+        const verification = verifyMeasuredHrmsAgainstFormula({
+          formula: trimmedFormula,
+          ...(adductOpt !== undefined ? { adduct: adductOpt } : {}),
+          resolutionMergeDa: hrmsResolutionDa,
+          tolerancePpm: hrmsTolerancePpm,
+          measuredPeaks: parsedMeasuredHrmsPeaks,
+        });
+        return {
+          envelope: verification.simulatedEnvelope,
+          verification,
+          error: null,
+        };
+      }
+      const envelope = simulateIsotopeEnvelope({
+        formula: trimmedFormula,
+        ...(adductOpt !== undefined ? { adduct: adductOpt } : {}),
+        resolutionMergeDa: hrmsResolutionDa,
+      });
+      return {
+        envelope,
+        verification: null,
+        error: null,
+      };
+    } catch (err) {
+      return {
+        envelope: null,
+        verification: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }, [
+    hrmsAdductMode,
+    hrmsFormula,
+    hrmsResolutionDa,
+    hrmsTolerancePpm,
+    parsedMeasuredHrmsPeaks,
+  ]);
+
+  const hrmsStickSvgExportMarkup = useMemo(() => {
+    if (!hrmsEvaluation.envelope) return "";
+    return renderHrmsIsotopeStickSvg({
+      envelope: hrmsEvaluation.envelope,
+      verification: hrmsEvaluation.verification,
+      measuredPeaks: parsedMeasuredHrmsPeaks,
+    });
+  }, [hrmsEvaluation.envelope, hrmsEvaluation.verification, parsedMeasuredHrmsPeaks]);
+
+  const handleDownloadHrmsSvg = () => {
+    if (!hrmsStickSvgExportMarkup) return;
+    downloadTextBlob(
+      "hrms-isotope-envelope.svg",
+      hrmsStickSvgExportMarkup,
+      "image/svg+xml;charset=utf-8",
+    );
+  };
+
+  const handleDownloadHrmsCsv = () => {
+    if (!hrmsEvaluation.envelope) return;
+    const csv = exportHrmsVerificationCsv({
+      envelope: hrmsEvaluation.envelope,
+      verification: hrmsEvaluation.verification,
+    });
+    downloadTextBlob("hrms-isotope-verification.csv", csv, "text/csv;charset=utf-8");
+  };
 
   const handleSelectPreset = (nextId: string) => {
     setSourceMode(nextId);
@@ -1022,6 +1417,719 @@ export function IsotopeAndDeconvPanel({
           </table>
         </div>
       </div>
+
+      {/* Integrated IUPAC HRMS Isotope Fine-Envelope Simulator & 5.0 ppm Journal Compliance Card */}
+      <div
+        className="spec-card"
+        style={{ marginTop: 14 }}
+        data-testid="hrms-isotope-envelope-section"
+      >
+        <div className="spec-card-header">
+          <div>
+            <h3 className="spec-card-title">
+              <Icon name="molecule" size={16} />
+              <span>IUPAC 高分辨质谱同位素精细包络模拟与 5 ppm 核验</span>
+              {hrmsEvaluation.envelope && (
+                <span
+                  className="spec-badge spec-badge-blue"
+                  data-testid="hrms-monoisotopic-badge"
+                >
+                  单同位素 m/z = {hrmsEvaluation.envelope.monoisotopicMz.toFixed(5)}
+                </span>
+              )}
+              {hrmsEvaluation.verification &&
+              Number.isFinite(hrmsEvaluation.verification.monoisotopicPpmError) ? (
+                <>
+                  <span
+                    className={`spec-badge ${
+                      hrmsEvaluation.verification.passesJournal5PpmRule
+                        ? "spec-badge-green"
+                        : "spec-badge-danger"
+                    }`}
+                    data-testid="hrms-5ppm-badge"
+                  >
+                    {hrmsEvaluation.verification.passesJournal5PpmRule
+                      ? `✓ ≤ ${HRMS_JOURNAL_5PPM_LIMIT.toFixed(1)} ppm 期刊合规 (${hrmsEvaluation.verification.monoisotopicPpmError >= 0 ? "+" : ""}${hrmsEvaluation.verification.monoisotopicPpmError.toFixed(2)} ppm)`
+                      : `✗ 超出 ±${HRMS_JOURNAL_5PPM_LIMIT.toFixed(1)} ppm 阈值 (${hrmsEvaluation.verification.monoisotopicPpmError >= 0 ? "+" : ""}${hrmsEvaluation.verification.monoisotopicPpmError.toFixed(2)} ppm)`}
+                  </span>
+                  <span
+                    className={`spec-badge ${
+                      hrmsEvaluation.verification.cosineSimilarity >= 0.9
+                        ? "spec-badge-green"
+                        : "spec-badge-warn"
+                    }`}
+                    data-testid="hrms-cosine-badge"
+                  >
+                    Cosine = {hrmsEvaluation.verification.cosineSimilarity.toFixed(4)}
+                  </span>
+                </>
+              ) : (
+                <span className="spec-badge spec-badge-blue" data-testid="hrms-5ppm-badge">
+                  理论同位素模拟模式 (±{HRMS_JOURNAL_5PPM_LIMIT.toFixed(1)} ppm 核验就绪)
+                </span>
+              )}
+            </h3>
+            <p className="spec-card-subtitle">
+              {HRMS_BUILTIN_PRESETS.find((p) => p.id === hrmsPresetId)?.subtitle ??
+                "基于 IUPAC CIAAW / NIST AME2020 精确核素质量与天然丰度离散多项式卷积（含电子静止质量修正）"}
+            </p>
+          </div>
+
+          <div className="spec-btn-row">
+            <button
+              type="button"
+              className="spec-btn"
+              data-testid="hrms-toggle-measured-clear"
+              onClick={() => {
+                if (parsedMeasuredHrmsPeaks.length > 0) {
+                  setHrmsMeasuredText("");
+                } else {
+                  const preset =
+                    HRMS_BUILTIN_PRESETS.find((p) => p.id === hrmsPresetId) ??
+                    defaultHrmsPreset;
+                  setHrmsMeasuredText(
+                    preset.formula === hrmsFormula.trim() &&
+                      preset.adduct === hrmsAdductMode
+                      ? preset.defaultMeasuredText
+                      : hrmsAdductMode !== "formula_charge" && hrmsEvaluation.envelope
+                        ? formatSyntheticMeasuredHrmsText(
+                            hrmsFormula.trim(),
+                            hrmsAdductMode,
+                            1.35,
+                            0.1,
+                          )
+                        : preset.defaultMeasuredText,
+                  );
+                }
+              }}
+            >
+              <Icon name="refresh" size={13} />
+              <span>
+                {parsedMeasuredHrmsPeaks.length > 0
+                  ? "清空实测峰 (仅看理论包络)"
+                  : "载入示例实测 HRMS 峰"}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="spec-btn"
+              data-testid="hrms-export-svg"
+              disabled={!hrmsEvaluation.envelope}
+              onClick={handleDownloadHrmsSvg}
+            >
+              <Icon name="spectrum" size={13} />
+              <span>导出同位素谱 SVG</span>
+            </button>
+            <button
+              type="button"
+              className="spec-btn spec-btn-soft"
+              data-testid="hrms-export-csv"
+              disabled={!hrmsEvaluation.envelope}
+              onClick={handleDownloadHrmsCsv}
+            >
+              <Icon name="download" size={13} />
+              <span>导出同位素核验 CSV</span>
+            </button>
+          </div>
+        </div>
+
+        {/* HRMS Preset, Formula, Adduct, Resolution & Measured Peaks Controls */}
+        <div className="spec-form-grid" style={{ marginBottom: 12 }}>
+          <label className="spec-field">
+            <span>催化与有机特征同位素标准算例</span>
+            <select
+              className="spec-select"
+              data-testid="hrms-preset-select"
+              value={hrmsPresetId}
+              onChange={(e) => handleSelectHrmsPreset(e.target.value)}
+            >
+              {HRMS_BUILTIN_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+              <option value="custom">自定义分子式 / 配合物</option>
+            </select>
+          </label>
+
+          <label className="spec-field">
+            <span>中性分子式 / 配合物式 (支持括号与结晶水)</span>
+            <input
+              type="text"
+              className="spec-input"
+              data-testid="hrms-formula-input"
+              placeholder="如 C6H4O3, C7H5BrO, C4H6O4Pd, [Ru(C10H8N2)3]2+"
+              value={hrmsFormula}
+              onChange={(e) => {
+                setHrmsFormula(e.target.value);
+                setHrmsPresetId("custom");
+                setSelectedHrmsPeakIdx(0);
+              }}
+            />
+          </label>
+
+          <label className="spec-field">
+            <span>电离加合离子模式 (Adduct)</span>
+            <select
+              className="spec-select"
+              data-testid="hrms-adduct-select"
+              value={hrmsAdductMode}
+              onChange={(e) => {
+                setHrmsAdductMode(e.target.value as HrmsAdduct | "formula_charge");
+                setHrmsPresetId("custom");
+                setSelectedHrmsPeakIdx(0);
+              }}
+            >
+              {SUPPORTED_HRMS_ADDUCTS.map((adduct) => (
+                <option key={adduct} value={adduct}>
+                  {adduct}
+                </option>
+              ))}
+              <option value="formula_charge">按分子式内禀电荷 (如 [Ru(bpy)3]2+)</option>
+            </select>
+          </label>
+
+          <label className="spec-field">
+            <span>仪器质心合并阈值 Δm (Da)</span>
+            <select
+              className="spec-select"
+              data-testid="hrms-resolution-select"
+              value={String(hrmsResolutionDa)}
+              onChange={(e) => setHrmsResolutionDa(Number(e.target.value))}
+            >
+              <option value="0">0 Da (超高分辨超精细同位素裂分)</option>
+              <option value="0.002">0.002 Da (Orbitrap / FT-ICR 标准质心)</option>
+              <option value="0.01">0.010 Da (常规 Q-TOF 质心)</option>
+              <option value="0.05">0.050 Da (中分辨质谱合并)</option>
+            </select>
+          </label>
+
+          <label className="spec-field">
+            <span>同位素簇匹配容差 (ppm)</span>
+            <input
+              type="number"
+              className="spec-input"
+              data-testid="hrms-tolerance-input"
+              min={1}
+              max={100}
+              step={1}
+              value={hrmsTolerancePpm}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v) && v > 0) setHrmsTolerancePpm(v);
+              }}
+            />
+          </label>
+
+          <label className="spec-field" style={{ gridColumn: "span 2" }}>
+            <span>实测 HRMS 质谱峰 (可选，每行 `m/z, intensity` 或单列 `m/z`)</span>
+            <textarea
+              className="spec-textarea"
+              style={{ minHeight: 62 }}
+              data-testid="hrms-measured-peaks-input"
+              placeholder={"125.02350, 100.00\n126.02685, 6.56\n(留空则仅展示理论 IUPAC 同位素包络)"}
+              value={hrmsMeasuredText}
+              onChange={(e) => setHrmsMeasuredText(e.target.value)}
+            />
+          </label>
+        </div>
+
+        {hrmsEvaluation.error && (
+          <div className="spec-notice-bar" data-error="true" role="alert" style={{ margin: "0 0 12px" }}>
+            <span>分子式或参数解析提示：{hrmsEvaluation.error}</span>
+          </div>
+        )}
+
+        {hrmsEvaluation.envelope && (
+          <>
+            {/* HRMS KPI Metrics Grid */}
+            <div className="spec-kpi-grid" style={{ marginBottom: 12 }}>
+              <div className="spec-kpi-card">
+                <div className="spec-kpi-label">
+                  理论精确单同位素质量 (Exact Monoisotopic m/z)
+                </div>
+                <div className="spec-kpi-value" data-testid="hrms-exact-mz-value">
+                  {hrmsEvaluation.envelope.monoisotopicMz.toFixed(5)}
+                </div>
+                <div className="spec-kpi-note">
+                  离子式 [{hrmsEvaluation.envelope.ionFormula}]
+                  {hrmsEvaluation.envelope.charge > 0
+                    ? `${hrmsEvaluation.envelope.charge > 1 ? hrmsEvaluation.envelope.charge : ""}+`
+                    : hrmsEvaluation.envelope.charge < 0
+                      ? `${Math.abs(hrmsEvaluation.envelope.charge) > 1 ? Math.abs(hrmsEvaluation.envelope.charge) : ""}-`
+                      : ""}{" "}
+                  · 最强峰 {hrmsEvaluation.envelope.mostAbundantMz.toFixed(5)} · 平均分子量{" "}
+                  {hrmsEvaluation.envelope.molecularWeightAverage.toFixed(3)}
+                </div>
+              </div>
+
+              <div className="spec-kpi-card">
+                <div className="spec-kpi-label">实测单同位素质量误差 (ppm Error)</div>
+                <div className="spec-kpi-value" data-testid="hrms-ppm-error-value">
+                  {hrmsEvaluation.verification &&
+                  Number.isFinite(hrmsEvaluation.verification.monoisotopicPpmError)
+                    ? `${hrmsEvaluation.verification.monoisotopicPpmError >= 0 ? "+" : ""}${hrmsEvaluation.verification.monoisotopicPpmError.toFixed(2)} ppm`
+                    : "— (可选实测峰)"}
+                </div>
+                <div className="spec-kpi-note">
+                  {hrmsEvaluation.verification && hrmsEvaluation.verification.foundMz !== null
+                    ? `实测 m/z = ${hrmsEvaluation.verification.foundMz.toFixed(5)} · Δm = ${(
+                        (hrmsEvaluation.verification.foundMz -
+                          hrmsEvaluation.verification.calcMz) *
+                        1000
+                      ).toFixed(2)} mDa`
+                    : "在上方文本框填入实测 HRMS m/z 自动核算 ppm 偏差"}
+                </div>
+              </div>
+
+              <div className="spec-kpi-card">
+                <div className="spec-kpi-label">ACS / RSC / Nature 5.0 ppm 期刊合规判定</div>
+                <div className="spec-kpi-value" data-testid="hrms-journal-rule-value">
+                  {hrmsEvaluation.verification
+                    ? hrmsEvaluation.verification.passesJournal5PpmRule
+                      ? "≤ 5.0 ppm 通过"
+                      : "> 5.0 ppm 超差"
+                    : "待输入实测 m/z"}
+                </div>
+                <div className="spec-kpi-note">
+                  {hrmsEvaluation.verification
+                    ? `判定状态: ${
+                        hrmsEvaluation.verification.verdict === "verified"
+                          ? "精确质量与同位素簇双重通过"
+                          : hrmsEvaluation.verification.verdict === "isotope_pattern_mismatch"
+                            ? "质量达标但同位素丰度比异常"
+                            : hrmsEvaluation.verification.verdict === "mass_drift_warning"
+                              ? "同位素形状吻合但需锁质量校正"
+                              : "未通过 ±5.0 ppm 投稿标准"
+                      }`
+                    : "国际化学核心期刊新化合物表征门槛 |Δm/m| ≤ 5.0 ppm"}
+                </div>
+              </div>
+
+              <div className="spec-kpi-card">
+                <div className="spec-kpi-label">同位素精细包络余弦相似度 (Cosine Similarity)</div>
+                <div className="spec-kpi-value" data-testid="hrms-cosine-value">
+                  {hrmsEvaluation.verification
+                    ? hrmsEvaluation.verification.cosineSimilarity.toFixed(4)
+                    : `理论 ${hrmsEvaluation.envelope.peaks.length} 峰`}
+                </div>
+                <div className="spec-kpi-note">
+                  {hrmsEvaluation.verification
+                    ? `已匹配 ${hrmsEvaluation.verification.matchedPeakCount} / ${hrmsEvaluation.verification.theoreticalPeakCount} 个理论同位素峰 (容差 ±${hrmsEvaluation.verification.tolerancePpm} ppm)`
+                    : `最轻同位素峰 m/z ${hrmsEvaluation.envelope.lightestIsotopologueMz.toFixed(5)}`}
+                </div>
+              </div>
+            </div>
+
+            {hrmsEvaluation.verification && (
+              <div
+                className="spec-lit-fp-feedback"
+                data-error={!hrmsEvaluation.verification.passesJournal5PpmRule}
+                data-testid="hrms-diagnostic-summary"
+                style={{ marginBottom: 12 }}
+              >
+                {hrmsEvaluation.verification.diagnosticSummary}
+              </div>
+            )}
+
+            {/* Interactive SVG Stick-Spectrum Bar Plot + Isotopologue Comparison Table */}
+            <div className="spec-two-col">
+              <div className="spec-svg-frame" data-testid="hrms-isotope-svg-container">
+                <HrmsInteractiveStickPlotSvg
+                  envelope={hrmsEvaluation.envelope}
+                  verification={hrmsEvaluation.verification}
+                  measuredPeaks={parsedMeasuredHrmsPeaks}
+                  selectedIdx={selectedHrmsPeakIdx}
+                  onSelectIdx={setSelectedHrmsPeakIdx}
+                />
+              </div>
+
+              <div className="spec-table-wrap">
+                <table className="spec-table" data-testid="hrms-peaks-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>理论 m/z</th>
+                      <th>理论丰度 %</th>
+                      <th>天然概率</th>
+                      <th>实测 m/z</th>
+                      <th>实测 %</th>
+                      <th>误差 (ppm)</th>
+                      <th>核验</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(hrmsEvaluation.verification
+                      ? hrmsEvaluation.verification.matchedClusterPeaks
+                          .map((row, idx) => ({
+                            idx,
+                            calcMz: row.calcMz,
+                            calcRel: row.calcRelativeIntensity,
+                            prob: row.probability,
+                            foundMz: row.foundMz,
+                            foundRel: row.foundNormalizedIntensity,
+                            ppmError: row.ppmError,
+                            matched: row.matched,
+                          }))
+                          .filter((row) => row.calcRel >= 0.05 || row.matched)
+                      : hrmsEvaluation.envelope.peaks
+                          .map((pk, idx) => ({
+                            idx,
+                            calcMz: pk.mz,
+                            calcRel: pk.relativeIntensity,
+                            prob: pk.probability,
+                            foundMz: null,
+                            foundRel: 0,
+                            ppmError: null,
+                            matched: false,
+                          }))
+                          .filter((row) => row.calcRel >= 0.05)
+                    ).map((row) => {
+                      const isMono =
+                        Math.abs(row.calcMz - hrmsEvaluation.envelope!.monoisotopicMz) < 0.0025;
+                      const absPpm = row.ppmError !== null ? Math.abs(row.ppmError) : null;
+                      const badgeCls =
+                        absPpm === null
+                          ? "spec-badge spec-badge-blue"
+                          : absPpm <= HRMS_JOURNAL_5PPM_LIMIT
+                            ? "spec-badge spec-badge-green"
+                            : "spec-badge spec-badge-warn";
+                      return (
+                        <tr
+                          key={`${row.idx}-${row.calcMz.toFixed(5)}`}
+                          data-selected={row.idx === selectedHrmsPeakIdx}
+                          style={{ cursor: "pointer" }}
+                          onClick={() => setSelectedHrmsPeakIdx(row.idx)}
+                        >
+                          <td>
+                            <strong>#{row.idx + 1}</strong>
+                            {isMono && (
+                              <span
+                                className="spec-badge spec-badge-blue"
+                                style={{ marginLeft: 5 }}
+                              >
+                                M₀
+                              </span>
+                            )}
+                          </td>
+                          <td>{row.calcMz.toFixed(5)}</td>
+                          <td>
+                            <strong>{row.calcRel.toFixed(2)}%</strong>
+                          </td>
+                          <td>{(row.prob * 100).toFixed(3)}%</td>
+                          <td>{row.foundMz !== null ? row.foundMz.toFixed(5) : "—"}</td>
+                          <td>{row.matched ? `${row.foundRel.toFixed(2)}%` : "—"}</td>
+                          <td>
+                            {row.ppmError !== null
+                              ? `${row.ppmError >= 0 ? "+" : ""}${row.ppmError.toFixed(2)}`
+                              : "—"}
+                          </td>
+                          <td>
+                            <span className={badgeCls}>
+                              {absPpm === null
+                                ? hrmsEvaluation.verification
+                                  ? "未检出"
+                                  : "理论峰"
+                                : absPpm <= HRMS_JOURNAL_5PPM_LIMIT
+                                  ? "≤ 5.0 ppm"
+                                  : `>${HRMS_JOURNAL_5PPM_LIMIT.toFixed(0)} ppm`}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
     </section>
+  );
+}
+
+function HrmsInteractiveStickPlotSvg({
+  envelope,
+  verification,
+  measuredPeaks,
+  selectedIdx,
+  onSelectIdx,
+}: {
+  readonly envelope: SimulatedIsotopeEnvelope;
+  readonly verification: HrmsFormulaVerificationResult | null;
+  readonly measuredPeaks: readonly MeasuredHrmsPeak[];
+  readonly selectedIdx: number;
+  readonly onSelectIdx: (idx: number) => void;
+}) {
+  const width = 840;
+  const height = 286;
+  const padL = 60;
+  const padR = 24;
+  const padT = 40;
+  const padB = 42;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const indexedTheo = envelope.peaks
+    .map((pk, idx) => ({ pk, idx }))
+    .filter(({ pk }) => pk.relativeIntensity >= 0.05);
+  const displayTheo =
+    indexedTheo.length > 0
+      ? indexedTheo
+      : envelope.peaks.slice(0, 12).map((pk, idx) => ({ pk, idx }));
+
+  if (displayTheo.length === 0) {
+    return <svg viewBox={`0 0 ${width} ${height}`} />;
+  }
+
+  let minMz = displayTheo[0]!.pk.mz;
+  let maxMz = displayTheo[displayTheo.length - 1]!.pk.mz;
+  for (const mp of measuredPeaks) {
+    if (Math.abs(mp.mz - envelope.monoisotopicMz) <= 25) {
+      if (mp.mz < minMz) minMz = mp.mz;
+      if (mp.mz > maxMz) maxMz = mp.mz;
+    }
+  }
+  const rawSpan = Math.max(maxMz - minMz, 1.6);
+  const padMz = Math.max(0.75, rawSpan * 0.16);
+  const xMin = minMz - padMz;
+  const xMax = maxMz + padMz;
+  const xSpan = Math.max(xMax - xMin, 1e-6);
+
+  const mapX = (mz: number): number => padL + ((mz - xMin) / xSpan) * plotW;
+  const mapY = (relPct: number): number =>
+    padT + plotH - (Math.max(0, Math.min(108, relPct)) / 108) * plotH;
+  const baseY = mapY(0);
+
+  const hasMeasured = measuredPeaks.length > 0;
+  const maxMeasRaw = measuredPeaks.reduce((m, p) => (p.intensity > m ? p.intensity : m), 0);
+  const theoOffset = hasMeasured ? -2.8 : 0;
+  const measOffset = 2.8;
+
+  const activeEntry =
+    displayTheo.find((item) => item.idx === selectedIdx) ?? displayTheo[0]!;
+  const activeMatch = verification?.matchedClusterPeaks[activeEntry.idx];
+
+  const adductLabel =
+    envelope.adduct ??
+    (envelope.charge > 0
+      ? `[M]${envelope.charge > 1 ? envelope.charge : ""}+`
+      : envelope.charge < 0
+        ? `[M]${Math.abs(envelope.charge) > 1 ? Math.abs(envelope.charge) : ""}-`
+        : "[M]");
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-label={`IUPAC HRMS 同位素棒状质谱对比图 ${envelope.formula} ${adductLabel}`}
+    >
+      <rect width={width} height={height} fill="#ffffff" rx={10} />
+      <text x={padL} y={20} fontSize={12.2} fontWeight={700} fill="#0f172a">
+        {envelope.formula} {adductLabel} (离子 [{envelope.ionFormula}]) · 单同位素 m/z ={" "}
+        {envelope.monoisotopicMz.toFixed(5)}
+      </text>
+      <text x={width - padR} y={20} textAnchor="end" fontSize={10.8} fill="#475569">
+        {hasMeasured
+          ? "蓝棒: IUPAC 理论同位素簇 / 绿·橙棒: 实测 HRMS 质谱峰 (点击谱峰查看精细误差)"
+          : "蓝棒: IUPAC 理论精细同位素簇 (点击谱峰查看天然丰度)"}
+      </text>
+
+      {/* Active Peak Callout Subtitle */}
+      <text x={padL} y={34} fontSize={10.5} fill="#1e40af">
+        选中峰 #{activeEntry.idx + 1}: 理论 m/z {activeEntry.pk.mz.toFixed(5)} (
+        {activeEntry.pk.relativeIntensity.toFixed(2)}%, 概率{" "}
+        {(activeEntry.pk.probability * 100).toFixed(3)}%)
+        {activeMatch && activeMatch.foundMz !== null && activeMatch.ppmError !== null
+          ? ` · 实测 m/z ${activeMatch.foundMz.toFixed(5)} (${activeMatch.foundNormalizedIntensity.toFixed(2)}%) · Δ = ${activeMatch.ppmError >= 0 ? "+" : ""}${activeMatch.ppmError.toFixed(2)} ppm`
+          : ""}
+      </text>
+
+      {/* Horizontal Y Gridlines */}
+      {[0, 25, 50, 75, 100].map((pct) => {
+        const py = mapY(pct);
+        return (
+          <g key={`y-${pct}`}>
+            <line
+              x1={padL}
+              y1={py}
+              x2={padL + plotW}
+              y2={py}
+              stroke="#e2e8f0"
+              strokeDasharray="3 3"
+            />
+            <text
+              x={padL - 8}
+              y={py + 3.5}
+              textAnchor="end"
+              fontSize={10.5}
+              fill="#475569"
+            >
+              {pct}%
+            </text>
+          </g>
+        );
+      })}
+
+      {/* X Ticks */}
+      {Array.from({ length: 6 }, (_, i) => {
+        const frac = i / 5;
+        const mzVal = xMin + frac * xSpan;
+        const px = padL + frac * plotW;
+        return (
+          <g key={`x-${i}`}>
+            <line
+              x1={px}
+              y1={padT}
+              x2={px}
+              y2={baseY}
+              stroke="#f1f5f9"
+              strokeDasharray="3 3"
+            />
+            <line x1={px} y1={baseY} x2={px} y2={baseY + 4} stroke="#64748b" />
+            <text
+              x={px}
+              y={baseY + 17}
+              textAnchor="middle"
+              fontSize={10.5}
+              fill="#475569"
+            >
+              {mzVal.toFixed(2)}
+            </text>
+          </g>
+        );
+      })}
+
+      <rect x={padL} y={padT} width={plotW} height={plotH} fill="none" stroke="#cbd5e1" />
+      <line
+        x1={padL}
+        y1={baseY}
+        x2={padL + plotW}
+        y2={baseY}
+        stroke="#64748b"
+        strokeWidth={1.1}
+      />
+
+      {/* Selected Isotopologue Highlight Band */}
+      <rect
+        x={mapX(activeEntry.pk.mz) - 9}
+        y={padT + 1}
+        width={18}
+        height={plotH - 2}
+        fill="#2563eb"
+        fillOpacity={0.09}
+        rx={4}
+      />
+
+      {/* Theoretical IUPAC Isotope Stick Bars */}
+      {displayTheo.map(({ pk, idx }) => {
+        const sx = mapX(pk.mz) + theoOffset;
+        const sy = mapY(pk.relativeIntensity);
+        const isSelected = idx === activeEntry.idx;
+        const showLabel =
+          isSelected ||
+          pk.relativeIntensity >= 5.0 ||
+          Math.abs(pk.mz - envelope.monoisotopicMz) < 0.002;
+        return (
+          <g
+            key={`theo-${idx}`}
+            style={{ cursor: "pointer" }}
+            onClick={() => onSelectIdx(idx)}
+            onMouseEnter={() => onSelectIdx(idx)}
+          >
+            <line
+              x1={sx}
+              y1={baseY}
+              x2={sx}
+              y2={padT}
+              stroke="transparent"
+              strokeWidth={14}
+            />
+            <line
+              x1={sx}
+              y1={baseY}
+              x2={sx}
+              y2={sy}
+              stroke={isSelected ? "#1d4ed8" : "#2563eb"}
+              strokeWidth={isSelected ? 4.2 : 3.2}
+              strokeLinecap="round"
+            />
+            <circle
+              cx={sx}
+              cy={sy}
+              r={isSelected ? 3.8 : 2.9}
+              fill={isSelected ? "#1d4ed8" : "#2563eb"}
+            />
+            {showLabel && (
+              <text
+                x={sx}
+                y={Math.max(padT + 11, sy - 7)}
+                textAnchor="middle"
+                fontSize={9.8}
+                fontWeight={isSelected ? 700 : 600}
+                fill="#1d4ed8"
+              >
+                {pk.mz.toFixed(4)}
+              </text>
+            )}
+          </g>
+        );
+      })}
+
+      {/* Optional Measured HRMS Stick Bars */}
+      {hasMeasured &&
+        measuredPeaks
+          .filter((mp) => mp.mz >= xMin && mp.mz <= xMax)
+          .map((mp, mIdx) => {
+            const normPct = maxMeasRaw > 0 ? (mp.intensity / maxMeasRaw) * 100 : 0;
+            const sx = mapX(mp.mz) + measOffset;
+            const sy = mapY(normPct);
+            const matchedRow = verification?.matchedClusterPeaks.find(
+              (row) => row.foundMz !== null && Math.abs(row.foundMz - mp.mz) < 0.005,
+            );
+            const stickColor =
+              matchedRow && matchedRow.ppmError !== null
+                ? Math.abs(matchedRow.ppmError) <= HRMS_JOURNAL_5PPM_LIMIT
+                  ? "#059669"
+                  : "#d97706"
+                : "#dc2626";
+            return (
+              <g key={`meas-${mIdx}-${mp.mz.toFixed(5)}`}>
+                <line
+                  x1={sx}
+                  y1={baseY}
+                  x2={sx}
+                  y2={sy}
+                  stroke={stickColor}
+                  strokeWidth={3.0}
+                  strokeLinecap="round"
+                />
+                <circle cx={sx} cy={sy} r={2.7} fill={stickColor} />
+              </g>
+            );
+          })}
+
+      <text
+        x={16}
+        y={padT + plotH * 0.5}
+        transform={`rotate(-90 16 ${(padT + plotH * 0.5).toFixed(1)})`}
+        textAnchor="middle"
+        fontSize={11}
+        fill="#334155"
+      >
+        Relative Intensity (%)
+      </text>
+      <text
+        x={padL + plotW * 0.5}
+        y={height - 7}
+        textAnchor="middle"
+        fontSize={11.5}
+        fontWeight={600}
+        fill="#334155"
+      >
+        m/z (Da/e)
+      </text>
+    </svg>
   );
 }

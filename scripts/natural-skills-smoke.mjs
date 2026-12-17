@@ -74,6 +74,7 @@ export async function auditNaturalSkills(env) {
   await test("structure","计算轨迹的 RMSD 和回转半径","analyze_molecule",{id:id("molecules"),mode:"trajectory"},/points/);
   await test("wavefunction","计算当前网格沿 Z 轴的平面平均","analyze_volume",{id:id("wavefunction"),axis:2},/results/);
   await test("literature","请核验 DOI "+doi,"paper_verify_doi",{dois:[doi]},/qaprobe/i);
+  await test("lookup", "通过公开学术接口查阅并核验 QA probe 论文", "public_paper_lookup", { query: "QA probe" }, /qaprobe/i);
   await test("preview","列出所有文献文件夹","list_literature_folders");
   await test("knowledge","查看当前知识网络","read_knowledge");
   await test("model","检查三维建模能力","modeling_tool");
@@ -99,6 +100,6 @@ export async function auditNaturalSkills(env) {
   passed.add("research");
   await fresh();await send("请帮我打开设置");await has(".settings-footer");
   passed.add("settings");
-  assert.equal(passed.size,21);
+  assert.equal(passed.size,22);
   console.log("NATURAL SKILLS",passed.size,"routes verified",Array.from(passed).join(","));
 }

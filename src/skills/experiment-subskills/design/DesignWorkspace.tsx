@@ -16,6 +16,10 @@ import {
   type DesignAIAdapter,
 } from "../../../shared/unified-skills/doe-engine";
 import type {
+  StoichiometryReagentInput,
+  StoichiometryReagentRole,
+} from "../../../shared/scientific-engines/stoichiometryWeighing";
+import type {
   DesignFactor,
   DesignMatrixRow,
   DesignPlanPayload,
@@ -26,6 +30,7 @@ import type {
   ReagentSpec,
 } from "../../../shared/unified-skills/types";
 import { loadProjectDesigns, persistDesignToProjectStore } from "./executor";
+import { GreenStoichiometryPanel } from "./GreenStoichiometryPanel";
 import "./design.css";
 
 export interface DesignWorkspaceProps {
@@ -517,6 +522,81 @@ export function DesignWorkspace({
 
   const factorX = plan.factors.find((f) => f.key === scatterXKey) ?? plan.factors[0];
   const factorY = plan.factors.find((f) => f.key === scatterYKey) ?? plan.factors[1] ?? plan.factors[0];
+
+  const doeSyncedWeighingReagents = useMemo<ReadonlyArray<StoichiometryReagentInput>>(() => {
+    const mapDoeRole = (role: ReagentSpec["role"]): StoichiometryReagentRole => {
+      switch (role) {
+        case "substrate":
+          return "limiting_substrate";
+        case "reagent":
+          return "reactant";
+        case "catalyst":
+          return "catalyst";
+        case "ligand":
+          return "ligand";
+        case "solvent":
+          return "solvent";
+        default:
+          return "base_additive";
+      }
+    };
+
+    const refScale =
+      Number.isFinite(plan.referenceScaleMmol) && plan.referenceScaleMmol > 0
+        ? plan.referenceScaleMmol
+        : 0.2;
+    const totalVolMl =
+      plan.totalVolumeUl && plan.totalVolumeUl > 0 ? plan.totalVolumeUl / 1000 : 2.0;
+    const defaultSolventM = Math.max(0.01, Number((refScale / totalVolMl).toFixed(4)));
+
+    return plan.reagents.map((r): StoichiometryReagentInput => {
+      const mappedRole = mapDoeRole(r.role);
+      const safeEq = Number.isFinite(r.equivalents) && r.equivalents > 0 ? r.equivalents : 1.0;
+
+      if (r.role === "solvent") {
+        return {
+          name: r.name || r.code,
+          role: "solvent",
+          phase: "solvent",
+          solventConcentrationM: defaultSolventM,
+        };
+      }
+      if (r.stockConcentrationM && r.stockConcentrationM > 0) {
+        return {
+          name: r.name || r.code,
+          role: mappedRole,
+          phase: "stock_solution",
+          equivalents: safeEq,
+          ...(r.molecularWeight && r.molecularWeight > 0
+            ? { molecularWeightGPerMol: r.molecularWeight }
+            : {}),
+          molarityMolPerL: r.stockConcentrationM,
+          purityPercent: 99,
+        };
+      }
+      if (r.densityGPerMl && r.densityGPerMl > 0) {
+        return {
+          name: r.name || r.code,
+          role: mappedRole,
+          phase: "neat_liquid",
+          equivalents: safeEq,
+          molecularWeightGPerMol:
+            r.molecularWeight && r.molecularWeight > 0 ? r.molecularWeight : 100,
+          densityGPerMl: r.densityGPerMl,
+          purityPercent: 99,
+        };
+      }
+      return {
+        name: r.name || r.code,
+        role: mappedRole,
+        phase: "solid",
+        equivalents: safeEq,
+        molecularWeightGPerMol:
+          r.molecularWeight && r.molecularWeight > 0 ? r.molecularWeight : 126.11,
+        purityPercent: 98,
+      };
+    });
+  }, [plan.reagents, plan.referenceScaleMmol, plan.totalVolumeUl]);
 
   return (
     <div className="design-workspace" data-testid="design-workspace">
@@ -1580,6 +1660,22 @@ export function DesignWorkspace({
           <pre className="design-sop-pre">{plan.sopMarkdown}</pre>
         )}
       </section>
+
+      {/* Collapsible CHEM21 Green Chemistry Radar & Stoichiometry Bench Weighing Sheet */}
+      <details
+        className="focus-details design-card"
+        open
+        data-testid="design-green-stoichiometry-collapsible"
+      >
+        <summary>
+          CHEM21 绿色化学计量雷达与实验台称量移液单 · 纯度/密度折算与放大预警
+        </summary>
+        <GreenStoichiometryPanel
+          projectTitle={plan.title}
+          syncSourceReagents={doeSyncedWeighingReagents}
+          syncSourceScaleMmol={plan.referenceScaleMmol}
+        />
+      </details>
     </div>
   );
 }

@@ -309,8 +309,8 @@ async function desktop() {
   assert.deepEqual(await frame(), initialFrame);
   assert(await run(() => !document.querySelector(".quick-find") && !!document.querySelector(".conversation-main")));
   const toolIdList = await run(() => Array.from(document.querySelectorAll("#sidebar-tools [data-tool]"), el => el.dataset.tool));
-  assert.equal(new Set(toolIdList).size, 21);
-  assert.equal(toolIdList.length, 21);
+  assert.equal(new Set(toolIdList).size, 22);
+  assert.equal(toolIdList.length, 22);
   await pickTool("design");
   await has('[data-testid="guided-design"]');
   await snapshot("guided-design");
@@ -375,7 +375,7 @@ async function desktop() {
   await has('.illuminate-shell[data-navigation="expanded"]');
   await wait(async () => (await frame())[0][2] === initialFrame[0][2], "expanded rail settled");
   assert.deepEqual(await frame(), initialFrame);
-  console.log("PASS 21 tools, independent search, design and HPLC, stable wide and compact sidebar");
+  console.log("PASS 22 tools, independent search, design and HPLC, stable wide and compact sidebar");
 
   await run(()=>window.dispatchEvent(new KeyboardEvent("keydown",{ctrlKey:true,key:"k",cancelable:true})));
   await input(".quick-find input","HPLC");

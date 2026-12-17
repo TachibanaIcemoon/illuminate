@@ -10,14 +10,241 @@ import {
   type GreenChemistryGrade,
   type ReactionHeatingMode,
 } from "../../../shared/scientific-engines/greenChemistryMetrics";
+import {
+  computeStoichiometryWeighingSheet,
+  formatWeighingSheetCsv,
+  formatWeighingSheetMarkdown,
+  type StoichiometryReagentInput,
+  type StoichiometryReagentPhase,
+  type StoichiometryReagentRole,
+  type StoichiometryWeighingSheet,
+} from "../../../shared/scientific-engines/stoichiometryWeighing";
 import "./design.css";
 
 export interface GreenStoichiometryPanelProps {
   readonly initialInput?: GreenChemistryEvaluationInput;
   readonly projectTitle?: string;
+  readonly syncSourceReagents?: ReadonlyArray<StoichiometryReagentInput>;
+  readonly syncSourceScaleMmol?: number;
   readonly onEvaluationChange?: (result: GreenChemistryEvaluationResult) => void;
+  readonly onWeighingSheetChange?: (sheet: StoichiometryWeighingSheet) => void;
   readonly onExportMarkdown?: (markdown: string, filename: string) => void;
+  readonly onExportWeighingMarkdown?: (markdown: string, filename: string) => void;
+  readonly onExportWeighingCsv?: (csv: string, filename: string) => void;
 }
+
+interface EditableWeighingReagentRow {
+  id: string;
+  name: string;
+  role: StoichiometryReagentRole;
+  phase: StoichiometryReagentPhase;
+  equivalents: number;
+  molecularWeightGPerMol: number;
+  purityPercent: number;
+  densityGPerMl: number;
+  molarityMolPerL: number;
+  solventConcentrationM: number;
+}
+
+const WEIGHING_SCALE_PRESETS: ReadonlyArray<{
+  readonly multiplier: number;
+  readonly label: string;
+  readonly tone?: "warn";
+}> = [
+  { multiplier: 0.2, label: "0.2× 微量筛选" },
+  { multiplier: 1, label: "1× 标准" },
+  { multiplier: 5, label: "5× 克级放大" },
+  { multiplier: 20, label: "20× 放大预警", tone: "warn" },
+];
+
+const WEIGHING_ROLE_OPTIONS: ReadonlyArray<{
+  readonly value: StoichiometryReagentRole;
+  readonly label: string;
+}> = [
+  { value: "limiting_substrate", label: "限量底物 (Limiting)" },
+  { value: "reactant", label: "反应物 (Reactant)" },
+  { value: "catalyst", label: "催化剂 (Catalyst)" },
+  { value: "ligand", label: "配体 (Ligand)" },
+  { value: "base_additive", label: "碱/添加剂 (Base/Add.)" },
+  { value: "solvent", label: "反应溶剂 (Solvent)" },
+];
+
+const WEIGHING_PHASE_OPTIONS: ReadonlyArray<{
+  readonly value: StoichiometryReagentPhase;
+  readonly label: string;
+}> = [
+  { value: "solid", label: "固体 (Solid · mg/g)" },
+  { value: "neat_liquid", label: "纯液体 (Neat · ρ→μL)" },
+  { value: "stock_solution", label: "母液 (Stock · M→μL)" },
+  { value: "solvent", label: "溶剂 (Solvent · M→mL)" },
+];
+
+const PRESET_WEIGHING_REAGENTS: Readonly<
+  Record<string, readonly EditableWeighingReagentRow[]>
+> = {
+  "hmf-dff-green": [
+    {
+      id: "w-hmf",
+      name: "5-Hydroxymethylfurfural (HMF)",
+      role: "limiting_substrate",
+      phase: "solid",
+      equivalents: 1.0,
+      molecularWeightGPerMol: 126.11,
+      purityPercent: 98.0,
+      densityGPerMl: 1.21,
+      molarityMolPerL: 0.5,
+      solventConcentrationM: 0.5,
+    },
+    {
+      id: "w-cu-stock",
+      name: "Cu(OTf)2 催化母液 (in EtOAc)",
+      role: "catalyst",
+      phase: "stock_solution",
+      equivalents: 0.05,
+      molecularWeightGPerMol: 361.68,
+      purityPercent: 98.0,
+      densityGPerMl: 1.0,
+      molarityMolPerL: 0.1,
+      solventConcentrationM: 0.5,
+    },
+    {
+      id: "w-tempo",
+      name: "TEMPO 助催化剂",
+      role: "catalyst",
+      phase: "solid",
+      equivalents: 0.05,
+      molecularWeightGPerMol: 156.25,
+      purityPercent: 98.0,
+      densityGPerMl: 1.0,
+      molarityMolPerL: 0.1,
+      solventConcentrationM: 0.5,
+    },
+    {
+      id: "w-nmi",
+      name: "N-Methylimidazole (NMI)",
+      role: "ligand",
+      phase: "neat_liquid",
+      equivalents: 0.1,
+      molecularWeightGPerMol: 82.1,
+      purityPercent: 99.0,
+      densityGPerMl: 1.03,
+      molarityMolPerL: 0.2,
+      solventConcentrationM: 0.5,
+    },
+    {
+      id: "w-etoac",
+      name: "EtOAc (反应主溶剂)",
+      role: "solvent",
+      phase: "solvent",
+      equivalents: 1.0,
+      molecularWeightGPerMol: 88.11,
+      purityPercent: 99.8,
+      densityGPerMl: 0.902,
+      molarityMolPerL: 1.0,
+      solventConcentrationM: 0.5,
+    },
+  ],
+  "diels-alder-water": [
+    {
+      id: "w-diene",
+      name: "Furfuryl Diene",
+      role: "limiting_substrate",
+      phase: "neat_liquid",
+      equivalents: 1.0,
+      molecularWeightGPerMol: 68.07,
+      purityPercent: 99.0,
+      densityGPerMl: 0.93,
+      molarityMolPerL: 1.0,
+      solventConcentrationM: 1.0,
+    },
+    {
+      id: "w-maleic",
+      name: "Maleic Anhydride",
+      role: "reactant",
+      phase: "solid",
+      equivalents: 1.05,
+      molecularWeightGPerMol: 98.1,
+      purityPercent: 99.0,
+      densityGPerMl: 1.48,
+      molarityMolPerL: 0.5,
+      solventConcentrationM: 1.0,
+    },
+    {
+      id: "w-water",
+      name: "Water (H2O 水相介质)",
+      role: "solvent",
+      phase: "solvent",
+      equivalents: 1.0,
+      molecularWeightGPerMol: 18.02,
+      purityPercent: 100.0,
+      densityGPerMl: 0.998,
+      molarityMolPerL: 1.0,
+      solventConcentrationM: 1.0,
+    },
+  ],
+  "amide-dmf-legacy": [
+    {
+      id: "w-acid",
+      name: "Benzoic Acid",
+      role: "limiting_substrate",
+      phase: "solid",
+      equivalents: 1.0,
+      molecularWeightGPerMol: 122.12,
+      purityPercent: 99.5,
+      densityGPerMl: 1.27,
+      molarityMolPerL: 0.5,
+      solventConcentrationM: 0.125,
+    },
+    {
+      id: "w-amine",
+      name: "Benzylamine",
+      role: "reactant",
+      phase: "neat_liquid",
+      equivalents: 1.2,
+      molecularWeightGPerMol: 107.15,
+      purityPercent: 99.0,
+      densityGPerMl: 0.981,
+      molarityMolPerL: 0.5,
+      solventConcentrationM: 0.125,
+    },
+    {
+      id: "w-hatu",
+      name: "HATU 缩合活化剂",
+      role: "reactant",
+      phase: "solid",
+      equivalents: 1.2,
+      molecularWeightGPerMol: 380.23,
+      purityPercent: 98.0,
+      densityGPerMl: 1.0,
+      molarityMolPerL: 0.2,
+      solventConcentrationM: 0.125,
+    },
+    {
+      id: "w-dipea",
+      name: "DIPEA (iPr2NEt)",
+      role: "base_additive",
+      phase: "neat_liquid",
+      equivalents: 2.5,
+      molecularWeightGPerMol: 129.24,
+      purityPercent: 99.0,
+      densityGPerMl: 0.742,
+      molarityMolPerL: 1.0,
+      solventConcentrationM: 0.125,
+    },
+    {
+      id: "w-dmf",
+      name: "DMF (反应溶剂)",
+      role: "solvent",
+      phase: "solvent",
+      equivalents: 1.0,
+      molecularWeightGPerMol: 73.09,
+      purityPercent: 99.8,
+      densityGPerMl: 0.944,
+      molarityMolPerL: 1.0,
+      solventConcentrationM: 0.125,
+    },
+  ],
+};
 
 interface EditableReactantRow {
   id: string;
@@ -294,6 +521,143 @@ function triggerMarkdownDownload(filename: string, content: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 500);
 }
 
+function triggerCsvDownload(filename: string, csvWithBom: string): void {
+  if (typeof document === "undefined") return;
+  const blob = new Blob([csvWithBom], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
+}
+
+function toEditableWeighingRow(
+  input: StoichiometryReagentInput,
+  idx: number,
+): EditableWeighingReagentRow {
+  const resolvedEq =
+    input.equivalents !== undefined
+      ? input.equivalents
+      : input.molPercent !== undefined
+        ? input.molPercent / 100
+        : 1.0;
+  return {
+    id: `sync-w-${idx}-${input.name}`,
+    name: input.name,
+    role: input.role,
+    phase: input.phase,
+    equivalents: resolvedEq > 0 ? resolvedEq : 1.0,
+    molecularWeightGPerMol:
+      input.molecularWeightGPerMol && input.molecularWeightGPerMol > 0
+        ? input.molecularWeightGPerMol
+        : 120.0,
+    purityPercent:
+      input.purityPercent && input.purityPercent > 0 && input.purityPercent <= 100
+        ? input.purityPercent
+        : 99.0,
+    densityGPerMl:
+      input.densityGPerMl && input.densityGPerMl > 0 ? input.densityGPerMl : 1.0,
+    molarityMolPerL:
+      input.molarityMolPerL && input.molarityMolPerL > 0
+        ? input.molarityMolPerL
+        : 0.2,
+    solventConcentrationM:
+      input.solventConcentrationM && input.solventConcentrationM > 0
+        ? input.solventConcentrationM
+        : 0.5,
+  };
+}
+
+function sanitizeWeighingReagent(
+  row: EditableWeighingReagentRow,
+  idx: number,
+): StoichiometryReagentInput {
+  const safeName = row.name.trim() || `试剂 ${idx + 1}`;
+  const safePurity = Math.min(
+    100,
+    Math.max(
+      0.1,
+      Number.isFinite(row.purityPercent) && row.purityPercent > 0
+        ? row.purityPercent
+        : 100,
+    ),
+  );
+  const safeEq = Math.max(
+    0.0001,
+    Number.isFinite(row.equivalents) && row.equivalents > 0
+      ? row.equivalents
+      : 1.0,
+  );
+  const safeMw = Math.max(
+    0.1,
+    Number.isFinite(row.molecularWeightGPerMol) && row.molecularWeightGPerMol > 0
+      ? row.molecularWeightGPerMol
+      : 100.0,
+  );
+
+  if (row.phase === "solvent") {
+    const safeConcM = Math.max(
+      0.001,
+      Number.isFinite(row.solventConcentrationM) && row.solventConcentrationM > 0
+        ? row.solventConcentrationM
+        : 0.5,
+    );
+    return {
+      name: safeName,
+      role: row.role,
+      phase: "solvent",
+      purityPercent: safePurity,
+      solventConcentrationM: safeConcM,
+    };
+  }
+
+  if (row.phase === "stock_solution") {
+    const safeMolarity = Math.max(
+      0.0001,
+      Number.isFinite(row.molarityMolPerL) && row.molarityMolPerL > 0
+        ? row.molarityMolPerL
+        : 0.1,
+    );
+    return {
+      name: safeName,
+      role: row.role,
+      phase: "stock_solution",
+      equivalents: safeEq,
+      molecularWeightGPerMol: safeMw,
+      purityPercent: safePurity,
+      molarityMolPerL: safeMolarity,
+    };
+  }
+
+  if (row.phase === "neat_liquid") {
+    const safeDensity = Math.max(
+      0.05,
+      Number.isFinite(row.densityGPerMl) && row.densityGPerMl > 0
+        ? row.densityGPerMl
+        : 1.0,
+    );
+    return {
+      name: safeName,
+      role: row.role,
+      phase: "neat_liquid",
+      equivalents: safeEq,
+      molecularWeightGPerMol: safeMw,
+      purityPercent: safePurity,
+      densityGPerMl: safeDensity,
+    };
+  }
+
+  return {
+    name: safeName,
+    role: row.role,
+    phase: "solid",
+    equivalents: safeEq,
+    molecularWeightGPerMol: safeMw,
+    purityPercent: safePurity,
+  };
+}
+
 interface RadarAxisPoint {
   readonly key: string;
   readonly shortLabel: string;
@@ -400,8 +764,13 @@ function buildRadarGeometry(
 export function GreenStoichiometryPanel({
   initialInput,
   projectTitle,
+  syncSourceReagents,
+  syncSourceScaleMmol,
   onEvaluationChange,
+  onWeighingSheetChange,
   onExportMarkdown,
+  onExportWeighingMarkdown,
+  onExportWeighingCsv,
 }: GreenStoichiometryPanelProps): React.ReactElement {
   const defaultPreset = GREEN_CHEMISTRY_PRESETS[0];
 
@@ -476,6 +845,15 @@ export function GreenStoichiometryPanel({
   const [showMarkdownPreview, setShowMarkdownPreview] = useState<boolean>(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
+  // Stoichiometry Bench Weighing Sheet interactive state (default 1.0 mmol, 1x scale)
+  const [limitingSubstrateMmol, setLimitingSubstrateMmol] = useState<number>(1.0);
+  const [scaleMultiplier, setScaleMultiplier] = useState<number>(1.0);
+  const [weighingReagents, setWeighingReagents] = useState<EditableWeighingReagentRow[]>(
+    () => [...PRESET_WEIGHING_REAGENTS["hmf-dff-green"]],
+  );
+  const [showWeighingMarkdownPreview, setShowWeighingMarkdownPreview] =
+    useState<boolean>(false);
+
   const evaluation = useMemo<GreenChemistryEvaluationResult>(() => {
     const result = evaluateGreenChemistryMetrics({
       reactionTitle,
@@ -544,6 +922,43 @@ export function GreenStoichiometryPanel({
     [evaluation],
   );
 
+  const weighingSheet = useMemo<StoichiometryWeighingSheet>(() => {
+    const safeLimitingMmol =
+      Number.isFinite(limitingSubstrateMmol) && limitingSubstrateMmol > 0
+        ? limitingSubstrateMmol
+        : 1.0;
+    const safeMultiplier =
+      Number.isFinite(scaleMultiplier) && scaleMultiplier > 0
+        ? scaleMultiplier
+        : 1.0;
+    const sanitizedReagents =
+      weighingReagents.length > 0
+        ? weighingReagents.map((row, idx) => sanitizeWeighingReagent(row, idx))
+        : PRESET_WEIGHING_REAGENTS["hmf-dff-green"].map((row, idx) =>
+            sanitizeWeighingReagent(row, idx),
+          );
+    return computeStoichiometryWeighingSheet({
+      title: `${reactionTitle || "实验方案"} · 实验台称量移液单`,
+      limitingSubstrateMmol: safeLimitingMmol,
+      scaleMultiplier: safeMultiplier,
+      reagents: sanitizedReagents,
+    });
+  }, [reactionTitle, limitingSubstrateMmol, scaleMultiplier, weighingReagents]);
+
+  useEffect(() => {
+    onWeighingSheetChange?.(weighingSheet);
+  }, [weighingSheet, onWeighingSheetChange]);
+
+  const weighingMarkdown = useMemo(
+    () => formatWeighingSheetMarkdown(weighingSheet),
+    [weighingSheet],
+  );
+
+  const weighingCsv = useMemo(
+    () => formatWeighingSheetCsv(weighingSheet),
+    [weighingSheet],
+  );
+
   const applyPreset = (preset: GreenPresetOption): void => {
     setActivePresetId(preset.id);
     setReactionTitle(preset.reactionTitle);
@@ -561,6 +976,10 @@ export function GreenStoichiometryPanel({
     setCatalystLoadingMolPercent(preset.catalystLoadingMolPercent);
     setCatalystRecyclable(preset.catalystRecyclable);
     setReactants([...preset.reactants]);
+    const presetWeighing = PRESET_WEIGHING_REAGENTS[preset.id];
+    if (presetWeighing) {
+      setWeighingReagents([...presetWeighing]);
+    }
     setExportNotice(null);
   };
 
@@ -614,6 +1033,95 @@ export function GreenStoichiometryPanel({
     if (reactants.length <= 1) return;
     setActivePresetId("");
     setReactants((prev) => prev.filter((row) => row.id !== id));
+  };
+
+  const handleUpdateWeighingReagent = (
+    id: string,
+    patch: Partial<Omit<EditableWeighingReagentRow, "id">>,
+  ): void => {
+    setWeighingReagents((prev) =>
+      prev.map((row) => {
+        if (row.id !== id) return row;
+        const next: EditableWeighingReagentRow = { ...row, ...patch };
+        if (patch.role === "solvent" && !patch.phase) {
+          next.phase = "solvent";
+        } else if (patch.phase === "solvent" && !patch.role) {
+          next.role = "solvent";
+        } else if (
+          patch.phase &&
+          patch.phase !== "solvent" &&
+          next.role === "solvent"
+        ) {
+          next.role = "reactant";
+        }
+        return next;
+      }),
+    );
+  };
+
+  const handleAddWeighingReagent = (): void => {
+    setWeighingReagents((prev) => [
+      ...prev,
+      {
+        id: `w-${Date.now()}-${prev.length + 1}`,
+        name: `试剂 ${prev.length + 1}`,
+        role: "reactant",
+        phase: "solid",
+        equivalents: 1.0,
+        molecularWeightGPerMol: 100.0,
+        purityPercent: 99.0,
+        densityGPerMl: 1.0,
+        molarityMolPerL: 0.2,
+        solventConcentrationM: 0.5,
+      },
+    ]);
+  };
+
+  const handleRemoveWeighingReagent = (id: string): void => {
+    if (weighingReagents.length <= 1) return;
+    setWeighingReagents((prev) => prev.filter((row) => row.id !== id));
+  };
+
+  const handleImportDoeReagents = (): void => {
+    if (!syncSourceReagents || syncSourceReagents.length === 0) return;
+    setWeighingReagents(
+      syncSourceReagents.map((item, idx) => toEditableWeighingRow(item, idx)),
+    );
+    if (
+      syncSourceScaleMmol !== undefined &&
+      Number.isFinite(syncSourceScaleMmol) &&
+      syncSourceScaleMmol > 0
+    ) {
+      setLimitingSubstrateMmol(syncSourceScaleMmol);
+      setScaleMultiplier(1.0);
+    }
+    setExportNotice("已从当前 DoE 实验方案同步试剂清单与基准规模至实验台称量移液单");
+  };
+
+  const handleExportWeighingMarkdown = (): void => {
+    const slug =
+      reactionTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 38) || "stoichiometry-weighing";
+    const filename = `${slug}-weighing-${weighingSheet.effectiveScaleMmol}mmol.md`;
+    triggerMarkdownDownload(filename, weighingMarkdown);
+    onExportWeighingMarkdown?.(weighingMarkdown, filename);
+    setExportNotice(`已导出实验台称量移液单 Markdown：${filename}`);
+  };
+
+  const handleExportWeighingCsv = (): void => {
+    const slug =
+      reactionTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 38) || "stoichiometry-weighing";
+    const filename = `${slug}-weighing-${weighingSheet.effectiveScaleMmol}mmol.csv`;
+    triggerCsvDownload(filename, weighingCsv);
+    onExportWeighingCsv?.(weighingCsv, filename);
+    setExportNotice(`已导出 Excel UTF-8 BOM 实验台称量移液表：${filename}`);
   };
 
   const tierStyle = TIER_META[evaluation.solventAssessment.tier];
@@ -1363,6 +1871,540 @@ export function GreenStoichiometryPanel({
           {markdownReport}
         </pre>
       ) : null}
+
+      {/* Integrated Sub-Section: Stoichiometry Auto-Balancing & Bench Weighing / Dispensing Sheet */}
+      <div
+        data-testid="stoichiometry-weighing-subsection"
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 11,
+          padding: "13px 14px",
+          borderTop: "1px solid var(--line)",
+          borderRadius: 12,
+          border: "1px solid var(--line)",
+          background: "var(--surface)",
+        }}
+      >
+        <div className="design-card-header">
+          <div className="design-title-group">
+            <div className="design-title-row">
+              <h4
+                className="design-card-title"
+                style={{ margin: 0, fontSize: 13.5 }}
+              >
+                化学计量自动配平与实验称量移液单（Stoichiometry Bench Weighing Sheet）
+              </h4>
+              <span
+                className="design-pill"
+                data-tone={weighingSheet.isExothermicScaleUp ? undefined : "green"}
+                style={
+                  weighingSheet.isExothermicScaleUp
+                    ? {
+                        color: "#b91c1c",
+                        borderColor: "rgba(201, 59, 43, 0.45)",
+                        background: "rgba(201, 59, 43, 0.14)",
+                        fontWeight: 700,
+                      }
+                    : undefined
+                }
+              >
+                有效规模 {weighingSheet.effectiveScaleMmol} mmol ({weighingSheet.scaleMultiplier}×)
+              </span>
+              {weighingSheet.effectiveOverallMolarityM !== undefined ? (
+                <span className="design-pill">
+                  总液相 {weighingSheet.totalLiquidVolumeMl.toFixed(2)} mL ·{" "}
+                  {weighingSheet.effectiveOverallMolarityM.toFixed(3)} M
+                </span>
+              ) : null}
+            </div>
+            <span className="design-card-hint">
+              支持商业纯度 (%) 折算实称质量 (mg / g)、纯液体密度 (g/mL → μL / mL)、催化母液摩尔浓度 (M → μL / mL) 及微量称量 / 放大放热安全预警
+            </span>
+          </div>
+
+          <div className="design-banner-actions">
+            {syncSourceReagents && syncSourceReagents.length > 0 ? (
+              <button
+                type="button"
+                className="design-btn design-btn-soft"
+                data-testid="sync-doe-reagents-to-weighing-btn"
+                onClick={handleImportDoeReagents}
+              >
+                导入当前 DoE 试剂表
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="design-btn"
+              data-testid="toggle-weighing-markdown-preview-btn"
+              onClick={() => setShowWeighingMarkdownPreview((prev) => !prev)}
+            >
+              {showWeighingMarkdownPreview ? "收起称量单预览" : "预览称量单 (.md)"}
+            </button>
+            <button
+              type="button"
+              className="design-btn"
+              data-testid="export-weighing-sheet-markdown-btn"
+              onClick={handleExportWeighingMarkdown}
+            >
+              导出称量单 (.md)
+            </button>
+            <button
+              type="button"
+              className="design-btn design-btn-primary"
+              data-testid="export-weighing-sheet-csv-btn"
+              onClick={handleExportWeighingCsv}
+            >
+              导出 Excel 称量表 (.csv)
+            </button>
+          </div>
+        </div>
+
+        {/* Limiting Substrate Scale & 1-Click Scale-Up/Down Presets */}
+        <div
+          className="design-controls-row"
+          style={{ alignItems: "center", justifyContent: "space-between", paddingTop: 0 }}
+        >
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: 10 }}>
+            <div className="design-field" style={{ width: 138 }}>
+              <label htmlFor="stoich-limiting-mmol">基准限量底物规模 (mmol)</label>
+              <input
+                id="stoich-limiting-mmol"
+                data-testid="stoichiometry-limiting-mmol-input"
+                className="design-input"
+                type="number"
+                min={0.01}
+                step={0.1}
+                value={limitingSubstrateMmol}
+                onChange={(e) =>
+                  setLimitingSubstrateMmol(Math.max(0.01, Number(e.target.value) || 1.0))
+                }
+              />
+            </div>
+
+            <div className="design-field" style={{ width: 108 }}>
+              <label htmlFor="stoich-scale-multiplier">放大倍率 (×)</label>
+              <input
+                id="stoich-scale-multiplier"
+                data-testid="stoichiometry-scale-multiplier-input"
+                className="design-input"
+                type="number"
+                min={0.05}
+                step={0.1}
+                value={scaleMultiplier}
+                onChange={(e) =>
+                  setScaleMultiplier(Math.max(0.05, Number(e.target.value) || 1.0))
+                }
+              />
+            </div>
+
+            <div
+              className="design-preset-bar"
+              role="group"
+              aria-label="化学计量缩放预设"
+              style={{ paddingBottom: 1 }}
+            >
+              {WEIGHING_SCALE_PRESETS.map((preset) => {
+                const isActive = Math.abs(scaleMultiplier - preset.multiplier) < 1e-6;
+                return (
+                  <button
+                    key={preset.multiplier}
+                    type="button"
+                    className="design-preset-chip"
+                    data-testid={`stoichiometry-scale-preset-${preset.multiplier}`}
+                    data-active={isActive ? "true" : "false"}
+                    style={
+                      preset.tone === "warn" && isActive
+                        ? {
+                            borderColor: "#c93b2b",
+                            color: "#b91c1c",
+                            background: "rgba(201, 59, 43, 0.14)",
+                          }
+                        : undefined
+                    }
+                    onClick={() => setScaleMultiplier(preset.multiplier)}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 10,
+              fontSize: 11.8,
+              color: "var(--graphite)",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            <span>
+              固体总称量:{" "}
+              <strong>
+                {weighingSheet.totalSolidWeighMassMg >= 1000
+                  ? `${(weighingSheet.totalSolidWeighMassMg / 1000).toFixed(3)} g`
+                  : `${weighingSheet.totalSolidWeighMassMg.toFixed(2)} mg`}
+              </strong>
+            </span>
+            <span>
+              溶剂总体积: <strong>{weighingSheet.totalSolventVolumeMl.toFixed(2)} mL</strong>
+            </span>
+          </div>
+        </div>
+
+        {/* Bench Precision & Exothermic Scale-Up Warnings */}
+        {weighingSheet.warnings.length > 0 ? (
+          <div
+            className="design-warning-box"
+            data-testid="stoichiometry-bench-warnings"
+            role="alert"
+            style={{ display: "flex", flexDirection: "column", gap: 4 }}
+          >
+            <strong>⚠️ 实验台称量移液与放大安全预警 ({weighingSheet.warnings.length} 项)：</strong>
+            {weighingSheet.warnings.map((warn, wIdx) => (
+              <div key={wIdx}>• {warn}</div>
+            ))}
+          </div>
+        ) : null}
+
+        {/* Purity / Density / Stock Molarity -> mg / uL / mL Conversion Table */}
+        <div className="design-table-wrap">
+          <table className="design-table" data-testid="stoichiometry-weighing-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>试剂名称</th>
+                <th>角色</th>
+                <th>物态</th>
+                <th>当量 eq / 反应浓度 M</th>
+                <th>MW (g/mol)</th>
+                <th>纯度 (%)</th>
+                <th>密度 ρ (g/mL) / 母液 (M)</th>
+                <th>目标量 (mmol)</th>
+                <th>实称质量 (mg / g)</th>
+                <th>移液体积 (μL / mL)</th>
+                <th>实验台操作指令</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {weighingReagents.map((item, idx) => {
+                const computedRow = weighingSheet.rows[idx];
+                const hasRowWarning = (computedRow?.warnings.length ?? 0) > 0;
+                return (
+                  <tr
+                    key={item.id}
+                    style={
+                      hasRowWarning
+                        ? { background: "rgba(204, 128, 0, 0.08)" }
+                        : undefined
+                    }
+                  >
+                    <td>
+                      <strong>{idx + 1}</strong>
+                    </td>
+                    <td>
+                      <input
+                        className="design-cell-input"
+                        style={{ minWidth: 145 }}
+                        type="text"
+                        aria-label={`称量试剂名称 ${idx + 1}`}
+                        value={item.name}
+                        onChange={(e) =>
+                          handleUpdateWeighingReagent(item.id, { name: e.target.value })
+                        }
+                      />
+                    </td>
+                    <td>
+                      <select
+                        className="design-cell-input"
+                        style={{ minWidth: 118 }}
+                        aria-label={`称量试剂角色 ${idx + 1}`}
+                        value={item.role}
+                        onChange={(e) =>
+                          handleUpdateWeighingReagent(item.id, {
+                            role: e.target.value as StoichiometryReagentRole,
+                          })
+                        }
+                      >
+                        {WEIGHING_ROLE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        className="design-cell-input"
+                        style={{ minWidth: 132 }}
+                        aria-label={`称量试剂物态 ${idx + 1}`}
+                        value={item.phase}
+                        onChange={(e) =>
+                          handleUpdateWeighingReagent(item.id, {
+                            phase: e.target.value as StoichiometryReagentPhase,
+                          })
+                        }
+                      >
+                        {WEIGHING_PHASE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      {item.phase === "solvent" ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <input
+                            className="design-cell-input"
+                            style={{ width: 68 }}
+                            type="number"
+                            min={0.01}
+                            step={0.05}
+                            aria-label={`反应溶剂体系浓度 M ${idx + 1}`}
+                            value={item.solventConcentrationM}
+                            onChange={(e) =>
+                              handleUpdateWeighingReagent(item.id, {
+                                solventConcentrationM: Math.max(
+                                  0.005,
+                                  Number(e.target.value) || 0.5,
+                                ),
+                              })
+                            }
+                          />
+                          <span style={{ fontSize: 11, color: "var(--muted)" }}>M</span>
+                        </div>
+                      ) : (
+                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <input
+                            className="design-cell-input"
+                            style={{ width: 68 }}
+                            type="number"
+                            min={0.001}
+                            step={0.05}
+                            aria-label={`试剂当量 eq ${idx + 1}`}
+                            value={item.equivalents}
+                            onChange={(e) =>
+                              handleUpdateWeighingReagent(item.id, {
+                                equivalents: Math.max(
+                                  0.0001,
+                                  Number(e.target.value) || 1.0,
+                                ),
+                              })
+                            }
+                          />
+                          <span
+                            style={{
+                              fontSize: 11,
+                              color: "var(--muted)",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            eq
+                            {item.role === "catalyst" || item.role === "ligand"
+                              ? ` (${Number((item.equivalents * 100).toFixed(2))} mol%)`
+                              : ""}
+                          </span>
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      {item.phase === "solvent" ? (
+                        <span style={{ color: "var(--muted)" }}>—</span>
+                      ) : (
+                        <input
+                          className="design-cell-input"
+                          style={{ width: 74 }}
+                          type="number"
+                          min={1}
+                          step={0.01}
+                          aria-label={`试剂分子量 ${idx + 1}`}
+                          value={item.molecularWeightGPerMol}
+                          onChange={(e) =>
+                            handleUpdateWeighingReagent(item.id, {
+                              molecularWeightGPerMol: Math.max(
+                                0.1,
+                                Number(e.target.value) || 100,
+                              ),
+                            })
+                          }
+                        />
+                      )}
+                    </td>
+                    <td>
+                      <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                        <input
+                          className="design-cell-input"
+                          style={{ width: 62 }}
+                          type="number"
+                          min={1}
+                          max={100}
+                          step={0.5}
+                          aria-label={`试剂商业纯度百分比 ${idx + 1}`}
+                          value={item.purityPercent}
+                          onChange={(e) =>
+                            handleUpdateWeighingReagent(item.id, {
+                              purityPercent: Math.min(
+                                100,
+                                Math.max(0.5, Number(e.target.value) || 100),
+                              ),
+                            })
+                          }
+                        />
+                        <span style={{ fontSize: 11, color: "var(--muted)" }}>%</span>
+                      </div>
+                    </td>
+                    <td>
+                      {item.phase === "neat_liquid" ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <input
+                            className="design-cell-input"
+                            style={{ width: 68 }}
+                            type="number"
+                            min={0.1}
+                            step={0.01}
+                            aria-label={`纯液体密度 g/mL ${idx + 1}`}
+                            value={item.densityGPerMl}
+                            onChange={(e) =>
+                              handleUpdateWeighingReagent(item.id, {
+                                densityGPerMl: Math.max(
+                                  0.05,
+                                  Number(e.target.value) || 1.0,
+                                ),
+                              })
+                            }
+                          />
+                          <span style={{ fontSize: 11, color: "var(--muted)" }}>g/mL</span>
+                        </div>
+                      ) : item.phase === "stock_solution" ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <input
+                            className="design-cell-input"
+                            style={{ width: 68 }}
+                            type="number"
+                            min={0.001}
+                            step={0.01}
+                            aria-label={`母液浓度 M ${idx + 1}`}
+                            value={item.molarityMolPerL}
+                            onChange={(e) =>
+                              handleUpdateWeighingReagent(item.id, {
+                                molarityMolPerL: Math.max(
+                                  0.0005,
+                                  Number(e.target.value) || 0.1,
+                                ),
+                              })
+                            }
+                          />
+                          <span style={{ fontSize: 11, color: "var(--muted)" }}>M</span>
+                        </div>
+                      ) : (
+                        <span style={{ color: "var(--muted)", fontSize: 11.5 }}>—</span>
+                      )}
+                    </td>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {computedRow?.targetMmol !== undefined
+                        ? `${Number(computedRow.targetMmol.toFixed(4))} mmol`
+                        : "—"}
+                    </td>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {computedRow?.weighMassMg !== undefined ? (
+                        <div>
+                          <strong>
+                            {computedRow.weighMassMg >= 1000
+                              ? `${(computedRow.weighMassMg / 1000).toFixed(4)} g`
+                              : `${computedRow.weighMassMg.toFixed(2)} mg`}
+                          </strong>
+                          {computedRow.pureMassMg !== undefined &&
+                          computedRow.purityPercent < 100 ? (
+                            <div style={{ fontSize: 10.5, color: "var(--muted)" }}>
+                              纯 {computedRow.pureMassMg.toFixed(2)} mg
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <span style={{ color: "var(--muted)" }}>—</span>
+                      )}
+                    </td>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {computedRow?.dispenseVolumeUl !== undefined &&
+                      computedRow?.dispenseVolumeMl !== undefined ? (
+                        <div>
+                          <strong>
+                            {computedRow.dispenseVolumeMl >= 1.0
+                              ? `${computedRow.dispenseVolumeMl.toFixed(3)} mL`
+                              : `${computedRow.dispenseVolumeUl.toFixed(2)} μL`}
+                          </strong>
+                          <div style={{ fontSize: 10.5, color: "var(--muted)" }}>
+                            {computedRow.dispenseVolumeMl >= 1.0
+                              ? `${computedRow.dispenseVolumeUl.toFixed(1)} μL`
+                              : `${computedRow.dispenseVolumeMl.toFixed(4)} mL`}
+                          </div>
+                        </div>
+                      ) : (
+                        <span style={{ color: "var(--muted)" }}>—</span>
+                      )}
+                    </td>
+                    <td style={{ minWidth: 180, fontSize: 11.5 }}>
+                      <div>{computedRow?.benchInstruction ?? "—"}</div>
+                      {hasRowWarning
+                        ? computedRow?.warnings.map((w, wIdx) => (
+                            <div
+                              key={wIdx}
+                              style={{
+                                color: "#b36b00",
+                                fontWeight: 620,
+                                fontSize: 11,
+                                marginTop: 2,
+                              }}
+                            >
+                              ⚠️ {w}
+                            </div>
+                          ))
+                        : null}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="design-btn"
+                        disabled={weighingReagents.length <= 1}
+                        onClick={() => handleRemoveWeighingReagent(item.id)}
+                        title="移除该试剂"
+                      >
+                        ×
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <button
+            type="button"
+            className="design-btn"
+            data-testid="add-weighing-reagent-btn"
+            onClick={handleAddWeighingReagent}
+          >
+            + 添加称量 / 移液试剂
+          </button>
+          <span style={{ fontSize: 11.2, color: "var(--muted)" }}>
+            Excel CSV 自动附带 UTF-8 BOM 与公式注入防护，可直接导入电子实验记录本 (ELN / LIMS)
+          </span>
+        </div>
+
+        {showWeighingMarkdownPreview ? (
+          <pre className="design-sop-pre" data-testid="weighing-sheet-markdown-preview">
+            {weighingMarkdown}
+          </pre>
+        ) : null}
+      </div>
     </section>
   );
 }

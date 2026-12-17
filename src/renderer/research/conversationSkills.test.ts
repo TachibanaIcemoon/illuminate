@@ -278,6 +278,12 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_search_query");
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_verify_doi");
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_journal_metrics");
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("compute_kinetics_and_gibbs");
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("simulate_hrms_and_deconvolve");
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("compute_stoichiometry_and_green_metrics");
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("evaluate_electro_and_photocatalysis");
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("audit_literature_conflicts_and_si");
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("export_fair_rocrate_provenance");
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("严禁凭模型记忆编造");
 
     // Knowledge uses the Preview implementation with its own entry point.
@@ -625,6 +631,12 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
       expect.arrayContaining([
         "public_paper_lookup",
         "lookup_paper_passages",
+        "compute_kinetics_and_gibbs",
+        "simulate_hrms_and_deconvolve",
+        "compute_stoichiometry_and_green_metrics",
+        "evaluate_electro_and_photocatalysis",
+        "audit_literature_conflicts_and_si",
+        "export_fair_rocrate_provenance",
         "paper_search_query",
         "paper_verify_doi",
         "paper_journal_metrics",
@@ -641,6 +653,12 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     );
 
     expect(() => checkSkillToolAccess(dataSkill, call("analyze_spectrum", {}))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("compute_kinetics_and_gibbs", {}))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("simulate_hrms_and_deconvolve", {}))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("compute_stoichiometry_and_green_metrics", {}))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("evaluate_electro_and_photocatalysis", {}))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("audit_literature_conflicts_and_si", {}))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("export_fair_rocrate_provenance", {}))).not.toThrow();
     expect(() => checkSkillToolAccess(dataSkill, call("terminal_run_command", { command: "dir" }))).not.toThrow();
     expect(() => checkSkillToolAccess(dataSkill, call("inspect_asset", { namespace: "wavefunction" }))).not.toThrow();
     expect(() => checkSkillToolAccess(dataSkill, call("open_workspace", { workspace: "literature" }))).not.toThrow();

@@ -13,7 +13,12 @@ import {
   subscribeBlindReviewState,
 } from "../../shared/anonymize";
 import type { IlluminateAPI } from "../../shared/ipc";
-import type { LookupZoteroSyncItemInput } from "../../shared/literature/advancedLookupContracts";
+import type {
+  LookupZoteroSyncItemInput,
+  MeasuredExperimentPoint,
+  RecognizedChemicalEntity,
+  ReconstructedPdfTable,
+} from "../../shared/literature/advancedLookupContracts";
 import {
   CITATION_STYLE_LABELS,
   buildPrismaLookupReviewMarkdown,
@@ -22,15 +27,29 @@ import {
   type CitationStyle,
 } from "../../shared/literature/citationFormatter";
 import {
+  detectCrossPaperEvidenceConflicts,
+  type CrossPaperEvidenceInput,
+} from "../../shared/literature/crossPaperConflictDetector";
+import {
   buildDesignHandoffFromConditions,
   extractReactionConditionsFromSources,
   requestLiteratureDesignHandoff,
   type ConditionExtractionSourceInput,
 } from "../../shared/literature/designHandoff";
 import {
+  RO_CRATE_1_1_PROFILE_URI,
+  buildFairRoCrateProvenanceBundle,
+  verifyFairRoCrateBundleIntegrity,
+  type FairVerifiedCitationInput,
+} from "../../shared/literature/fairRoCrateExporter";
+import {
   dispatchOpenPaperAtPage,
   type PaperLookupNavigateDetail,
 } from "../../shared/literature/pdfEvents";
+import {
+  recognizeChemicalEntitiesInText,
+  reconstructTablesFromPlainText,
+} from "../../shared/literature/pdfTableOcsr";
 import {
   PUBLIC_ACADEMIC_SOURCES,
   type PublicAcademicSourceID,
@@ -44,6 +63,15 @@ import {
   type PublicSourceTraceEntry,
   type PublicVenueMetrics,
 } from "../../shared/literature/publicLookupTypes";
+import { extractSpectralFingerprintsFromTexts } from "../../shared/literature/siSpectrumFingerprints";
+import {
+  toComplianceCitedPapers,
+  type ComplianceCitedPaperInput,
+} from "../../shared/literature/siSubmissionCompliance";
+import {
+  diagnoseMeasuredVsLiteratureSota,
+  extractLiteratureSotaPoints,
+} from "../../shared/literature/sotaBenchmarkDiagnosis";
 import type {
   LiteratureAPI,
   UnifiedLiteratureRecord,
@@ -101,6 +129,12 @@ import {
   type PdfPageCacheStats,
   type PublicLiteratureCapableAPI,
 } from "./paperLookupEngine";
+import { LookupConflictAndCompliancePanel } from "./LookupConflictAndCompliancePanel";
+import {
+  getPaperLookupTabShortcutHint,
+  resolvePaperLookupKeyAction,
+} from "./lookupKeyboardShortcuts";
+import { listLookupDisciplineTemplates } from "./lookupQuickTemplates";
 import {
   LookupSiAndTableCard,
   LookupZoteroSyncCard,
@@ -109,6 +143,7 @@ import {
 import {
   LookupSotaBenchmarkCard,
   LookupTopicWatchBar,
+  loadProjectMeasuredPoints,
 } from "./LookupWatchAndSotaPanel";
 import "./paper-lookup.css";
 
@@ -549,6 +584,33 @@ export function PaperLookupWorkspace({
       initialBibVerifyResponse ?? null,
     );
   const bibFileInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceRootRef = useRef<HTMLDivElement | null>(null);
+  const webSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const localSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const bibTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const disciplineTemplates = useMemo(
+    () => listLookupDisciplineTemplates(),
+    [],
+  );
+
+  const [projectMeasuredPoints, setProjectMeasuredPoints] = useState<
+    readonly MeasuredExperimentPoint[]
+  >([]);
+
+  useEffect(() => {
+    let active = true;
+    void loadProjectMeasuredPoints({ projectId: effectiveProjectID })
+      .then((pts) => {
+        if (active) {
+          setProjectMeasuredPoints(pts);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [effectiveProjectID]);
 
   useEffect(() => {
     setLookupSnapshots(listLookupSnapshots(effectiveProjectID));
@@ -2197,6 +2259,116 @@ export function PaperLookupWorkspace({
     papers,
   ]);
 
+  const extractedSiFingerprints = useMemo(
+    () => extractSpectralFingerprintsFromTexts(siAndTableSources),
+    [siAndTableSources],
+  );
+
+  const crossPaperEvidenceInputs = useMemo<CrossPaperEvidenceInput[]>(() => {
+    void indexTick;
+    if (matrixRows.length === 0) return [];
+    return matrixRows.map((row, rIdx) => {
+      const refNum = rIdx + 1;
+      const refTag = `[#${refNum}]`;
+      const matchingCondTexts = conditionSources
+        .filter(
+          (src) =>
+            src.sourceRef === refTag ||
+            src.sourceRef.startsWith(`[#${refNum} `) ||
+            (row.sourceType === "paper" &&
+              src.paperId !== undefined &&
+              src.paperId === row.paperId),
+        )
+        .flatMap((src) => src.texts);
+
+      const extraParts: string[] = [];
+      if (row.sourceType === "paper") {
+        const localPaper = papers.find((p) => p.id === row.paperId);
+        if (localPaper?.analysis?.summary) {
+          extraParts.push(localPaper.analysis.summary);
+        }
+        if (localPaper?.analysis?.review) {
+          extraParts.push(localPaper.analysis.review);
+        }
+        if (localPaper?.notes) {
+          extraParts.push(localPaper.notes);
+        }
+      } else if (row.sourceType === "public-lookup") {
+        const pubItem = allKnownPublicItems.find(
+          (it) =>
+            `pub:${it.id}` === row.paperId ||
+            it.localPreviewPaperId === row.paperId ||
+            (row.doi && it.doi === row.doi),
+        );
+        if (pubItem) {
+          if (pubItem.abstract) extraParts.push(pubItem.abstract);
+          for (const snippet of pubItem.fullTextSnippets) {
+            if (snippet.text) extraParts.push(snippet.text);
+          }
+        }
+      }
+      if (row.coreSummary) {
+        extraParts.push(row.coreSummary);
+      }
+
+      const uniqueLines = [
+        ...new Set(
+          [...matchingCondTexts, ...extraParts]
+            .map((t) => t.trim())
+            .filter(Boolean),
+        ),
+      ];
+      const isRetracted =
+        Boolean(row.isRetracted) ||
+        Boolean(
+          row.editorialAlerts?.some(
+            (a) => a.kind === "retracted" || a.kind === "withdrawn",
+          ),
+        );
+
+      return {
+        sourceRef: refTag,
+        title: row.title,
+        doi: row.doi,
+        year: row.year,
+        text: uniqueLines.join("\n"),
+        isRetracted,
+      };
+    });
+  }, [allKnownPublicItems, conditionSources, indexTick, matrixRows, papers]);
+
+  const crossPaperConflicts = useMemo(
+    () =>
+      detectCrossPaperEvidenceConflicts(
+        crossPaperEvidenceInputs,
+        extractedReactionConditions,
+      ),
+    [crossPaperEvidenceInputs, extractedReactionConditions],
+  );
+
+  const complianceCitedPapers = useMemo<ComplianceCitedPaperInput[]>(() => {
+    if (matrixRows.length > 0) {
+      return matrixRows.map((row) => ({
+        title: row.title,
+        doi: row.doi,
+        year: row.year,
+        authors: row.authors,
+        isRetracted:
+          Boolean(row.isRetracted) ||
+          Boolean(
+            row.editorialAlerts?.some(
+              (a) => a.kind === "retracted" || a.kind === "withdrawn",
+            ),
+          ),
+        editorialAlertCount: row.editorialAlerts?.length ?? 0,
+      }));
+    }
+    if (webResponse?.items && webResponse.items.length > 0) {
+      return toComplianceCitedPapers(webResponse.items);
+    }
+    return [];
+  }, [matrixRows, webResponse?.items]);
+
   const zoteroSyncItems = useMemo<LookupZoteroSyncItemInput[]>(() => {
     const out: LookupZoteroSyncItemInput[] = [];
     const seenDois = new Set<string>();
@@ -2582,6 +2754,212 @@ export function PaperLookupWorkspace({
     }
   }, [bibRawInput, literature, literatureRecords, papers]);
 
+  const handleExportFairRoCrateArchive = useCallback(() => {
+    const rawProjectName =
+      selectedProject?.name?.trim() ||
+      chrome.projects?.selected?.name?.trim() ||
+      effectiveProjectID;
+    const rawTopicQuery =
+      webResponse?.query ||
+      webQuery.trim() ||
+      query.trim() ||
+      matrixRows[0]?.title ||
+      "文献检索与科研溯源课题";
+
+    const verifiedCitations: FairVerifiedCitationInput[] = [];
+    for (const row of matrixRows) {
+      const isRetracted =
+        Boolean(row.isRetracted) ||
+        Boolean(
+          row.editorialAlerts?.some(
+            (a) => a.kind === "retracted" || a.kind === "withdrawn",
+          ),
+        );
+      const isOpenAccess =
+        row.sourceType === "paper" ||
+        row.bookmarksAndNotes.includes("OA") ||
+        allKnownPublicItems.some(
+          (it) =>
+            (`pub:${it.id}` === row.paperId ||
+              (row.doi && it.doi === row.doi)) &&
+            it.isOpenAccess,
+        );
+      verifiedCitations.push({
+        doi: row.doi,
+        title: scrub(row.title),
+        authors: row.authors.map((a) => scrub(a)),
+        year: row.year,
+        journal: row.journal ? scrub(row.journal) : undefined,
+        isOpenAccess,
+        isRetracted,
+        url:
+          row.url ??
+          buildSafeExternalPaperUrl({ doi: row.doi, url: row.url }),
+      });
+    }
+
+    if (verifiedCitations.length === 0 && webResponse?.items) {
+      for (const item of webResponse.items) {
+        const isRetracted =
+          Boolean(item.isRetracted) ||
+          Boolean(
+            item.editorialAlerts?.some(
+              (a) => a.kind === "retracted" || a.kind === "withdrawn",
+            ),
+          );
+        verifiedCitations.push({
+          doi: item.doi,
+          title: scrub(item.title),
+          authors: item.authors.map((a) => scrub(a)),
+          year: item.year,
+          journal: item.journal ? scrub(item.journal) : undefined,
+          isOpenAccess: item.isOpenAccess,
+          isRetracted,
+          url: buildSafeExternalPaperUrl(item),
+        });
+      }
+    }
+
+    if (bibVerifyResponse) {
+      for (const entry of bibVerifyResponse.results) {
+        if (entry.verdict === "verified" && entry.matchedPaper) {
+          const mp = entry.matchedPaper;
+          const isRetracted =
+            Boolean(mp.isRetracted) ||
+            Boolean(
+              mp.editorialAlerts?.some(
+                (a) => a.kind === "retracted" || a.kind === "withdrawn",
+              ),
+            );
+          verifiedCitations.push({
+            doi: mp.doi,
+            title: scrub(mp.title),
+            authors: mp.authors.map((a) => scrub(a)),
+            year: mp.year,
+            journal: mp.journal ? scrub(mp.journal) : undefined,
+            isOpenAccess: mp.isOpenAccess,
+            isRetracted,
+            url: buildSafeExternalPaperUrl(mp),
+          });
+        }
+      }
+    }
+
+    const reconstructedTables: ReconstructedPdfTable[] = [];
+    const recognizedChemicals: RecognizedChemicalEntity[] = [];
+    for (const src of siAndTableSources) {
+      if (!src.text?.trim()) continue;
+      const tables = reconstructTablesFromPlainText({
+        paperId: src.paperId,
+        paperTitle: scrub(src.paperTitle),
+        pageNumber: src.pageNumber,
+        text: src.text,
+      });
+      for (const tbl of tables) {
+        reconstructedTables.push(tbl);
+      }
+      const entities = recognizeChemicalEntitiesInText(
+        src.text,
+        src.pageNumber,
+      );
+      for (const ent of entities) {
+        recognizedChemicals.push(ent);
+      }
+    }
+
+    const literaturePoints = extractLiteratureSotaPoints(
+      extractedReactionConditions,
+    );
+    const sotaBenchmark = diagnoseMeasuredVsLiteratureSota({
+      topicTitle: scrub(rawTopicQuery),
+      literaturePoints,
+      measuredPoints: projectMeasuredPoints,
+    });
+
+    const bundle = buildFairRoCrateProvenanceBundle({
+      projectId: effectiveProjectID,
+      projectName: scrub(rawProjectName),
+      createdAtIso: new Date().toISOString(),
+      topicQuery: scrub(rawTopicQuery),
+      citations: verifiedCitations,
+      reconstructedTables,
+      recognizedChemicals,
+      spectralFingerprints: extractedSiFingerprints,
+      reactionConditions: extractedReactionConditions,
+      sotaBenchmark,
+      optimalRuns: projectMeasuredPoints.map((pt) => ({
+        runId: pt.runId,
+        method: pt.source === "optimization" ? "BO" : pt.source,
+        label: scrub(pt.label),
+        parameters: {
+          ...(pt.catalyst ? { catalyst: scrub(pt.catalyst) } : {}),
+          ...(pt.solvent ? { solvent: pt.solvent } : {}),
+          ...(typeof pt.temperatureC === "number"
+            ? { temperatureC: pt.temperatureC }
+            : {}),
+          ...(typeof pt.timeHours === "number"
+            ? { timeHours: pt.timeHours }
+            : {}),
+        },
+        yieldPercent: pt.yieldPercent,
+        selectivityPercent: pt.selectivityPercent,
+      })),
+    });
+
+    const integrity = verifyFairRoCrateBundleIntegrity(bundle);
+    if (!integrity.valid) {
+      setFeedbackBanner(
+        `FAIR 科研溯源包完整性校验异常（不一致构件：${integrity.tamperedFiles.join(", ")}）。`,
+      );
+      return;
+    }
+
+    const archiveJson = JSON.stringify(
+      {
+        format: "illuminate-fair-rocrate-archive-v1",
+        conformsTo: RO_CRATE_1_1_PROFILE_URI,
+        projectId: bundle.projectId,
+        projectName: bundle.projectName,
+        createdAtIso: bundle.createdAtIso,
+        topicQuery: bundle.topicQuery,
+        rootMerkleSha256: bundle.rootMerkleSha256,
+        manifestSha256: bundle.manifestSha256,
+        integrityVerified: integrity.valid,
+        checkedFileCount: integrity.checkedCount,
+        roCrateMetadata: bundle.roCrateMetadataJsonLd,
+        sha256Sums: bundle.sha256SumsText,
+        auditSummaryMarkdown: bundle.auditSummaryMarkdown,
+        files: bundle.files,
+      },
+      null,
+      2,
+    );
+
+    downloadText(
+      `FAIR-RO-Crate-${bundle.projectId}-${bundle.rootMerkleSha256.slice(0, 12)}.rocrate.json`,
+      archiveJson,
+      "application/ld+json;charset=utf-8",
+    );
+    setFeedbackBanner(
+      `已导出并通过完整性校验（${integrity.checkedCount} 个构件）的 FAIR 科研溯源包 (RO-Crate 1.1) · Root SHA-256: ${bundle.rootMerkleSha256}`,
+    );
+  }, [
+    allKnownPublicItems,
+    bibVerifyResponse,
+    chrome.projects?.selected?.name,
+    effectiveProjectID,
+    extractedReactionConditions,
+    extractedSiFingerprints,
+    matrixRows,
+    projectMeasuredPoints,
+    query,
+    scrub,
+    selectedProject?.name,
+    siAndTableSources,
+    webQuery,
+    webResponse,
+  ]);
+
   const handleBibFilePicked = useCallback(
     async (file: File | undefined) => {
       if (!file) return;
@@ -2596,6 +2974,102 @@ export function PaperLookupWorkspace({
     [],
   );
 
+  // Workspace keyboard navigation: Alt+1..4 tab switch, `/` focus search, `Ctrl+Enter` execute search, `Esc` dismiss drawer
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]") || event.defaultPrevented) {
+        return;
+      }
+      const action = resolvePaperLookupKeyAction(event, {
+        hasOpenDrawer: snowballOpen,
+      });
+      if (!action) {
+        return;
+      }
+
+      if (action.type === "switch-tab") {
+        event.preventDefault();
+        setActiveTab(action.tab);
+        return;
+      }
+
+      if (action.type === "focus-search") {
+        const targetInput =
+          activeTab === "web-lookup"
+            ? webSearchInputRef.current
+            : activeTab === "lookup"
+              ? localSearchInputRef.current
+              : activeTab === "citations"
+                ? bibTextareaRef.current
+                : (workspaceRootRef.current?.querySelector<
+                    HTMLInputElement | HTMLTextAreaElement
+                  >(
+                    'input[type="search"]:not(:disabled), input[type="text"]:not(:disabled), textarea:not(:disabled)',
+                  ) ?? null);
+        if (targetInput) {
+          event.preventDefault();
+          targetInput.focus();
+        }
+        return;
+      }
+
+      if (action.type === "execute-active-search") {
+        if (activeTab === "web-lookup") {
+          if (!webSearching) {
+            event.preventDefault();
+            void handleRunPublicWebLookup();
+          }
+          return;
+        }
+        if (activeTab === "lookup") {
+          event.preventDefault();
+          if (
+            !indexing &&
+            papers.length > 0 &&
+            indexStats.indexedPdfCount === 0
+          ) {
+            void runFullTextIndex(false);
+          }
+          localSearchInputRef.current?.focus();
+          return;
+        }
+        if (activeTab === "citations") {
+          if (!bibVerifying) {
+            event.preventDefault();
+            void handleRunBibVerify();
+          }
+        }
+        return;
+      }
+
+      if (action.type === "dismiss-active-drawer") {
+        if (snowballOpen) {
+          event.preventDefault();
+          setSnowballOpen(false);
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [
+    activeTab,
+    bibVerifying,
+    handleRunBibVerify,
+    handleRunPublicWebLookup,
+    indexStats.indexedPdfCount,
+    indexing,
+    papers.length,
+    runFullTextIndex,
+    snowballOpen,
+    webSearching,
+  ]);
+
   return (
     <WorkspaceModuleShell
       title="论文查阅"
@@ -2604,7 +3078,7 @@ export function PaperLookupWorkspace({
       categoryLabel="文献与资料 · 论文查阅"
       chrome={chrome}
     >
-      <div className="paper-lookup-root">
+      <div ref={workspaceRootRef} className="paper-lookup-root">
         <header className="paper-lookup-glass-header">
           <div className="paper-lookup-brand">
             <span className="paper-lookup-brand-icon">
@@ -2629,6 +3103,10 @@ export function PaperLookupWorkspace({
               role="tab"
               className="paper-lookup-tab"
               aria-selected={activeTab === "web-lookup"}
+              aria-keyshortcuts={
+                getPaperLookupTabShortcutHint("web-lookup").ariaKeyShortcuts
+              }
+              title={getPaperLookupTabShortcutHint("web-lookup").tooltip}
               onClick={() => setActiveTab("web-lookup")}
             >
               <Icon name="spark" size={14} />
@@ -2644,6 +3122,10 @@ export function PaperLookupWorkspace({
               role="tab"
               className="paper-lookup-tab"
               aria-selected={activeTab === "lookup"}
+              aria-keyshortcuts={
+                getPaperLookupTabShortcutHint("lookup").ariaKeyShortcuts
+              }
+              title={getPaperLookupTabShortcutHint("lookup").tooltip}
               onClick={() => setActiveTab("lookup")}
             >
               <Icon name="search" size={14} />
@@ -2659,6 +3141,10 @@ export function PaperLookupWorkspace({
               role="tab"
               className="paper-lookup-tab"
               aria-selected={activeTab === "matrix"}
+              aria-keyshortcuts={
+                getPaperLookupTabShortcutHint("matrix").ariaKeyShortcuts
+              }
+              title={getPaperLookupTabShortcutHint("matrix").tooltip}
               onClick={() => setActiveTab("matrix")}
             >
               <Icon name="grid" size={14} />
@@ -2672,6 +3158,10 @@ export function PaperLookupWorkspace({
               role="tab"
               className="paper-lookup-tab"
               aria-selected={activeTab === "citations"}
+              aria-keyshortcuts={
+                getPaperLookupTabShortcutHint("citations").ariaKeyShortcuts
+              }
+              title={getPaperLookupTabShortcutHint("citations").tooltip}
               onClick={() => setActiveTab("citations")}
             >
               <Icon name="book" size={14} />
@@ -2764,9 +3254,11 @@ export function PaperLookupWorkspace({
                   <div className="paper-lookup-search-box paper-lookup-search-box--hero">
                     <Icon name="search" size={17} />
                     <input
+                      ref={webSearchInputRef}
                       type="search"
                       className="paper-lookup-search-input"
                       aria-label="公开学术接口全网查阅输入框"
+                      aria-keyshortcuts="/"
                       placeholder="输入课题、科学问题、关键词或 DOI，AI 自动拆解多路检索词并并发查阅 7 大公开学术库…"
                       value={webQuery}
                       onChange={(e) => setWebQuery(e.target.value)}
@@ -2887,6 +3379,40 @@ export function PaperLookupWorkspace({
                       <span>{item.label}</span>
                     </button>
                   ))}
+                </div>
+
+                <div
+                  className="paper-lookup-chips-row"
+                  data-testid="paper-lookup-discipline-templates"
+                  role="group"
+                  aria-label="学科课题查阅速启模板"
+                >
+                  <span className="paper-lookup-chip-label">
+                    学科速启模板：
+                  </span>
+                  {disciplineTemplates.map((template) => {
+                    const isActive =
+                      webQuery.trim() === template.sampleQuery.trim();
+                    return (
+                      <button
+                        key={template.id}
+                        type="button"
+                        className="paper-lookup-query-chip"
+                        data-testid={`paper-lookup-template-pill-${template.id}`}
+                        data-template-id={template.id}
+                        data-active={isActive ? "true" : undefined}
+                        disabled={webSearching}
+                        title={`${template.disciplineLabel} · ${template.title}（推荐期刊：${template.sampleJournalTitle} · ISSN ${template.sampleJournalIssn}）`}
+                        onClick={() => {
+                          setWebQuery(template.sampleQuery);
+                          webSearchInputRef.current?.focus();
+                        }}
+                      >
+                        <Icon name="book" size={12} />
+                        <span>{scrub(template.disciplineLabel)}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
 
@@ -4258,9 +4784,11 @@ export function PaperLookupWorkspace({
                 <div className="paper-lookup-search-box">
                   <Icon name="search" size={16} />
                   <input
+                    ref={localSearchInputRef}
                     type="search"
                     className="paper-lookup-search-input"
                     aria-label="跨论文全文检索输入框"
+                    aria-keyshortcuts="/"
                     placeholder='输入多关键词或精确短语（如："94.2% yield" Pd/C、80 °C、ketyl radical、外标定量）…'
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
@@ -5176,6 +5704,15 @@ export function PaperLookupWorkspace({
                 onNavigateWorkspace={onNavigateWorkspace}
                 onFeedback={setFeedbackBanner}
               />
+
+              <LookupConflictAndCompliancePanel
+                fingerprints={extractedSiFingerprints}
+                citedPapers={complianceCitedPapers}
+                conflictSummaryMarkdown={
+                  crossPaperConflicts.conflictSummaryMarkdown
+                }
+                onFeedback={setFeedbackBanner}
+              />
             </>
           )}
 
@@ -5247,6 +5784,15 @@ export function PaperLookupWorkspace({
                     >
                       <Icon name="document" size={13} />
                       <span>导出 PRISMA 检索综述初稿 (.md)</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="paper-lookup-export-rocrate-btn"
+                      className="paper-lookup-action-btn"
+                      onClick={handleExportFairRoCrateArchive}
+                    >
+                      <Icon name="check" size={13} />
+                      <span>导出 FAIR 科研溯源包 (RO-Crate + SHA-256)</span>
                     </button>
                   </div>
                 </div>
@@ -5434,8 +5980,10 @@ export function PaperLookupWorkspace({
                 </div>
 
                 <textarea
+                  ref={bibTextareaRef}
                   className="paper-lookup-verifier-textarea"
                   aria-label="批量引文核验输入框"
+                  aria-keyshortcuts="/"
                   placeholder="在此粘贴论文初稿或 AI 生成的参考文献列表（支持纯 DOI、BibTeX @article{...}、RIS TY  - ... 或 [1] 作者. 标题. 期刊...），逐条连接 Crossref / OpenAlex / PubMed 核查真伪、撤稿状态与免费 OA 全文…"
                   value={bibRawInput}
                   onChange={(e) => setBibRawInput(e.target.value)}
