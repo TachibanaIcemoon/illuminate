@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../app/shortcuts";
 import { useEffect, useRef, useState } from "react";
 import type { IlluminateAPI } from "../../shared/ipc";
 import { useWorkspaceResearchSource } from "../research/workspaceSource";
@@ -351,18 +352,18 @@ export function ModelingWorkspace({
       ref={workspace}
       onKeyDown={(e) => {
         if ((e.target as HTMLElement).matches("input,textarea,select")) return;
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        const redo=shortcutMatches("redo",e.nativeEvent);
+        if (redo || shortcutMatches("undo",e.nativeEvent)) {
           e.preventDefault();
-          e.shiftKey ? store.redo() : store.undo();
+          redo ? store.redo() : store.undo();
         } else if (
-          (e.ctrlKey || e.metaKey) &&
-          e.key.toLowerCase() === "a" &&
+          shortcutMatches("selectAll",e.nativeEvent) &&
           doc
         ) {
           e.preventDefault();
           setSelected(doc.atoms.map((a) => a.id));
         } else if (
-          (e.key === "Delete" || e.key === "Backspace") &&
+          (shortcutMatches("remove",e.nativeEvent)||shortcutMatches("removeAlt",e.nativeEvent)) &&
           selected.length &&
           !busy
         ) {
@@ -417,7 +418,7 @@ export function ModelingWorkspace({
         <button
           disabled={!store.canUndo || busy}
           onClick={store.undo}
-          title="Ctrl+Z"
+          title="撤销"
         >
           撤销
         </button>

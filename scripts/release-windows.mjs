@@ -23,6 +23,8 @@ if (publicRelease && process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB
   throw new Error("The Git tag must match the package version.");
 }
 if (publicRelease) {
+  if(process.env.ILLUMINATE_REFERENCE_CSV || existsSync(resourcePath("hplc-workbooks/HPLC_2024与2025_样品统计.xlsx")))
+    throw Error("Build public releases in a clean source directory without personal reference data.");
   const runtime = require("../resources/release-runtime-win-x64.json");
   const restored = JSON.parse(await readFile(resourcePath("atomic-runtime/illuminate-runtime.json"), "utf8"));
   const locks = await sha256(resourcePath("atomic-modeling/requirements-windows-x64.txt"));
@@ -31,8 +33,27 @@ if (publicRelease) {
       restored.requirementsSha256 !== locks) {
     throw new Error("The release runtime is stale. Run scripts/restore-release-runtime.ps1 in a clean checkout.");
   }
-  for (const file of ["atomic-runtime/python.exe", "wavefunction-engine/Multiwfn.exe",
-    "wavefunction-engine/libiomp5md.dll", "wavefunction-engine/bader/bader.exe"]) await access(resourcePath(file));
+}
+
+// A fresh source checkout contains the pinned archive, not the ignored
+// executables. Never let a local preview silently omit the scientific tools.
+await access(resourcePath("atomic-runtime/python.exe"));
+await run(process.execPath,[join(root,"scripts","restore-speech.mjs")],root,"Verify bundled SenseVoice model");
+const speech = require("../resources/speech-models/manifest.json");
+const nativeDir = resourcePath("wavefunction-engine");
+const nativeFiles = ["Multiwfn.exe", "libiomp5md.dll", "bader/bader.exe"];
+if (!publicRelease && nativeFiles.some(file => !existsSync(join(nativeDir, file)))) {
+  const archive = join(nativeDir, "windows-x64-engines.7z");
+  const pinned = require("../resources/release-runtime-win-x64.json").engineArchive;
+  if (await sha256(archive) !== pinned.sha256) throw new Error("Scientific engine archive checksum mismatch.");
+  await run(resourcePath("hplc-archive/7z.exe"), ["x", "-aos", "-bd", "-o" + nativeDir, archive, ...nativeFiles],
+    root, "Restore bundled scientific engines");
+}
+const nativeHashes = require("../resources/wavefunction-engine/manifest.json").files;
+const baderHashes = require("../resources/wavefunction-engine/bader/manifest.json").files;
+for (const file of nativeFiles) {
+  const expected = file === "bader/bader.exe" ? baderHashes["bader.exe"] : nativeHashes[file];
+  if (await sha256(join(nativeDir, file)) !== expected) throw new Error("Scientific engine checksum mismatch: " + file);
 }
 
 const releasePath = join(root, "release");
@@ -74,6 +95,16 @@ try {
     access(join(staging, installer)),
     access(join(portable, build.productName + ".exe")),
     access(join(portable, "resources", "app.asar")),
+    access(join(portable, "resources", "atomic-runtime", "python.exe")),
+    ...["sherpa-onnx.node", "onnxruntime.dll", "onnxruntime_providers_shared.dll", "sherpa-onnx-c-api.dll"].map(file =>
+      access(join(portable, "resources", "app.asar.unpacked", "node_modules", "sherpa-onnx-win-x64", file))),
+    ...["README.md","manifest.json","funasr-license.txt","onnxruntime-license.txt","sherpa-license.txt"].map(file =>
+      access(join(portable, "resources", "speech-models", file))),
+    ...Object.keys(speech.files).map(async file => {
+      if (await sha256(join(portable, "resources", "speech-models", speech.name, file)) !== speech.files[file])
+        throw new Error("Packaged speech model checksum mismatch: " + file);
+    }),
+    ...nativeFiles.map(file => access(join(portable, "resources", "wavefunction-engine", file))),
   ]);
   await copyFile(join(portable, "CHANGELOG.md"), join(staging, "CHANGELOG.md"));
   if (publicRelease) {
@@ -84,6 +115,17 @@ try {
     const files = await readdir(portable, { recursive: true, withFileTypes: true });
     const owned = files.filter((entry) => entry.isFile()).map((entry) =>
       join(entry.parentPath, entry.name).slice(portable.length + 1).replaceAll("\\", "/")).sort();
+    const {listPackage,extractFile}=require("@electron/asar");
+    const asar=join(portable,"resources","app.asar");
+    const bundled=listPackage(asar).map(file=>file.replaceAll("\\","/").replace(/^\/+/, ""));
+    const blocked=/(?:^|\/)(?:\.env(?:\..*)?|\.qa|\.git|hplc-workbooks|cookies|login data|credentials\.v\d+\.json|school-account\.v\d+\.bin|[^/]+\.(?:xlsx?|docx|rar|pfx|key|wav|log))$/i;
+    if([...owned,...bundled].some(file=>blocked.test(file)))throw Error("Unexpected private data or attachment in public release.");
+    for(const file of bundled.filter(n=>/^(dist|dist-electron)\/.*\.(js|cjs|html|json|css)$/.test(n))){
+      const body=extractFile(asar,join(...file.split("/"))).toString("utf8");
+      if(/wxid_|[\\/]Desktop[\\/]PROJECTS[\\/]|github_pat_|sk-[a-zA-Z0-9_]{25,}/i.test(body))
+        throw Error("Local path or credential found in public application code.");
+    }
+    if(!owned.includes("resources/windows-update/apply.ps1"))throw Error("Missing Windows update helper.");
     if (files.some((entry) => entry.isSymbolicLink())) throw new Error("The public portable directory contains a symbolic link.");
     await writeFile(join(portable, ".illuminate-portable.json"), JSON.stringify({ schema: 1, version, files: owned }));
   }

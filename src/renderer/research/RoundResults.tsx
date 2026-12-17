@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from "react";
 import { Icon } from "../components/Icon";
 import { downloadText } from "../utils/download";
 import { roundSheet, type StudyRounds } from "./studyRounds";
@@ -5,31 +6,62 @@ import { resultLabels, type ResultKey } from "./trialReadings";
 
 const keys = Object.keys(resultLabels) as ResultKey[];
 
-function MeasurementPlot({ state, metric }: {state: StudyRounds; metric: ResultKey}) {
-  const points = state.samples.flatMap(row => {
-    const value = state.observed.find(item=>item.id===row.id)?.metrics[metric];
-    return value === undefined ? [] : [{id:row.id,value}];
+function MeasurementPlot({ state }: {state: StudyRounds}) {
+  const available=keys.filter(k=>state.observed.some(s=>s.metrics[k]!==undefined));
+  const [chosen,setChosen]=useState<ResultKey>();
+  const [inspecting,setInspecting]=useState<string>();
+  const metric=chosen&&available.includes(chosen)?chosen:available.includes(state.objectives[0])?state.objectives[0]:available[0];
+  const points=state.samples.flatMap(row=>{
+    const value=state.observed.find(item=>item.id===row.id)?.metrics[metric];
+    return value===undefined?[]:[{id:row.id,value,settings:row.settings}];
   });
-  if (points.length < 2) return null;
-  const width = Math.max(450, points.length*73);
-  return <div className="round-plot">
-    <svg role="img" aria-label={resultLabels[metric]+"实测值，按样品顺序"} viewBox={"0 0 "+width+" 170"} style={{minWidth:width}}>
-      {[0,25,50,75,100].map(n=><g key={n}><line x1={38} x2={width-8} y1={136-n*1.1} y2={136-n*1.1} stroke="var(--line)" />
-        <text x={31} y={140-n*1.1} textAnchor="end">{n}%</text></g>)}
-      {points.map(({id,value},i)=>{
-        const x=38+(i+.5)*(width-48)/points.length;
-        return <g key={id}>
-          <rect x={x-15} y={136-value*1.1} width={30} height={value*1.1} rx={4} fill={id===state.best?"var(--signal-green)":"var(--system-blue)"} />
-          <text textAnchor="middle" x={x} y={130-value*1.1}>{Number(value.toFixed(2))}</text>
-          <text textAnchor="middle" x={x} y={154}>{id}</text>
-        </g>;
-      })}
-    </svg>
-  </div>;
+  if(!points.length)return null;
+  const width=Math.max(548,points.length*60+52);
+  const spacing=(width-50)/points.length;
+  const focus=points.find(p=>p.id===inspecting)??points.find(p=>p.id===state.best)??points[0];
+  const describe=(p:typeof focus)=>p.id+" · "+resultLabels[metric]+" "+Number(p.value.toFixed(3))+"%";
+  return <figure className="measured-figure">
+    <figcaption>
+      <strong>实测变化</strong>
+      {available.length>1?<select aria-label="实测趋势指标" value={metric} onChange={e=>setChosen(e.currentTarget.value as ResultKey)}>
+        {available.map(k=><option value={k} key={k}>{resultLabels[k]} (%)</option>)}
+      </select>:<small>{resultLabels[metric]} (%)</small>}
+      <span>{points.length} 组</span>
+    </figcaption>
+    <div className="round-plot">
+      <svg role="group" aria-label={resultLabels[metric]+"实测值，按样品顺序"} viewBox={"0 0 "+width+" 164"}
+        style={{minWidth:Math.max(300,points.length*53+46)}}>
+        {[0,25,50,75,100].map(n=><g key={n}>
+          <line x1={38} x2={width-8} y1={136-n*1.1} y2={136-n*1.1} stroke="var(--line)" strokeDasharray={n===0?undefined:"3 4"}/>
+          <text x={31} y={140-n*1.1} textAnchor="end">{n}%</text>
+        </g>)}
+        {points.map((point,i)=>{
+          const {id,value}=point;
+          const x=38+(i+.5)*spacing;
+          const differentRound=!!i && /^R\d+-/.test(id) && points[i-1].id.split("-")[0]!==id.split("-")[0];
+          const barWidth=Math.min(30,spacing*.53);
+          return <g key={id} role="button" tabIndex={0} aria-label={describe(point)} aria-pressed={focus.id===id}
+            onMouseEnter={()=>setInspecting(id)} onFocus={()=>setInspecting(id)} onClick={()=>setInspecting(id)}
+            onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setInspecting(id);}}}>
+            {differentRound&&<line x1={x-spacing/2} x2={x-spacing/2} y1="18" y2="158" stroke="var(--line-strong)"/>}
+            <rect className="round-hotspot" x={x-spacing/2+1} width={spacing-2} y="3" height="159" rx="7" />
+            <rect className="round-bar" x={x-barWidth/2} y={136-value*1.1} width={barWidth} height={value*1.1} rx={4}
+              fill={id===state.best?"var(--signal-green)":"var(--system-blue)"} />
+            <text textAnchor="middle" x={x} y={130-value*1.1}>{Number(value.toFixed(2))}</text>
+            <text textAnchor="middle" x={x} y={154}>{id}</text>
+          </g>;
+        })}
+      </svg>
+    </div>
+    <div className="round-inspect">
+      <strong>{describe(focus)}</strong>
+      <span>{state.columns.map((name,i)=>name+" "+focus.settings[i]).join(" · ")}</span>
+    </div>
+  </figure>;
 }
 
-export function RoundResults({state,full=false,onContinue}:{
-  state: StudyRounds; full?: boolean; onContinue?: (draft: string)=>void;
+export function RoundResults({state,full=false,onContinue,guided=false,children}:{
+  state: StudyRounds; full?: boolean; guided?:boolean; onContinue?: (draft: string)=>void; children?:ReactNode;
 }) {
   const rows=state.samples.map(sample=>({...sample, reading:state.observed.find(r=>r.id===sample.id)}));
   const unmeasured=rows.filter(r=>!r.reading);
@@ -59,9 +91,14 @@ export function RoundResults({state,full=false,onContinue}:{
     {!state.conclusion && unmeasured.length>0 && <div>
       <h4>第 {state.round} 轮 · {state.strategy==="waiting" ? "待补测" : "建议条件"} <small>未测</small></h4>
       {table(unmeasured,false)}
+      {state.strategy==="model"&&state.expectedImprovement&&<details className="round-caption"><summary>高斯过程 · {state.modelSize} 组训练条件</summary>
+        <p>预期改进用于选点，数值越大优先级越高，不代表预测产率。</p>
+        {Object.entries(state.expectedImprovement).map(([id,score])=><span key={id}>{id} · {Number(score.toPrecision(3))}　</span>)}
+      </details>}
     </div>}
-    {full && <MeasurementPlot state={state} metric={state.objectives[0]} />}
-    <details open={full}>
+    {children}
+    {full && <MeasurementPlot state={state} />}
+    <details open={full && !guided}>
       <summary>查看 {measured.length} 组实测数据 · {objective}</summary>
       {table(measured,true)}
       {measured.flatMap(({id,reading})=>shown.map(k=>reading?.replicates?.[k] &&
@@ -74,7 +111,7 @@ export function RoundResults({state,full=false,onContinue}:{
       {state.best && !state.conclusion && onContinue && <button type="button" className="button secondary-button"
         onClick={()=>onContinue("汇总当前实测最佳条件，生成阶段报告，说明复测情况和结论边界。")}>汇总最佳条件</button>}
       <button type="button" className="button secondary-button" onClick={()=>download(false)}><Icon name="import" size={14}/>导出数据</button>
-      {full && !!unmeasured.length && !state.conclusion && <button type="button" className="button secondary-button" onClick={()=>download(true)}>下载空白记录表</button>}
+      {(full||guided) && !!unmeasured.length && !state.conclusion && <button type="button" className="button secondary-button" onClick={()=>download(true)}>空白记录表</button>}
     </div>
   </div>;
 }

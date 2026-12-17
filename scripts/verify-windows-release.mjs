@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -19,7 +19,9 @@ const release = await realpath(process.argv.slice(2).find(arg => !arg.startsWith
 const local = process.argv.includes("--local");
 const checkInstaller = process.argv.includes("--install-on-runner");
 const upgradeFromAlpha = process.argv.includes("--upgrade-from-alpha");
-if (local && (checkInstaller || upgradeFromAlpha)) {
+// Use the signed-off baseline for all public release checks. Only CI may install NSIS.
+const upgradePrevious = !upgradeFromAlpha && (checkInstaller || process.argv.includes("--upgrade-from-previous"));
+if (local && (checkInstaller || upgradeFromAlpha || upgradePrevious)) {
   throw new Error("Local verification only extracts the payload. Install and upgrade tests require a public build.");
 }
 if (checkInstaller && process.env.GITHUB_ACTIONS !== "true") {
@@ -37,12 +39,12 @@ const profile = join(appData, "illuminate-preview");
 await mkdir(profile);
 const marker = join(profile, ".owned-release-preview");
 await writeFile(marker, testRoot, { flag: "wx" });
-const bundle = join(testRoot, upgradeFromAlpha ? "portable bundle under a long Windows directory with spaces" : "portable");
+const bundle = join(testRoot, upgradeFromAlpha || upgradePrevious ? "portable bundle under a long Windows directory with spaces" : "portable");
 const setup = join(release, local ? "illuminate-" + version + "-Windows-x64.exe" : "illuminate-Setup-" + baseVersion + ".exe");
 const portable = join(release, "illuminate-Portable-" + (local ? version + "-Windows-x64" : baseVersion) + ".zip");
 const archiver = join(root, "resources", "hplc-archive", "7z.exe");
 try {
-  if (local) {
+  {
     const sums = (await readFile(join(release, "SHA256SUMS.txt"), "utf8")).trim().split(/\r?\n/);
     for (const file of [setup, portable]) {
       const hash = createHash("sha256");
@@ -50,10 +52,11 @@ try {
       assert(sums.includes(hash.digest("hex") + "  " + file.slice(release.length + 1)), "Release checksum mismatch");
     }
   }
-  const previous = upgradeFromAlpha ? await fetchFirstAlpha() : undefined;
+  const previous = upgradeFromAlpha || upgradePrevious ? await fetchBaseline() : undefined;
   await launch(archiver, ["x", previous?.portable ?? portable, "-o" + bundle, "-y", "-bd"],
     { windowsHide: true, timeout: 120_000 });
-  if (previous) await recordLegacyInventory(bundle);
+  if (upgradeFromAlpha) await recordLegacyInventory(bundle);
+  if(upgradePrevious)assert.equal(JSON.parse(await readFile(join(bundle,".illuminate-portable.json"),"utf8")).version,previous.version);
   const portableExecutable = join(bundle, "illuminate.exe");
   const batch = await startApp(portableExecutable, async (evaluate) => {
     if (previous) await saveUpgradeSettings(evaluate, "light", "portable-upgrade-test");
@@ -67,7 +70,7 @@ try {
       await checkSaved(evaluate, batch);
       await checkUpgradeSettings(evaluate, "light", "portable-upgrade-test");
     });
-    console.log("PASS original v0.1.0-alpha portable upgraded to " + version + " with settings, credentials, HPLC data and an adjacent file preserved");
+    console.log("PASS original v"+previous.version+" portable upgraded to " + version + " with settings, credentials, HPLC data and an adjacent file preserved");
   } else {
     console.log("PASS portable ZIP, visible workspaces and brand, Python Worker, engine discovery and saved HPLC data");
   }
@@ -102,7 +105,7 @@ try {
         await checkSaved(evaluate, batch);
         await checkUpgradeSettings(evaluate, "dark", "installer-upgrade-test");
       });
-      console.log("PASS original v0.1.0-alpha NSIS installation upgraded in its original directory to " +
+      console.log("PASS original v"+previous.version+" NSIS installation upgraded in its original directory to " +
         version + " with settings, credentials and HPLC data preserved");
     } else {
       await startApp(installed, (evaluate) => checkSaved(evaluate, batch));
@@ -178,6 +181,12 @@ async function startApp(executable, test, expectedVersion = version) {
       );
     }, expectedVersion !== version), "the illuminate UI and loaded logo");
     assert.equal(await evaluate(() => window.illuminate.app.version()), expectedVersion);
+    if (!local && expectedVersion === version) {
+      const status=await evaluate(()=>window.illuminate.app.updateStatus());
+      assert.equal(status.kind,existsSync(join(dirname(executable),".illuminate-portable.json"))?"portable":"installer");
+      assert.equal(status.phase,"idle");
+      assert.equal(await evaluate(()=>document.querySelectorAll(".sidebar-update, .sidebar kbd").length),0);
+    }
     return await test(evaluate);
   } finally {
     page?.close();
@@ -192,16 +201,27 @@ async function startApp(executable, test, expectedVersion = version) {
   }
 }
 
-async function fetchFirstAlpha() {
+async function fetchBaseline() {
   const { downloadWindowsUpdate } = await import("../dist-electron/electron/update-release.js");
-  const tag = "v0.1.0-alpha";
+  const tag = upgradeFromAlpha ? "v0.1.0-alpha" : "v0.15.0-alpha";
   const base = "https://github.com/TachibanaIcemoon/illuminate/releases/download/" + tag + "/";
-  const names = [
+  const names = upgradePrevious ? [
+    ["illuminate-Setup-0.15.0.exe",315577735,"bc0b39a88c6a88ac1aad97393ee9a16c359c9a3bc370c82ed0de4d79432fd2e3"],
+    ["illuminate-Portable-0.15.0.zip",404360679,"b8bda0e7c1744ad3a43cba0b4bef78712098ffd016a6056a64a6453c49176642"],
+  ] : [
     ["illuminate-Setup-0.1.0.exe", 312979478, "9019aef530389270f9c587e9c767cb23ec18ead53700cdb8c5b7e03c78da613a"],
     ["illuminate-Portable-0.1.0.zip", 401154099, "dac0a5d5fbf004328eb2895750b6581a4fe594e045ef20e6710fba6de583c263"],
   ];
   const [setup, portable] = await Promise.all(names.map(async ([name, bytes, sha256]) => {
     const path = join(testRoot, name);
+    if(!checkInstaller && name.endsWith(".exe"))return;
+    if(!checkInstaller && process.env.ILLUMINATE_QA_OLD_ZIP && name.endsWith(".zip")){
+      const zip=await realpath(process.env.ILLUMINATE_QA_OLD_ZIP);
+      const hash=createHash("sha256");
+      for await(const chunk of createReadStream(zip))hash.update(chunk);
+      assert.equal(hash.digest("hex"),sha256);
+      return zip;
+    }
     await downloadWindowsUpdate({ name, url: base + name, bytes, sha256 }, path, () => undefined, AbortSignal.timeout(6 * 60_000));
     return path;
   }));
@@ -225,7 +245,7 @@ async function applyUpgrade(kind, directory, packagePath) {
   }), { flag: "wx" });
   try {
     const result = await launch("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-      "-File", join(root, "resources", "windows-update", "apply.ps1"), "-Plan", plan, "-NoRestart"],
+      "-File", join(upgradePrevious ? directory : root, "resources", "windows-update", "apply.ps1"), "-Plan", plan, "-NoRestart"],
     { windowsHide: true, timeout: 240_000 });
     assert.match(result.stdout, /Applied illuminate/);
   } finally {
@@ -237,7 +257,7 @@ async function saveUpgradeSettings(evaluate, appearance, secret) {
   await evaluate(async (theme, credential) => {
     const { library, settings, credentials } = window.illuminate;
     const { preferences } = await library.load();
-    await settings.save({ ...preferences, appearance: theme });
+    await settings.save({ ...preferences, appearance: theme,voiceKey:"F9" });
     await credentials.write("deepseek", credential);
   }, appearance, secret);
 }
@@ -245,9 +265,10 @@ async function saveUpgradeSettings(evaluate, appearance, secret) {
 async function checkUpgradeSettings(evaluate, appearance, secret) {
   const checked = await evaluate(async (credential) => {
     const { library, credentials } = window.illuminate;
-    return { appearance: (await library.load()).preferences.appearance, credentialIntact: (await credentials.read("deepseek")) === credential };
+    const prefs=(await library.load()).preferences;
+    return { voiceKey:prefs.voiceKey, appearance:prefs.appearance, credentialIntact: (await credentials.read("deepseek")) === credential };
   }, secret);
-  assert.deepEqual(checked, { appearance, credentialIntact: true });
+  assert.equal(checked.appearance,appearance);assert(checked.credentialIntact);if(upgradePrevious)assert.equal(checked.voiceKey,"F9");
 }
 
 async function importSample(evaluate) {

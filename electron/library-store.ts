@@ -139,6 +139,24 @@ export class LibraryStore {
     return this.mutate(() => this.persistUnlocked(data));
   }
 
+  /** Apply only the newly imported metadata to the latest library revision.
+   * Keep any notes, highlights and reading position edited during a batch. */
+  async linkLiteraturePaper(id:string, metadata:Partial<Paper>, folderID?:string, createFolder?:{id:string;name:string}) {
+    return this.mutate(async()=>{
+      const latest=await this.loadUnlocked();
+      const paper=latest.papers.find(p=>p.id===id);
+      if(!paper)throw Error("论文已从阅读库移除。");
+      Object.assign(paper,metadata);
+      if(!paper.folderID && folderID){
+        if(!latest.folders.some(f=>f.id===folderID)&&createFolder?.id===folderID)
+          latest.folders.push(createFolder);
+        if(latest.folders.some(f=>f.id===folderID))paper.folderID=folderID;
+      }
+      await this.persistUnlocked(latest);
+      return paper.folderID;
+    });
+  }
+
   pdfPath(id: string): string {
     const safeId = assertSafeId(id, "论文 ID");
     return resolveWithinRoot(this.documentsDirectory, `${safeId}.pdf`);

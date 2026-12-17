@@ -436,6 +436,8 @@ async function runElectronChild() {
     `document.querySelector('[data-skill-id="experiment"] [data-subpage-id="design"]')?.click()`,
     true,
   );
+  await waitForRenderer(window, "Guided design opens first", '!!document.querySelector(".guided-experiment")', 15000);
+  await clickButtonByText(window, "专业模式");
   await waitForRenderer(
     window,
     "DesignWorkspace mounted with DoE matrix",
@@ -569,6 +571,8 @@ async function runElectronChild() {
     `document.querySelector('[data-skill-id="experiment"] [data-subpage-id="overview"]')?.click()`,
     true,
   );
+  await waitForRenderer(window, "Guided design opens first", '!!document.querySelector(".guided-experiment")', 15000);
+  await clickButtonByText(window, "专业模式");
   await waitForRenderer(
     window,
     "Experiment Overview rendered with KPI cards & Lineage",

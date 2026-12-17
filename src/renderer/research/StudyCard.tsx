@@ -5,11 +5,16 @@ import { StudyPapers } from "./StudyPapers";
 import { RoundResults } from "./RoundResults";
 import { HmfPilotCard } from "./HmfPilotCard";
 import { matrixCsv, pilotForStudy, presentationRecord, studyMarkdown } from "./studyRoute";
-import type { ResearchMessage } from "./types";
+import type { ResearchConversation, ResearchMessage } from "./types";
+import type { ResearchController } from "./useResearchConversations";
+import { StudyJourney } from "./StudyJourney";
+import { trialDesign } from "./studyRounds";
 import "./study.css";
 
-export function StudyCard({ message, onSave, onAttach, onContinue, onOpenPaper, onDownloads, onDetail, full, compact }: {
+export function StudyCard({ message, thread, controller, onSave, onAttach, onContinue, onOpenPaper, onDownloads, onDetail, full, compact }: {
   message: ResearchMessage;
+  thread?:ResearchConversation;
+  controller?:ResearchController;
   onSave?: () => Promise<void>;
   onAttach?: () => void;
   onContinue?: (prompt: string) => void;
@@ -24,6 +29,9 @@ export function StudyCard({ message, onSave, onAttach, onContinue, onOpenPaper, 
   const [error, setError] = useState("");
   if (!message.study) return null;
   const study = presentationRecord(message.study);
+  const project=controller?.projects.find(p=>p.id===thread?.projectID);
+  const destination={projectID:thread?.projectID??"default-workspace", projectName:project?.name,
+    previewFolderID:project?.paperFolderIDs?.[0],local:!!project?.localFolderPath};
   const { kind, sources, matrix, query, steps, pending, notices, saved } = study;
   const showPilot = pilotForStudy(study);
   const report = kind === "study" ? "研究方案" : kind === "search" ? "文献检索" : study.rounds?.conclusion ? "阶段报告" : study.rounds ? "实验结果" : "批次复核";
@@ -35,6 +43,28 @@ export function StudyCard({ message, onSave, onAttach, onContinue, onOpenPaper, 
     catch (err) { setError(err instanceof Error ? err.message : "保存失败，请重试。"); }
     finally { setSaving(false); }
   };
+  const guided = !!study.brief || !!study.rounds || (kind==="review" && thread && !!trialDesign(thread.messages)?.plan.brief);
+  if(thread && controller && kind!=="search" && (guided || message.state==="running")) {
+    const historical=message.state==="complete" && thread.messages.findLast(m=>m.study && m.study.kind!=="search" && m.state==="complete")?.id!==message.id;
+    const title=study.rounds?.conclusion?"阶段报告":study.rounds?"第 "+study.rounds.round+" 轮记录":
+      study.matrix?"首轮实验矩阵":kind==="review"?"实验复核":"研究方案";
+    return <section className="study-card journey-card" data-kind={kind} aria-label={title}>
+      {onDetail && message.state==="complete" && <button type="button" className="result-tile" onClick={onDetail}>
+        <Icon name={study.rounds?"chart":"flask"}/>
+        <span><strong>{title}</strong><small>{study.rounds ? study.rounds.observed.length+" 组实测" :
+          [sources.length?sources.length+" 篇候选文献":"",study.matrix?study.matrix.rows.length+" 组条件":"",study.brief&&!study.matrix?(historical?"历史草案":"待确认"):""].filter(Boolean).join(" · ")}</small></span>
+        <span>查看详情</span><Icon name="chevron" size={15}/>
+      </button>}
+      {((!compact&&!historical) || !onDetail || message.state!=="complete") && <StudyJourney key={message.id} thread={thread} controller={controller}
+        message={message} full={full} compact={compact} onSave={onSave}>
+        {(!!sources.length || query) && <StudyPapers study={study} destination={destination} onOpenPaper={onOpenPaper} onDownloads={onDownloads}
+          onDraft={onContinue} writable={!!onSave && message.state==="complete"} />}
+        {!!notices.length && <details className="study-notices">
+          <summary>查看依据与限制</summary>{notices.map((note,i)=><p key={i}>{note}</p>)}
+        </details>}
+      </StudyJourney>}
+    </section>;
+  }
   return <section className="study-card" data-kind={kind} aria-label={report}>
     {onDetail && message.state === "complete" && <button type="button" className="result-tile" onClick={onDetail}>
       <Icon name={kind==="search"?"library":kind==="study"?"flask":"chart"} />
@@ -50,7 +80,7 @@ export function StudyCard({ message, onSave, onAttach, onContinue, onOpenPaper, 
       <summary>{notices.some(n => /本地规则|模型连接/.test(n)) ? "本地整理 · 查看依据与限制" : "查看检索与分析说明"}</summary>
       {notices.map((line,i) => <p key={i}>{line}</p>)}
     </details>}
-    {(!!sources.length || query) && <StudyPapers study={study} onOpenPaper={onOpenPaper} onDownloads={onDownloads} onDraft={kind==="study"?onContinue:undefined}
+    {(!!sources.length || query) && <StudyPapers study={study} destination={destination} onOpenPaper={onOpenPaper} onDownloads={onDownloads} onDraft={kind==="study"?onContinue:undefined}
       writable={!!onSave && message.state === "complete"} />}
     {study.proposal && <div className="study-proposal">
       <strong>首轮方案 <small>AI 草案 · 待审核</small></strong>

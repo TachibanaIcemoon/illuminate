@@ -8,9 +8,19 @@ const USER_AGENT = "illuminate-Windows (+https://github.com/TachibanaIcemoon/ill
 
 export async function searchResearchPapers(
   topicValue: string,
-  fetchImpl: typeof fetch = fetch,
+  customFetch?: typeof fetch,
 ): Promise<ResearchPaperSearchResult[]> {
   const topic = requiredText(topicValue, "检索主题", 500);
+  const fetchImpl=customFetch??fetch;
+  if(!customFetch){
+    try {
+      const {federatedSearchPapers}=await import("./federated-literature.js");
+      const response=await federatedSearchPapers({query:topic,maxResults:12});
+      if(response.records.length)return response.records.map(({title,abstract,year,url,doi,paperId})=>({
+        title,abstract,year,url, paperId:doi||paperId
+      }));
+    }catch{/* Legacy source remains available on temporary catalog failure. */}
+  }
   const endpoint = new URL("https://api.semanticscholar.org/graph/v1/paper/search");
   endpoint.searchParams.set("query", topic);
   endpoint.searchParams.set("limit", "8");
@@ -147,16 +157,25 @@ function ensureSuccessful(response: Response, action: string): void {
   throw new Error(`${action}失败（HTTP ${response.status}）。`);
 }
 
-async function readLimitedText(response: Response): Promise<string> {
+export async function readLimitedText(response: Response): Promise<string> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > RESPONSE_LIMIT_BYTES) {
     throw new Error("远程内容过大，无法载入。 ");
   }
-  const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > RESPONSE_LIMIT_BYTES) {
-    throw new Error("远程内容过大，无法载入。 ");
-  }
-  return text;
+  if(!response.body)return "";
+  const reader=response.body.getReader();
+  let length=0;
+  const chunks:Uint8Array[]=[];
+  try{
+    for(;;){
+      const part=await reader.read();
+      if(part.done)break;
+      length+=part.value.byteLength;
+      if(length>RESPONSE_LIMIT_BYTES)throw Error("远程内容过大，无法载入。 ");
+      chunks.push(part.value);
+    }
+    return Buffer.concat(chunks,length).toString("utf8");
+  } finally {await reader.cancel().catch(()=>undefined);}
 }
 
 function parsePaper(value: unknown, index: number): ResearchPaperSearchResult {

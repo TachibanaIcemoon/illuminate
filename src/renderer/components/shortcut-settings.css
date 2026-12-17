@@ -1,0 +1,48 @@
+.app-root .settings-window .settings-content .settings-footer {z-index:3;background:var(--paper)}
+.app-root .settings-window .shortcut-settings .voice-preference {border-bottom:0}
+.settings-window .settings-tabs {overflow:auto;scrollbar-width:thin;min-height:0}
+.settings-window .settings-content:has(.shortcut-settings,.software-update) {min-width:0}
+.settings-window :is(.shortcut-settings,.software-update) {color:var(--ink);min-width:0}
+.settings-window :is(.shortcut-settings,.software-update) h2 {margin:0;font-size:18px}
+.shortcut-top,.shortcut-row,.update-actions,.update-version {display:flex;align-items:center;gap:8px}
+.shortcut-top,.shortcut-row {justify-content:space-between}
+.shortcut-top + p,.shortcut-settings p,.software-update p,.update-panel small {
+  color:var(--graphite);font-size:12px;line-height:1.7;margin:7px 0;
+}
+.shortcut-top button {font-size:12px;padding:6px 10px}
+.shortcut-section,.shortcut-settings .voice-preference {border-top:1px solid var(--line);padding:13px 0 5px;margin:12px 0}
+.shortcut-settings .voice-preference>strong,.shortcut-section h3 {display:block;font-size:13px;margin:0 0 6px;font-weight:650}
+.settings-window .shortcut-settings .shortcut-row {display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;min-height:42px;flex-wrap:nowrap}
+.shortcut-row>span {flex:1;font-size:13px;min-width:70px}
+.shortcut-row button {font-size:12px;cursor:pointer}
+.shortcut-key {min-width:90px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:var(--canvas);color:var(--ink);font-weight:550}
+.shortcut-key:is(:hover,[aria-pressed=true]) {border-color:var(--system-blue);background:var(--system-blue-soft);color:var(--system-blue-strong)}
+.shortcut-option {border:none;background:none;color:var(--system-blue-strong);padding:5px}
+.shortcut-option:disabled {opacity:.38;cursor:default}
+.settings-window .shortcut-error {color:var(--warning);background:var(--warning-soft);padding:9px 12px;border-radius:10px;position:sticky;top:3px;z-index:2}
+.software-update .update-panel {margin:16px 0;padding:16px 18px;border-radius:15px;background:var(--system-blue-soft);border:1px solid var(--line)}
+.update-version {flex-wrap:wrap;font-size:12px;color:var(--graphite)}
+.update-version strong {font-size:17px;color:var(--ink);letter-spacing:-.4px}
+.update-version span {margin-left:auto}
+.software-update h3 {margin:14px 0 5px;font-size:14px}
+.update-panel progress {width:100%;accent-color:var(--system-blue);height:7px}
+.update-actions {margin:11px 0 5px;flex-wrap:wrap}
+.release-text p {max-height:170px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.settings-window .software-update .form-group .update-auto {display:flex;align-items:center;gap:8px;margin:16px 0 0;font-size:13px}
+.settings-window .update-auto input[type=checkbox] {width:auto;min-width:0;accent-color:var(--system-blue)}
+.illuminate-shell .sidebar .sidebar-footer:has(.sidebar-update) {display:flex;align-items:center;gap:6px}
+.illuminate-shell .sidebar .sidebar-footer:has(.sidebar-update) .sidebar-nav-item {min-width:0;flex:1}
+.illuminate-shell .sidebar .sidebar-footer button.sidebar-update {
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;white-space:nowrap;
+  border:none;background:#1466f2;color:white;min-height:30px;width:auto;
+  padding:5px 11px;border-radius:999px;font:600 12px/1.4 var(--font-ui);cursor:pointer;
+  box-shadow:0 2px 7px #1466f224;
+}
+.illuminate-shell[data-navigation=compact] .sidebar .sidebar-footer:has(.sidebar-update) {flex-direction:column}
+.illuminate-shell[data-navigation=compact] .sidebar .sidebar-footer button.sidebar-update {width:32px;height:32px;padding:0}
+.illuminate-shell .sidebar .sidebar-footer button.sidebar-update:hover {background:#0e54d0}
+.illuminate-shell .sidebar .sidebar-footer button.sidebar-update:active {transform:scale(.97)}
+@media(prefers-reduced-motion:no-preference) {
+ .sidebar-update {animation:illuminate-update-in .2s ease-out}
+ @keyframes illuminate-update-in {from{opacity:0;transform:translateY(3px)}}
+}

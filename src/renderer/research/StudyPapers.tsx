@@ -9,11 +9,14 @@ import {
 import { dispatchPaperLookupNavigate } from "../../shared/literature/pdfEvents";
 import { downloadIssue } from "../../shared/literature/downloadIssue";
 import { Icon } from "../components/Icon";
+import { CampusLogin, useCampus, type PaperProject } from "../literature/CampusAccess";
+import { anonymizeText } from "../../shared/anonymize";
 import { normalizeLiteratureDoi } from "../literature/deepseekPlanner";
 import { downloadItem, paperDownloadRequest } from "./paperSelection";
 import type { StudyRecord } from "./studyRoute";
 
 interface PaperActions {
+  destination: PaperProject;
   study: StudyRecord;
   writable: boolean;
   expanded?: boolean;
@@ -36,11 +39,10 @@ const citationOptions: ReadonlyArray<{ value: CitationStyle; label: string }> = 
 ];
 const preprintProviders = new Set(["techrxiv", "biorxiv", "osf", "chemrxiv"]);
 
-export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownloads, onDraft }: PaperActions) {
+export function StudyPapers({ study, destination, writable, expanded, onOpenPaper, onDownloads, onDraft }: PaperActions) {
   const { query, sources } = study;
   const [selected, setSelected] = useState<number[]>([]);
   const [supplements, setSupplements] = useState(false);
-  const [institution,setInstitution] = useState(false);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
   const [open, setOpen] = useState(expanded ?? study.kind === "search");
@@ -49,6 +51,8 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
   const [citationStyle, setCitationStyle] = useState<CitationStyle>("gbt7714");
   const [copiedNotice, setCopiedNotice] = useState("");
   const api = window.illuminate?.literature;
+  const campus=useCampus(api,open);
+  const institution=campus.enabled;
   const canDownload = !!api && writable && !study.localOnly;
   useEffect(() => {
     if (!copiedNotice) return;
@@ -63,7 +67,7 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
       (p.recordId && p.recordId===r.id) || (p.doi && p.doi===normalizeLiteratureDoi(r.doi)));
     const sync = (all: LiteratureDownloadTask[]) => {
       if (!active) return;
-      setTasks(all.filter(t => sources.some(p => (p.recordId && p.recordId === t.recordId) ||
+      setTasks(all.filter(t => (!t.projectID||t.projectID===destination.projectID) && sources.some(p => (p.recordId && p.recordId === t.recordId) ||
         (p.doi && p.doi === normalizeLiteratureDoi(t.doi)))).sort((a,b) => b.createdAt.localeCompare(a.createdAt)));
     };
     // Stored conversations contain the initial search snapshot. Later DOI
@@ -83,15 +87,18 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
       if(record && relevant(record))setRecords(current=>[record,...current.filter(r=>r.id!==record.id)]);
     });
     return () => { active = false; unsubscribe(); };
-  }, [open, api, canDownload, sources]);
+  }, [open, api, canDownload, sources, destination.projectID]);
 
-  async function queue(publicOnly?:number[]) {
+  async function queue(publicOnly?:number[],afterLogin=false) {
     if (busy || !canDownload || !api) return;
     setBusy(true);
     setIssue("");
     try {
-      const added = await api.enqueueDownload(paperDownloadRequest(sources, publicOnly ?? selected,
-        publicOnly ? false : supplements, publicOnly ? false : institution));
+      const added = await api.enqueueDownload({...paperDownloadRequest(sources, publicOnly ?? selected,
+        publicOnly ? false : supplements, publicOnly ? false : afterLogin||institution),
+        projectID:destination.projectID,projectName:destination.projectName,
+        previewFolderID:destination.previewFolderID,autoImportToPreview:true,
+        useCampus:!publicOnly&&(afterLogin||campus.usable&&institution)});
       if (!added.length) throw new Error("未创建下载任务，请检查来源和下载设置。");
       setTasks(previous => [...added,...previous.filter(p=>!added.some(t=>t.taskId===p.taskId))]);
       setSelected(current=>publicOnly ? current.filter(i=>!publicOnly.includes(i)) : []);
@@ -100,25 +107,26 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
     } finally { setBusy(false); }
   }
 
-  async function preview(recordId: string) {
+  async function preview(recordId: string,task?:LiteratureDownloadTask) {
     if (!writable || !api || !onOpenPaper || busy) return;
     setBusy(true);
     setIssue("");
     try {
-      const opened = await api.openInPreview({ recordId, target: "main" });
+      const opened = await api.openInPreview({ recordId, target: "main",
+        ...(task?.projectID?{taskId:task.taskId,projectID:task.projectID}:{}) });
       onOpenPaper(opened.paperId);
     } catch (error) {
       setIssue(error instanceof Error ? error.message : "尚无可用的全文。");
     } finally { setBusy(false); }
   }
 
-  async function changeTask(task:LiteratureDownloadTask) {
+  async function changeTask(task:LiteratureDownloadTask,authorized=institution) {
     if(!api || busy || !canDownload) return;
     setBusy(true);
     setIssue("");
     try {
       if(task.status==="running" || task.status==="queued") await api.cancelDownload(task.taskId);
-      else await api.retryDownload(task.taskId,institution);
+      else await api.retryDownload(task.taskId,authorized);
     } catch(error) { setIssue(error instanceof Error ? error.message : "无法更新下载任务。"); }
     finally { setBusy(false); }
   }
@@ -128,7 +136,7 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
     const job = tasks.find(t => (s.recordId && s.recordId===t.recordId) || (s.doi && s.doi===normalizeLiteratureDoi(t.doi)));
     const record=records.find(r=>(s.recordId && s.recordId===r.id) || (s.doi && s.doi===normalizeLiteratureDoi(r.doi)));
     const available = (job && (job.status === "succeeded" || job.status === "partial") && job.pdfPath) ||
-      (record && ["downloaded","partial"].includes(record.downloadStatus) && record.pdfPath);
+      (!job && record && ["downloaded","partial"].includes(record.downloadStatus) && record.pdfPath);
     const failure=job?.status==="failed" && !available ? downloadIssue(job) : undefined;
     return {job,record,available,failure};
   });
@@ -192,11 +200,22 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
     pending && (pending+" 条处理中"),
     failed.length && (failed.length+" 条未取得全文")].filter(Boolean).join(" · ");
 
-  return <details className="study-sources" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><Icon name="library" size={16} />候选文献 · {sources.length} 篇
-      <small>{sources.length ? "按相关性排序" : "暂无匹配"}</small><Icon name="chevron" size={14} />
+  const selectable=rows.flatMap((r,i)=>downloadItem(sources[i]) && !r.available && r.job?.status!=="queued" && r.job?.status!=="running"?[i]:[]);
+  return <div className="study-library">
+    {!open && study.kind==="study" && !study.matrix && !!sources.length && <div className="evidence-list">
+      {sources.slice(0,2).map((s,i)=><button key={i} type="button" title={s.title} onClick={()=>setOpen(true)}>
+        <b>{i+1}</b><span>{s.title}</span><small>{s.year??""}</small><Icon name="chevron" size={12}/></button>)}
+    </div>}
+    <details className="study-sources" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>
+      <Icon name="library" size={16} />
+      <span className="study-source-heading">
+        <span className="study-source-title">候选文献 <span className="study-source-count">{sources.length} 篇</span></span>
+        <small>{sources.length ? "按相关性排序" : "暂无匹配"}</small>
+      </span>
+      <Icon name="chevron" size={16} />
     </summary>
-    {query && <p className="study-query">检索词　{query}</p>}
+    {query && <p className="study-query"><span>检索词</span><span>{query}</span></p>}
     {!!sources.length && study.kind!=="search" && <small>相关性依据题名和可用的摘要。具体条件需回查正文。</small>}
     {canDownload && sources.some(downloadItem) && <div className="paper-queue">
       <button type="button" className="button secondary-button compact-button" onClick={() => void queue()} disabled={busy || !selected.length}>
@@ -204,12 +223,20 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
       </button>
       <label><input type="checkbox" checked={supplements} onChange={e=>setSupplements(e.currentTarget.checked)} />补充材料</label>
       <label title="使用已配置的学校或机构订阅。可能需要你在浏览器中登录。">
-        <input type="checkbox" checked={institution} onChange={e=>setInstitution(e.currentTarget.checked)} />机构访问
+        <input type="checkbox" checked={institution} onChange={e=>campus.setEnabled(e.currentTarget.checked)} />{campus.automatic?"学校账号":"机构访问"}
       </label>
+      {selectable.length>1&&<button type="button" className="paper-open" disabled={busy}
+        onClick={()=>setSelected(selected.length===selectable.length?[]:selectable)}>{selected.length===selectable.length?"取消全选":"全选"}</button>}
+      <CampusLogin campus={campus} compact
+        label={!campus.usable && selected.length ? "登录学校并下载所选" : undefined}
+        onSignedIn={!campus.usable && selected.length ? ()=>void queue(undefined,true):undefined}/>
       {study.kind==="study" && onDraft && selected.length>0 && <button type="button" className="paper-open"
         onClick={()=>onDraft("基于上面第 "+selected.map(i=>i+1).join("、")+" 篇论文拟定首轮方案，仅使用所选文献。")}>用所选文献拟方案</button>}
       {onDownloads && <button type="button" className="paper-open" onClick={()=>onDownloads()}>下载列表</button>}
     </div>}
+    {canDownload && sources.some(downloadItem) && <p className="campus-destination">
+      <Icon name="folder" size={13}/> {anonymizeText(destination.projectName??"当前项目")} / 论文
+      {institution&&campus.usable?campus.connected?" · 使用学校会话":" · 下载时连接学校":""}</p>}
     {!!sources.length && <div className="paper-citation-bar" style={{
       display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 10px",
       marginBlock: "5px", fontSize: "12px", color: "var(--graphite)",
@@ -303,10 +330,14 @@ export function StudyPapers({ study, writable, expanded, onOpenPaper, onDownload
               canDownload && job && (waiting || failure || (!available && job.status==="cancelled")) &&
               <button type="button" disabled={busy} onClick={()=>void changeTask(job)}>{waiting?"取消下载":institution?"通过机构重试":
                 failure?.retrySource ? "改用 "+failure.retrySource : "重试下载"}</button>}
-            {available && writable && onOpenPaper && <button type="button" disabled={busy} onClick={()=>void preview(record?.id??job!.recordId)}>阅读 PDF</button>}
+            {available && writable && onOpenPaper && <button type="button" disabled={busy} onClick={()=>void preview(job?.recordId??record!.id,job)}>阅读 PDF</button>}
+            {job?.projectFile && available && api?.revealTaskFile && <button type="button" onClick={()=>void api.revealTaskFile!(job.taskId).catch(error=>setIssue(error.message))}>文件位置</button>}
+            {!job && available && canDownload && <button type="button" disabled={busy} onClick={()=>void queue([i])}>保存到本项目</button>}
+            {canDownload && job && failure && job.doi && <CampusLogin compact campus={campus} label="授权并重试"
+              doi={job.doi} onSignedIn={()=>void changeTask(job,true)}/>}
           </div>}
         </div>
       </div>;
     })}
-  </details>;
+  </details></div>;
 }

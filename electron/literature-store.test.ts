@@ -4,12 +4,13 @@ import { PDFDocument, StandardFonts } from "pdf-lib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   LiteratureDoiVerifyResponse,
+  LiteratureDownloadTask,
   LiteratureSearchResponse,
   LiteratureSupplementItem,
   UnifiedLiteratureRecord,
 } from "../src/shared/literature/types.js";
 import { LibraryStore } from "./library-store.js";
-import { LiteratureStore } from "./literature-store.js";
+import { LiteratureStore, retainDownloadHistory } from "./literature-store.js";
 import type { PaperSearchAdapter } from "./paper-search-adapter.js";
 
 const temporaryDirectories: string[] = [];
@@ -62,6 +63,13 @@ function sampleRecord(overrides: Partial<UnifiedLiteratureRecord> = {}): Unified
 }
 
 describe("LiteratureStore & LibraryStore Preview linkage integration", () => {
+  it("keeps queued work and unique project papers beyond the recent history limit", () => {
+    const archive={status:"succeeded",projectID:"project-1",projectFile:"论文/a.pdf",pdfPath:"project-1/论文/a.pdf"} as LiteratureDownloadTask;
+    const tasks=[archive,...Array.from({length:299},()=>({status:"failed"} as LiteratureDownloadTask)),
+      {status:"cancelled"} as LiteratureDownloadTask,{status:"queued"} as LiteratureDownloadTask,
+      {...archive},{...archive,projectID:"project-2"},{status:"running"} as LiteratureDownloadTask];
+    expect(retainDownloadHistory(tasks)).toEqual([...tasks.slice(0,300),tasks[301],tasks[303],tasks[304]]);
+  });
   it("merges multi-source search results, persists history, and verifies DOIs cleanly", async () => {
     const root = await createTempDir();
     const libraryStore = new LibraryStore(root, async () => ({ pageCount: 2 }));

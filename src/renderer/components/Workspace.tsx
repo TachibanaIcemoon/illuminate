@@ -62,6 +62,7 @@ export interface WorkspaceProps {
   literatureTab?: LiteratureTabID;
   onLiteratureTabChange?: (tab: LiteratureTabID) => void;
   experimentSubpage?: ExperimentSubpageID;
+  experimentGuide?: ReactNode;
   onExperimentSubpageChange?: (subpage: ExperimentSubpageID) => void;
   spectrumSubpage?: SpectrumSubpageID;
   onSpectrumSubpageChange?: (subpage: SpectrumSubpageID) => void;
@@ -113,6 +114,7 @@ export function Workspace({
   literatureTab,
   onLiteratureTabChange,
   experimentSubpage,
+  experimentGuide,
   onExperimentSubpageChange,
   spectrumSubpage,
   onSpectrumSubpageChange,
@@ -234,6 +236,7 @@ export function Workspace({
                 ) : (
                   <LazyExperimentWorkspace
                     subpage={experimentSubpage}
+                    guide={experimentGuide}
                     requestedOutput={openDocument?.projectID===effectiveProjectID ? openDocument : undefined}
                     onSubpageChange={onExperimentSubpageChange}
                     ai={workspaceAI}

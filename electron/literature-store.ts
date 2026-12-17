@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { lstat, mkdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import {
@@ -68,6 +68,8 @@ import {
   PaperSearchAdapter,
   resolvePaperSearchRuntime,
 } from "./paper-search-adapter.js";
+import { ProjectFileStore } from "./project-file-store.js";
+import { CampusError, campusPDFLimit, checkedProfile, profileKey, type CampusGateway } from "./campus-download.js";
 import {
   createDesktopPublicFetch,
   fetchPublicPaperPdf,
@@ -90,6 +92,21 @@ import {
 
 const MAX_SEARCH_HISTORY = 50;
 const MAX_DOWNLOAD_HISTORY = 300;
+
+/** A task may also be the durable reference from a project to a saved PDF.
+ * Only expire redundant history. In particular never drop jobs still in flight. */
+export function retainDownloadHistory(tasks:LiteratureDownloadTask[]) {
+  if(tasks.length<=MAX_DOWNLOAD_HISTORY)return tasks;
+  const files=new Set<string>();
+  return tasks.filter((task,index)=>{
+    if(task.status==="running"||task.status==="queued")return true;
+    if(task.projectID&&task.projectFile&&task.pdfPath&&(task.status==="succeeded"||task.status==="partial")){
+      const key=JSON.stringify([task.projectID,task.projectStamp,task.projectFile]);
+      if(!files.has(key)){files.add(key);return true;}
+    }
+    return index<MAX_DOWNLOAD_HISTORY;
+  });
+}
 const MAX_AUTO_OA_SUPPLEMENT_PDF_BYTES = 50 * 1024 * 1024;
 const MAX_AUTO_OA_SUPPLEMENT_PDF_COUNT = 3;
 const ZOTERO_APPROVAL_TTL_MS = 10 * 60 * 1_000;
@@ -141,6 +158,7 @@ function defaultDownloadDirectory(dataRoot: string): string {
 
 export function createDefaultLiteratureSettings(dataRoot: string): LiteratureAdapterSettings {
   return {
+    catalogMode:"auto", autoImportToPreview:true,
     customCliPath: "",
     downloadDirectory: defaultDownloadDirectory(dataRoot),
     defaultSources: ["crossref", "openalex", "pubmed", "europepmc", "arxiv"],
@@ -170,6 +188,9 @@ function normalizeSettings(
       : fallback.timeoutSec;
 
   return {
+    ...(raw?.campusProfile ? { campusProfile:checkedProfile(raw.campusProfile) } : {}),
+    catalogMode:raw?.catalogMode==="federated"?"federated":"auto",
+    autoImportToPreview:raw?.autoImportToPreview!==false,
     customCliPath:
       typeof raw?.customCliPath === "string" ? raw.customCliPath.trim() : fallback.customCliPath,
     downloadDirectory:
@@ -232,14 +253,33 @@ export class LiteratureStore {
   private readonly taskRuntimeOptions = new Map<string, QueuedTaskRuntimeOptions>();
   private readonly zoteroApprovals = new Map<string, PendingZoteroApproval>();
   private pumpingQueue = false;
+  private readonly projectFiles: ProjectFileStore;
+  private activeCampus = false;
+  private readingQueue:Promise<void>=Promise.resolve();
+  private readonly readingDigests = new Map<string, { stamp:string; digest:string }>();
+  private readonly activeRecords = new Set<string>();
+  readonly campus?: CampusGateway;
+  private readonly fetchImpl: typeof fetch;
+  private readonly hasCustomFetch: boolean;
   private disposed = false;
 
   constructor(
     readonly dataRoot: string,
     private readonly libraryStore: LibraryStore,
     readonly adapter: PaperSearchAdapter = new PaperSearchAdapter(),
-    private readonly fetchImpl: typeof fetch = createDesktopPublicFetch(),
+    campusOrFetch?: CampusGateway | typeof fetch,
+    fetchImpl?: typeof fetch,
   ) {
+    if (typeof campusOrFetch === "function") {
+      this.campus = undefined;
+      this.fetchImpl = campusOrFetch;
+      this.hasCustomFetch = true;
+    } else {
+      this.campus = campusOrFetch;
+      this.fetchImpl = fetchImpl ?? createDesktopPublicFetch();
+      this.hasCustomFetch = typeof fetchImpl === "function";
+    }
+    this.projectFiles=new ProjectFileStore(dataRoot);
     this.literatureDirectory = resolveWithinRoot(dataRoot, "Literature");
     this.statePath = resolveWithinRoot(this.literatureDirectory, "literature-hub.v1.json");
   }
@@ -928,7 +968,13 @@ export class LiteratureStore {
     if (!(this.adapter instanceof PaperSearchAdapter)) {
       return true;
     }
-    return resolvePaperSearchRuntime(settings.customCliPath).installed;
+    if (settings.catalogMode === "federated") {
+      return true;
+    }
+    if (this.hasCustomFetch && !resolvePaperSearchRuntime(settings.customCliPath).installed) {
+      return false;
+    }
+    return true;
   }
 
   async search(request: LiteratureSearchRequest): Promise<LiteratureSearchResponse> {
@@ -937,7 +983,10 @@ export class LiteratureStore {
     if (this.shouldAttemptCliAdapter(settings)) {
       try {
         response = await this.adapter.search(settings, request);
-      } catch {
+      } catch (error) {
+        if (settings.catalogMode === "federated" || !(this.adapter instanceof PaperSearchAdapter)) {
+          throw error;
+        }
         response = await this.searchViaPublicFallback(request);
       }
     } else {
@@ -1021,7 +1070,10 @@ export class LiteratureStore {
     if (this.shouldAttemptCliAdapter(settings)) {
       try {
         result = await this.adapter.verifyDois(settings, dois);
-      } catch {
+      } catch (error) {
+        if (settings.catalogMode === "federated" || !(this.adapter instanceof PaperSearchAdapter)) {
+          throw error;
+        }
         result = await verifyDoisViaPublicApis(dois, this.fetchImpl);
       }
     } else {
@@ -1084,7 +1136,7 @@ export class LiteratureStore {
     if (this.shouldAttemptCliAdapter(settings)) {
       try {
         response = await this.adapter.snippets(settings, request);
-        if (!response.configured && response.items.length === 0) {
+        if (!response.configured && response.items.length === 0 && this.hasCustomFetch) {
           const publicFallback = await searchSnippetsViaPublicApis(request, this.fetchImpl).catch(
             () => undefined,
           );
@@ -1092,7 +1144,10 @@ export class LiteratureStore {
             response = publicFallback;
           }
         }
-      } catch {
+      } catch (error) {
+        if (settings.catalogMode === "federated" || !(this.adapter instanceof PaperSearchAdapter)) {
+          throw error;
+        }
         response = await searchSnippetsViaPublicApis(request, this.fetchImpl);
       }
     } else {
@@ -1215,7 +1270,10 @@ export class LiteratureStore {
     if (this.shouldAttemptCliAdapter(settings)) {
       try {
         response = await this.adapter.citations(settings, request);
-      } catch {
+      } catch (error) {
+        if (settings.catalogMode === "federated" || !(this.adapter instanceof PaperSearchAdapter)) {
+          throw error;
+        }
         response = await lookupCitationsViaPublicApis(request, this.fetchImpl);
       }
     } else {
@@ -1247,11 +1305,27 @@ export class LiteratureStore {
 
   async enqueueDownload(
     request: LiteratureDownloadEnqueueRequest,
+    signIn?:()=>Promise<void>,
   ): Promise<LiteratureDownloadTask[]> {
     if (!Array.isArray(request.items) || request.items.length === 0) {
       throw new Error("请选择至少一篇需要下载的文献。");
     }
 
+    let session = this.campus?.state();
+    const useCampus = request.useCampus === true || (request.useCampus === undefined && request.useEntitledAccess===true &&
+      (session?.phase==="ready" || session?.phase==="verified" || session?.account?.enabled===true));
+    const projectID=request.projectID ?? (useCampus?"default-workspace":undefined);
+    if(projectID!==undefined && (typeof projectID!=="string" || !projectID))throw Error("请选择目标项目。");
+    const target=projectID?await this.projectFiles.paperDestination(projectID):undefined;
+    if(useCampus && signIn && session?.account?.enabled && !["ready","verified"].includes(session.phase)){
+      await signIn();
+      session=this.campus?.state();
+      if(projectID && (await this.projectFiles.paperDestination(projectID)).stamp!==target?.stamp)
+        throw Error("登录期间项目文件夹发生变化，请确认下载位置后重新提交。");
+    }
+    if(useCampus && (!session || !["ready","verified"].includes(session.phase)))
+      throw Error("请先完成学校登录，再提交本次下载。");
+    const campusProfile=useCampus&&session ? this.campus?.identity?.()??profileKey(session.profile):undefined;
     const batchGroupId = request.items.length > 1 ? randomUUID() : undefined;
 
     const { enqueuedTasks, snapshot } = await this.mutate(async () => {
@@ -1303,6 +1377,8 @@ export class LiteratureStore {
         const existingActive = state.downloads.find(
           (t) =>
             (t.status === "queued" || t.status === "running") &&
+            t.projectID===projectID && t.projectStamp===target?.stamp && !!t.useCampus===useCampus &&
+            t.campusProfile===campusProfile &&
             (t.recordId === record.id ||
               (normDoi && normalizeDoi(t.doi) === normDoi)),
         );
@@ -1315,11 +1391,17 @@ export class LiteratureStore {
         const includeSupplements = request.includeSupplements !== false;
         const discoverOa =
           request.discoverOpenAccessSupplements ?? state.settings.discoverOaSupplements;
-        const useEntitledAccess = request.useEntitledAccess !== false;
-        const useSciHub = request.useSciHub ?? state.settings.useSciHubFallback;
+        const useEntitledAccess = useCampus || request.useEntitledAccess === true;
+        const useSciHub = !useCampus && (request.useSciHub ?? state.settings.useSciHubFallback);
 
         const task: LiteratureDownloadTask = {
           taskId,
+          ...(projectID && request.autoImportToPreview===true && state.settings.autoImportToPreview!==false
+            ? {autoImportToPreview:true,previewFolderID:typeof request.previewFolderID==="string"?request.previewFolderID:undefined}
+            : {}),
+          ...(projectID && target ? { projectID, projectStamp:target.stamp, projectStorage:target.storage,
+            projectName:typeof request.projectName==="string"?request.projectName.trim().slice(0,100):undefined } : {}),
+          ...(useCampus ? {useCampus,campusProfile} : {}),
           ...(batchGroupId ? { batchGroupId } : {}),
           recordId: record.id,
           doi: record.doi || cleanDoi,
@@ -1333,7 +1415,7 @@ export class LiteratureStore {
           useSciHub,
           status: "queued",
           stageLabel: "排队等待下载",
-          ...(record.pdfPath && existsSync(record.pdfPath) ? { pdfPath: record.pdfPath } : {}),
+          ...(!projectID && record.pdfPath && existsSync(record.pdfPath) ? { pdfPath: record.pdfPath } : {}),
           supplements: record.supplements.map((s) => ({ ...s })),
           attempts: [],
           createdAt: now,
@@ -1362,12 +1444,10 @@ export class LiteratureStore {
         }
 
         state.downloads.unshift(task);
-        if (state.downloads.length > MAX_DOWNLOAD_HISTORY) {
-          state.downloads.length = MAX_DOWNLOAD_HISTORY;
-        }
         createdOrReused.push({ ...task });
       }
 
+      state.downloads = retainDownloadHistory(state.downloads);
       await this.persistStateUnlocked();
       return {
         enqueuedTasks: createdOrReused,
@@ -1456,9 +1536,20 @@ export class LiteratureStore {
       }
 
       const now = new Date().toISOString();
+      const session=this.campus?.state();
+      const optedIn=useEntitledAccess ?? existing.useEntitledAccess;
+      const useCampus=optedIn && (existing.useCampus || session?.phase==="ready" || session?.phase==="verified");
+      if(useCampus && (!session || !["ready","verified"].includes(session.phase)))throw Error("请先完成学校登录。");
+      const projectID=existing.projectID??(useCampus?"default-workspace":undefined);
+      const destination=projectID?await this.projectFiles.paperDestination(projectID):undefined;
+      if (existing.projectStamp && existing.projectStamp!==destination?.stamp)
+        throw Error("下载目标目录已经改变，请从原文献重新提交。");
       const resetTask: LiteratureDownloadTask = {
         ...existing,
-        useEntitledAccess:useEntitledAccess ?? existing.useEntitledAccess,
+        projectID, projectStorage:destination?.storage, projectStamp:destination?.stamp,
+        useEntitledAccess:optedIn, useCampus, useSciHub:useCampus?false:existing.useSciHub,
+        campusProfile:useCampus&&session?this.campus?.identity?.()??profileKey(session.profile):undefined,
+        previewIssue:undefined,previewPaperID:undefined,
         status: "queued",
         stageLabel: "等待重新下载",
         attempts: [],
@@ -1526,6 +1617,7 @@ export class LiteratureStore {
           for (let i = state.downloads.length - 1; i >= 0; i -= 1) {
             const candidate = state.downloads[i];
             if (candidate.status !== "queued") continue;
+            if (this.activeRecords.has(candidate.recordId) || (candidate.useCampus && this.activeCampus)) continue;
 
             const record = state.records.find((r) => r.id === candidate.recordId);
             const isCnki = isCnkiRecordOrItem({
@@ -1541,7 +1633,7 @@ export class LiteratureStore {
             const runningTask: LiteratureDownloadTask = {
               ...candidate,
               status: "running",
-              stageLabel: isCnki
+              stageLabel: candidate.useCampus ? "正在通过学校会话获取全文…" : isCnki
                 ? "正在通过桌面扩展串行下载 CNKI 文献…"
                 : "正在检索开放获取与授权全文通道…",
               startedAt: now,
@@ -1562,6 +1654,8 @@ export class LiteratureStore {
 
             const controller = new AbortController();
             this.activeTaskControllers.set(runningTask.taskId, controller);
+            this.activeRecords.add(runningTask.recordId);
+            if (runningTask.useCampus) this.activeCampus=true;
             if (isCnki) {
               this.activeCnkiTasks.add(runningTask.taskId);
             }
@@ -1569,7 +1663,9 @@ export class LiteratureStore {
             await this.persistStateUnlocked();
             return {
               task: runningTask,
-              record: updatedRecord,
+              // Preserve the pre-job snapshot for integrity-checked reuse.
+              // The renderer sees the separate in-progress state.
+              record,updatedRecord,
               settings: { ...state.settings },
               isCnki,
               controller,
@@ -1586,11 +1682,13 @@ export class LiteratureStore {
           type: "updated",
           task: nextJob.task,
           tasks: nextJob.snapshot,
-          ...(nextJob.record ? { record: nextJob.record } : {}),
+          ...(nextJob.updatedRecord ? { record: nextJob.updatedRecord } : {}),
         });
 
         void this.executeDownloadJob(nextJob).finally(() => {
           this.activeTaskControllers.delete(nextJob.task.taskId);
+          this.activeRecords.delete(nextJob.task.recordId);
+          if (nextJob.task.useCampus) this.activeCampus=false;
           this.activeCnkiTasks.delete(nextJob.task.taskId);
           this.taskRuntimeOptions.delete(nextJob.task.taskId);
           if (!this.disposed) {
@@ -1615,12 +1713,18 @@ export class LiteratureStore {
 
     try {
       const currentRecord = job.record;
-      const alreadyHasMainPdf = Boolean(
-        !runtimeOpts?.forceRedownload &&
-          currentRecord?.downloadStatus === "downloaded" &&
-          currentRecord.pdfPath &&
-          existsSync(currentRecord.pdfPath),
-      );
+      let knownBytes:Buffer|undefined;
+      if(!runtimeOpts?.forceRedownload && currentRecord?.downloadStatus==="downloaded" &&
+         currentRecord.pdfPath && currentRecord.pdfSha256) {
+        try {
+          const info=await lstat(currentRecord.pdfPath);
+          if(info.isFile()&&!info.isSymbolicLink()&&info.size<=campusPDFLimit){
+            const bytes=await readFile(currentRecord.pdfPath,{signal:job.controller.signal});
+            if(sha256Hex(bytes)===currentRecord.pdfSha256)knownBytes=bytes;
+          }
+        }catch{job.controller.signal.throwIfAborted();}
+      }
+      const alreadyHasMainPdf=!!knownBytes;
 
       let pdfPath = alreadyHasMainPdf ? currentRecord?.pdfPath : undefined;
       let isPreprint = currentRecord?.isPreprint;
@@ -1641,8 +1745,18 @@ export class LiteratureStore {
       let reviewNote: string | undefined;
       let runLogDir: string | undefined;
       let errorMsg: string | undefined;
+      let projectCopy: Awaited<ReturnType<ProjectFileStore["savePaper"]>> | undefined;
+      const { projectID, projectStamp }=job.task;
 
-      if (!alreadyHasMainPdf) {
+      if (!alreadyHasMainPdf && job.task.useCampus && !job.isCnki) {
+        if(!this.campus || !projectID || !projectStamp || !job.task.campusProfile)throw new CampusError("login");
+        const {bytes,host}=await this.campus.download(job.task.doi,job.task.campusProfile,job.controller.signal);
+        job.controller.signal.throwIfAborted();
+        projectCopy=await this.projectFiles.savePaper(projectID,projectStamp,job.task.title||job.task.doi,bytes,job.controller.signal);
+        mainDownloadOk=true;
+        pdfPath=projectCopy.file;
+        attempts.push({stage:"campus",status:"ok",message:"学校会话已获取完整 PDF · "+host});
+      } else if (!alreadyHasMainPdf) {
         // Fill metadata via get_paper_by_doi first if record only had a raw DOI without title/PMCID
         let enrichedRecord = currentRecord;
         if (
@@ -1665,6 +1779,8 @@ export class LiteratureStore {
           job.settings,
           {
             source: job.isCnki ? "cnki" : enrichedRecord?.sources[0] || "crossref",
+            catalogRecord:enrichedRecord?{doi:enrichedRecord.doi,pmcid:enrichedRecord.pmcid,
+              arxivId:enrichedRecord.arxivId,pdfUrl:enrichedRecord.pdfUrl}:undefined,
             paperId: job.task.paperId || enrichedRecord?.paperId || job.task.doi,
             pmcid: enrichedRecord?.pmcid,
             cnkiId: enrichedRecord?.cnkiId,
@@ -1696,6 +1812,15 @@ export class LiteratureStore {
           );
         }
       }
+
+      if(mainDownloadOk && projectID && projectStamp && !projectCopy){
+        if(!pdfPath || !(await stat(pdfPath)).isFile() || (await stat(pdfPath)).size>campusPDFLimit)
+          throw Error("下载服务未返回可归档的 PDF。请核对原文或重试。");
+        const bytes=knownBytes??await readFile(pdfPath,{signal:job.controller.signal});
+        projectCopy=await this.projectFiles.savePaper(projectID,projectStamp,job.task.title||job.task.doi,bytes,job.controller.signal);
+        pdfPath=projectCopy.file;
+      }
+      if(projectCopy)attempts.push({stage:"project",status:"ok",message:"已保存至项目 · "+projectCopy.path});
 
       // Open-Access Supporting Information discovery & auto-download for PDF SI <= 50 MB
       const shouldDiscoverOaSi =
@@ -1771,8 +1896,8 @@ export class LiteratureStore {
         }
       }
 
-      let pdfSha256: string | undefined;
-      if (pdfPath && existsSync(pdfPath)) {
+      let pdfSha256=projectCopy?.digest;
+      if (!pdfSha256 && pdfPath && existsSync(pdfPath)) {
         try {
           pdfSha256 = sha256Hex(await readFile(pdfPath));
         } catch {
@@ -1816,6 +1941,7 @@ export class LiteratureStore {
           ...currentTask,
           status,
           stageLabel,
+          ...(projectCopy ? {projectFile:projectCopy.path,projectStorage:projectCopy.storage} : {}),
           ...(pdfPath ? { pdfPath } : {}),
           supplements: downloadedSupplements,
           attempts,
@@ -1866,6 +1992,11 @@ export class LiteratureStore {
           type: "updated",
           ...finalUpdate,
         });
+        if(finalUpdate.task.autoImportToPreview && finalUpdate.task.projectID && finalUpdate.task.pdfPath &&
+            (finalUpdate.task.status==="succeeded"||finalUpdate.task.status==="partial")){
+          // An indexing error must not turn a successfully saved PDF into a failed transfer.
+          await this.indexProjectPaper(finalUpdate.task).catch(()=>undefined);
+        }
       }
     } catch (error) {
       const aborted = job.controller.signal.aborted;
@@ -1883,7 +2014,9 @@ export class LiteratureStore {
           ...currentTask,
           status: aborted ? "cancelled" : "failed",
           stageLabel: aborted ? "已取消" : errMessage.slice(0, 140),
-          ...(!aborted ? { error: errMessage, failureClass: "unknown" } : {}),
+          ...(!aborted ? { error: errMessage, failureClass: error instanceof CampusError ?
+            error.code==="login"?"needs_user":error.code==="access"?"no_access":error.code==="page"?"unsupported":"external" : "unknown" } : {}),
+          ...(error instanceof CampusError ? {attempts:[{stage:"campus",status:"error" as const,code:error.code,message:errMessage}]} : {}),
           finishedAt: now,
         };
         state.downloads[tIdx] = finishedTask;
@@ -2139,7 +2272,39 @@ export class LiteratureStore {
    * - Imports & enriches metadata when new, and automatically links saved `.pdf` Supporting
    *   Information files so users can toggle Main PDF <-> SI PDF inside Preview in 1 click.
    */
-  async openInPreview(request: OpenInPreviewRequest): Promise<OpenInPreviewResult> {
+  private async indexProjectPaper(task:LiteratureDownloadTask) {
+    let result:OpenInPreviewResult|undefined;
+    try{
+      result=await this.schedulePreview({
+        taskId:task.taskId,recordId:task.recordId,projectID:task.projectID,folderId:task.previewFolderID,target:"main",
+      },task);
+    }catch{/* Preserve the original download and give the user a manual retry. */}
+    const updated=await this.mutate(async()=>{
+      const state=await this.ensureStateLoadedUnlocked();
+      const index=state.downloads.findIndex(t=>t.taskId===task.taskId && t.finishedAt===task.finishedAt);
+      if(index===-1)return;
+      const current=state.downloads[index];
+      const indexed:LiteratureDownloadTask=result?
+        {...current,previewPaperID:result.paperId,projectReadingFolder:result.projectReadingFolder}:
+        {...current,previewIssue:"PDF 已保存，未能加入阅读库。可点「阅读 PDF」重试。"};
+      state.downloads[index]=indexed;
+      await this.persistStateUnlocked();
+      return {task:indexed,record:result?.record,tasks:state.downloads.map(t=>({...t}))};
+    });
+    if(updated)this.emitDownloadEvent({type:"updated",...updated});
+  }
+
+  openInPreview(request: OpenInPreviewRequest): Promise<OpenInPreviewResult> {
+    return this.schedulePreview(request);
+  }
+
+  private schedulePreview(request:OpenInPreviewRequest,auto?:LiteratureDownloadTask) {
+    const next=this.readingQueue.then(()=>this.openPreviewUnlocked(request,auto));
+    this.readingQueue=next.then(()=>undefined,()=>undefined);
+    return next;
+  }
+
+  private async openPreviewUnlocked(request: OpenInPreviewRequest,auto?:LiteratureDownloadTask): Promise<OpenInPreviewResult> {
     const records = await this.listRecords();
     const record = records.find((r) => r.id === request.recordId);
     if (!record) {
@@ -2147,6 +2312,10 @@ export class LiteratureStore {
     }
 
     const target = request.target ?? "main";
+    const pinned = request.taskId ? (await this.listDownloads()).find(t=>t.taskId===request.taskId &&
+      t.recordId===request.recordId && (!request.projectID || request.projectID===t.projectID) &&
+      (t.status==="partial"||t.status==="succeeded")) : undefined;
+    if(request.taskId && !pinned?.pdfPath)throw Error("未找到此项目的下载记录。");
     let targetSupplement: LiteratureSupplementItem | undefined;
     let targetPdfPath: string;
 
@@ -2164,29 +2333,51 @@ export class LiteratureStore {
       }
       targetPdfPath = targetSupplement.path;
     } else {
-      if (!record.pdfPath || !existsSync(record.pdfPath)) {
+      const source=pinned?.pdfPath??record.pdfPath;
+      if (!source || !existsSync(source)) {
         throw new Error("该文献尚未下载全文 PDF，请先执行下载后再在 Preview 中打开。");
       }
-      if (extname(record.pdfPath).toLowerCase() !== ".pdf") {
+      if (extname(source).toLowerCase() !== ".pdf") {
         throw new Error("下载的全文文件不是 PDF 格式，无法在 Preview 阅读器中打开。");
       }
-      targetPdfPath = record.pdfPath;
+      targetPdfPath = source;
     }
 
     let library = await this.libraryStore.load();
-    const validFolderId =
+    let validFolderId =
       request.folderId && library.folders.some((f) => f.id === request.folderId)
         ? request.folderId
         : undefined;
+    let createdFolder:{id:string;name:string}|undefined;
+    let projectReadingFolder:string|undefined;
+    if(auto?.projectID&&!validFolderId){
+      // A stable, project-specific UUID. Projects with the same name must not share a folder.
+      const h=createHash("sha256").update("illuminate:reading:"+auto.projectID).digest("hex");
+      const id=[h.slice(0,8),h.slice(8,12),"4"+h.slice(13,16),"8"+h.slice(17,20),h.slice(20,32)].join("-");
+      const name=(auto.projectName||"默认工作区")+" · 文献";
+      validFolderId=id;
+      createdFolder={id,name:library.folders.some(f=>f.name===name&&f.id!==id)?name+" "+h.slice(0,5):name};
+    }
 
-    // Build SHA-256 index of existing Preview PDFs for 100% zero-duplication check
+    // Hash each unchanged PDF once per session, without loading the whole library into memory.
     const shaByPaperId = new Map<string, string>();
     const paperBySha = new Map<string, PreviewLinkedPaper>();
+    const present = new Set(library.papers.map(p=>p.id));
+    for (const id of this.readingDigests.keys()) if (!present.has(id)) this.readingDigests.delete(id);
     for (const paper of library.papers as PreviewLinkedPaper[]) {
       const storedPdfPath = this.libraryStore.pdfPath(paper.id);
-      if (!existsSync(storedPdfPath)) continue;
       try {
-        const digest = sha256Hex(await readFile(storedPdfPath));
+        const meta = await lstat(storedPdfPath,{bigint:true});
+        if (!meta.isFile()) continue;
+        const stamp = [meta.dev,meta.ino,meta.ctimeNs,meta.mtimeNs,meta.size].join(":");
+        const cached = this.readingDigests.get(paper.id);
+        let digest = cached?.stamp === stamp ? cached.digest : undefined;
+        if (!digest) {
+          const hasher = createHash("sha256");
+          for await (const chunk of createReadStream(storedPdfPath)) hasher.update(chunk);
+          digest = hasher.digest("hex");
+          this.readingDigests.set(paper.id,{stamp,digest});
+        }
         shaByPaperId.set(paper.id, digest);
         if (!paperBySha.has(digest)) {
           paperBySha.set(digest, paper);
@@ -2211,12 +2402,12 @@ export class LiteratureStore {
       const normDoi = normalizeDoi(record.doi);
 
       let matched: PreviewLinkedPaper | undefined;
-      if (params.linkedPaperId) {
+      if (params.linkedPaperId && (!pinned || shaByPaperId.get(params.linkedPaperId)===digest)) {
         matched = (library.papers as PreviewLinkedPaper[]).find(
           (p) => p.id === params.linkedPaperId && shaByPaperId.has(p.id),
         );
       }
-      if (!matched && params.role === "main" && normDoi) {
+      if (!matched && !pinned && params.role === "main" && normDoi) {
         matched = (library.papers as PreviewLinkedPaper[]).find(
           (p) =>
             p.attachmentRole !== "supplement" &&
@@ -2249,12 +2440,13 @@ export class LiteratureStore {
       }
 
       // Enrich linkage metadata cleanly (only setting defined fields so library-schema stays valid)
+      const before={...matched};
       let paperChanged = !alreadyInPreview;
       if (!alreadyInPreview && params.title.trim()) {
         matched.title = params.title.trim();
         paperChanged = true;
       }
-      if (record.doi && matched.doi !== record.doi) {
+      if (record.doi && !matched.doi) {
         matched.doi = record.doi;
         paperChanged = true;
       }
@@ -2270,7 +2462,7 @@ export class LiteratureStore {
         matched.year = record.year;
         paperChanged = true;
       }
-      if (matched.literatureRecordId !== record.id) {
+      if (!matched.literatureRecordId) {
         matched.literatureRecordId = record.id;
         paperChanged = true;
       }
@@ -2286,13 +2478,10 @@ export class LiteratureStore {
         matched.supplementPaths = params.supplementPaths;
         paperChanged = true;
       }
-      if (validFolderId && !matched.folderID) {
-        matched.folderID = validFolderId;
-        paperChanged = true;
-      }
-
-      if (paperChanged) {
-        await this.libraryStore.save(library);
+      if (paperChanged || (validFolderId&&!matched.folderID)) {
+        const metadata=Object.fromEntries(Object.entries(matched).filter(([k,v])=>before[k as keyof PreviewLinkedPaper]!==v));
+        const assigned=await this.libraryStore.linkLiteraturePaper(matched.id,metadata,validFolderId,createdFolder);
+        if(params.role==="main"&&createdFolder&&assigned===createdFolder.id)projectReadingFolder=assigned;
         libraryMutated = true;
       }
 
@@ -2427,6 +2616,7 @@ export class LiteratureStore {
 
     return {
       paperId: targetPaperId,
+      ...(projectReadingFolder?{projectReadingFolder}:{}),
       record: savedRecord,
       alreadyInPreview: targetAlreadyInPreview,
       importedSupplementPaperIds,
@@ -2741,6 +2931,7 @@ export class LiteratureStore {
 
   dispose(): void {
     this.disposed = true;
+    this.campus?.dispose();
     for (const controller of this.activeTaskControllers.values()) {
       controller.abort();
     }

@@ -80,7 +80,7 @@ export function FullTextTab({
   const handledSeqRef = useRef(0);
 
   const s2Configured = useMemo(() => {
-    if (!environment) return true;
+    if (!environment) return false;
     const entry = environment.configEntries.find(
       (item) => item.key === "SEMANTIC_SCHOLAR_API_KEY",
     );
@@ -200,10 +200,10 @@ export function FullTextTab({
     return { matchedRecord, previewPaper, hasFullPdf };
   };
 
-  const showMissingKeyBanner =
-    !s2Configured ||
+  const useAbstracts=environment?.adapterSettings.catalogMode==="federated"||environment?.installed===false||!s2Configured;
+  const showMissingKeyBanner = !useAbstracts && (
     response?.configured === false ||
-    (response?.requiresApiKey && response.items.length === 0 && !s2Configured);
+    (response?.requiresApiKey && response.items.length === 0));
 
   return (
     <>
@@ -236,10 +236,10 @@ export function FullTextTab({
           <div>
             <h2 className="lit-section-title">
               <Icon name="document" size={16} />
-              Full Text 正文实验与结果片段检索
+              {useAbstracts?"题名与摘要片段检索":"正文实验与结果片段检索"}
             </h2>
             <p className="lit-section-sub">
-              直接深入已发表论文的 Methods / Experimental / Results 正文段落检索原句引用，严格区分正文片段、摘要片段与本地完整 PDF
+              {useAbstracts?"内置检索使用题录和摘要。需要正文片段时，可在引擎配置中连接 PaperSearch 与 Semantic Scholar。":"检索论文方法、实验和结果段落，正文和摘要片段会分别标记。"}
             </p>
           </div>
           <label className="lit-check-label">
@@ -273,7 +273,7 @@ export function FullTextTab({
             disabled={loading}
           >
             <Icon name="search" size={15} />
-            {loading ? "检索正文片段中…" : "检索正文片段"}
+            {loading ? "检索中…" : useAbstracts ? "检索题名与摘要" : "检索正文片段"}
           </button>
         </form>
 
@@ -358,7 +358,7 @@ export function FullTextTab({
               data-active={kindFilter === "abstract"}
               onClick={() => setKindFilter("abstract")}
             >
-              摘要片段 Abstract ({(response?.abstractCount ?? 0) + (response?.titleCount ?? 0)})
+              题名与摘要 ({(response?.abstractCount ?? 0) + (response?.titleCount ?? 0)})
             </button>
           </div>
         </div>
@@ -398,10 +398,10 @@ export function FullTextTab({
         <div className="lit-empty">
           <Icon name="document" size={28} />
           <strong>
-            {loading ? "正在检索论文正文段落与实验章节…" : "暂无全文片段命中结果"}
+            {loading ? "正在检索片段…" : response ? "当前筛选下没有片段" : "输入关键词开始检索"}
           </strong>
           <p>
-            输入具体实验操作问题或专业方法关键词，系统将返回真实论文原句及所在章节（绝不编造任何实验段落）。
+            {useAbstracts ? "题名和摘要可用于筛选论文，实验条件请核对原文。" : "输入具体实验问题或方法名称，查找正文及摘要片段。"}
           </p>
         </div>
       ) : (
@@ -421,11 +421,11 @@ export function FullTextTab({
                       </span>
                     ) : (
                       <span className="lit-badge">
-                        摘要片段 (Abstract)
+                        {item.contentKind === "title" ? "题名" : "摘要片段"}
                       </span>
                     )}
 
-                    {item.section && (
+                    {item.section && isBody && (
                       <span className="lit-badge" data-tone="blue">
                         章节: {scrub(item.section)}
                       </span>

@@ -1,3 +1,4 @@
+import { viewAction } from "./application-menu.js";
 import { app, dialog, ipcMain, Menu, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { lstat } from "node:fs/promises";
 import type { AIGenerateMessage, ImportResult, PDFHighlight } from "../src/shared/ipc.js";
@@ -8,6 +9,7 @@ import { configurationFor } from "../src/shared/models.js";
 import { generateAIResponse, readEnvApiKey } from "./ai-service.js";
 import { armVoice, cancelVoice, transcribeVoice } from "./voice-input.js";
 import { transcribeDeepSeek } from "./deepseek-speech.js";
+import { hasLocalSpeechModel, recognizeLocalNeuralSpeech, warmupLocalNeuralAsr } from "./local-neural-asr.js";
 import type { ApplicationServices } from "./application-startup.js";
 import { fetchGitHubReadme, searchResearchPapers } from "./research-service.js";
 import { fetchCitationNeighborhood, searchCitationPapers } from "./citation-service.js";
@@ -24,6 +26,7 @@ import type { DocumentOcrService } from "./document-ocr.js";
 import { syncNativeTheme } from "./main-window.js";
 
 export interface IPCHandlerOptions {
+  updates?:ReturnType<typeof import("./application-updates.js").configureWindowsUpdates>;
   getMainWindow(): BrowserWindow | null;
   services(): ApplicationServices;
 }
@@ -35,6 +38,7 @@ export interface ApplicationActions {
 }
 
 export function registerIPCHandlers({
+  updates,
   getMainWindow,
   services,
 }: IPCHandlerOptions): ApplicationActions {
@@ -88,13 +92,19 @@ export function registerIPCHandlers({
       return handler(event, ...args);
     };
 
-  ipcMain.handle(IPC_CHANNELS.voiceArm, trusted((event, id: string) => armVoice(event.sender, id)));
+  ipcMain.handle(IPC_CHANNELS.voiceLocalAvailable, trusted(()=>hasLocalSpeechModel()));
+  ipcMain.handle(IPC_CHANNELS.voiceArm, trusted((event, id: string, engine?: Preferences["voiceEngine"]) => {
+    armVoice(event.sender, id);
+    if(engine==="sensevoice")warmupLocalNeuralAsr();
+  }));
   ipcMain.handle(IPC_CHANNELS.voiceTranscribe, trusted((event, id: string, pcm: Uint8Array, engine?: Preferences["voiceEngine"]) =>
-    transcribeVoice(event.sender, id, pcm, engine === "deepseek" ? (audio, signal) =>
-      transcribeDeepSeek(audio, signal, {
-        preferences: async () => (await services().store.load()).preferences,
-        key: async () => (await services().vault.read("deepseek")).trim() || readEnvApiKey("deepseek"),
-      }) : undefined)));
+    transcribeVoice(event.sender, id, pcm, engine === "deepseek"
+      ? (audio, signal) =>
+          transcribeDeepSeek(audio, signal, {
+            preferences: async () => (await services().store.load()).preferences,
+            key: async () => (await services().vault.read("deepseek")).trim() || readEnvApiKey("deepseek"),
+          })
+      : engine==="sensevoice"?recognizeLocalNeuralSpeech:undefined)));
   ipcMain.handle(IPC_CHANNELS.voiceCancel, trusted((_event, id: string) => cancelVoice(id)));
 
   // A closed or crashed renderer can no longer cancel its own long-running work.
@@ -238,7 +248,11 @@ export function registerIPCHandlers({
   ipcMain.handle(
     IPC_CHANNELS.settingsSave,
     trusted(async (_event, preferences: Preferences) => {
+      const update=updates?.controller.status();
+      if (preferences.updateChannel && update && preferences.updateChannel!==update.channel && ["downloading","ready","installing"].includes(update.phase))
+        throw Error("请先取消下载或完成更新，再切换更新渠道。");
       const saved = await services().store.savePreferences(preferences);
+      updates?.sync(saved.preferences);
       syncNativeTheme(saved.preferences.appearance);
       notifyLibraryChanged(saved);
       return saved;
@@ -307,6 +321,13 @@ export function registerIPCHandlers({
   );
   ipcMain.handle(IPC_CHANNELS.citationSearch, trusted((_event, query: unknown) => searchCitationPapers(query)));
   ipcMain.handle(IPC_CHANNELS.citationExpand, trusted((_event, identifier: unknown) => fetchCitationNeighborhood(identifier)));
+  ipcMain.handle(IPC_CHANNELS.appView,trusted((_event,action:unknown)=>viewAction(getMainWindow(),action)));
+  ipcMain.handle(IPC_CHANNELS.updateStatus,trusted(()=>updates?.controller.status()??{phase:"disabled",channel:"stable",autoCheck:false}));
+  ipcMain.handle(IPC_CHANNELS.updateAction,trusted((_event,action:unknown)=>{
+    if(!updates)throw Error("此版本未包含更新组件。");
+    if(action!=="check" && action!=="download" && action!=="cancel" && action!=="install")throw Error("更新操作无效。");
+    return updates.controller.action(action);
+  }));
   ipcMain.handle(
     IPC_CHANNELS.appVersion,
     trusted(() => app.getVersion()),

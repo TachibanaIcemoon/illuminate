@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { sampleKey, readTrialTable, readTrialText } from "./trialReadings";
+import { createReadingDrafts, sampleKey, readTrialTable, readTrialText } from "./trialReadings";
 import { analyzeReadings, feedbackIntent, roundSheet, trialDesign, type ActiveDesign } from "./studyRounds";
 import { statedFactors, studyMatrix } from "./studyDesign";
 import { rankStudySources } from "./studyRelevance";
@@ -8,6 +8,26 @@ import { paperDownloadRequest, requestedDownloads } from "./paperSelection";
 import { interpretEvidence } from "./agentReply";
 import type { StudyRecord } from "./studyRoute";
 import type { ResearchMessage } from "./types";
+
+it("keeps unsent readings in the active conversation and matrix only", () => {
+  const drafts = createReadingDrafts();
+  const render = vi.fn();
+  const unsubscribe = drafts.subscribe(render);
+  drafts.edit("chat", "m1", "R1-01yieldPct", "0");
+  drafts.edit("chat", "m1", "R1-02yieldPct", "42.1");
+  const previous = drafts.get("chat", "m1");
+  expect(previous).toEqual({"R1-01yieldPct":"0","R1-02yieldPct":"42.1"});
+  expect(drafts.get("other", "m1")).toBeUndefined();
+  expect(drafts.get("chat", "m2")).toBeUndefined();
+  expect(createReadingDrafts().get("chat", "m1")).toBeUndefined();
+  drafts.edit("chat", "m1", "R1-02yieldPct", "");
+  expect(drafts.get("chat", "m1")).toEqual({"R1-01yieldPct":"0"});
+  expect(previous?.["R1-02yieldPct"]).toBe("42.1");
+  unsubscribe();
+  drafts.clear("chat");
+  expect(drafts.get("chat", "m1")).toBeUndefined();
+  expect(render).toHaveBeenCalledTimes(3);
+});
 
 const goal = "研究一种催化反应，目标产物是 X，温度 20 至 40 °C，时间 1 到 3 小时";
 const plan: StudyRecord = {kind:"study",goal,steps:[],notices:[],sources:[],pending:[]};
@@ -100,6 +120,14 @@ describe("source ordering and explicit downloads",()=>{
     expect(requestedDownloads("只下载第1、3篇")).toEqual([0,2]);
     expect(requestedDownloads("不要下载第1篇")).toBeUndefined();
     expect(requestedDownloads("如何下载第2篇？")).toBeUndefined();
+    expect(requestedDownloads("用学校账号下载第1、2篇到当前项目")).toEqual([0,1]);
+    expect(requestedDownloads("用我保存的学校账号下载这些论文到项目里面",records)).toEqual(requestedDownloads("下载全部论文",records));
+    expect(requestedDownloads("帮我用学校账户一键下载前 3 篇文献",records)).toEqual(requestedDownloads("下载前3篇",records));
+    expect(requestedDownloads("不要用学校账号下载这些论文",records)).toBeUndefined();
+    expect(requestedDownloads("通过学校下载以上全部论文",[{title:"本地",via:"本地",localId:"p"},...records.slice(2,3)])).toEqual([1]);
+    expect(requestedDownloads("不要下载全部论文",records)).toBeUndefined();
+    expect(requestedDownloads("可以下载全部论文吗？",records)).toBeUndefined();
+    expect(requestedDownloads("论文下载",records)).toBeUndefined();
     expect(()=>paperDownloadRequest(records,[0],false)).toThrow();
     const req=paperDownloadRequest(records,[2,2],true);
     expect(req.items.map(r=>r.doi)).toEqual(["10.1000/first"]);

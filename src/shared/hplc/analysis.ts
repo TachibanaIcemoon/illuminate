@@ -40,7 +40,7 @@ function qc(code: string, report: HplcReport, reason: string, action: string, se
 function defaultGroup(report: HplcReport, config: HplcConfig, sample: string): string {
   if (config.reviews[report.id]?.group?.trim()) return config.reviews[report.id].group!.trim();
   const key = compoundKey(sample);
-  // The longest matching prefix wins, so "329A-A" never swallows a more specific "329A-AB" rule.
+  // The longest matching prefix wins, so "102Y-A" never swallows a more specific "102Y-AB" rule.
   const rule = [...config.groupRules].sort((a, b) => b.prefix.trim().length - a.prefix.trim().length)
     .find(({ prefix }) => prefix.trim() && key.startsWith(compoundKey(prefix)));
   return rule?.group.trim() || "未分组";
@@ -287,7 +287,7 @@ export function dedupeHplcCurves(curves: readonly HplcCurve[]): { curves: HplcCu
   return { curves: output, merged };
 }
 
-/** Sample-number stem: trailing replicate numbers are removed (325B-A-1 / 325B-A02 / 330A-B10 → 325B-A / 330A-B). */
+/** Sample-number stem: trailing replicate numbers are removed (101X-A-1 / 101X-A02 / 103Z-B10 → 101X-A / 103Z-B). */
 export function hplcSampleStem(sample: string): string | undefined {
   const text = sample.normalize("NFKC").trim();
   const stem = text.replace(/(?:[-_\s.#]+\d+|(?<=\p{L})\d{1,3})$/u, "").replace(/[-_\s.#]+$/u, "");

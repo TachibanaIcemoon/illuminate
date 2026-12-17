@@ -658,7 +658,7 @@ export function TerminalWorkspace({
                     <button
                       type="button"
                       className="button"
-                      title="Ctrl+Shift+C"
+                      title="复制选中内容"
                       onClick={() => tab.port.copy?.()}
                     >
                       复制
@@ -666,7 +666,7 @@ export function TerminalWorkspace({
                     <button
                       type="button"
                       className="button"
-                      title="Ctrl+Shift+V"
+                      title="粘贴"
                       disabled={!ready}
                       onClick={() => tab.port.paste?.()}
                     >

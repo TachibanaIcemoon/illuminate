@@ -21,6 +21,7 @@ const channels = {
   settingsSave: "settings:save",
   aiGenerate: "ai:generate",
   voiceArm: "voice:arm",
+  voiceLocalAvailable: "voice:local-available",
   voiceTranscribe: "voice:transcribe",
   voiceCancel: "voice:cancel",
   aiProgress: "ai:progress",
@@ -30,6 +31,10 @@ const channels = {
   citationExpand: "citation:expand",
   researchGithubReadme: "research:github-readme",
   appVersion: "app:version",
+  appView: "app:view-action",
+  updateStatus: "update:status",
+  updateAction: "update:action",
+  updateChanged: "update:changed",
   appShowMenu: "app:show-menu",
   atomicPerform: "atomic:perform",
   atomicCapabilities: "atomic:capabilities",
@@ -42,6 +47,16 @@ const channels = {
 } as const;
 
 const literatureChannelMap = {
+  campusStatus: "literature:campus-status",
+  campusLogin: "literature:campus-login",
+  campusLogout: "literature:campus-logout",
+  saveCampusAccount: "literature:save-campus-account",
+  enableCampusAccount: "literature:enable-campus-account",
+  bindFudanUIS: "literature:bind-fudan-uis",
+  forgetCampusAccount: "literature:forget-campus-account",
+  signInCampusAccount: "literature:sign-in-campus-account",
+  pickCampusLoginPage: "literature:pick-campus-login-page",
+  revealTaskFile: "literature:reveal-task-file",
   environment: "literature:environment",
   saveAdapterSettings: "literature:save-adapter-settings",
   pickDownloadDirectory: "literature:pick-download-directory",
@@ -110,7 +125,8 @@ const unifiedSkillsChannelMap = {
 
 const api: IlluminateAPI = {
   voice: {
-    arm: id => ipcRenderer.invoke(channels.voiceArm, id),
+    localAvailable: () => ipcRenderer.invoke(channels.voiceLocalAvailable),
+    arm: (id,engine) => ipcRenderer.invoke(channels.voiceArm, id, engine),
     transcribe: (id, pcm, engine) => ipcRenderer.invoke(channels.voiceTranscribe, id, pcm, engine),
     cancel: id => ipcRenderer.invoke(channels.voiceCancel, id),
   },
@@ -138,6 +154,16 @@ const api: IlluminateAPI = {
   },
   literature: {
     environment: (options) => ipcRenderer.invoke(literatureChannelMap.environment, options),
+    campusStatus: () => ipcRenderer.invoke(literatureChannelMap.campusStatus),
+    campusLogin: (profile, doi) => ipcRenderer.invoke(literatureChannelMap.campusLogin, profile, doi),
+    campusLogout: () => ipcRenderer.invoke(literatureChannelMap.campusLogout),
+    saveCampusAccount: (input) => ipcRenderer.invoke(literatureChannelMap.saveCampusAccount, input),
+    enableCampusAccount: (enabled) => ipcRenderer.invoke(literatureChannelMap.enableCampusAccount, enabled),
+    bindFudanUIS: () => ipcRenderer.invoke(literatureChannelMap.bindFudanUIS),
+    forgetCampusAccount: () => ipcRenderer.invoke(literatureChannelMap.forgetCampusAccount),
+    signInCampusAccount: () => ipcRenderer.invoke(literatureChannelMap.signInCampusAccount),
+    pickCampusLoginPage: portal => ipcRenderer.invoke(literatureChannelMap.pickCampusLoginPage, portal),
+    revealTaskFile: id => ipcRenderer.invoke(literatureChannelMap.revealTaskFile,id),
     saveAdapterSettings: (patch) => ipcRenderer.invoke(literatureChannelMap.saveAdapterSettings, patch),
     pickDownloadDirectory: () => ipcRenderer.invoke(literatureChannelMap.pickDownloadDirectory),
     pickCliExecutable: () => ipcRenderer.invoke(literatureChannelMap.pickCliExecutable),
@@ -340,6 +366,14 @@ const api: IlluminateAPI = {
   app: {
     platform: process.platform,
     version: () => ipcRenderer.invoke(channels.appVersion),
+    view: action=>ipcRenderer.invoke(channels.appView,action),
+    updateStatus: () => ipcRenderer.invoke(channels.updateStatus),
+    updateAction: action => ipcRenderer.invoke(channels.updateAction,action),
+    onUpdate: listener => {
+      const callback=(_e:Electron.IpcRendererEvent,state:import("../src/shared/softwareUpdate.js").UpdateStatus,open:boolean)=>listener(state,open);
+      ipcRenderer.on(channels.updateChanged,callback);
+      return ()=>ipcRenderer.removeListener(channels.updateChanged,callback);
+    },
     showMenu: (request) => ipcRenderer.invoke(channels.appShowMenu, request),
   },
 };

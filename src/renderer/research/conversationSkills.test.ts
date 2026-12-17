@@ -547,6 +547,24 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
       ),
     );
     expect(dlOut.enqueuedCount).toBe(1);
+    const accountAPI:typeof literatureAPI={
+      ...literatureAPI,
+      campusStatus:vi.fn(async()=>({
+        phase:"signed-out" as const,profile:{portal:"https://school.example.edu/"},
+        account:{usernameHint:"masked-test-user",profile:{portal:"https://school.example.edu/"},
+          loginPage:"https://school.example.edu/login",enabled:true,submit:true}
+      })),
+    };
+    const direct=await executeLiteratureAgentTool(call("paper_download",{doi:sampleRecord.doi}),
+      {projectID:"proj-1",mode:"workspace",literature:accountAPI,signal});
+    expect(accountAPI.enqueueDownload).toHaveBeenLastCalledWith(expect.objectContaining({
+      projectID:"proj-1",useCampus:true,useEntitledAccess:true,useSciHub:false,
+    }));
+    expect(direct).not.toMatch(/masked-test-user|school\.example\.edu/);
+    await executeLiteratureAgentTool(call("paper_download",{doi:sampleRecord.doi,useEntitledAccess:false}),
+      {projectID:"proj-1",mode:"workspace",literature:accountAPI,signal});
+    expect(accountAPI.enqueueDownload).toHaveBeenLastCalledWith(expect.objectContaining({useEntitledAccess:false}));
+    expect(accountAPI.campusStatus).toHaveBeenCalledTimes(1);
 
     // 7. paper_open_in_preview & createResearchToolRunner integration
     const runner = createResearchToolRunner({

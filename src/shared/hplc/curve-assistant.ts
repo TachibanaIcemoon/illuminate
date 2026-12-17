@@ -29,7 +29,7 @@ export interface HplcCurveSpec {
   xAxis: "sample" | "file" | "group";
   /** 1..6 series (multi-compound & cross-percentage overlay). */
   series: HplcCurveSeriesSpec[];
-  /** Matches sample.group OR inferred prefix (e.g. ["329A", "329A-A", "330A"]). */
+  /** Matches sample.group OR inferred prefix (e.g. ["102Y", "102Y-A", "103Z"]). */
   groups?: string[];
   /** Optional substring filter on sample/file ID. */
   sampleQuery?: string;
@@ -245,7 +245,7 @@ function fileName(path: string) {
   return path.split(/[/\\]/u).pop() || path;
 }
 
-/** Infer a sample prefix group such as 325B-A from 325B-A-1 / 325B-A02 / 329A01.pdf. */
+/** Infer a sample prefix group such as 101X-A from 101X-A-1 / 101X-A02 / 102Y01.pdf. */
 export function inferHplcSampleGroup(label: string): string | undefined {
   const base = fileName(label).replace(/\.(?:pdf|txt|csv|xlsx?|d)$/iu, "").trim();
   const match = /^(.*?[a-z])[-_ ]?\d{1,3}$/iu.exec(base);

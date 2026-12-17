@@ -22,6 +22,7 @@ describe("DeepSeek speech input", () => {
     const {settings,run,key,fetchImpl} = setup();
     expect(parsePreferences(settings).voiceEngine).toBe("deepseek");
     expect(parsePreferences({...settings,voiceEngine:"windows"}).voiceEngine).toBe("windows");
+    expect(parsePreferences({...settings,voiceEngine:"sensevoice"}).voiceEngine).toBe("sensevoice");
     expect(parsePreferences({...settings,voiceEngine:"other"}).voiceEngine).toBeUndefined();
     for (const choice of [undefined, "windows"] as const) {
       settings.voiceEngine = choice;

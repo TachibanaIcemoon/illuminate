@@ -80,5 +80,9 @@ export function downloadIssue(task: Evidence) {
     next="请打开原文，按网站提示操作。";
     preferOriginal=true;
   }
+  const campus=attempts.find(a=>a.stage==="campus"&&a.status==="error");
+  if(campus) return {kind,title:campus.message,details:[],next:campus.code==="login"?
+    "点击授权并重试，在出版商选择学校完成认证。":campus.code==="limit"?"请遵守平台访问频率要求。":"可打开原文检查访问条件。",
+    institutionUnavailable:false,preferOriginal:campus.code!=="limit",retrySource:undefined};
   return {kind,title,details,next,institutionUnavailable,preferOriginal,retrySource:oldRoute && provider ? articleSources[provider] : undefined};
 }

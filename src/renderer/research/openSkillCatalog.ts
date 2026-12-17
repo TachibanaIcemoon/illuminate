@@ -459,6 +459,7 @@ export async function executeUnifiedExperimentTool(
       experimentId,
       goal,
       autoRun: true,
+      signal: context.signal,
       ai: context.api?.ai,
     });
     return boundedJSON({

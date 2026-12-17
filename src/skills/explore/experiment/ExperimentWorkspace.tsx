@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   decomposeGoalDeterministically,
   ensureSpecialistExecutorsRegistered,
@@ -44,6 +44,7 @@ const LazyOptimizationWorkspace = lazy(() =>
 );
 
 export interface ExperimentWorkspaceProps extends WorkspaceModuleChromeProps {
+  guide?: ReactNode;
   requestedOutput?: { id:string; namespace:string };
   subpage?: ExperimentSubpageID;
   initialSubpage?: ExperimentSubpageID;
@@ -106,6 +107,7 @@ function statusLabel(status: SkillExecutionStatus): string {
 }
 
 export function ExperimentWorkspace({
+  guide,
   requestedOutput,
   subpage,
   initialSubpage = "overview",
@@ -187,6 +189,8 @@ export function ExperimentWorkspace({
   const [newExpTitle, setNewExpTitle] = useState("");
   const [newExpSummary, setNewExpSummary] = useState("");
   const [goalInput, setGoalInput] = useState("");
+  const [professional,setProfessional] = useState(false);
+  useEffect(()=>{setProfessional(false);},[effectiveProjectId,activeSubpage]);
   const [busyAction, setBusyAction] = useState<string>("");
   const [statusBanner, setStatusBanner] = useState<string>("");
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
@@ -580,9 +584,13 @@ export function ExperimentWorkspace({
     activeSubpage === "separate" ||
     activeSubpage === "optimization";
 
+  const canGuide = !!guide && (activeSubpage==="overview" || activeSubpage==="design") && !linkedDesign;
+  const guiding = canGuide && !professional;
+
   return (
     <section
       className="experiment-workspace"
+      data-guided={guiding}
       aria-label="Experiment 实验总控与多智能体工作台"
     >
       {!hideProjectBar && projects && (
@@ -602,8 +610,8 @@ export function ExperimentWorkspace({
           <div className="experiment-brand">
             <div className="experiment-brand-text">
               <div className="experiment-brand-title-row">
-                <h1 title="Experiment · /experiment">{SUBPAGE_TABS.find((tab) => tab.id === activeSubpage)?.zhLabel}</h1>
-                {activeTask && (
+                <h1 title="Experiment · /experiment">{guiding?"实验设计":SUBPAGE_TABS.find((tab) => tab.id === activeSubpage)?.zhLabel}</h1>
+                {!guiding && activeTask && (
                   <span
                     className="exp-status-badge"
                     data-status={activeTask.status}
@@ -616,7 +624,11 @@ export function ExperimentWorkspace({
           </div>
 
           <div className="experiment-context-controls">
-            {snapshot.experiments.length > 0 && <select
+            {canGuide && <button className="button secondary-button compact-button guide-mode" type="button"
+              onClick={()=>setProfessional(value=>!value)}>
+              <Icon name={professional?"spark":"sliders"} size={14}/>{professional?"返回引导设计":"专业模式"}
+            </button>}
+            {!guiding && <>{snapshot.experiments.length > 0 && <select
               className="experiment-select"
               aria-label="切换当前活跃实验课题"
               value={activeExperiment?.experimentId ?? ""}
@@ -653,10 +665,11 @@ export function ExperimentWorkspace({
                   onClick={() => selectSubpage("workflow")}>研究流程</button>
               </details>
             )}
+            </>}
           </div>
         </div>
 
-        {creatingExperiment && (
+        {!guiding && creatingExperiment && (
           <div className="exp-plan-preview" role="region" aria-label="新建实验课题表单">
             <input
               className="exp-input"
@@ -690,7 +703,7 @@ export function ExperimentWorkspace({
           </div>
         )}
 
-        <nav className="experiment-subnav" role="tablist" aria-label="Experiment 三级子页面导航">
+        {!guiding && <nav className="experiment-subnav" role="tablist" aria-label="Experiment 三级子页面导航">
           {SUBPAGE_TABS.map((tab) => {
             const badge =
               tab.id === "workflow" && snapshot.tasks.length > 0
@@ -719,7 +732,7 @@ export function ExperimentWorkspace({
               </button>
             );
           })}
-        </nav>
+        </nav>}
       </header>
 
       {(statusBanner || error) && (
@@ -741,6 +754,8 @@ export function ExperimentWorkspace({
 
       {requestedOutput?.namespace===activeSubpage && !(linkedDesign || linkedSeparation || linkedCampaign || linkedTask) ? (
         <div className="experiment-body" role="status">{loading ? "正在读取对话结果…" : "当前项目未找到这份记录。请返回原对话核对来源。"}</div>
+      ) : guiding ? (
+        <div className="experiment-body guided-experiment">{guide}</div>
       ) : isEmbeddedSubskill ? (
         <div className="experiment-body" data-embedded="true">
           <div className="experiment-embedded-host">

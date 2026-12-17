@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../app/shortcuts";
 import {
   AnnotationType,
   GlobalWorkerOptions,
@@ -1488,6 +1489,9 @@ export function PdfReader({
 
   useEffect(() => {
     const handleKeyShortcuts = (event: globalThis.KeyboardEvent) => {
+      if (document.querySelector("dialog[open]") || event.defaultPrevented) {
+        return;
+      }
       if (
         !attachment &&
         (event.ctrlKey || event.metaKey) &&
@@ -1512,12 +1516,7 @@ export function PdfReader({
         }
       }
 
-      if (
-        event.ctrlKey &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "f"
-      ) {
+      if (shortcutMatches("find", event, true)) {
         if (sectionRef.current?.contains(document.activeElement)) {
           event.preventDefault();
           searchInputRef.current?.focus();

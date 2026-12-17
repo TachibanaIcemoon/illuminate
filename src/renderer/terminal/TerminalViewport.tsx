@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../app/shortcuts";
 import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -57,11 +58,11 @@ export function TerminalViewport({
       void api.paste().then((text) => { if (text && view.current === terminal) terminal.paste(text); }).catch(report);
     };
     terminal.attachCustomKeyEventHandler((event) => {
-      if (event.type !== "keydown" || !event.ctrlKey || !event.shiftKey || event.altKey) return true;
-      const key = event.key.toLowerCase();
-      if (key !== "c" && key !== "v") return true;
+      if (event.type !== "keydown") return true;
+      const copy=shortcutMatches("terminalCopy",event,true);
+      if (!copy && !shortcutMatches("terminalPaste",event,true))return true;
       event.preventDefault();
-      if (key === "c") port.copy?.();
+      if (copy) port.copy?.();
       else port.paste?.();
       return false;
     });

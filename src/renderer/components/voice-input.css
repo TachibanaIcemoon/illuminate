@@ -1,26 +1,266 @@
 .voice-preference > div {
-  display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
 }
-.voice-preference strong { margin-right:auto; }
-.voice-preference > label { margin-top:12px; }
-.voice-preference p[role=alert] { color:var(--warning); }
-.voice-preference button[aria-pressed=true] { background:var(--system-blue-soft); color:var(--system-blue-strong); }
-.voice-input { display:inline-flex; position:relative; flex:none; align-items:center; }
-.voice-input > button.icon-button {
-  color:var(--graphite); width:30px; height:30px; border-radius:50%;
-  touch-action:none; user-select:none; cursor:pointer;
+.voice-preference strong { margin-right: auto; }
+.voice-preference > label { margin-top: 12px; }
+.voice-preference p[role=alert] { color: var(--warning); }
+.voice-preference button[aria-pressed=true] { background: var(--system-blue-soft); color: var(--system-blue-strong); }
+
+.voice-input {
+  display: inline-flex;
+  position: relative;
+  flex: none;
+  align-items: center;
+  gap: 6px;
 }
-.voice-input > button.icon-button[data-active=true] { color:var(--surface); background:var(--system-blue); }
-.voice-input > span[role=status] {
-  position:absolute; left:0; bottom:calc(100% + 6px); width:max-content; max-width:210px;
-  white-space:normal; color:var(--system-blue-strong); background:var(--system-blue-soft);
-  box-shadow:var(--shadow-low); border-radius:10px; padding:6px 10px; font-size:12px; z-index:5;
+
+.voice-input > button.voice-trigger-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--line-strong, var(--line)) 75%, transparent);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
-.voice-input > span[data-error=true] { color:var(--warning); background:var(--warning-soft); }
-.voice-input > span.voice-term { display:flex; align-items:center; padding:3px; gap:2px; }
+
+.voice-input > button.voice-trigger-button:hover {
+  border-color: color-mix(in srgb, var(--system-blue) 48%, var(--line));
+  background: var(--system-blue-soft);
+  color: var(--system-blue-strong);
+}
+
+.voice-input[data-phase="preparing"] > button.voice-trigger-button,
+.voice-input[data-phase="listening"] > button.voice-trigger-button {
+  background: #e11d48;
+  border-color: #e11d48;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.18);
+  animation: voice-button-pulse 1.5s ease-in-out infinite;
+}
+
+.voice-input[data-phase="transcribing"] > button.voice-trigger-button {
+  background: var(--system-blue);
+  border-color: var(--system-blue);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.voice-trigger-kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--graphite);
+}
+
+.voice-input[data-phase="preparing"] .voice-trigger-kbd,
+.voice-input[data-phase="listening"] .voice-trigger-kbd,
+.voice-input[data-phase="transcribing"] .voice-trigger-kbd {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+/* Highlight the entire composer form while actively listening */
+form:has(.voice-input[data-phase="listening"]),
+form:has(.voice-input[data-phase="preparing"]) {
+  border-color: #e11d48 !important;
+  box-shadow: 0 0 0 3.5px rgba(225, 29, 72, 0.16), var(--content-shadow, 0 6px 20px rgba(15, 23, 42, 0.06)) !important;
+}
+
+form:has(.voice-input[data-phase="transcribing"]) {
+  border-color: var(--system-blue) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--system-blue) 22%, transparent) !important;
+}
+
+/* Prominent floating HUD banner above the toolbar */
+.voice-hud {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: max-content;
+  max-width: min(440px, 86vw);
+  padding: 8px 13px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  z-index: 30;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08);
+  border: 1px solid color-mix(in srgb, var(--system-blue) 28%, var(--line));
+  background: var(--surface-raised, var(--surface));
+  color: var(--ink);
+}
+
+.voice-hud[data-tone="listening"] {
+  border-color: rgba(225, 29, 72, 0.45);
+  background: linear-gradient(135deg, rgba(255, 241, 242, 0.97), rgba(255, 255, 255, 0.97));
+  color: #881337;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="dark"] .voice-hud[data-tone="listening"] {
+    background: linear-gradient(135deg, rgba(76, 5, 25, 0.95), rgba(15, 23, 42, 0.96));
+    color: #ffe4e6;
+  }
+}
+
+.voice-hud[data-tone="transcribing"] {
+  border-color: color-mix(in srgb, var(--system-blue) 45%, var(--line));
+  background: var(--system-blue-soft);
+  color: var(--system-blue-strong);
+}
+
+.voice-hud[data-tone="done"] {
+  border-color: rgba(22, 163, 74, 0.42);
+  background: rgba(220, 252, 231, 0.96);
+  color: #14532d;
+}
+
+.voice-hud[data-tone="cancelled"] {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--graphite);
+}
+
+.voice-hud[data-error="true"] {
+  border-color: rgba(217, 119, 6, 0.48);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.voice-live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e11d48;
+  flex: none;
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.24);
+  animation: voice-dot-blink 1s ease-in-out infinite;
+}
+
+.voice-done-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  flex: none;
+}
+
+.voice-timer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(225, 29, 72, 0.12);
+}
+
+/* Real-time 5-bar microphone volume meter */
+.voice-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 16px;
+  padding: 0 2px;
+}
+
+.voice-meter > i {
+  display: block;
+  width: 3px;
+  min-height: 4px;
+  border-radius: 2px;
+  background: #e11d48;
+  transition: height 0.06s linear;
+}
+
+.voice-hud-hint {
+  font-size: 11.5px;
+  opacity: 0.82;
+}
+
+.voice-hud-stop {
+  margin-left: 2px;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: #e11d48;
+  color: #ffffff;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.voice-hud-stop:hover {
+  background: #be123c;
+}
+
+.voice-input > span.voice-term {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 4px;
+  gap: 2px;
+  border-radius: 9px;
+  background: var(--system-blue-soft);
+  color: var(--system-blue-strong);
+  border: 1px solid color-mix(in srgb, var(--system-blue) 30%, transparent);
+}
+
 .voice-term > button {
-  background:none; border:none; border-radius:7px; font-size:12px; padding:5px 7px;
-  color:inherit; cursor:pointer;
+  background: none;
+  border: none;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 7px;
+  color: inherit;
+  cursor: pointer;
 }
-.voice-term > button:hover { background:var(--surface); }
-.workspace-ai-dock .voice-input > span[role=status] { left:0; max-width:200px; }
+
+.voice-term > button:hover { background: var(--surface); }
+
+.workspace-ai-dock .voice-hud,
+.assistant-pane .voice-hud {
+  left: 0;
+  max-width: min(300px, 82vw);
+  flex-wrap: wrap;
+}
+
+.workspace-ai-dock .voice-trigger-kbd,.assistant-pane .voice-trigger-kbd {display:none;}
+.workspace-ai-dock .voice-input > button.voice-trigger-button,.assistant-pane .voice-input > button.voice-trigger-button {
+  gap:4px; padding-inline:7px;
+}
+@media(prefers-reduced-motion:reduce){
+  .voice-live-dot, .voice-input[data-phase] > button.voice-trigger-button {animation:none;transition:none;}
+}
+
+@keyframes voice-dot-blink {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.84); }
+}
+
+@keyframes voice-button-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.22); }
+  50% { box-shadow: 0 0 0 6px rgba(225, 29, 72, 0.08); }
+}

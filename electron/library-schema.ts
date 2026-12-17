@@ -1,3 +1,4 @@
+import { sanitizeShortcuts } from "../src/shared/shortcuts.js";
 import type {
   Analysis,
   ChatMessage,
@@ -311,8 +312,13 @@ export function parsePreferences(value: unknown, path = "preferences"): Preferen
     readerLevel: stringAt(source.readerLevel, `${path}.readerLevel`, 128),
     outputLanguage,
     appearance,
-    ...(source.voiceKey === undefined ? {} : { voiceKey: stringAt(source.voiceKey, `${path}.voiceKey`, 32) }),
-    ...(source.voiceEngine === "deepseek" || source.voiceEngine === "windows" ? { voiceEngine: source.voiceEngine } : {}),
+    ...(source.voiceKey === undefined ? {} : { voiceKey: stringAt(source.voiceKey, `${path}.voiceKey`, 64) }),
+    ...(source.shortcuts ? {shortcuts:sanitizeShortcuts(source.shortcuts)} : {}),
+    ...(source.updateChannel==="alpha" || source.updateChannel==="beta" || source.updateChannel==="stable" ? {updateChannel:source.updateChannel} : {}),
+    ...(typeof source.autoCheckUpdates==="boolean"?{autoCheckUpdates:source.autoCheckUpdates}:{}),
+    ...(source.voiceEngine === "sensevoice" || source.voiceEngine === "deepseek" || source.voiceEngine === "windows"
+      ? { voiceEngine: source.voiceEngine }
+      : {}),
     ...(blindReviewMode === undefined ? {} : { blindReviewMode }),
     ...(blindReviewTerms === undefined ? {} : { blindReviewTerms }),
   };

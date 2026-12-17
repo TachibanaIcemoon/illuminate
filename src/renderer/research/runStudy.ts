@@ -4,7 +4,8 @@ import { waitForOperation } from "../ai/operation";
 import { askModel } from "./agentReply";
 import { hmfVersion, matchesHmfPilot, pilotSteps, pilotRecipe, pilotConditions, pilotReadout } from "./hmfPilot";
 import { targetIn } from "./studyOptimization";
-import { reviewBatch, starterSteps, studyMatrix } from "./studyDesign";
+import { reviewBatch, starterSteps } from "./studyDesign";
+import { createBrief, recipeSchema, type ScreeningRecipe } from "./screening";
 import type { StudyRecord, StudyRequest } from "./studyRoute";
 import { findStudySources, type StudyAPI, type StudyProgress } from "./studySearch";
 
@@ -23,15 +24,16 @@ export function remapSourceNumbers(text:string, positions:number[]) {
 
 const line = z.string().trim().min(1).max(480);
 const synthesis = z.object({
+  recipe: recipeSchema.optional().catch(undefined),
   summary: line,
   steps: z.array(line).max(8),
   pending: z.array(line).max(5),
-  findings: z.array(z.object({ source: z.number().int().positive(), text: line })).max(10).default([]),
+  findings: z.array(z.object({ source: z.number().int().positive(), text: line })).max(12).default([]),
   ranking: z.array(z.object({
     source: z.number().int().positive(),
     relevance: z.enum(["direct", "related", "background"]),
     reason: z.string().trim().min(1).max(130),
-  })).max(10).optional().catch(undefined),
+  })).max(12).optional().catch(undefined),
   proposal: z.object({
     baseline: line, controls: line, readout: line, decision: line,
     bounds: z.string().trim().max(130).optional(),
@@ -47,6 +49,8 @@ const system = [
   '对候选论文按底物、目标转化、催化体系和测量方法判断相关性。另返回 ranking 数组，每篇一项 {"source":1,"relevance":"direct|related|background","reason":"简短说明哪些匹配、哪些未覆盖"}。仅以题录与可用摘要为依据，同类方法或其他底物标 related。不要在文字里引用序号，界面将按相关性重新排序。',
   '若 mode 为 study 且没有 pilot，额外返回 proposal 对象 {"baseline":"最小可行基线及依据","controls":"具体对照、采样及重复","readout":"检测与评价指标","decision":"哪些结果支持继续、调整或停止","bounds":"可选的建议筛选范围"}。已有条件和范围必须保留。先给可执行的第一版，不以索取更多信息代替方案。未验证的条件写明为建议，不得冒充文献原值。依据不足时给出对照与取样安排，写明必须先核实的条件。不得编造测得的结果。研究建议需经实验人员审核，不执行仪器操作。',
   "如有 pilot 则已提供本实验室待验证的小试草案，只在 summary 和 findings 中评估证据与限制，不要另给一套冲突的条件。无直接先例也不能把类比写成已证实。",
+  '本轮先检索再提议条件，矩阵由用户确认后单独生成。必须另给 recipe 对象 {"reactants":"具体反应物及投料建议","catalyst":"催化剂，若不需要则说明","target":"目标产物名称","fixed":"溶剂和其他固定条件","variables":"本轮变量与范围","count":8,"readout":"分析方法和优化目标","rationale":"建议的证据和假设"}。字段内容用简短自然语言，不要重复字段名。',
+  "按实际体系推荐 2–48 组，用户指定的组数、条件、禁用项优先。variables 最多四个变量，用逗号分开。范围写成变量名、上下限、单位，分类写成“溶剂选 A、B”或“催化剂选 A、B”，固定项不要写入范围。明确哪些是待核实建议。确实缺失时写待补充，不用无关示例，不可把拟定值说成文献实测数据。不要在确认前编排分组矩阵。",
 ].join("\n");
 
 // Search has a different contract. No experiment data or pending questions
@@ -97,13 +101,13 @@ export async function runStudy(options: {
   );
   signal.throwIfAborted();
   progress(kind === "study" ? "核对已给条件，编排探究流程" : "整理题录与摘要");
-  const matrix = kind === "study" ? await studyMatrix(goal, projectId) : undefined;
-  const pilot = !matrix && quickPilot(request);
+  const pilot = (request.localOnly || (!request.retrieve && !request.previous) || request.previous?.pilot) && quickPilot(request);
+  let recipe: ScreeningRecipe | undefined;
   const target = kind==="study" ? targetIn(goal) : undefined;
   const study: StudyRecord = pilot ? { ...pilot, query, notices, sources } : {
-    kind, goal, query, notices, sources, matrix, localOnly: request.localOnly,
-    steps: kind === "study" ? starterSteps(goal, matrix) : [],
-    pending: kind !== "study" ? [] : matrix ? ["请核对各变量的上下限、固定条件和对照，再决定是否采用草案。"] :
+    kind, goal, query, notices, sources, localOnly: request.localOnly,
+    steps: kind === "study" ? starterSteps(goal) : [],
+    pending: kind !== "study" ? [] :
       target ? ["已记录目标产物 " + target + "。可选填设备允许的条件范围，生成独立的筛选表。"] :
       ["若要按产率比较，请指定目标产物。温度和时间范围可稍后补充。"],
   };
@@ -117,7 +121,6 @@ export async function runStudy(options: {
     ? (sources.length ? "整理了 " + sources.length + " 条候选文献，其中 " + abstractCount + " 条带摘要。可展开来源核对。" :
       "本次没有可列出的文献。可换用关键词或 DOI 再检索。")
     : pilot ? "建议先验证 HMF 能否在空气下生成 DFF。A 批 9 瓶，质控合格后再独立重复 B 批。"
-    : matrix ? "已根据你提供的范围生成 " + matrix.rows.length + " 组首轮条件。请先检查范围和对照。"
       : hasOnlyAnalogs ? "找到了相关研究，但尚未找到同时覆盖指定底物和催化体系的直接证据。建议先做可行性验证。"
       : sources.length ? "已起草探究流程。检索结果需要回查原文，尚不能确认体系可行。"
       : "尚无可核对的文献支持，以下为待验证的设计思路。";
@@ -128,17 +131,17 @@ export async function runStudy(options: {
     const input = JSON.stringify({ mode: kind, goal, language: options.language === "en" ? "English" : "简体中文",
       sources: sources.map((p,i) => ({ source: i+1, title: p.title, year: p.year, abstract: p.abstract, matched: p.matched })),
       previousPlan:kind==="study" && !request.included ? request.previous?.steps : undefined,
-      previousProposal:kind==="study" && !request.included ? request.previous?.proposal : undefined, grid: matrix,
+      previousProposal:kind==="study" && !request.included ? request.previous?.brief?.text ?? request.previous?.proposal : undefined,
       userDocumentExcerpt: options.provided?.slice(0,9500),
       pilot: pilot ? [pilotRecipe, pilotConditions, pilotReadout] : undefined });
     try {
       const answer = await askModel(()=>api.ai.generate(kind==="search" ? searchSystem : system, [{ role: "user", content: input }], 4100, undefined, "json"), signal);
       signal.throwIfAborted();
       const raw = JSON.parse(answer.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, "").replace(/\s*\x60\x60\x60$/, ""));
-      const result = kind==="search" ? {...searchSummary.parse(raw),steps:[],pending:[],proposal:undefined} : synthesis.parse(raw);
+      const result = kind==="search" ? {...searchSummary.parse(raw),steps:[],pending:[],proposal:undefined,recipe:undefined} : synthesis.parse(raw);
       if (/10\.\d{4,9}\/|https?:\/\/|\[\d+\]/i.test(JSON.stringify(result))) throw new Error("未核对的引用");
       if (result.findings.some(f => !sources[f.source-1])) throw new Error("引用超出范围");
-      if (kind === "study" && !pilot && !result.proposal && result.steps.length < 3) throw new Error("缺少研究流程");
+      if (kind === "study" && !pilot && !result.recipe && !result.proposal && result.steps.length < 3) throw new Error("缺少研究流程");
       if (kind!=="search" || !/(?:请|需要(?:你|用户)?|能否).{0,10}(?:确认|补充|明确|提供|指定)|(?:拟定|制定|设计)(?:首轮)?实验方案|[?？]$/.test(result.summary))
         content = result.summary;
       if (kind === "study" && !pilot) study.steps = result.steps;
@@ -150,8 +153,9 @@ export async function runStudy(options: {
       }
       if (result.proposal && kind === "study" && !pilot) {
         // Suggestions stay separate from both the user's permitted bounds and measured observations.
-        study.proposal = { ...result.proposal, bounds: matrix ? undefined : result.proposal.bounds };
+        study.proposal = result.proposal;
       }
+      recipe=result.recipe;
       const ranking = result.ranking;
       if (ranking && ranking.length === sources.length &&
           new Set(ranking.map(row => row.source)).size === sources.length &&
@@ -166,6 +170,8 @@ export async function runStudy(options: {
         sources.sort((a,b) => order[a.relevance!] - order[b.relevance!]);
         const positions=originalOrder.map(source=>sources.indexOf(source)+1);
         const remap=(text:string)=>remapSourceNumbers(text,positions);
+        if(recipe)recipe={...recipe,rationale:recipe.rationale && remap(recipe.rationale),
+          reactants:remap(recipe.reactants),catalyst:remap(recipe.catalyst),fixed:remap(recipe.fixed),variables:remap(recipe.variables)};
         content=remap(content);
         study.steps=study.steps.map(remap);
         study.pending=study.pending.map(remap);
@@ -194,5 +200,9 @@ export async function runStudy(options: {
     "本地规则按项目配方生成了候选方案，未执行实验。" : "当前流程由本地规则生成，仍需人工核对。");
   if (!usedAI && !request.localOnly && notices.some(n => n.includes("模型连接未配置")))
     content += " 当前未连接 AI，可点下方模型名称配置。";
+  if (kind==="study" && !pilot) {
+    study.brief=createBrief(study,recipe);
+    study.rationale=recipe?.rationale;
+  }
   return { content, study, usedAI };
 }

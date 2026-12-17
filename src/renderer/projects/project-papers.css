@@ -1,0 +1,11 @@
+.project-papers {min-width:0;border:1px solid var(--line);border-radius:15px;background:var(--surface);padding:12px;}
+.project-papers>header,.project-paper,.project-papers .project-paper button {display:flex;align-items:center;gap:8px;min-width:0;}
+.project-papers h3,.project-papers .project-paper button:first-child {flex:1;}
+.project-papers h3 {font-size:14px;margin:0;}
+.project-papers h3 small {color:var(--muted);font-weight:400;}
+.project-papers button {background:transparent;color:var(--system-blue-strong);border:0;border-radius:9px;font-size:12px;padding:7px;}
+.project-papers button:hover {background:var(--hover);}
+.project-papers>div {max-height:222px;overflow:auto;}
+.project-papers .project-paper svg {flex:none;}
+.project-papers .project-paper span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;color:var(--ink);}
+.project-papers p[role=alert] {color:var(--warning);font-size:12px;}

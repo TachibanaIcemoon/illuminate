@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../../app/shortcuts";
 import { VoiceInput } from "../../components/VoiceInput";
 import {
   useCallback,
@@ -868,7 +869,7 @@ export function WorkspaceAIDock({
             type="button"
             className="icon-button"
             onClick={onToggle}
-            title="收起右侧 AI 助手（Ctrl+\）"
+            title="收起右侧 AI 助手"
             aria-label="收起右侧 AI 助手"
           >
             <Icon name="panel" size={15} />
@@ -1082,7 +1083,7 @@ export function WorkspaceAIDock({
                   key={message.id}
                   message={message}
                   studyCard={<><OutputCards message={message} projectID={message.sourceProjectID ?? projectID} onNavigate={onNavigate}/>
-                    {message.study && <StudyCard message={message}
+                    {message.study && <StudyCard message={message} thread={activeConversation} controller={controller}
                     compact
                     onDetail={()=>onNavigate("research-runs",message.id,"study",projectID)}
                     onOpenPaper={id=>onNavigate("library",id,undefined,projectID)}
@@ -1187,9 +1188,7 @@ export function WorkspaceAIDock({
                     }
                   }
                   if (
-                    event.key === "Enter" &&
-                    !event.shiftKey &&
-                    !event.nativeEvent.isComposing
+                    shortcutMatches("send",event.nativeEvent,true)
                   ) {
                     event.preventDefault();
                     if (

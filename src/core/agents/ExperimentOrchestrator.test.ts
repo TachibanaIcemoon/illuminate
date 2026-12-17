@@ -256,6 +256,47 @@ describe("ExperimentOrchestrator — Smart Decomposition, Structured JSON Handof
     expect(bus.listMessages({ taskId: task.taskId }).length).toBeGreaterThanOrEqual(10);
   });
 
+  it("coalesces concurrent runs, keeps approval boundaries and resumes on a new controller", async()=>{
+    const id="graph-review";
+    const task=await orchestrator.createTask({
+      projectId:id,goal:"验证人工审核的断点",selectedAgents:["design","result_synthesis"],approvalGates:["design"],
+    });
+    const execute=vi.spyOn(orchestrator.stepExecutor,"executeStep");
+    await expect(orchestrator.approveStep(id,task.taskId,task.steps[0].stepId)).rejects.toThrow(/审核/);
+    const [first,second]=await Promise.all([orchestrator.runTask(id,task.taskId),orchestrator.runTask(id,task.taskId)]);
+    expect(first.status).toBe("waiting_approval");
+    expect(second.steps[0].outputPayload).toEqual(first.steps[0].outputPayload);
+    expect(execute).toHaveBeenCalledOnce();
+    const restarted=new ExperimentOrchestrator({registry,runtime,bus,dataClient:unifiedDataClient});
+    const after=vi.spyOn(restarted.stepExecutor,"executeStep");
+    await expect(restarted.retryFailedStep(id,task.taskId,{stepId:first.steps[0].stepId})).rejects.toThrow(/失败/);
+    await expect(restarted.approveStep(id,task.taskId,first.steps[1].stepId)).rejects.toThrow(/审核/);
+    expect((await restarted.resumeTask(id,task.taskId)).status).toBe("waiting_approval");
+    expect(after).not.toHaveBeenCalled();
+    const completed=await restarted.approveStep(id,task.taskId,first.steps[0].stepId);
+    expect(completed.status).toBe("completed");
+    expect(after).toHaveBeenCalledOnce();
+    expect(after.mock.calls[0][0].agentId).toBe("result_synthesis");
+  });
+
+  it("parks on cancellation before a skill, without replaying its completed predecessor",async()=>{
+    const cancel=new AbortController(), id="graph-stop";
+    const execute=vi.spyOn(orchestrator.stepExecutor,"executeStep");
+    const unsubscribe=orchestrator.subscribe(record=>{
+      if(record.steps[0].status==="completed")cancel.abort();
+    });
+    const task=await orchestrator.createTask({
+      projectId:id,goal:"测试中止下游步骤",selectedAgents:["design","result_synthesis"],approvalGates:[],
+      autoRun:true,signal:cancel.signal,
+    });
+    unsubscribe();
+    expect(task.status).toBe("paused");
+    expect(task.currentStepIndex).toBe(1);
+    expect(execute).toHaveBeenCalledOnce();
+    expect((await orchestrator.resumeTask(id,task.taskId)).status).toBe("completed");
+    expect(execute.mock.calls.map(([req])=>req.agentId)).toEqual(["design","result_synthesis"]);
+  });
+
   it("supports cooperative pause/resume and failure recovery/retry without re-running completed upstream steps", async () => {
     let designCallCount = 0;
     let spectrumAttempts = 0;

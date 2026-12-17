@@ -71,7 +71,7 @@ export function PaperList({
         <button
           className="icon-button"
           onClick={onImport}
-          title="导入 PDF（Ctrl+O）"
+          title="导入 PDF"
           type="button"
         >
           <Icon name="import" />

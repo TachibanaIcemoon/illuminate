@@ -10,13 +10,21 @@ illuminate 是面向化学和材料研究的 Windows 桌面平台。在对话中
 
 ## 从对话开始
 
+可以直接输入「列出 HPLC 批次」「提取 实验记录.docx 的正文」「计算当前轨迹的 RMSD 和回转半径」「用多智能体调研色谱方法」。也可以用「打开三维建模」进入相应工作区。依赖指定文件的任务请先绑定资料或提供项目内相对路径。
+
+对话、科研调研与实验工作流使用同一张 LangGraph.js 状态图。模型仍由本机的 AI 设置选择。详见[调度说明与测试方法](docs/AGENT_RUNTIME.md)。
+
 1. 从「设置 → AI 模型」配置服务并测试连接。按 Ctrl+N 发起一个课题，写清反应体系、目标产物和允许的条件范围。
 2. 打开回复里的结果卡片。右侧自动接续原会话，继续说“把横轴换成时间，加上回归线”或“比较这几组中产率最高的一组”。用「完整工具」展开专业参数。
 3. 在同一对话汇总各轮结果，导出报告。按 Ctrl+K 查找历史对话和工具，设置里的「使用教程」提供带步骤的练习。
 
-**语音输入**　按住 F8 或输入框旁的麦克风，说完松开，核对转写文字后再发送。在「设置 → 通用 → 语音输入」中可自定义按键和识别引擎。默认使用 Windows 本机听写。选择 DeepSeek 云端听写并保存后，松开按键会将当次录音发送到 DeepSeek 官方语音接口，按音频时长计费。
+**语音输入**　在对话输入框长按空格或麦克风说话，松开转写。短按空格照常打字。按 Esc 取消。文字先进入草稿。在「设置 → 快捷键 → 语音输入」中可自定义按键，切换 SenseVoice 本地听写、Windows 本机听写与 DeepSeek 云端听写。仅选择云端听写时会把当次录音发送到 DeepSeek 官方语音接口，按音频时长计费。
 
-**对话管理**　右键点击最近对话或点击行末的「···」，可以重命名、移动到其他项目或删除对话。移动对话会保留消息和草稿，引用的文件和分析结果仍在原项目中。
+**项目和最近**　从侧栏并列标签切换项目与最近对话。点右侧「新建分区」，把项目或对话拖入分区，也能在行末菜单选择「移入分区」。分区仅改变导航归类。选择「移动到项目」才会改变会话所属项目，引用的文件和分析结果留在原项目中。
+
+**实验设计**　在对话里说“我想探究……”，或从「设计实验」开始。先看按相关性排序的文献，在草案中修改反应物、催化剂、范围与组数。点「确认条件，生成矩阵」，按编号提交实测值或关联 HPLC 定量结果。确认分析后可继续选点，或「结束并汇总」并打开「进一步分析」。见[练习步骤](docs/USER_GUIDE.md#练习一轮条件筛选)。
+
+**学校订阅**　在 Windows 的「设置 → 学校账号」中选择并核对学校登录页，填入账号和密码后点「保存并启用」。复旦预设使用 WebVPN 左侧「统一认证」。旧版账号需确认改绑才会在 UIS 页面填入，默认由本人提交。也可以继续手动登录。在「全文与 SI」粘贴 DOI 后选「通过学校批量下载」，或在查文献的对话中说“下载前 3 篇到当前项目”。完整 PDF 存入对应项目的「论文」目录。支持的访问方式和限制见[学校登录说明](docs/LITERATURE_PAPERSEARCH.md#学校登录与项目归档)。
 
 模型会处理提问、与任务有关的数据摘要或文档片段。请只提交获准向所选模型服务发送的资料。计算和文件解析由应用中的相应工具完成。文献需要核对原文，实验方案与优化推荐均须人工审核。
 
@@ -29,7 +37,7 @@ illuminate 是面向化学和材料研究的 Windows 桌面平台。在对话中
 - **项目（`/project`）**：包含 **默认工作区**、用户自定义独立项目工作区与 **创建项目**。支持挂载本机磁盘文件夹、实时浏览预览文件并按 `projectId` 隔离或共享全流程科学实验数据。
 - **探索类工具**
   1. **`Experiment`（`/experiment`）**：多智能体实验研究总控平台，展开 7 个三级功能页：**Overview**、**Research Workflow**（按需智能拆解、结构化 JSON 总线、HITL 人工审核关卡与失败无损重试）、**Agent Management**、**Design**（`/design` 首轮全因子/部分因子/Plackett-Burman/LHS/Sobol 实验设计、配液计量与 SOP，支持一键接收 `/lookup` 与 `Preview` 提取的文献筛选表格与反应因子范围）、**Separate**（`/separate` SMILES 极性解析、净室像素级 TLC $R_f$ 识别与拖拽校准、带不确定度的洗脱剂推荐与硅胶柱层析梯度规划）、**Optimization**（`/optimization` 混合变量 ARD-GP、`EI`/`TS`/`q-EHVI`/`UCB`/`Active Learning` 多目标 Pareto 寻优、文献 SOTA 基准双序列散点叠绘及独立子进程 `EDBO+` / `Atlas` 适配器）与 **Research History**（审计谱系与 `v1 -> v2` 历史数据一键无损迁移）。其中 `/design`、`/separate`、`/optimization` 既可独立调用，也可由 `Experiment` 总控通过结构化 JSON 自动编排。
-  2. **`Literature`（`/literature`）**：以受控进程外 [PaperSearch](https://github.com/dr-dumpling/PaperSearch)（`v0.9.1`）为底层引擎的原生学术文献平台，保留全部 7 个三级子页面（`Search`、`Full Text`、`Metrics`、`Citations`、`Downloads`、`Zotero`、`Literature Settings`）。详见 [Literature & PaperSearch 指南](docs/LITERATURE_PAPERSEARCH.md)。
+  2. **`Literature`（`/literature`）**：支持 OpenAlex、Europe PMC、PubMed、arXiv、Crossref 并行检索与去重，核验 DOI，查看题名、摘要和引文。可另接 [PaperSearch](https://github.com/dr-dumpling/PaperSearch) 使用扩展功能。在文献页选择下载目标项目并勾选「同步到阅读库」，可将有权下载的 PDF 归入项目并在阅读器中打开。详见 [文献使用指南](docs/LITERATURE_PAPERSEARCH.md)。
   3. **`Draw`（`/draw`）**：Reactio Draw 离线二维化学结构与反应式绘制，支持 ChemDraw CDX / CDXML 导入导出、空格 3D 预览，以及接收 `/lookup` 与 PDF 阅读器识别的化学结构 `SMILES` / `reactionSmiles` 一键上画布。
   4. **`Model`（`/model`）**：三维原子、分子与晶体结构建模。
 - **文献与数据类工具**
@@ -51,6 +59,9 @@ illuminate 是面向化学和材料研究的 Windows 桌面平台。在对话中
 
 ## Download
 
+首次使用请从 [Windows 测试版](https://github.com/TachibanaIcemoon/illuminate/releases) 下载。发现新版本后，点击侧栏底部的蓝色「更新」，选择「下载更新」，保存工作后再点「重启并更新」。也可以在「设置 → 软件更新」切换渠道和手动检查。
+
+
 Windows x64 用户可在 [GitHub Releases](https://github.com/TachibanaIcemoon/illuminate/releases) 选择一个已发布的版本，在该版本的 Assets 中下载软件。
 
 - **Windows Installer**　运行以 `illuminate-Setup-` 开头的 EXE。
@@ -66,12 +77,18 @@ Windows x64 用户可在 [GitHub Releases](https://github.com/TachibanaIcemoon/i
 git clone https://github.com/TachibanaIcemoon/illuminate.git
 cd illuminate
 npm ci
+npm run speech:restore
 npm start
 ```
+
+本地听写模型按 [清单](resources/speech-models/manifest.json) 下载并校验。开发时如只使用其他听写引擎，可跳过 `speech:restore`。Windows 打包会自动恢复并核验模型。已有官方归档时可用 `npm run speech:restore -- 路径/模型.tar.bz2`。
 
 - `npm run dev`：启动热重载桌面开发环境。
 - 用 `npm test` 运行 Vitest 单元与集成测试。
 - 用 `npm run test:dialog:desktop` 在临时资料目录验证对话流程。测试使用固定的模型和外部服务响应，实际运行数据计算及桌面交互。
+- 完成 `npm run build` 后，可单独运行 `npm run test:desktop:sections` 检查侧栏分区和辅助功能，运行 `npm run test:desktop:study` 检查实验设计、色谱回填、优化及阶段报告。
+- Windows 上可用 `npm run test:desktop:campus` 验证登录隔离、访问受限时的提示、批量队列与项目存储。此测试使用 PowerShell 7 和仅本机可达的临时 HTTPS 站点，无需真实账号。
+- 另可用 `npm run test:desktop:account` 测试加密保存、冷启动后按需登录、额外验证、会话复用和删除账号。此测试使用临时 Windows 资料库和虚构的学校账号。
 - 用 `npm run test:workspace:desktop` 验证选择目录、检索、写入确认、冲突保护、只读、运行本地命令与右侧对话。仅系统选择器回执和模型答复使用样例。
 - `npm run test:skills:desktop`：构建并运行统一 Skill 架构与四大实验模块实机 Electron 端到端验收。
 - `npm run test:lookup:desktop`：构建并运行「论文查阅（`/lookup`）」七大公开学术接口实时联调、引文滚雪球追踪、批量幻觉引文核验、课题/ORCID/ISSN 追踪简报、PDF 双语精读对照与多栏表格/化学 SMILES OCSR（直连 `/design` 与 `/draw`）、SI 谱图指纹直连 `/spectrum`、SOTA 基准叠绘直连 `/optimization` 及 Zotero `Dry-Run` 授权同步实机验收。

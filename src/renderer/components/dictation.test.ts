@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeMono, insertSpeech, keyCaption, plainPress, speechSuggestion, voiceKeyAllowed } from "./dictation";
+import { encodeMono, insertSpeech, isDedicatedVoiceKey, keyCaption, plainPress, speechSuggestion, voiceKeyAllowed } from "./dictation";
 
 describe("dictation controls", () => {
   it("offers a term suggestion separately and keeps the original until accepted", () => {
@@ -13,6 +13,12 @@ describe("dictation controls", () => {
       .toBe(draft + "请比较二苯甲酮和二苯甲醇的峰面积。");
     expect(speechSuggestion("检查封面机器")).toBeUndefined();
     expect(speechSuggestion("保留时间是5.76分钟，浓度0.05 mg/mL。")).toBeUndefined();
+    expect(speechSuggestion("请比较二苯甲酮和二苯甲醇的封面肌 HPLC 保留时间")).toMatchObject({ from: "封面肌", to: "峰面积" });
+    expect(speechSuggestion("帮我画一个本缺")).toMatchObject({ from: "本缺", to: "苯炔" });
+    expect(isDedicatedVoiceKey("F8")).toBe(true);
+    expect(isDedicatedVoiceKey("ControlRight")).toBe(true);
+    expect(isDedicatedVoiceKey("KeyV")).toBe(false);
+    expect(isDedicatedVoiceKey("Space")).toBe(false);
   });
   it("keeps editing keys, modifiers and IME out of normal triggers", () => {
     for (const code of ["F8","F9","KeyV","Digit3","Space","ControlRight","Slash"]) expect(voiceKeyAllowed(code)).toBe(true);

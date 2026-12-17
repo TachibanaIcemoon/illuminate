@@ -134,10 +134,10 @@ export function reviewBatch(batch: HplcBatch, prior?: StudyRecord, instruction =
     }
     if (!matrix || matched.length !== matrix.rows.length || new Set(matched.map(r=>r.sample.trim())).size !== matrix.rows.length)
       pending.push("按样品编号补全条件与实测值的对应关系，避免跨批次误配。");
-    const target = targetIn((prior?.goal ?? "") + "\n" + instruction);
+    const target = prior?.brief?.target ?? targetIn((prior?.goal ?? "") + "\n" + instruction);
     if (!target) pending.push("请指明目标产物，名称需与定量表一致。");
-    if (matrix && !prior?.saved) pending.push("请先确认并保存与本批次对应的条件表。");
-    if (!pending.length && matrix && target) {
+    if (matrix && !prior?.saved && !prior?.brief?.confirmedAt) pending.push("请先确认并保存与本批次对应的条件表。");
+    if (!pending.length && matrix && target && !prior?.brief) {
       const both = /选择性.{0,8}(?:产率|收率)|(?:产率|收率).{0,8}选择性|多目标/.test(instruction + " " + prior?.goal);
       const next = nextConditions(matrix, valid, target, both);
       if (next) {

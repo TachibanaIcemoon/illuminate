@@ -32,7 +32,7 @@ export function TrajectoryPlayback({ frame, total, playing, fps, onFrame, onTogg
               type="button"
               className={toggle ? "molecule-workspace__play" : undefined}
               aria-label={label}
-              title={toggle ? label + "（画布聚焦时按空格）" : label}
+              title={label}
               disabled={disabled}
               onClick={action}
             >

@@ -435,7 +435,7 @@ export function DrawingInspector({
       <details>
         <summary>键盘操作</summary>
         <p className="structure-hint">
-          方向键切换原子/键；空格选整分子。原子：1延链、2羰基、3/a苯环、6六元环、7五元环、4实楔、5虚楔。键：1/2/3键级、5/6并环、a芳香并环。c/n/o/s/p等改元素，+/-改电荷。Ctrl+C/V复制粘贴，Ctrl+Z撤销。
+          方向键切换原子/键；空格选整分子。原子：1延链、2羰基、3/a苯环、6六元环、7五元环、4实楔、5虚楔。键：1/2/3键级、5/6并环、a芳香并环。c/n/o/s/p等改元素，+/-改电荷。
         </p>
       </details>
     </>

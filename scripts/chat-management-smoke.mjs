@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 
 export async function chatChecks(env) {
@@ -19,28 +21,64 @@ export async function chatChecks(env) {
   if (process.argv.includes("--test-dictation")) {
     assert(process.argv.includes("--use-fake-device-for-media-stream"));
     assert(process.argv.some(arg => arg.startsWith("--use-file-for-fake-audio-capture=")));
-    win.focus();
+    // Use a simulated foreground for this invisible test window only. The
+    // isolated profile runs with Chromium's file input, never a real device.
+    // The actual foreground and sender checks are covered by voice-input.test.
+    if(!win.webContents.isFocused()) {
+      win.webContents.isFocused=()=>true;
+      console.log("Using foreground simulation for the hidden test window");
+    }
     await pause(160);
     const mic = ".conversation-composer .voice-input";
+    const picture=async name=>{
+      if(process.env.ILLUMINATE_TOOLBOX_EVIDENCE_DIR)
+        await writeFile(join(process.env.ILLUMINATE_TOOLBOX_EVIDENCE_DIR,name+".png"),(await win.webContents.capturePage()).toPNG());
+    };
+    const local=await run(()=>window.illuminate.voice.localAvailable());
     const key = (type, code) => run((q, type, code) => {
       const el = document.querySelector(q);
       el.focus();
       el.dispatchEvent(new KeyboardEvent(type,{code,key:code,bubbles:true,cancelable:true}));
     }, field, type, code);
-    await has(mic + " button");
+    await has(mic + ' button[data-binding="Space"]');
+    await run(q=>document.querySelector(q).focus(),field);
+    const dispatch=async(type)=>run((q,type)=>{
+      const node=document.querySelector(q);
+      node.focus();
+      node.dispatchEvent(new KeyboardEvent(type,{code:"Space",key:" ",bubbles:true,cancelable:true}));
+    },field,type);
+    await dispatch("keydown");await dispatch("keyup");await pause(360);
+    assert(!await run(()=>!!document.querySelector('[data-phase=listening]')));
+    await dispatch("keydown");
+    await has(mic+"[data-phase=listening] .voice-meter");
+    await pause(1100);
+    await dispatch("keyup");
+    await wait(async()=>!!(await draft()),"default space key transcribes");
+    assert.equal(await run(()=>document.querySelectorAll(".conversation-message").length),0);
+    console.log("PASS default Space tap, hold to transcribe and no auto send");
+    await input(field,"");
+    await click(".sidebar-new-conversation button:enabled");
     await click(".sidebar-footer button");
+    await click('.settings-tabs button:has(svg) + button');
+    await has(".voice-preference select");
+    await run(()=>document.querySelector(".voice-preference").scrollIntoView({block:"center"}));
+    await pause(300);await picture("voice-settings");
     await click(".voice-preference [aria-pressed]");
     await run(() => document.querySelector(".voice-preference [aria-pressed]")
       .dispatchEvent(new KeyboardEvent("keydown",{code:"F9",key:"F9",bubbles:true,cancelable:true})));
     await click(".settings-footer button[type=submit]");
     await reload();
-    await has(mic + " button[title*=F9]");
+    await has(mic + " button[data-binding=F9]");
+    // Bind a real conversation before testing a switch. The scratch
+    // composer intentionally moves its text into the first conversation.
+    await click(".sidebar-new-conversation button:enabled");
     await input(field,"前后");
+    await has(".rail-chat");
     await run(q => document.querySelector(q).setSelectionRange(1,1),field);
     await key("keydown","F9"); await key("keyup","F9"); await pause(450);
     assert.equal(await draft(),"前后");
-    assert(!await run(q=>!!document.querySelector(q+" [role=status]"),mic));
-    await key("keydown","F9");
+    await has(mic+"[data-phase=listening] .voice-meter");
+    assert.equal(await run(q=>document.querySelector(q+" button").dataset.engine,mic),local?"sensevoice":"windows");
     const listening = async () => {
       await has(mic+" [role=status]");
       await wait(async () => {
@@ -50,7 +88,8 @@ export async function chatChecks(env) {
       },"microphone ready");
     };
     await listening();
-    await key("keydown","Escape"); await key("keyup","F9"); await pause(400);
+    await picture("voice-active");
+    await key("keydown","Escape"); await pause(400);
     assert.equal(await draft(),"前后");
     await key("keydown","F9"); await listening();
     await pause(2800);
@@ -62,7 +101,8 @@ export async function chatChecks(env) {
     },"voice transcript");
     const spoken = await draft();
     assert.match(spoken,/^前.+后$/);
-    console.log("PASS voice: fake device, Windows recognition, insert at caret, tap, Esc, saved F9", spoken);
+    console.log("PASS voice: fake device, "+(local?"SenseVoice":"Windows")+" recognition, insert at caret, tap, Esc, saved F9", spoken);
+    await picture("voice-transcribed");
     assert.equal(await run(()=>document.querySelectorAll(".conversation-message").length),0);
     await key("keydown","F9"); await listening();
     await click(".sidebar-new-conversation button:enabled");
@@ -90,7 +130,8 @@ export async function chatChecks(env) {
     await run(() => window.illuminate.credentials.write("deepseek","qa-speech-only"));
     const pickEngine = async (engine) => {
       await click(".sidebar-footer button");
-      await has(".voice-preference select");
+      await click('.settings-tabs button:has(svg) + button');
+    await has(".voice-preference select");
       await run(value => {
         const select = document.querySelector(".voice-preference select");
         select.value = value;
@@ -126,6 +167,16 @@ export async function chatChecks(env) {
     await wait(()=>aborted,"cloud cancellation");
     assert.equal(await draft(),corrected);
     await pickEngine("windows");
+    if(local){
+      await pickEngine("sensevoice");
+      await click(mic+" .voice-trigger-button");
+      await listening();await pause(2100);
+      await click(mic+" .voice-trigger-button");
+      await has(mic+"[data-phase=done]");
+      assert.equal(requests.length,2,"a local recording cannot use the cloud");
+      assert.equal(await run(()=>document.querySelectorAll(".conversation-message").length),0);
+      console.log("PASS clicking twice starts and ends a real local recording, no network or send");
+    }
     console.log("PASS DeepSeek simulation, engine reload, WAV, no automatic edit or send, opt-in correction, cancellation, back to local");
     return;
   }
@@ -146,6 +197,7 @@ export async function chatChecks(env) {
   const projectEditor = 'dialog[aria-labelledby="project-editor-title"]';
   await input(projectEditor+" input[required]", "QA-project");
   await click(projectEditor+" button[type=submit]");
+  await click('button[aria-label="最近"]');
   await has(row);
   await click(row);
   await action(2);

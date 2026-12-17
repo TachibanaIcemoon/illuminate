@@ -179,7 +179,7 @@ export function HplcStatistics({ batch, batches, api, view, picker, saveFile, on
         ()=>sampleExportSheet(statistics,layout,matchingRows,selected.length===1?batch.config.reaction.conditionNotes:undefined) : undefined}
       extra={api.export && (["xlsx","csv","pdf"] as const).map(kind=>
         <button key={kind} type="button" disabled={disabled} onClick={()=>exportSelection(chosen,kind)}>
-          {kind==="xlsx"?"完整分析报告 (.xlsx)":kind==="csv"?"导出 CSV":"导出 PDF"}
+          {kind==="xlsx"?"完整分析报告 (.xlsx)":kind==="csv"?"导出整批 CSV":"导出整批 PDF"}
         </button>)}/>
     <div className="hplc-display-options">
       {showTable && suggestion && <button type="button" className="button hplc-small" disabled={busy} onClick={()=>onTemplate?.(suggestion)}>采用模板参数</button>}

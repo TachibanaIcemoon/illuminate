@@ -1,3 +1,5 @@
+import { globalShortcut, setSavedBindings } from "./app/shortcuts";
+import { useSoftwareUpdate } from "./components/SoftwareUpdate";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { setBlindReviewState } from "../shared/anonymize";
 import { APP_NAME } from "../shared/brand";
@@ -56,6 +58,8 @@ import {
 import { PaperList } from "./components/PaperList";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
+import { ChatProject, RailDivider } from "./components/DesktopRail";
+import { useGlassMotion } from "./app/useGlassMotion";
 import { SplashTransition } from "./components/SplashTransition";
 import { StatusRegion, type AppNotice } from "./components/StatusRegion";
 import { WindowToolbar } from "./components/WindowToolbar";
@@ -96,6 +100,7 @@ import {
 import { useResearchConversations } from "./research/useResearchConversations";
 import { useFileReview } from "./research/WorkspaceFolder";
 import { StudyWorkspace } from "./research/StudyWorkspace";
+import { ExperimentGuide } from "./research/ExperimentGuide";
 import { QuickFind } from "./components/QuickFind";
 import { ConversationCurve } from "./hplc/ConversationCurve";
 import { FileResult } from "./research/FileResult";
@@ -116,7 +121,14 @@ export interface AppProps {
   slots?: WorkspaceSlots;
 }
 
+const narrowRail = "(max-width: 1180px)";
+function railPreference(narrow:boolean) {
+  const value=readSelection(narrow?"rail-narrow":"rail-wide");
+  return value===undefined?narrow:value==="compact";
+}
+
 export default function App({ slots }: AppProps) {
+  useGlassMotion();
   const isDataPreview =
     new URLSearchParams(window.location.search).get("dataPreview") === "1";
   const [workspace, setWorkspace] = useState<WorkspaceID>(() => {
@@ -192,9 +204,20 @@ export default function App({ slots }: AppProps) {
     setAssistantPages((current) => ({ ...current, [assistantPage]: !current[assistantPage] }));
   }, [assistantPage]);
   const [compactNavigation, setCompactNavigation] = useState(
-    () => window.matchMedia("(max-width: 1180px)").matches,
+    () => railPreference(window.matchMedia(narrowRail).matches),
   );
-  const [settingsOpen, setSettingsOpen] = useState<boolean | "models">(false);
+  const chooseRail = (compact:boolean) => {
+    writeSelection(window.matchMedia(narrowRail).matches?"rail-narrow":"rail-wide",compact?"compact":"expanded");
+    setCompactNavigation(compact);
+  };
+  const [settingsOpen, setSettingsOpen] = useState<boolean | "models" | "campus" | "updates">(false);
+  const openUpdates=useCallback(()=>setSettingsOpen("updates"),[]);
+  const updates=useSoftwareUpdate(openUpdates);
+  useEffect(()=>{
+    const campusSettings=()=>setSettingsOpen("campus");
+    window.addEventListener("illuminate:campus-settings",campusSettings);
+    return ()=>window.removeEventListener("illuminate:campus-settings",campusSettings);
+  },[]);
   const [quickFind, setQuickFind] = useState(false);
   const [fullTools,setFullTools] = useState(false);
   const [splashReplay, setSplashReplay] = useState(0);
@@ -287,6 +310,21 @@ export default function App({ slots }: AppProps) {
     sendQuestion,
     runPaperTool,
   } = usePaperTasks(libraryState, setNotice);
+
+  // A completed download belongs to the project captured at enqueue, even
+  // when the user has moved to another page or switched projects.
+  useEffect(()=>{
+    const api=desktopAPI?.literature;
+    if(!api?.onDownloadEvent || !projects.ready)return;
+    return api.onDownloadEvent(({task})=>{
+      if(!task?.projectReadingFolder || !task.projectID)return;
+      const project=projects.projects.find(item=>item.id===task.projectID&&!item.archivedAt);
+      if(!project||project.paperFolderIDs.includes(task.projectReadingFolder))return;
+      void projects.togglePaperFolder(project.id,task.projectReadingFolder,true).catch(()=>{
+        setNotice({kind:"error",message:"论文已保存。请在项目中手动关联阅读文件夹。"});
+      });
+    });
+  },[desktopAPI,projects.ready,projects.projects,projects.togglePaperFolder]);
 
   const navigate = useCallback(
     (nextWorkspace: WorkspaceID, folderID?: string) => {
@@ -1177,9 +1215,9 @@ export default function App({ slots }: AppProps) {
   }, [library.preferences.appearance]);
 
   useEffect(() => {
-    const narrowWindow = window.matchMedia("(max-width: 1180px)");
+    const narrowWindow = window.matchMedia(narrowRail);
     const update = () => {
-      setCompactNavigation(narrowWindow.matches);
+      setCompactNavigation(railPreference(narrowWindow.matches));
     };
     update();
     narrowWindow.addEventListener("change", update);
@@ -1274,10 +1312,11 @@ export default function App({ slots }: AppProps) {
     return workspaceContext;
   }, [workspace, assistantPaper, visiblePapers, selectedPaperID, workspaceContext]);
 
-  const newConversation = useCallback(async () => {
+  const newConversation = useCallback(async (projectID = projects.selectedID) => {
     try {
-      const id = await research.create(projects.selectedID);
-      if (!research.selected && scratchDraft.trim()) {
+      const id = await research.create(projectID);
+      projects.select(projectID);
+      if (!research.selected && scratchDraft.trim() && projectID === projects.selectedID) {
         research.updateDraft(id, scratchDraft);
         setScratchDraft("");
       }
@@ -1293,6 +1332,7 @@ export default function App({ slots }: AppProps) {
     research.selected,
     research.updateDraft,
     projects.selectedID,
+    projects.select,
     navigate,
     scratchDraft,
   ]);
@@ -1495,47 +1535,26 @@ export default function App({ slots }: AppProps) {
   );
 
   useEffect(() => {
-    const handleShortcut = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        (event.target instanceof Element &&
-          event.target.closest(".terminal-viewport")) ||
-        document.querySelector("dialog[open]")
-      )
-        return;
-      if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey) {
-        if (event.key === "ArrowLeft") {
-          event.preventDefault();
-          workspaceHistory.back();
-        } else if (event.key === "ArrowRight") {
-          event.preventDefault();
-          workspaceHistory.forward();
-        }
-        return;
-      }
-      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey)
-        return;
-      const key = event.key.toLowerCase();
-      if (key === "o") {
-        event.preventDefault();
-        void importPDFs();
-      } else if (key==="k") {
-        event.preventDefault();
-        setQuickFind(true);
-      } else if (key === "n") {
-        event.preventDefault();
-        if (projects.ready && research.ready) void newConversation();
-      } else if (event.key === ",") {
-        event.preventDefault();
-        setSettingsOpen(true);
-      } else if (event.key === "\\") {
-        event.preventDefault();
-        toggleAssistant();
+    setSavedBindings(library.preferences); // Includes workspace and terminal bindings.
+    const handleShortcut = (event:KeyboardEvent) => {
+      const action=globalShortcut(event);
+      if(!action)return;
+      event.preventDefault();
+      switch(action){
+        case "newChat": if(projects.ready && research.ready)void newConversation(); break;
+        case "search": setQuickFind(true);break;
+        case "settings":setSettingsOpen(true);break;
+        case "assistant":toggleAssistant();break;
+        case "importPDF":void importPDFs();break;
+        case "back":workspaceHistory.back();break;
+        case "forward":workspaceHistory.forward();break;
+        default:void window.illuminate?.app.view?.(action);
       }
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   }, [
+    library.preferences,
     importPDFs,
     projects.ready,
     research.ready,
@@ -1594,7 +1613,7 @@ export default function App({ slots }: AppProps) {
   const curveMessage=workspace==="spectroscopy" && openDocument?.namespace==="hplc" ?
     currentOutput?.messages.findLast(m=>m.hplcBatchResult?.batchID===openDocument.id && m.hplcBatchResult.spec &&
       (m.id===resultThread?.curveID || m.createdAt>(resultThread?.openedAt ?? Infinity))) : undefined;
-  const expandNav = () => setCompactNavigation(false);
+  const expandNav = () => chooseRail(false);
   const selectTool = (skill: ConversationSkill) => {
     if (skill.workspace || skill.id === "settings") openToolPage(skill);
     else void addSkillToConversation(skill);
@@ -1639,7 +1658,7 @@ export default function App({ slots }: AppProps) {
           data-active={assistantOpen}
           aria-expanded={assistantOpen}
           aria-label={assistantLabel}
-          title={assistantLabel + "（Ctrl+\\）"}
+          title={assistantLabel}
           onClick={toggleAssistant}
         >
           <Icon name="spark" size={15} />
@@ -1654,7 +1673,10 @@ export default function App({ slots }: AppProps) {
       {fileReview.dialog}
       <WindowToolbar
         compact={compactNavigation}
-        project={showWindowProject && (
+        project={workspace==="research" ? <ChatProject projects={projects.projects}
+          id={research.selected?.projectID??projects.selectedID}
+          choose={id=>{if(research.selected)void newConversation(id);else projects.select(id);}}
+          open={()=>selectProjectWorkspace(research.selected?.projectID??projects.selectedID)} /> : showWindowProject && (
           <WorkspaceProjectBar title={WORKSPACE_TITLES[workspace]} {...workspaceChrome} />
         )}
         actions={workspaceActions}
@@ -1662,7 +1684,7 @@ export default function App({ slots }: AppProps) {
         onToggleBlindReview={toggleBlindReviewMode}
         canGoBack={workspaceHistory.canGoBack}
         canGoForward={workspaceHistory.canGoForward}
-        onToggleNavigation={() => setCompactNavigation(value => !value)}
+        onToggleNavigation={() => chooseRail(!compactNavigation)}
         onBack={workspaceHistory.back}
         onForward={workspaceHistory.forward}
         onShowMenu={
@@ -1694,6 +1716,8 @@ export default function App({ slots }: AppProps) {
         data-assistant={assistantOpen ? "open" : "closed"}
       >
         <Sidebar
+          updateState={updates.state}
+          onOpenUpdates={openUpdates}
           workspace={workspace}
           compact={compactNavigation}
           activeFolderID={activeFolderID}
@@ -1724,12 +1748,13 @@ export default function App({ slots }: AppProps) {
           onOpenSettings={() => setSettingsOpen(true)}
           onCreateFolder={() => editFolder()}
           onEditFolder={editFolder}
-          onNewConversation={() => void newConversation()}
+          onNewConversation={id => void newConversation(id)}
           onSelectConversation={visitThread}
           onEditConversation={(conversation, kind) =>
             setConversationEditor({ kind, conversation })
           }
         />
+        <RailDivider compact={compactNavigation}/>
         {paperWorkspace && (
           <PaperList
             title={listTitle}
@@ -1764,6 +1789,14 @@ export default function App({ slots }: AppProps) {
             literature={desktopAPI?.literature}
             literatureTab={activeLiteratureTab}
             onLiteratureTabChange={setActiveLiteratureTab}
+            experimentGuide={<ExperimentGuide key={projects.selectedID} projectID={projects.selectedID}
+              controller={research} openThread={visitThread} toolbarThreadID={currentOutput?.id}
+              onPaper={(id,thread)=>openChatResult("library",id,undefined,projects.selectedID,thread)}
+              onDownloads={(tab,thread)=>openChatResult("literature",undefined,tab??"downloads",projects.selectedID,thread)}
+              onBind={id=>{
+                research.select(id);
+                setResultThread({id,projectID:projects.selectedID,page:"experiment",token:++openDocumentToken.current});
+              }}/>}
             experimentSubpage={
               (EXPERIMENT_SUBPAGE_IDS as readonly string[]).includes(
                 activeSkillSubpages.experiment ?? "",
@@ -2135,7 +2168,8 @@ export default function App({ slots }: AppProps) {
 
       {settingsOpen && (
         <SettingsDialog
-          initialTab={settingsOpen === "models" ? "models" : "general"}
+          updates={updates}
+          initialTab={typeof settingsOpen==="string"?settingsOpen:"general"}
           onReplaySplash={() => setSplashReplay((run) => run + 1)}
           preferences={library.preferences}
           paperCount={library.papers.length}

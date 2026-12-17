@@ -852,7 +852,7 @@ export function LiteratureSettingsTab({
 
           {environment && !environment.school.installed && (
             <p className="lit-section-sub" role="status">
-              学校订阅扩展未安装。请先点「安装桌面扩展」，再检索高校、保存配置和测试登录。公开论文无需安装扩展。
+              下方是可选的 PaperSearch 扩展设置。直接使用本页上方「登录学校」和批量 DOI 下载无需此扩展。
             </p>
           )}
           <div className="lit-chip-row">

@@ -256,6 +256,7 @@ describe("deepseekPlanner zero-hallucination literature planning & validation", 
 
       const downloadsHtml = renderToStaticMarkup(
         createElement(LiteratureWorkspace, {
+          destination:{projectID:"qa",projectName:"复旦大学光谱分析"},
           papers: [],
           folders: [],
           activeTab: "downloads",

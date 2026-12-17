@@ -96,6 +96,12 @@ export function resolveLegacyRouteRedirect(input: {
   const lowerSkillId = rawSkillId.toLowerCase().replace(/^\/+/, "");
   const lowerRoute = rawRoute.toLowerCase();
 
+  // "research" is the chat workspace. Only the legacy slash command or a
+  // skill ID should redirect to the experiment tool on reload.
+  if (lowerWorkspace === "research" && !rawSkillId && !rawRoute) {
+    return { workspace: "research", isRedirected: false };
+  }
+
   // 1. Legacy HPLC -> Spectrum (HPLC Analysis)
   if (
     lowerWorkspace === "hplc" ||

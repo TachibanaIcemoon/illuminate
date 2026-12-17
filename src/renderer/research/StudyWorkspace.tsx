@@ -32,7 +32,8 @@ export function StudyWorkspace({ thread, messageID, controller, onReturn, onPape
         <p className="research-result-caption">{study.kind==="search"?"文献检索":study.kind==="study"?"研究方案":"结果分析"} · {message.model ?? "计算记录"}</p>
         <h1>{heading}</h1>
         <MarkdownText text={message.content}/>
-        <StudyCard full message={message} onOpenPaper={onPaper} onDownloads={onDownloads}
+        {controller.busyConversationID===thread.id && <div className="guide-progress" role="status"><span className="operation-spinner"/>{controller.status}</div>}
+        <StudyCard full message={message} thread={thread} controller={controller} onOpenPaper={onPaper} onDownloads={onDownloads}
           onSave={thread.mode==="workspace" ? ()=>controller.saveStudy(thread.id,message.id) : undefined}
           onContinue={message===latest && !thread.draft && !controller.busy ? next : undefined}/>
       </article>

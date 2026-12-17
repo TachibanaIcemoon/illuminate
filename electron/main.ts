@@ -63,12 +63,16 @@ async function createWindow(): Promise<BrowserWindow> {
 
 app.whenReady().then(async () => {
   applicationServices = await initializeApplicationServices(profile);
+  let preferences;
   try {
-    syncNativeTheme((await applicationServices.store.load()).preferences.appearance);
+    preferences = (await applicationServices.store.load()).preferences;
+    syncNativeTheme(preferences.appearance);
   } catch {
     // A damaged library is reported by the renderer; keep the system theme.
   }
+  const updates=configureWindowsUpdates({isDataPreview,getWindow:()=>mainWindow},preferences);
   const actions = registerIPCHandlers({
+    updates,
     getMainWindow: () => mainWindow,
     services,
   });
@@ -77,7 +81,7 @@ app.whenReady().then(async () => {
   createApplicationMenu({
     services,
     chooseAndImportPDFs: actions.chooseAndImportPDFs,
-    checkForUpdates: configureWindowsUpdates({ isDataPreview, getWindow: () => mainWindow }),
+    checkForUpdates: updates?.open,
     showMenuError,
   });
 

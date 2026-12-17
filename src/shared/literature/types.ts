@@ -358,7 +358,14 @@ export interface LiteratureDownloadRequestItem {
 }
 
 export interface LiteratureDownloadEnqueueRequest {
+  /** Captured at enqueue, before changing active projects can reroute imports. */
+  previewFolderID?: string;
+  autoImportToPreview?: boolean;
   items: LiteratureDownloadRequestItem[];
+  /** Fixed at enqueue time, including after the user switches projects. */
+  projectID?: string;
+  projectName?: string;
+  useCampus?: boolean;
   includeSupplements?: boolean;
   /** Discover public Open-Access SI (e.g. NCBI PMC / Springer Nature OA ESM) when available */
   discoverOpenAccessSupplements?: boolean;
@@ -386,6 +393,18 @@ export type LiteratureDownloadTaskStatus =
 
 export interface LiteratureDownloadTask {
   taskId: string;
+  previewFolderID?: string;
+  autoImportToPreview?: boolean;
+  previewPaperID?: string;
+  previewIssue?: string;
+  projectReadingFolder?: string;
+  projectID?: string;
+  projectName?: string;
+  projectStamp?: string;
+  projectFile?: string;
+  projectStorage?: "local" | "archive";
+  useCampus?: boolean;
+  campusProfile?: string;
   batchGroupId?: string;
   recordId: string;
   doi: string;
@@ -417,6 +436,8 @@ export interface LiteratureDownloadEvent {
 }
 
 export interface OpenInPreviewRequest {
+  taskId?:string;
+  projectID?:string;
   recordId: string;
   target?: "main" | "supplement";
   supplementId?: string;
@@ -425,6 +446,7 @@ export interface OpenInPreviewRequest {
 
 export interface OpenInPreviewResult {
   paperId: string;
+  projectReadingFolder?: string;
   record: UnifiedLiteratureRecord;
   alreadyInPreview: boolean;
   importedSupplementPaperIds: string[];
@@ -616,7 +638,48 @@ export interface PaperSearchLogEntry {
   summary: string;
 }
 
+export interface CampusProfile {
+  portal: string;
+  /** Use the school's visible WebVPN quick-jump control for DOI links. */
+  quickJump?: boolean;
+  /** Optional, administrator-supplied link resolver with one {url} or {doi}. */
+  resolver?: string;
+}
+
+/** Only this write-only request contains a password. Never add it to a
+ * workspace document, adapter settings, chat context or a download task. */
+export interface CampusAccountInput {
+  profile: CampusProfile;
+  loginPage: string;
+  username: string;
+  password: string;
+  submit: boolean;
+}
+
+export interface CampusAccountInfo {
+  usernameHint: string;
+  /** Older WebVPN bindings must be explicitly moved to the UIS page. */
+  requiresUISBinding?: boolean;
+  profile: CampusProfile;
+  loginPage: string;
+  submit: boolean;
+  enabled: boolean;
+}
+
+export interface CampusStatus {
+  profile: CampusProfile;
+  phase: "signed-out" | "signing-in" | "ready" | "verified";
+  lastHost?: string;
+  account?: CampusAccountInfo;
+  accountIssue?: string;
+  secureStorage?: boolean;
+}
+
 export interface LiteratureAdapterSettings {
+  /** Auto keeps installed PaperSearch sources; federated pins the built-in five-source catalog. */
+  catalogMode?: "auto" | "federated";
+  autoImportToPreview?: boolean;
+  campusProfile?: CampusProfile;
   customCliPath: string;
   downloadDirectory: string;
   defaultSources: string[];
@@ -682,6 +745,16 @@ export interface SchoolSetupResult {
 }
 
 export const literatureChannels = {
+  campusStatus: "literature:campus-status",
+  campusLogin: "literature:campus-login",
+  campusLogout: "literature:campus-logout",
+  saveCampusAccount: "literature:save-campus-account",
+  enableCampusAccount: "literature:enable-campus-account",
+  bindFudanUIS: "literature:bind-fudan-uis",
+  forgetCampusAccount: "literature:forget-campus-account",
+  signInCampusAccount: "literature:sign-in-campus-account",
+  pickCampusLoginPage: "literature:pick-campus-login-page",
+  revealTaskFile: "literature:reveal-task-file",
   environment: "literature:environment",
   saveAdapterSettings: "literature:save-adapter-settings",
   pickDownloadDirectory: "literature:pick-download-directory",
@@ -736,6 +809,16 @@ export const literatureChannels = {
 } as const;
 
 export interface LiteratureAPI {
+  campusStatus?(): Promise<CampusStatus>;
+  campusLogin?(profile: CampusProfile, doi?: string): Promise<CampusStatus>;
+  campusLogout?(): Promise<CampusStatus>;
+  saveCampusAccount?(input: CampusAccountInput): Promise<CampusStatus>;
+  enableCampusAccount?(enabled: boolean): Promise<CampusStatus>;
+  bindFudanUIS?(): Promise<CampusStatus>;
+  forgetCampusAccount?(): Promise<CampusStatus>;
+  signInCampusAccount?(): Promise<CampusStatus>;
+  pickCampusLoginPage?(portal: string): Promise<string>;
+  revealTaskFile?(taskId:string):Promise<void>;
   environment(options?: { validateKeys?: boolean }): Promise<PaperSearchEnvironmentStatus>;
   saveAdapterSettings(patch: Partial<LiteratureAdapterSettings>): Promise<LiteratureAdapterSettings>;
   pickDownloadDirectory(): Promise<string | null>;
@@ -802,3 +885,4 @@ export interface LiteratureAPI {
     approvalToken: string,
   ): Promise<LookupZoteroSyncCommitResult>;
 }
+export const FEDERATED_SOURCES = ["openalex", "europepmc", "arxiv", "pubmed", "crossref"] as const;

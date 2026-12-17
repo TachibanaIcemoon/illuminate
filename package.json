@@ -1,6 +1,6 @@
 {
   "name": "illuminate",
-  "version": "0.15.0-alpha",
+  "version": "0.19.2-alpha",
   "description": "Intelligent Laboratory Research Platform",
   "private": true,
   "homepage": "https://github.com/TachibanaIcemoon/illuminate",
@@ -29,7 +29,16 @@
     "test:electron": "npm run build && node scripts/electron-smoke.mjs",
     "test:dialog:desktop": "npm run build && node scripts/agent-dialog-smoke.mjs",
     "test:chat:tools": "node scripts/agent-dialog-smoke.mjs --tool-audit",
+    "test:chat:natural": "node scripts/agent-dialog-smoke.mjs --natural-audit && node scripts/agent-dialog-smoke.mjs --plain-tools",
+    "test:desktop:updates": "node scripts/agent-dialog-smoke.mjs --updates",
     "test:chat:history": "node scripts/agent-dialog-smoke.mjs --history",
+    "test:desktop:sections": "node scripts/agent-dialog-smoke.mjs --sections",
+    "test:desktop:study": "node scripts/agent-dialog-smoke.mjs --journey --hplc-feedback",
+    "test:desktop:campus": "node scripts/agent-dialog-smoke.mjs --campus --fixture-tls",
+    "test:desktop:account": "node scripts/agent-dialog-smoke.mjs --campus-account",
+    "test:desktop:uis": "node scripts/agent-dialog-smoke.mjs --fudan-uis",
+    "speech:restore": "node scripts/restore-speech.mjs",
+    "test:desktop:reading": "node scripts/agent-dialog-smoke.mjs --federated",
     "test:papers:desktop": "npm run build && node scripts/agent-dialog-smoke.mjs --papers",
     "test:drawing:desktop": "npm run build && node scripts/agent-dialog-smoke.mjs --draw",
     "test:workspace:desktop": "npm run build && node scripts/agent-dialog-smoke.mjs --workspace",
@@ -47,6 +56,8 @@
     "pack:win": "npm run dist:win"
   },
   "dependencies": {
+    "@langchain/core": "1.5.6",
+    "@langchain/langgraph": "1.8.1",
     "@napi-rs/canvas": "1.0.11",
     "@tesseract.js-data/chi_sim": "1.0.0",
     "@tesseract.js-data/eng": "1.0.0",
@@ -57,6 +68,7 @@
     "pdfjs-dist": "6.4.299",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "sherpa-onnx-node": "2.0.4",
     "ssh2": "1.17.0",
     "tesseract.js": "6.0.1",
     "three": "0.186.1",
@@ -92,6 +104,7 @@
       "!node_modules/cpu-features/**",
       "package.json",
       "docs/USER_GUIDE.md",
+      "docs/LITERATURE_PAPERSEARCH.md",
       "THIRD_PARTY_NOTICES.md",
       "docs/HPLC_Analyzer/**/*.md"
     ],
@@ -101,6 +114,8 @@
     ],
     "asarUnpack": [
       "node_modules/node-pty/**",
+      "node_modules/sherpa-onnx-node/**",
+      "node_modules/sherpa-onnx-win-x64/**",
       "node_modules/tesseract.js/**",
       "node_modules/tesseract.js-core/**",
       "node_modules/bmp-js/**",
@@ -128,9 +143,24 @@
     },
     "extraResources": [
       {
+        "from": "resources/speech-models",
+        "to": "speech-models",
+        "filter": [
+          "README.md",
+          "manifest.json",
+          "funasr-license.txt",
+          "onnxruntime-license.txt",
+          "sherpa-license.txt",
+          "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/model.int8.onnx",
+          "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/tokens.txt"
+        ]
+      },
+      {
         "from": "resources/hplc-workbooks",
         "to": "hplc-workbooks",
-        "filter": ["HPLC_2024与2025_样品统计.xlsx"]
+        "filter": [
+          "HPLC_2024与2025_样品统计.xlsx"
+        ]
       },
       {
         "from": "resources/hplc-archive",

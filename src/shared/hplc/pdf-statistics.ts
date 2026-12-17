@@ -200,7 +200,7 @@ export function describeValues(values: readonly number[]): { n: number; mean?: n
   return { n: clean.length, mean, sd, rsdPct };
 }
 
-/** 由样品编号推断实验组前缀，例如 325B-A-1 → 325B-A，S12 → S。 */
+/** 由样品编号推断实验组前缀，例如 101X-A-1 → 101X-A，S12 → S。 */
 export function inferHplcGroupPrefix(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return "未分组";

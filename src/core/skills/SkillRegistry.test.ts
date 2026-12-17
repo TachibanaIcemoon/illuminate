@@ -613,6 +613,8 @@ describe("3-Level Routing, URL + localStorage Persistence, and Registry-Driven S
       subpageId: "hplc-analysis",
     });
 
+    expect(resolveLegacyRouteRedirect({workspace:"research"})).toEqual({workspace:"research",isRedirected:false});
+    expect(resolveLegacyRouteRedirect({route:"/research"})).toMatchObject({workspace:"experiment",isRedirected:true});
     expect(resolveLegacyRouteRedirect({ route: "/hplc" })).toMatchObject({
       workspace: "spectroscopy",
       skillId: "spectrum",

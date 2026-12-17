@@ -19,7 +19,7 @@ export const isLocalWrite = (name:string) =>
   name==="write_project_file" || name==="edit_project_file" || name==="create_project_directory";
 
 export function asksForLocalFiles(question: string) {
-  return /@"[^"]+"|(?:工作区|项目|当前|本地|这个|该|此|指定|选择|打开|切换|绑定|关联|列出|浏览|搜索|查看|读取|新建|创建|写入|保存到|保存为|编辑|修改|更新)(?:中|里|的|下|到|本地|工作|磁盘|一下|一个|\s)*(?:文件|目录)|(?:文件夹|目录)(?:里|下|中|内)|(?:写入|生成|读取|保存|编辑|修改|查看|分析|总结|查找|打开|新建|创建|更新).{0,100}\.(?:md|txt|csv|tsv|xlsx|docx|pdf|xyz|lammpstrj|dump|json|py|dat|log|yaml|yml)(?![a-z])|\b(?:workspace|local folder|directory)\b/i.test(question);
+  return /@"[^"]+"|(?:工作区|项目|当前|本地|这个|该|此|指定|选择|打开|切换|绑定|关联|列出|浏览|搜索|查看|读取|新建|创建|写入|保存到|保存为|编辑|修改|更新)(?:中|里|的|下|到|本地|工作|磁盘|一下|一个|\s)*(?:文件|目录)|(?:文件夹|目录)(?:里|下|中|内)|(?:写入|生成|读取|保存|编辑|修改|查看|分析|总结|查找|打开|新建|创建|更新).{0,100}\.(?:md|txt|csv|tsv|xlsx|docx|pdf|xyz|lammpstrj|dump|dcd|pdb|gro|mol2|cube|cub|fchk|cdxml|cdx|json|py|dat|log|yaml|yml)(?![a-z])|\b(?:workspace|local folder|directory)\b/i.test(question);
 }
 
 export function permitsLocalChange(question: string) {

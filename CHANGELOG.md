@@ -1,20 +1,68 @@
 # illuminate 更新日志
 
+## 0.19.2-alpha · 2026-12-17
+
+- Windows 安装版和免安装版共用更新渠道。发现新版本时在「设置」旁显示蓝色更新按钮，支持后台下载、校验、取消和确认重启。
+- 在「设置 → 软件更新」查看版本、更新内容、进度及渠道。无更新时不显示侧栏更新按钮。
+- 快捷键和语音输入移入独立的「快捷键」分类，支持单键、组合键、冲突提示和还原。默认长按空格听写，保留原有自定义按键。
+- 合入多源文献检索、项目阅读库、SenseVoice 本地听写、LangGraph.js 调度和侧栏实时调宽。公开版不含开发机的实验工作簿、个人文献或密钥。
+
+### Paper Lookup & Scientific Calculation Engines (feature/paper-lookup-and-reading)
+
+- **7 Zero-Key Global Open Academic Databases & Citation Integrity（七大免密钥公开学术源与引文零幻觉核验）**：完善一级工具 **论文查阅（`/lookup`）**，通过兼容 Windows 系统代理的无痕网络通道并发检索 **`OpenAlex`**、**`Crossref`**、**`Europe PMC`**（含开放获取 JATS XML 实验与结果段落提取）、**`PubMed (NCBI E-Utilities)`**、**`arXiv`**、**`Semantic Scholar`** 与 **`DBLP`**，按规范化 DOI 与标题融合去重（自动将内联 JATS `<sub>`/`<sup>` 转为科学化学式上下标 Unicode）；提供 **撤稿/勘误红色预警**、显式标注非商业 JIF 的 **OpenAlex 公开期刊指标**、多篇 **引文滚雪球双向追踪 `-> /knowledge` 知识网络**、**批量 `.bib` / `.ris` / DOI 幻觉引文核验雷达**、**6 种标准引文格式** 与 **PRISMA 检索方法学 Markdown 报告导出**。
+- **6 Cross-Module Paper-to-Experiment Loops（六大文献到实验跨模块闭环）**：原生多栏表格网格重构（导出 `CSV` 与 **`-> /design`** DoE 矩阵）及 270+ 化学物/二取代芳烃 IUPAC OCSR（**`-> /draw`**）；SI `1H/13C NMR`、`HRMS`、`IR`、手性 `HPLC tR` 表征指纹提取（**`-> /spectrum`** 实测峰核验）；`PdfReader` 正文 ↔ SI、正文 ↔ 段落级双语精读（350+ 科学术语锚定与 PDF 连字愈合）及本页表格/SMILES 分屏解析；项目课题 / 作者 `ORCID` / 期刊 `ISSN` 追踪简报；实测 vs 文献 SOTA 双序列散点叠绘与时空产率（`%/h`）诊断（**`-> /optimization`**）；以及强制 10 分钟 `Dry-Run` 授权的本地 Zotero 双向增量同步与 `.ris` / `CSL-JSON` 兼容包。
+- **6 Deterministic Physical/Analytical/Green Chemistry & FAIR Provenance Engines（六大确定性化学与科研溯源计算引擎）**：新增 Arrhenius / Eyring 过渡态动力学拟合（$E_a, \Delta H^\ddagger, \Delta S^\ddagger, \Delta G^\ddagger, \text{KIE}$）与 Kozuch–Shaik 吉布斯自由能剖面 SVG 引擎；IUPAC 天然同位素精细包络模拟（5 ppm 期刊容差核验）与 ALS 非对称最小二乘基线 + Pseudo-Voigt 多峰解卷积 / LOD-LOQ 引擎；纯度/密度/摩尔浓度自动换算实验称量移液单与 AE / E-Factor / PMI / RME + CHEM21 溶剂安全五维雷达；电催化 Tafel 线性区寻优 / $\eta_{10}$ / 法拉第效率 / ECSA / Randles EIS Nyquist 复阻抗拟合与光催化 AQY 动作光谱引擎；跨文献证据冲突矩阵与投稿前 SI 合规自检雷达；以及 W3C RO-Crate 1.1 JSON-LD + 纯 TS `SHA-256` 科研可复现归档包与开放自然语言 AI 工具链。
+
+## 0.19.1-alpha · 2026-12-17
+
+- 侧栏宽度随拖动实时变化，分隔把手始终留在栏间空隙。松手保存宽度，按 Esc 或切出窗口取消，双击恢复默认宽度。
+
+## 0.19.0-alpha · 2026-12-17
+
+- 普通对话、科学工作区助手、六角色调研和实验任务使用同一套 LangGraph.js 调度。保留原来的工具回执、窗口布局、科学算法和本地项目格式。
+- 支持直接说出任务或工作区名称。新增项目、知识网络、文献、文档、轨迹、波函数、色谱和终端等明确只读请求的参数识别。
+- 实验任务从已保存的步骤继续，同一任务并发启动时复用正在进行的执行。审批和重试只接受处于相应状态的当前步骤。
+- 新增无斜杠指令的桌面测试和技能覆盖检查。
+
+## 0.18.1-alpha · 2026-12-17
+
+- 统一对话、详情和实验方案中的候选文献标题，只保留一个折叠箭头。窄窗口中排序说明自动换行。
+- 在文献工作区切换标签时保留检索词、筛选条件和勾选。DOI 核验区分查无匹配、查询未完成和超出单批上限。
+- HPLC 更多导出菜单标明 CSV 和 PDF 导出整批数据。
+- 实验矩阵中尚未提交的实测值在本次窗口内暂存，切换对话与研究详情时可继续编辑。退出程序前请提交或另存数据。
+
+## 0.18.0-alpha · 2026-12-17
+
+- 从 `from_fang` 选择性合入文献检索和语音输入改进，保留现有项目、对话和复旦 UIS 认证流程。
+- 内置五源并行检索、去重、批量 DOI 核验、题名与摘要片段、参考文献和被引查询。安装 PaperSearch 后可在文献页切换检索引擎。
+- 批量下载可选择独立的目标项目，并按需自动加入阅读库。权限不足时逐篇提示，支持的出版商可从对应 DOI 页面定位 PDF。
+- Windows x64 版随附 SenseVoice 本地中英听写，支持长按、点按开关、音量与时长提示和术语纠正。保留 Windows 和 DeepSeek 选项。
+
+## 0.17.1-alpha · 2026-12-16
+
+- 复旦 WebVPN 直接进入左侧「统一认证」的 CAS 入口，禁止向 WebVPN 本地账号页填入或提交密码。
+- 旧版保存的账号可在「设置 → 学校账号」确认改绑至复旦 UIS。确认前仅手动认证，改绑后默认由本人提交，保留原来启用或停用的选择。
+- 新绑定的复旦账号默认仅填入。学校登录页尚未跳转时，「完成登录」不会把该页误判为认证成功。
+
+## 0.17.0-alpha · 2026-12-16
+
+- 在「设置 → 学校账号」增加 Windows 加密保存、修改、停用和删除。可从学校官网选择登录页，预设复旦 WebVPN 入口。
+- 保存并启用后，批量下载按需登录并复用本次会话。仅在绑定的 HTTPS 登录页填写，自动提交可关闭。遇到验证码、扫码或不兼容页面时由本人操作。
+- 从对话、检索列表和 DOI 队列下载到当前项目。登录期间如果工作文件夹变更，会停止提交并提示核对。完整的历史 PDF 通过校验后可直接复用。
+
+## 0.16.0-alpha · 2026-12-16
+
+- 重做桌面导航和对话输入区。「项目」与「最近」并列，支持自建分区、拖放、折叠、调整顺序和侧栏宽度。窗口控件、菜单、浮层和深浅主题共用新的玻璃样式，支持减少动态效果和透明度。
+- 实验设计从检索文献开始。可用自然语言修改反应物、催化剂、固定条件、筛选范围和组数，确认后才生成矩阵。保留「专业模式」。
+- 支持按样品编号回填、导入结果表或关联已定量的 HPLC 批次。核对实测数据后可进行多轮贝叶斯选点，导出阶段报告，或把实测表送入数据分析。
+- 可在独立窗口通过学校官网登录。对话和文献页共用订阅访问会话，按提交时选定的项目归档 PDF，支持分篇重新授权和失败重试。未安装 PaperSearch 时可以用内置 Crossref 检索。
+- 修复重新加载对话页可能进入实验工作区，以及大批量下载时旧项目论文索引或等待中的任务可能被历史条数上限挤出的问题。
+
 ## 0.15.0-alpha · 2026-12-15
 
 - 在「设置 → 通用 → 语音输入」增加 DeepSeek 云端听写，主对话、右侧助手和论文问答共用同一选项。默认仍用 Windows 本机听写。
 - 选择云端并保存后，松开按键时仅上传本次录音。沿用 DeepSeek 官方密钥，按录音时长计费。失败时显示原因，不自动重试或切换服务。
 - 转写结果先进入输入框。部分「峰面积」同音误识别会显示可选纠正按钮，点击才替换。
-
-### Paper Lookup & Cross-Module Research Loop (feature/paper-lookup-and-reading)
-
-- **7 Zero-Key Global Open Academic Databases & Citation Integrity（七大免密钥公开学术源与引文零幻觉核验）**：完善一级工具 **论文查阅（`/lookup`）**，通过兼容 Windows 系统代理的无痕网络通道并发检索 **`OpenAlex`**、**`Crossref`**、**`Europe PMC`**（含开放获取 JATS XML 实验与结果段落提取）、**`PubMed (NCBI E-Utilities)`**、**`arXiv`**、**`Semantic Scholar`** 与 **`DBLP`**，按规范化 DOI 与标题融合去重；提供 **撤稿/勘误红色预警（Retraction / Erratum Alert）**、显式标注非商业 JIF 的 **OpenAlex 公开期刊指标**（2 年篇均被引与 `h-index`）、多篇 **引文滚雪球双向追踪 `-> /knowledge` 知识网络**、**批量 `.bib` / `.ris` / DOI 幻觉引文核验雷达**、**6 种标准引文格式**（`GB/T 7714-2015`、`ACS`、`APA 7th`、`BibTeX`、`RIS`、`CSL-JSON`）与 **PRISMA 检索方法学 Markdown 报告导出**。
-- **PDF / SI Multi-Column Table Reconstruction & Chemical OCSR（多栏表格重构 `-> /design` 与 150+ 化学结构识别 `-> /draw`）**：新增基于 PDF 坐标聚类与纯文本回退的原生多栏筛选表格重构引擎（一键导出 `CSV`，或将筛选条件与因子范围一键送入 **`/design`** 生成首轮 DoE 实验矩阵草案），并内置 150+ 常见化学物、催化剂与 IUPAC 离线结构识别（OCSR），自动提取分子式、`SMILES` 与 `reactionSmiles` 一键送入 **`/draw`** Reactio 二维画布。
-- **SI Spectral Characterization Fingerprints `-> /spectrum`（补充材料谱图指纹提取与实测峰残差核验）**：自动从 SI 文本或 PDF 提取 **`1H NMR`**、**`13C NMR`**、**`HRMS`**、**`IR`** 与 **`HPLC tR`** 表征指纹，支持一键推送至 **`/spectrum`** 与本地实测峰表实时匹配、计算残差并核验产物归属。
-- **`PdfReader` Split-Screen Bilingual Reading, Page OCSR & Protocol Drawer（PDF 三态双栏精读与实验步骤卡）**：阅读器在 **正文 PDF ↔ SI PDF / 同篇跨页并排对照** 基础上，新增 **正文 PDF ↔ 段落级双语学术精读对照**（智能识别单/双栏学术版式，内置 220+ 科学术语彩色锚定胶囊、可选按页缓存的 `AI 深度学术精译本页` 与离线无缝回退、点击中文段落反向高亮左侧英文 PDF 原句，并同步支持盲审脱敏过滤）与 **正文 PDF ↔ 本页表格 CSV / 化学 SMILES 解析面板**，配合 `Ctrl+Shift+P` 结构化实验步骤卡片（Protocol Card）抽屉与 `[p.X]` 页码胶囊跳页。
-- **Project Topic / ORCID / ISSN Watch Subscriptions（项目课题 / 作者 ORCID / 期刊 ISSN 追踪简报）**：新增项目级多维文献追踪订阅栏，支持按课题关键词、作者 `ORCID` 或期刊 `ISSN` 订阅并一键巡检生成 **《项目课题追踪新文献简报》**（未读 `NEW` 增量标记、一键并入当前查阅结果或导出 `.md` 简报）。
-- **Measured vs Literature SOTA Benchmark Overlay & `-> /optimization`（实测 vs 文献 SOTA 基准诊断与贝叶斯优化联动）**：自动关联项目统一实验库中的实测结果与文献提取的 SOTA 反应条件，绘制双序列散点叠绘图，输出产率差距与反应条件温和度诊断、一键生成可引用 `Discussion` 对比段落，并支持一键推送至 **`/optimization`** 叠加文献 SOTA 基准层。
-- **Authorized Local Zotero Bidirectional Incremental Sync & Natural-Language AI Tools（本地 Zotero 授权双向增量同步与开放对话工具）**：新增强制 10 分钟有效期 **`Dry-Run` 变更预览授权** 的本地 Zotero 双向增量同步，自动写入 `#已核验DOI` / `#⚠️撤稿预警` / `#含实验步骤卡` 标签、本地 PDF 附件与实验步骤笔记，Zotero 关闭或只读时支持无损导出 `.ris` 与 `CSL-JSON` 兼容包；同时向主对话与右侧 AI 助手开放 `lookup_extract_table_and_smiles`、`lookup_extract_si_fingerprints`、`lookup_watch_digest` 与 `lookup_diagnose_sota_benchmark` 四个跨模块自然语言工具。
 
 ## 0.14.1-alpha · 2026-12-15
 

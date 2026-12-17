@@ -77,7 +77,7 @@ export interface ProviderConfiguration {
   model: string;
 }
 
-export type VoiceEngine = "windows" | "deepseek";
+export type VoiceEngine = "sensevoice" | "windows" | "deepseek";
 
 export interface Preferences {
   provider: Provider;
@@ -86,6 +86,9 @@ export interface Preferences {
   outputLanguage: "zh" | "en";
   appearance: "system" | "light" | "dark";
   voiceKey?: string;
+  shortcuts?: import("./shortcuts.js").ShortcutMap;
+  updateChannel?: import("./softwareUpdate.js").UpdateChannel;
+  autoCheckUpdates?: boolean;
   voiceEngine?: VoiceEngine;
   blindReviewMode?: boolean;
   blindReviewTerms?: string[];

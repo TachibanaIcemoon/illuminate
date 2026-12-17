@@ -30,14 +30,23 @@ if (process.env.ILLUMINATE_DIALOG_QA === "child") {
     const large = process.argv.includes("--large");
     const workspace = process.argv.includes("--workspace");
     const sample = process.argv.indexOf("--voice-sample");
-    const child = spawn(require("electron"), [file, "--user-data-dir="+profile, "--enable-automation",
-      ...(sample > 0 ? ["--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture="+await realpath(process.argv[sample+1]), "--test-dictation"] : []),
-      ...["--history","--tool-audit"].filter(x=>process.argv.includes(x)),
-      ...["--large","--workspace","--draw","--papers"].filter(x=>process.argv.includes(x))], {
-      cwd:root, env, windowsHide:true, stdio:"inherit", timeout:large?240_000:115_000,
-    });
-    const status = await new Promise((res,rej) => { child.once("error",rej); child.once("close",res); });
-    assert.equal(status,0,"Conversation checks failed");
+    const launch=async(reopen=false)=>{
+      const child = spawn(require("electron"), [file, "--user-data-dir="+profile, "--enable-automation",
+        ...(reopen?["--account-reopen"]:[]),
+        ...(process.argv.includes("--plain-tools")?["--tool-audit","--plain-tools"]:[]),
+        ...(process.argv.includes("--federated")?["--campus","--federated"]:[]),
+        ...(process.argv.includes("--campus-account")?["--campus","--fixture-tls","--campus-account"]:[]),
+        ...(process.argv.includes("--fudan-uis")?["--campus","--fudan-uis"]:[]),
+        ...(sample > 0 ? ["--mute-audio","--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture="+await realpath(process.argv[sample+1]), "--test-dictation"] : []),
+        ...["--updates","--history","--tool-audit","--natural-audit","--campus","--journey","--sections","--fixture-tls","--hplc-feedback"].filter(x=>process.argv.includes(x)),
+        ...["--large","--workspace","--draw","--papers"].filter(x=>process.argv.includes(x))], {
+        cwd:root, env, windowsHide:true, stdio:"inherit", timeout:large||process.argv.includes("--natural-audit")||process.argv.includes("--plain-tools")?240_000:115_000,
+      });
+      const status = await new Promise((res,rej) => { child.once("error",rej); child.once("close",res); });
+      assert.equal(status,0,"Conversation checks failed");
+    };
+    await launch();
+    if(process.argv.includes("--campus-account"))await launch(true);
   } finally {
     assert.equal(await realpath(profile),profile);
     assert.equal(dirname(profile),tmp);
@@ -58,8 +67,18 @@ async function desktop() {
   app.commandLine.appendSwitch("disable-background-timer-throttling");
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
   app.commandLine.appendSwitch("force-device-scale-factor","1");
+  if(process.argv.includes("--fudan-uis")){
+    app.commandLine.appendSwitch("host-resolver-rules","MAP * ~NOTFOUND");
+    app.commandLine.appendSwitch("no-proxy-server");
+  }else if (process.argv.includes("--fixture-tls") && process.argv.includes("--campus")) {
+    app.commandLine.appendSwitch("host-resolver-rules","MAP library.school.test 127.0.0.1");
+    app.commandLine.appendSwitch("no-proxy-server");
+  }
   dialog.showErrorBox=title=>{errors.push(title);};
   app.on("browser-window-created",(_,w)=>{
+    if(win && process.argv.includes("--campus")){
+      w.setSkipTaskbar(true); w.setOpacity(0); return;
+    }
     win=w;
     // Keep the compositor running while testing real resize and disclosure transitions.
     w.setSkipTaskbar(true);
@@ -100,6 +119,12 @@ async function desktop() {
     },files);
   };
   const fresh=async()=>{await click(".sidebar-new-conversation button:enabled");await has(".conversation-start");await pause(100);};
+  let uis;
+  if(process.argv.includes("--fudan-uis")){
+    const {installUISFixture}=await import("./fudan-uis-smoke.mjs");
+    await app.whenReady();
+    uis=await installUISFixture(app,directory);
+  }
   await import(pathToFileURL(join(target,"dist-electron/electron/main.js")).href);
   await app.whenReady();
   await wait(()=>win && win.webContents.getURL().startsWith("file:")&&!win.webContents.isLoadingMainFrame(),"main frame");
@@ -109,10 +134,46 @@ async function desktop() {
   const jobs=[];
   let requested=[];
   const mock=(name,handler)=>{ipcMain.removeHandler(name);ipcMain.handle(name,handler);};
+  if (["--campus","--journey","--sections"].some(flag=>process.argv.includes(flag))) {
+    const {desktopChecks} = await import("./desktop-workflows.mjs");
+    try{
+      await desktopChecks({app,run,mock,has,click,done,fresh,wait,win,target,directory,dialog,input,send,drop,uis});
+      assert.deepEqual(errors,[]);
+      win.destroy();app.exit(0);return;
+    }catch(error){
+      console.error(errors,await run(()=>document.body.innerText.slice(-1100)));
+      throw error;
+    }
+  }
+  if (process.argv.includes("--updates")) {
+    const {updateChecks}=await import("./update-smoke.mjs");
+    await updateChecks({run,mock,click,wait,has,win,input});
+    assert.deepEqual(errors,[]);
+    win.destroy(); app.exit(0); return;
+  }
+  if (process.argv.includes("--natural-audit")) {
+    const {auditNaturalSkills}=await import("./natural-skills-smoke.mjs");
+    try {
+      await auditNaturalSkills({run,mock,click,has,done,wait,send,fresh,directory,dialog});
+      assert.deepEqual(errors,[]);
+      win.destroy();
+      app.exit(0);
+      return;
+    } catch(error) {
+      console.error(errors,await run(()=>document.body.innerText.slice(-530)));
+      throw error;
+    }
+  }
   if (process.argv.includes("--history") || process.argv.includes("--test-dictation") || process.argv.includes("--tool-audit")) {
     const { chatChecks } = await import("./chat-management-smoke.mjs");
     try {
       await chatChecks({run, mock, has, click, done, fresh, wait, win, target, directory, dialog, input, send, drop});
+      if (process.argv.includes("--tool-audit")) {
+        await has(".pdf-reader,.pdf-viewer,.reader-main,.pdf-toolbar");
+        assert.deepEqual(errors, []);
+        app.quit(); // Run normal before-quit cleanup for OCR and native workers.
+        return;
+      }
       assert.deepEqual(errors, []);
       win.destroy();
       app.exit(0);
@@ -251,6 +312,9 @@ async function desktop() {
   assert.equal(new Set(toolIdList).size, 21);
   assert.equal(toolIdList.length, 21);
   await pickTool("design");
+  await has('[data-testid="guided-design"]');
+  await snapshot("guided-design");
+  await click(".guide-mode");
   await has('[data-testid="design-workspace"]');
   await snapshot("design");
   assert.deepEqual(await frame(), initialFrame);
@@ -340,21 +404,32 @@ async function desktop() {
   await send("我想研究 QxDialogue 反应，目标产物是 X，温度 20–40 °C，时间 1–3 h，检索文献并设计实验。");
   await done(1);
   await has(".study-proposal");
-  assert.equal(await run(()=>document.querySelectorAll(".study-matrix tbody tr").length),4);
+  assert.equal(await run(()=>document.querySelectorAll(".study-matrix tbody tr").length),0);
+  await snapshot("brief");
   await click(".study-sources summary");
   await click(".paper-number input");
   assert.equal(jobs.length,0);
   await click(".paper-queue button:first-child");
   assert.deepEqual(requested.map(i=>i.doi),["10.9999/fixture1"]);
-  await send("R1-01 产率 32%，R1-02 产率 51%，R1-03 产率 48%，R1-04 产率 65%");
+  await click(".screening-edit .primary-button:enabled");
   await done(2);
+  await has(".study-matrix");
+  assert.equal(await run(()=>document.querySelectorAll(".study-matrix tbody tr").length),4);
+  await snapshot("matrix");
+  await send("R1-01 产率 32%，R1-02 产率 51%，R1-03 产率 48%，R1-04 产率 65%");
+  await done(3);
+  await has(".journey-opt");
+  assert(!await run(()=>document.querySelector(".conversation-message:last-child").innerText.includes("R2-01")));
+  await click(".journey-opt .primary-button:enabled");
+  await done(4);
   await click(".conversation-message:last-child .result-tile");
   await has(".research-result .round-results");
   await send("R2-01 产率 71%，R2-02 产率 68%，继续优化。",true);
   await wait(()=>run(()=>document.querySelector(".research-result")?.innerText.includes("R3-01")),"round 3");
   assert.match(await run(()=>document.querySelector(".research-result").innerText),/71%/);
-  await click(".result-back");await done(3);
-  await win.loadFile(join(target,"dist","index.html")); await done(3);
+  await snapshot("rounds");
+  await click(".result-back");await done(5);
+  await win.loadFile(join(target,"dist","index.html")); await done(5);
   assert.match(await run(()=>document.querySelector(".conversation-message:last-child").innerText),/R3-01/);
   console.log("PASS ranked literature, one selected queue item, plan, two rounds and reload");
 
