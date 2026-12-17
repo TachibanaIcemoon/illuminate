@@ -238,12 +238,17 @@ flowchart TB
 | `lookup_extract_si_fingerprints` | `text?` (SI 表征文本), `paperId?`, `measuredPeaks?` (`Array<{ position: number, unit, label?: string }>`, `unit` 为 `ppm` / `min` / `cm-1` / `m/z`), `handoffToSpectrum?` (`boolean`, 默认 `false`) | 提取文献/SI 中的 `1H NMR`、`13C NMR`、`HRMS`、`IR`、`HPLC tR` 谱学指纹；传入 `measuredPeaks` 时即时执行容差匹配并输出 `matchReports`；`handoffToSpectrum: true` 时直推 `/spectrum` | 严格校验 `measuredPeaks` 数值有限性与单位枚举白名单；原文未报告的谱学维度绝不补全虚构峰位 |
 | `lookup_watch_digest` | `action?` (`"list"` / `"subscribe"` / `"run"`, 默认 `"list"`), `kind?` (`"topic"` / `"author"` / `"journal"`), `query?` (关键词 / ORCID / ISSN), `label?`, `forceAll?` (`boolean`), `intervalHours?` (`1–8760`) | 管理当前项目的课题、学者 ORCID 或期刊 ISSN 追踪订阅：查看未读计数与最新简报（`list`）、新增/更新订阅（`subscribe`，自动识别 ORCID/ISSN 类型）或立即在线巡检生成增量简报（`run`） | 严格按当前活动 `projectID` 隔离订阅存储；`intervalHours` 强制边界约束 `[1, 8760]`；巡检发现的新文献自动写入会话可溯源引文列表 |
 | `lookup_diagnose_sota_benchmark` | `text?`, `paperId?`, `topicTitle?`, `measuredYieldPercent?` (`0–100`), `measuredSelectivityPercent?` (`0–100`), `measuredTemperatureC?` (`-150–1500`), `measuredTimeHours?` (`(0, 10000]`), `measuredSolvent?`, `measuredCatalyst?`, `handoffToOptimization?` (`boolean`) | 提取文献反应条件与 SOTA 产率基准，融合当前项目统一实验存储中的实测数据（或显式传入的实测参数）执行差距归因诊断，生成带引文出处的论文 Discussion 对比段落，可选直推 `/optimization` | 所有实测产率、选择性、温度、时间参数均经物理合理区间校验；仅基于真实抽取的文献条件与实测记录计算差值，无实测数据时明确标记 `no_measured_data` |
+| `run_scientific_suite_engine` | `action?` (`"list"` / `"describe"` / `"compute"`, 默认 `"list"`), `domain?` (`8` 大科研领域 ID), `query?`, `engineId?` (`128` 项模块 ID), `functionName?`, `args?`, `includeSvg?` (`boolean`) | 统一检索、查看并按需动态调用 **8 大领域 × 16 模块 = 128 项零幻觉确定性科研与文献计算引擎**（涵盖文献计量与出版合规、反应动力学与催化、现代谱学与表征、电化学与清洁能源、化学信息学与合成、化学计量学与统计 DoE、晶体高分子与材料、化学生物学安全与论文工程） | 严格 `knownKeys` 白名单校验、零外部云端依赖、100% 纯本地确定性数值计算与伴随 `<svg>` 科学图谱生成 |
 
 ---
 
 ## 四、核心源码模块索引（Module Map）
 
 | 层级 | 文件路径 | 核心职责说明 |
+| --- | --- | --- |
+| **共享算法总控层** | `src/shared/scientific-engines/scientificEngineCatalog.ts` | 八大科研与文献领域 **128 项确定性数值引擎**统一元数据目录、按需动态加载器、9 项一键典型算例与 `invokeScientificSuiteEngine` 执行调度器（含伴随 `render*Svg` 自动图谱预览） |
+| **八大领域引擎群** | `src/shared/literature/intel/*.ts` & `src/shared/scientific-engines/{kinetics,spectroscopy,electro-energy,cheminfo,chemometrics,materials,bio-manuscript}/*.ts` | 128 项纯 TypeScript 确定性科研计算模块 + 128 套同目录 Vitest 单元测试（总计 256 个严格隔离模块与单测文件） |
+| **总控工作台 UI** | `src/renderer/components/ScientificEngineHubPanel.tsx` | 挂载于 `/lookup` 与 `/experiment` 的 128 引擎交互式总控台（支持八大领域筛选、关键词检索、一键算例、导出函数切换、JSON 参数执行与安全 `<img data:image/svg+xml>` 矢量图渲染） |
 | --- | --- | --- |
 | **共享契约层** | `src/shared/literature/publicLookupTypes.ts` | 七大公开学术接口元数据、查阅请求/响应、五级 OA PDF 拉取、双向滚雪球、引文防幻觉核验与反应条件抽取类型契约 |
 | **共享契约层** | `src/shared/literature/advancedLookupContracts.ts` | 六大跨模块闭环核心类型契约与跨模块 CustomEvent 常量（`/draw`、`/spectrum`、双语段落对齐、文献追踪订阅、SOTA 对标诊断、Zotero Dry-Run 同步） |

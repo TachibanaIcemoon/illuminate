@@ -16,6 +16,7 @@ import { skillRegistry, skillRuntime } from "../../../core/skills";
 import { Icon, type IconName } from "../../../renderer/components/Icon";
 import { useSelectionMotion } from "../../../renderer/app/useSelectionMotion";
 import { MarkdownText } from "../../../renderer/components/MarkdownText";
+import { ScientificEngineHubPanel } from "../../../renderer/components/ScientificEngineHubPanel";
 import {
   WorkspaceProjectBar,
   type WorkspaceModuleChromeProps,
@@ -209,7 +210,7 @@ export function ExperimentWorkspace({
   );
   const [showScientificWorkbench, setShowScientificWorkbench] = useState(false);
   const [scientificWorkbenchSection, setScientificWorkbenchSection] = useState<
-    "all" | "kinetics" | "electro-photo"
+    "all" | "kinetics" | "electro-photo" | "suite-128"
   >("all");
   const preserveProfessionalOnOverviewRef = useRef(false);
   const lastProjectIdRef = useRef(effectiveProjectId);
@@ -1112,6 +1113,25 @@ export function ExperimentWorkspace({
                       >
                         光催化 AQY 与电催化阻抗工作台 (AQY · Tafel · FE · ECSA · EIS)
                       </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={scientificWorkbenchSection === "suite-128"}
+                        className="exp-chip"
+                        style={
+                          scientificWorkbenchSection === "suite-128"
+                            ? {
+                                borderColor: "var(--exp-accent-border)",
+                                background: "var(--exp-accent-soft)",
+                                color: "var(--exp-accent)",
+                                fontWeight: 620,
+                              }
+                            : undefined
+                        }
+                        onClick={() => setScientificWorkbenchSection("suite-128")}
+                      >
+                        八大领域 128 科研计算总控台 (文献 · 动力学 · 谱学 · 电能源 · 合成 · 计量 · 材料 · 生化)
+                      </button>
                     </div>
 
                     {(scientificWorkbenchSection === "all" ||
@@ -1121,6 +1141,13 @@ export function ExperimentWorkspace({
                       scientificWorkbenchSection === "electro-photo") && (
                       <ElectroPhotoCatalysisPanel
                         initialReactionTitle={activeExperiment?.title}
+                      />
+                    )}
+
+                    {(scientificWorkbenchSection === "all" ||
+                      scientificWorkbenchSection === "suite-128") && (
+                      <ScientificEngineHubPanel
+                        defaultExpanded={scientificWorkbenchSection === "suite-128"}
                       />
                     )}
                   </div>

@@ -84,6 +84,7 @@ import {
 } from "../../shared/models";
 import { Icon } from "../components/Icon";
 import { MarkdownText } from "../components/MarkdownText";
+import { ScientificEngineHubPanel } from "../components/ScientificEngineHubPanel";
 import {
   WorkspaceModuleShell,
   type WorkspaceModuleChromeProps,
@@ -5712,6 +5713,11 @@ export function PaperLookupWorkspace({
                   crossPaperConflicts.conflictSummaryMarkdown
                 }
                 onFeedback={setFeedbackBanner}
+              />
+
+              <ScientificEngineHubPanel
+                defaultDomain="literature-intel"
+                title="文献计量、合规审计与八大领域 128 科研计算总控台"
               />
             </>
           )}

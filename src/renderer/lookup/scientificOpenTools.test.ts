@@ -118,6 +118,7 @@ describe("6 scientific calculation, compliance audit & FAIR RO-Crate open tools"
       "evaluate_electro_and_photocatalysis",
       "audit_literature_conflicts_and_si",
       "export_fair_rocrate_provenance",
+      "run_scientific_suite_engine",
     ]);
 
     const titles = new Set<string>();
@@ -762,5 +763,18 @@ describe("6 scientific calculation, compliance audit & FAIR RO-Crate open tools"
       }),
     );
     expect(r6).toMatch(/ro-crate|sha256|SHA256/i);
+
+    const r7List = await run(toolCall("run_scientific_suite_engine", {}));
+    expect(r7List).toMatch(/"totalCatalogEngines":\s*128/);
+
+    const r7Compute = await run(
+      toolCall("run_scientific_suite_engine", {
+        action: "compute",
+        engineId: "casRegistryValidator",
+        functionName: "validateCasNumber",
+        args: ["50-78-2"],
+      }),
+    );
+    expect(r7Compute).toMatch(/50-78-2|"valid":\s*true/);
   });
 });

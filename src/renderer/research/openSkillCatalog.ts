@@ -79,6 +79,7 @@ export const SCIENTIFIC_OPEN_TOOL_NAMES = [
   "evaluate_electro_and_photocatalysis",
   "audit_literature_conflicts_and_si",
   "export_fair_rocrate_provenance",
+  "run_scientific_suite_engine",
 ] as const;
 
 export type ScientificOpenToolName = (typeof SCIENTIFIC_OPEN_TOOL_NAMES)[number];
@@ -145,12 +146,14 @@ export const OPEN_SKILL_TOOL_DEFINITIONS: Readonly<Record<string, string>> = {
     '{"text":"可选论文实验或SI谱学表征文本","paperId":"可选指定本地论文id","papers":[{"sourceRef":"[#1]","title":"论文标题","doi":"10.1021/xxx","text":"摘要或段落","isRetracted":false}],"manuscriptSnippets":["可选待投稿正文片段用于双盲匿名扫描"],"hrmsMaxPpmTolerance":5} 跨多篇文献或本地 PDF 缓存执行机理立场共识/分歧检测、产率/温度稳健统计离群点（中位数/MAD/修正 Z 分数）与撤稿文献污染阻断审计，并按 ACS/RSC/Wiley/Nature 五维投稿门禁（1H/13C NMR 完整性、HRMS ≤5 ppm、零撤稿引用、手性色谱 % ee、双盲匿名泄露扫描）生成 SI 合规自检评分报告。',
   export_fair_rocrate_provenance:
     '{"topicQuery":"课题检索主题，省略时使用当前项目名","text":"可选补充文献/SI文本","paperId":"可选指定本地论文id"} 汇总当前项目已核验文献引文、重建实验表格、化学结构 SMILES、SI 谱学指纹、反应条件与 SOTA 对标数据，生成符合 W3C RO-Crate 1.1 规范的 JSON-LD 科研溯源数据包、RFC 6234 SHA256SUMS.txt 校验清单与 Merkle 根哈希，并现场执行防篡改完整性自校验。',
+  run_scientific_suite_engine:
+    '{"action":"list|describe|compute","domain":"可选 literature-intel|kinetics|spectroscopy|electro-energy|cheminfo|chemometrics|materials|bio-manuscript","query":"可选检索关键词","engineId":"计算模块id，如 casRegistryValidator、marcusPhotoredoxEt、xrdScherrerWilliamsonHall、algebraicRedoxBalancer","functionName":"可选导出函数名，省略则调用默认主函数","args":"传入计算参数（数组按位置展开，对象按单参数调用）"} 统一检索、查看并确定性调用八大科研与文献领域全部 128 项零幻觉专业数值计算引擎（文献计量与合规 16、反应动力学与催化 16、现代谱学与表征 16、电化学与清洁能源 16、化学信息学与合成 16、化学计量学与统计 DoE 16、晶体高分子与材料 16、化学生物学安全与论文工程 16）。',
 };
 
 export const OPEN_NATURAL_LANGUAGE_TOOL_SPEC = [
   "【全工作区开放自然语言技能目录（无需 / 命令前缀，可直接按用户自然语言意图自由组合调用）】",
   "- 项目与本地文件夹（/project）：list_projects、get_project_local_folder、bind_project_local_folder、list_project_files、search_project_files、read_project_file、analyze_project_file、create_project_directory、write_project_file、edit_project_file、list_project_assets、inspect_asset、create_project、save_note",
-  "- 探索 · Experiment 主控、科学计算工作台与专职实验技能（/experiment、/design、/separate、/optimization）：experiment_plan_workflow、experiment_run_workflow、design_generate_plan（首轮 DoE 因子设计与配液 SOP）、separate_plan_purification（TLC 洗脱剂推荐与硅胶柱层析梯度）、optimization_recommend_next（多目标高斯过程与 EDBO+/Atlas 贝叶斯优化）、compute_kinetics_and_gibbs（Arrhenius/Eyring 活化参数拟合、KIE 动力学同位素效应与多路径吉布斯自由能能垒跨度）、compute_stoichiometry_and_green_metrics（实验台纯度折算称量移液表、CHEM21 溶剂安全分级与 AE/PMI/E-Factor 绿色化学评估）、evaluate_electro_and_photocatalysis（电催化极化 Tafel/法拉第效率/ECSA/Nyquist 阻抗拟合与光催化 AQY 表观量子产率及作用光谱），兼容历史反应工具 list_reaction_projects、read_reaction_project、create_photoreaction_bo_project、backfill_hplc_to_reaction、screen_reaction_conditions、rank_reaction_conditions",
+  "- 探索 · Experiment 主控、科学计算工作台与专职实验技能（/experiment、/design、/separate、/optimization）：experiment_plan_workflow、experiment_run_workflow、design_generate_plan（首轮 DoE 因子设计与配液 SOP）、separate_plan_purification（TLC 洗脱剂推荐与硅胶柱层析梯度）、optimization_recommend_next（多目标高斯过程与 EDBO+/Atlas 贝叶斯优化）、compute_kinetics_and_gibbs（Arrhenius/Eyring 活化参数拟合、KIE 动力学同位素效应与多路径吉布斯自由能能垒跨度）、compute_stoichiometry_and_green_metrics（实验台纯度折算称量移液表、CHEM21 溶剂安全分级与 AE/PMI/E-Factor 绿色化学评估）、evaluate_electro_and_photocatalysis（电催化极化 Tafel/法拉第效率/ECSA/Nyquist 阻抗拟合与光催化 AQY 表观量子产率及作用光谱）、run_scientific_suite_engine（八大领域 128 项科研与文献确定性计算总控引擎），兼容历史反应工具 list_reaction_projects、read_reaction_project、create_photoreaction_bo_project、backfill_hplc_to_reaction、screen_reaction_conditions、rank_reaction_conditions",
   "- 文献与资料 · 论文查阅（/lookup 公开学术接口自主论文查阅与跨模块实验闭环）：public_paper_lookup（优先并发查询 OpenAlex / Crossref / Europe PMC / PubMed / arXiv / Semantic Scholar / DBLP 七大免密钥公开学术库，融合去重 DOI、撤稿/勘误预警、OpenAlex 公开期刊指标、开放全文段落与 6 种标准引文）、lookup_paper_passages（跨本地论文与 SI PDF 秒级全文检索 [p.X] 原文片段与标准引文）、lookup_extract_table_and_smiles（重建论文/SI 实验表格 CSV 与化学物质 SMILES 识别，可直推 /draw 二维绘图）、lookup_extract_si_fingerprints（提取 SI 1H/13C NMR、HRMS、IR、HPLC tR 谱学指纹并与实测峰核验，可直推 /spectrum）、lookup_watch_digest（课题关键词 / 作者 ORCID / 期刊 ISSN 文献追踪订阅与增量新文献巡检简报）、lookup_diagnose_sota_benchmark（实测产率条件与文献 SOTA 基准多维对标诊断、生成论文 Discussion 对比段落并可直推 /optimization 条件优化）、audit_literature_conflicts_and_si（多文献机理分歧/产率离群点/撤稿污染检测与 ACS/RSC/Wiley/Nature 五维投稿 SI 合规自检）、export_fair_rocrate_provenance（W3C RO-Crate 1.1 科研溯源包与 SHA256SUMS.txt 防篡改完整性校验）",
   "- 探索 · Literature（/literature PaperSearch 权威多源学术文献平台）：paper_search_query（多源文献检索与自动 DOI 核验）、paper_verify_doi（批量 DOI 真实性核验）、paper_search_snippets（论文正文 Full Text 片段检索）、paper_journal_metrics（期刊影响因子 IF 与 JCR/中科院/新锐分区查询）、paper_citations（参考文献与施引文献网络）、paper_download（合法授权全文 PDF 与 SI 补充材料下载）、paper_open_in_preview（一键导入并在 Preview 阅读器打开）、search_literature",
   "- 探索 · Draw（/draw 二维化学绘图）：reactio_draw（传入分子 SMILES 或反应 SMILES 新建图稿）、reactio_import（导入 CDX/CDXML）",
@@ -3955,6 +3958,117 @@ export async function executeScientificOpenTool(
       auditSummaryMarkdown: bundle.auditSummaryMarkdown,
       ...(includeFullFiles ? { files: bundle.files } : {}),
     });
+  }
+
+  if (call.tool === "run_scientific_suite_engine") {
+    knownKeys(call.arguments, [
+      "action",
+      "domain",
+      "query",
+      "engineId",
+      "functionName",
+      "args",
+      "includeSvg",
+    ]);
+
+    const rawAction =
+      typeof call.arguments.action === "string" && call.arguments.action.trim()
+        ? call.arguments.action.trim().toLowerCase()
+        : call.arguments.engineId !== undefined
+          ? "compute"
+          : "list";
+    const domain =
+      typeof call.arguments.domain === "string" && call.arguments.domain.trim()
+        ? call.arguments.domain.trim()
+        : undefined;
+    const query =
+      typeof call.arguments.query === "string" && call.arguments.query.trim()
+        ? call.arguments.query.trim()
+        : undefined;
+    const includeSvg = call.arguments.includeSvg === true;
+
+    const {
+      SCIENTIFIC_ENGINE_DOMAINS,
+      findScientificEngine,
+      invokeScientificSuiteEngine,
+      listScientificEngines,
+    } = await import("../../shared/scientific-engines/scientificEngineCatalog");
+    context.signal.throwIfAborted();
+
+    if (rawAction === "list") {
+      const matched = listScientificEngines({ domain, query });
+      return boundedJSON({
+        ok: true,
+        tool: "run_scientific_suite_engine",
+        action: "list",
+        totalCatalogEngines: 128,
+        matchedCount: matched.length,
+        domains: SCIENTIFIC_ENGINE_DOMAINS,
+        engines: matched.slice(0, 48).map((e) => ({
+          id: e.id,
+          domain: e.domain,
+          titleZh: e.titleZh,
+          defaultFunction: e.defaultFunction,
+          exportedFunctions: e.exportedFunctions,
+          summaryZh: e.summaryZh,
+        })),
+      });
+    }
+
+    if (rawAction === "describe") {
+      const engineId = argumentString(call, "engineId", 120);
+      const entry = findScientificEngine(engineId);
+      if (!entry) {
+        throw new Error(`未找到科学计算引擎 "${engineId}"，请先使用 action="list" 检索。`);
+      }
+      return boundedJSON({
+        ok: true,
+        tool: "run_scientific_suite_engine",
+        action: "describe",
+        engine: {
+          id: entry.id,
+          domain: entry.domain,
+          titleZh: entry.titleZh,
+          titleEn: entry.titleEn,
+          summaryZh: entry.summaryZh,
+          defaultFunction: entry.defaultFunction,
+          exportedFunctions: entry.exportedFunctions,
+        },
+      });
+    }
+
+    if (rawAction !== "compute") {
+      throw new Error(`不支持的 action "${rawAction}"，可选值为 list | describe | compute。`);
+    }
+
+    const engineId = argumentString(call, "engineId", 120);
+    const functionName =
+      typeof call.arguments.functionName === "string" && call.arguments.functionName.trim()
+        ? call.arguments.functionName.trim()
+        : undefined;
+
+    try {
+      const response = await invokeScientificSuiteEngine({
+        engineId,
+        ...(functionName ? { functionName } : {}),
+        args: call.arguments.args,
+      });
+      context.signal.throwIfAborted();
+      return boundedJSON({
+        ok: true,
+        tool: "run_scientific_suite_engine",
+        action: "compute",
+        engineId: response.engineId,
+        domain: response.domain,
+        titleZh: response.titleZh,
+        functionName: response.functionName,
+        result: response.result,
+        hasSvgPreview: Boolean(response.svgPreview),
+        ...(includeSvg && response.svgPreview ? { svgPreview: response.svgPreview } : {}),
+      });
+    } catch (cause) {
+      throw normalizeEngineError(cause, `科学计算引擎 ${engineId} 执行失败`);
+    }
   }
 
   throw new Error(`未知的科学计算或文献审计开放工具：${call.tool}`);

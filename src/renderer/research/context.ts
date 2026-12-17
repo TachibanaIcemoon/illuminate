@@ -748,6 +748,7 @@ export const researchToolTitle = (tool: string): string =>
     evaluate_electro_and_photocatalysis: "评估电催化极化阻抗与光催化量子产率",
     audit_literature_conflicts_and_si: "审计多文献证据冲突与投稿 SI 合规性",
     export_fair_rocrate_provenance: "导出 FAIR RO-Crate 科研溯源与校验包",
+    run_scientific_suite_engine: "调用八大领域 128 项科研与文献确定性计算引擎",
     analyze_data: "计算完整数据统计",
     analyze_spectrum: "处理完整数值谱",
     read_knowledge: "读取知识网络",

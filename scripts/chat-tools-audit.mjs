@@ -113,6 +113,7 @@ export async function audit(env) {
     evaluate_electro_and_photocatalysis:"基于 420 nm 辐照功率与产物毫摩尔数计算表观量子产率 AQY",
     audit_literature_conflicts_and_si:"核验表征段落的核磁谱学完整性与跨来源证据冲突",
     export_fair_rocrate_provenance:"导出课题 FAIR RO-Crate 溯源归档包与 SHA-256 摘要",
+    run_scientific_suite_engine:"调用科研计算引擎核验阿司匹林 CAS 注册号 50-78-2 模十校验位",
     analyze_data:"统计 series 的数据表",analyze_spectrum:"对拉曼光谱做寻峰",spectrum_interpretation:"解读拉曼谱图",
     analyze_molecule:"统计分子轨迹 RMSD",analyze_volume:"分析电子密度网格沿 Z 轴的平面平均",
     reactio_draw:"新建一份甲醇的二维图稿",reactio_import:"导入 drawing.cdxml 图稿",
@@ -283,6 +284,7 @@ export async function audit(env) {
   await test("evaluate_electro_and_photocatalysis",{wavelengthNm:420,irradianceMwPerCm2:10,illuminatedAreaCm2:1,irradiationTimeSec:3600,productMmol:0.05,electronsPerMolecule:2},"计算表观量子产率",/aqyPercent|photon/i);
   await test("audit_literature_conflicts_and_si",{text:"Compound A: 1H NMR (400 MHz, CDCl3) delta 9.86 (s, 2H). 13C NMR (100 MHz, CDCl3) delta 179.2."},"审查补充材料合规性与证据冲突",/readinessScore|nmr|compliance|conflict/i);
   await test("export_fair_rocrate_provenance",{topicQuery:"HMF oxidation"},"导出科研溯源归档包",/ro-crate|sha256|SHA256/i);
+  await test("run_scientific_suite_engine",{action:"compute",engineId:"casRegistryValidator",functionName:"validateCasNumber",args:["50-78-2"]},"核验阿司匹林 CAS 号校验位",/50-78-2|valid/i);
   const existingSessions=await run(async()=> (await window.illuminate.terminal.listSessions()).map(s=>s.id));
   await test("terminal_open_session",{shell:"cmd"},"打开 CMD 终端");
   await test("terminal_list_sessions",{},"查看终端会话");
@@ -300,7 +302,7 @@ export async function audit(env) {
   await test("paper_open_in_preview",{recordId},"打开论文");
   const missing=[...catalog].filter(tool=>!passed.has(tool));
   console.log("CHAT TOOL AUDIT",passed.size,"passed",catalog.size,"advertised",missing,"missing",failures,"failed");
-  assert(catalog.size>=73);
+  assert(catalog.size>=74);
   assert.deepEqual(missing,[]);
   assert.deepEqual([...passed].filter(tool=>!catalog.has(tool)),[]);
   assert.deepEqual(failures,[]);
