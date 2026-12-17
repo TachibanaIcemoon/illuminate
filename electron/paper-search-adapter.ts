@@ -1127,6 +1127,7 @@ function sanitizeFilename(rawName: string): string {
 }
 
 export interface SinglePaperDownloadArgs {
+  catalogRecord?: {doi:string;pmcid?:string;arxivId?:string;pdfUrl?:string};
   source?: string;
   paperId?: string;
   pmcid?: string;
@@ -1170,6 +1171,8 @@ export interface PaperSearchAdapterOptions {
 }
 
 export class PaperSearchAdapter {
+  private readonly injectedRunner:boolean;
+  private readonly publicFetch?:typeof fetch;
   private readonly runner: PaperSearchCommandRunner;
   private readonly fetchImpl: typeof fetch;
   private readonly env: NodeJS.ProcessEnv;
@@ -1178,6 +1181,8 @@ export class PaperSearchAdapter {
   private readonly activeControllers = new Set<AbortController>();
 
   constructor(options: PaperSearchAdapterOptions = {}) {
+    this.injectedRunner=!!options.runner;
+    this.publicFetch=options.fetchImpl;
     this.runner = options.runner ?? defaultSpawnRunner;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.env = options.env ?? process.env;
@@ -1186,6 +1191,18 @@ export class PaperSearchAdapter {
 
   getRecentLogs(): PaperSearchLogEntry[] {
     return [...this.logs];
+  }
+
+  private useCatalog(settings: LiteratureAdapterSettings) {
+    return settings.catalogMode==="federated" ||
+      (!this.injectedRunner&&!resolvePaperSearchRuntime(settings.customCliPath,this.env,this.platform).installed);
+  }
+
+  private async catalog<T>(work:(net:{signal:AbortSignal;fetchImpl?:typeof fetch})=>Promise<T>) {
+    const controller=new AbortController();
+    this.activeControllers.add(controller);
+    try {return await work({fetchImpl:this.publicFetch,signal:controller.signal});}
+    finally {this.activeControllers.delete(controller);}
   }
 
   dispose(): void {
@@ -2197,9 +2214,9 @@ export class PaperSearchAdapter {
     settings: LiteratureAdapterSettings,
     request: LiteratureSearchRequest,
   ): Promise<LiteratureSearchResponse> {
-    if (!resolvePaperSearchRuntime(settings.customCliPath,this.env,this.platform).installed && request.mode!=="cnki"){
-      const {catalogSearch}=await import("./catalog-search.js");
-      return catalogSearch(request,this.fetchImpl);
+    if (this.useCatalog(settings) && request.mode!=="cnki" && request.platform!=="cnki"){
+      const {federatedSearchPapers}=await import("./federated-literature.js");
+      return this.catalog(net=>federatedSearchPapers({...request,verifyDois:request.verifyDois??settings.autoVerifyDoi},net));
     }
     const searchedAt = new Date().toISOString();
     const rawQuery = request.query.trim();
@@ -2523,9 +2540,9 @@ export class PaperSearchAdapter {
     settings: LiteratureAdapterSettings,
     dois: string[],
   ): Promise<LiteratureDoiVerifyResponse> {
-    if (!resolvePaperSearchRuntime(settings.customCliPath,this.env,this.platform).installed) {
-      const {catalogDois}=await import("./catalog-search.js");
-      return catalogDois(dois,this.fetchImpl);
+    if (this.useCatalog(settings)) {
+      const {verifyDoisFederated}=await import("./federated-literature.js");
+      return this.catalog(net=>verifyDoisFederated(dois,net));
     }
     const verifiedAt = new Date().toISOString();
     const seen = new Set<string>();
@@ -2601,7 +2618,11 @@ export class PaperSearchAdapter {
       throw new Error("请输入正文片段检索关键词或科研问题。");
     }
 
-    const configured = await this.isConfigKeyConfigured(settings, "SEMANTIC_SCHOLAR_API_KEY");
+    const configured = !this.useCatalog(settings) && await this.isConfigKeyConfigured(settings, "SEMANTIC_SCHOLAR_API_KEY");
+    if(!configured&&(this.useCatalog(settings)||!this.injectedRunner)){
+      const {searchSnippetsFederated}=await import("./federated-literature.js");
+      return this.catalog(net=>searchSnippetsFederated(request,net));
+    }
     if (!configured) {
       return {
         query,
@@ -2900,6 +2921,10 @@ export class PaperSearchAdapter {
     settings: LiteratureAdapterSettings,
     request: LiteratureCitationLookupRequest,
   ): Promise<LiteratureCitationResponse> {
+    if(this.useCatalog(settings)){
+      const {lookupCitationsFederated}=await import("./federated-literature.js");
+      return this.catalog(net=>lookupCitationsFederated(request,net));
+    }
     const queriedAt = new Date().toISOString();
     const cleanDoi = cleanDisplayDoi(request.doi);
     const paperId = request.paperId?.trim();
@@ -3216,6 +3241,17 @@ export class PaperSearchAdapter {
       reviewObj && typeof reviewObj.reason === "string" ? reviewObj.reason : undefined;
 
     attempts.unshift(...publicAttempts);
+    if (!ok && !args.folderName && args.savePath && !reviewNote && args.catalogRecord &&
+        normalizeDoi(args.catalogRecord.doi)===normalizeDoi(cleanDoi)){
+      try{
+        const {openCatalogArticle}=await import("./open-article.js");
+        const item=await openCatalogArticle(this.fetchImpl,args.catalogRecord,args.savePath,options?.signal);
+        if(item){
+          attempts.push({stage:item.source,status:"ok",message:item.detail});
+          return {ok:true,pdfPath:item.path,attempts,supplements,isPreprint:item.isPreprint};
+        }
+      }catch(cause){attempts.push(publicFailure("catalog-pdf",cause));}
+    }
     if (!ok && cleanDoi && args.savePath && !args.folderName && !reviewNote) {
       try {
         const open=await openIndexedArticle(this.fetchImpl,cleanDoi,args.savePath,options?.signal);

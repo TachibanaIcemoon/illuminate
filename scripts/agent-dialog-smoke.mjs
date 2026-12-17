@@ -33,12 +33,14 @@ if (process.env.ILLUMINATE_DIALOG_QA === "child") {
     const launch=async(reopen=false)=>{
       const child = spawn(require("electron"), [file, "--user-data-dir="+profile, "--enable-automation",
         ...(reopen?["--account-reopen"]:[]),
+        ...(process.argv.includes("--plain-tools")?["--tool-audit","--plain-tools"]:[]),
+        ...(process.argv.includes("--federated")?["--campus","--federated"]:[]),
         ...(process.argv.includes("--campus-account")?["--campus","--fixture-tls","--campus-account"]:[]),
         ...(process.argv.includes("--fudan-uis")?["--campus","--fudan-uis"]:[]),
-        ...(sample > 0 ? ["--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture="+await realpath(process.argv[sample+1]), "--test-dictation"] : []),
-        ...["--history","--tool-audit","--campus","--journey","--sections","--fixture-tls","--hplc-feedback"].filter(x=>process.argv.includes(x)),
+        ...(sample > 0 ? ["--mute-audio","--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture="+await realpath(process.argv[sample+1]), "--test-dictation"] : []),
+        ...["--updates","--history","--tool-audit","--natural-audit","--campus","--journey","--sections","--fixture-tls","--hplc-feedback"].filter(x=>process.argv.includes(x)),
         ...["--large","--workspace","--draw","--papers"].filter(x=>process.argv.includes(x))], {
-        cwd:root, env, windowsHide:true, stdio:"inherit", timeout:large?240_000:115_000,
+        cwd:root, env, windowsHide:true, stdio:"inherit", timeout:large||process.argv.includes("--natural-audit")||process.argv.includes("--plain-tools")?240_000:115_000,
       });
       const status = await new Promise((res,rej) => { child.once("error",rej); child.once("close",res); });
       assert.equal(status,0,"Conversation checks failed");
@@ -143,10 +145,35 @@ async function desktop() {
       throw error;
     }
   }
+  if (process.argv.includes("--updates")) {
+    const {updateChecks}=await import("./update-smoke.mjs");
+    await updateChecks({run,mock,click,wait,has,win,input});
+    assert.deepEqual(errors,[]);
+    win.destroy(); app.exit(0); return;
+  }
+  if (process.argv.includes("--natural-audit")) {
+    const {auditNaturalSkills}=await import("./natural-skills-smoke.mjs");
+    try {
+      await auditNaturalSkills({run,mock,click,has,done,wait,send,fresh,directory,dialog});
+      assert.deepEqual(errors,[]);
+      win.destroy();
+      app.exit(0);
+      return;
+    } catch(error) {
+      console.error(errors,await run(()=>document.body.innerText.slice(-530)));
+      throw error;
+    }
+  }
   if (process.argv.includes("--history") || process.argv.includes("--test-dictation") || process.argv.includes("--tool-audit")) {
     const { chatChecks } = await import("./chat-management-smoke.mjs");
     try {
       await chatChecks({run, mock, has, click, done, fresh, wait, win, target, directory, dialog, input, send, drop});
+      if (process.argv.includes("--tool-audit")) {
+        await has(".pdf-reader,.pdf-viewer,.reader-main,.pdf-toolbar");
+        assert.deepEqual(errors, []);
+        app.quit(); // Run normal before-quit cleanup for OCR and native workers.
+        return;
+      }
       assert.deepEqual(errors, []);
       win.destroy();
       app.exit(0);

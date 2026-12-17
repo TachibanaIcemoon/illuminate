@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { HplcBatchSummary } from "../../shared/hplc/types";
 import { Icon } from "../components/Icon";
 import { downloadText } from "../utils/download";
@@ -112,12 +112,13 @@ function InitialTable({matrix}:{matrix:StudyMatrix}) {
   </section>;
 }
 
-function ResultEntry({ rows,metric,id,submit,locked,target,openBatch,initialBatch }: {
+function ResultEntry({ rows,metric,id,submit,locked,target,openBatch,initialBatch,threadID,drafts }: {
   rows:RunRow[]; metric:GoalMetric; id:string; submit:Submit; locked:boolean;
+  threadID:string; drafts:ResearchController["readingDrafts"];
   target?:string; openBatch(id:string):void; initialBatch?:string;
 }) {
-  const [readings,setReadings]=useState<Record<string,string>>({});
-  const [panel,setPanel]=useState<"input"|"import">();
+  const readings=useSyncExternalStore(drafts.subscribe,()=>drafts.get(threadID,id));
+  const [panel,setPanel]=useState<"input"|"import" | undefined>(()=>readings?"input":undefined);
   const [batches,setBatches]=useState<HplcBatchSummary[]>([]);
   const [batch,setBatch]=useState(initialBatch??"");
   const [warning,setWarning]=useState("");
@@ -140,7 +141,7 @@ function ResultEntry({ rows,metric,id,submit,locked,target,openBatch,initialBatc
     picker.current.multiple=mode==="hplc";
     picker.current.click();
   };
-  const completed=rows.filter(r=>keys.some(k=>readings[r.id+k]?.trim()));
+  const completed=rows.filter(r=>keys.some(k=>readings?.[r.id+k]?.trim()));
   return <section className="result-entry">
     <div className="journey-buttons">
       <button type="button" className="button primary-button" disabled={locked} aria-expanded={panel==="input"}
@@ -156,7 +157,7 @@ function ResultEntry({ rows,metric,id,submit,locked,target,openBatch,initialBatc
     {panel==="input" && <div className="journey-subpanel">
       <form onSubmit={event=>{
         event.preventDefault();
-        if(!completed.length || locked)return;
+        if(!readings || !completed.length || locked)return;
         const body=completed.map(row=>row.id+" "+keys.flatMap(k=>readings[row.id+k]?.trim()?
           [resultLabels[k]+" "+readings[row.id+k]+"%"]:[]).join("，")).join("\n");
         send(body);
@@ -164,8 +165,8 @@ function ResultEntry({ rows,metric,id,submit,locked,target,openBatch,initialBatc
         <div className="study-table"><table><thead><tr><th>样品编号</th>{keys.map(k=><th key={k}>{resultLabels[k]} (%)</th>)}</tr></thead>
           <tbody>{rows.map(row=><tr key={row.id}><th>{row.id}</th>{keys.map(k=><td key={k}>
             <input type="number" inputMode="decimal" aria-label={row.id+" "+resultLabels[k]} min="0" max="100" step="any"
-              disabled={locked} placeholder="未测" value={readings[row.id+k]??""}
-              onChange={e=>setReadings({...readings,[row.id+k]:e.currentTarget.value})}/>
+              disabled={locked} placeholder="未测" value={readings?.[row.id+k]??""}
+              onChange={e=>drafts.edit(threadID,id,row.id+k,e.currentTarget.value)}/>
           </td>)}</tr>)}</tbody>
         </table></div>
         <div className="journey-buttons"><button type="submit" disabled={locked||!completed.length} className="button primary-button">分析 {completed.length} 组数据</button>
@@ -238,6 +239,7 @@ export function StudyJourney({thread,controller,message,children,full,onSave}:Jo
   const mayOptimize=rounds&&!!rounds.observed.length&&!remaining.length&&!rounds.conclusion&&rounds.strategy!=="verify";
   const controls=<div className="journey-controls">
     {current && !draft && !rounds?.conclusion && !!remaining.length && <ResultEntry rows={remaining}
+      key={message.id} threadID={thread.id} drafts={controller.readingDrafts}
       id={message.id} metric={lastRound?.objectives.length===2?"balanced":lastRound?.objectives[0]??brief?.metric??"yieldPct"}
       submit={start} locked={locked} target={brief?.target} initialBatch={!rounds ? study.batchID:undefined}
       openBatch={id=>controller.openStudyBatch(thread.id,id)}/>}

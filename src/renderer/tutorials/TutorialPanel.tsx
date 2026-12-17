@@ -37,7 +37,7 @@ function Example({ value }: { value: string }) {
       <code ref={code}>{value}</code>
       <button type="button" onClick={copy} aria-live="polite">
         <Icon name={state === "copied" ? "check" : "copy"} size={14} />
-        {state === "copied" ? "已复制" : state === "select" ? "按 Ctrl+C 复制" : "复制示例"}
+        {state === "copied" ? "已复制" : state === "select" ? "请复制选中文字" : "复制示例"}
       </button>
     </div>
   );
@@ -163,7 +163,6 @@ export default function TutorialPanel() {
               }
             }}
           />
-          {!query && <kbd>Ctrl+F</kbd>}
         </div>
       </header>
       <div className="tutorial-navigation">

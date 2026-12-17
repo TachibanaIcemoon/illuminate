@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../../app/shortcuts";
 import type { FormEvent, RefObject } from "react";
 
 import { MarkdownText } from "../../components/MarkdownText";
@@ -72,14 +73,14 @@ export function AssistantView({
           placeholder="询问结构，或输入 /距离 12 34…" disabled={assistantBusy}
           onChange={(event) => update({ prompt: event.currentTarget.value })}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (shortcutMatches("send",event.nativeEvent,true)) {
               event.preventDefault();
               event.currentTarget.form?.requestSubmit();
             }
           }} />
         <div>
           <button type="button" className="molecule-analysis__quiet" disabled={assistantBusy || (!state.messages.length && !state.report)} onClick={() => update({ messages: [], report: undefined })}>清空</button>
-          <span>Enter 发送 · Shift+Enter 换行</span>
+          <span />
           {assistantBusy ? <button type="button" className="molecule-analysis__stop" onClick={onStop}>停止</button> : <button type="submit" className="button primary-button" disabled={!state.prompt.trim()}>发送</button>}
         </div>
       </form>

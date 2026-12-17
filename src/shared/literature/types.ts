@@ -340,6 +340,9 @@ export interface LiteratureDownloadRequestItem {
 }
 
 export interface LiteratureDownloadEnqueueRequest {
+  /** Captured at enqueue, before changing active projects can reroute imports. */
+  previewFolderID?: string;
+  autoImportToPreview?: boolean;
   items: LiteratureDownloadRequestItem[];
   /** Fixed at enqueue time, including after the user switches projects. */
   projectID?: string;
@@ -372,6 +375,11 @@ export type LiteratureDownloadTaskStatus =
 
 export interface LiteratureDownloadTask {
   taskId: string;
+  previewFolderID?: string;
+  autoImportToPreview?: boolean;
+  previewPaperID?: string;
+  previewIssue?: string;
+  projectReadingFolder?: string;
   projectID?: string;
   projectName?: string;
   projectStamp?: string;
@@ -420,6 +428,7 @@ export interface OpenInPreviewRequest {
 
 export interface OpenInPreviewResult {
   paperId: string;
+  projectReadingFolder?: string;
   record: UnifiedLiteratureRecord;
   alreadyInPreview: boolean;
   importedSupplementPaperIds: string[];
@@ -649,6 +658,9 @@ export interface CampusStatus {
 }
 
 export interface LiteratureAdapterSettings {
+  /** Auto keeps installed PaperSearch sources; federated pins the built-in five-source catalog. */
+  catalogMode?: "auto" | "federated";
+  autoImportToPreview?: boolean;
   campusProfile?: CampusProfile;
   customCliPath: string;
   downloadDirectory: string;
@@ -837,3 +849,4 @@ export interface LiteratureAPI {
   zoteroPreviewEdit(request: LiteratureZoteroEditRequest): Promise<LiteratureZoteroDryRunPreview>;
   zoteroCommitEdit(approvalToken: string): Promise<Record<string, unknown>>;
 }
+export const FEDERATED_SOURCES = ["openalex", "europepmc", "arxiv", "pubmed", "crossref"] as const;

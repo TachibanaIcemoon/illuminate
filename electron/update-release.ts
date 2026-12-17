@@ -1,3 +1,4 @@
+import { channelFor, type UpdateChannel } from "../src/shared/softwareUpdate.js";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { z } from "zod";
@@ -12,7 +13,7 @@ const assetSchema = z.object({
   digest: z.string().regex(/^sha256:[a-f0-9]{64}$/), browser_download_url: z.string(),
 });
 const releaseSchema = z.object({
-  tag_name: z.string(), draft: z.boolean(), prerelease: z.boolean(), assets: z.array(z.unknown()),
+  tag_name: z.string(), body: z.string().nullish(), draft: z.boolean(), prerelease: z.boolean(), assets: z.array(z.unknown()),
 });
 
 export interface UpdateAsset {
@@ -25,6 +26,7 @@ export interface UpdateAsset {
 export interface WindowsUpdateRelease {
   version: string;
   page: string;
+  notes?: string;
   installer: UpdateAsset;
   portable: UpdateAsset;
 }
@@ -47,7 +49,11 @@ function compare(left: number[], right: number[]): number {
   return 0;
 }
 
-export function selectWindowsUpdate(data: unknown, currentVersion: string): WindowsUpdateRelease | undefined {
+function allowed(channel:UpdateChannel, stage?:string) {
+  return !stage || channel === 'alpha' || channel === stage;
+}
+
+export function selectWindowsUpdate(data: unknown, currentVersion: string, channel=channelFor(currentVersion)): WindowsUpdateRelease | undefined {
   const current = parseVersion(currentVersion);
   if (!current || !Array.isArray(data)) throw new Error("无法识别软件版本或 GitHub 发行列表。");
   let best: { release: WindowsUpdateRelease; order: number[] } | undefined;
@@ -58,7 +64,7 @@ export function selectWindowsUpdate(data: unknown, currentVersion: string): Wind
     if (row.draft || !row.tag_name.startsWith("v")) continue;
     const version = row.tag_name.slice(1);
     const candidate = parseVersion(version);
-    if (!candidate || !!candidate.stage !== row.prerelease || (!current.stage && candidate.stage) ||
+    if (!candidate || !!candidate.stage !== row.prerelease || !allowed(channel, candidate.stage) ||
         compare(candidate.order, best?.order ?? current.order) <= 0) continue;
 
     const assets = row.assets.flatMap((value) => {
@@ -73,23 +79,23 @@ export function selectWindowsUpdate(data: unknown, currentVersion: string): Wind
     const installer = getAsset("illuminate-Setup-" + candidate.core + ".exe");
     const portable = getAsset("illuminate-Portable-" + candidate.core + ".zip");
     if (installer && portable) {
-      best = { order: candidate.order, release: { version, page: releaseBase + "/tag/" + row.tag_name, installer, portable } };
+      best = { order: candidate.order, release: { version, notes: row.body?.trim().slice(0,6000), page: releaseBase + "/tag/" + row.tag_name, installer, portable } };
     }
   }
   return best?.release;
 }
 
-export async function checkGitHubWindowsUpdate(currentVersion: string, request = fetch): Promise<WindowsUpdateRelease | undefined> {
+export async function checkGitHubWindowsUpdate(currentVersion: string, request = fetch, channel=channelFor(currentVersion)): Promise<WindowsUpdateRelease | undefined> {
   const response = await request(releasesAPI, {
     headers: { ...headers, Accept: "application/vnd.github+json" },
     redirect: "error", signal: AbortSignal.timeout(25_000),
   });
   if (response.status === 403 || response.status === 429) {
     await response.body?.cancel();
-    return checkReleaseFeed(currentVersion, request);
+    return checkReleaseFeed(currentVersion, request, channel);
   }
   if (!response.ok) throw new Error("GitHub 更新检查失败（HTTP " + response.status + "）。");
-  return selectWindowsUpdate(await response.json(), currentVersion);
+  return selectWindowsUpdate(await response.json(), currentVersion, channel);
 }
 
 async function followGitHubAsset(url: string, method: "GET" | "HEAD", signal: AbortSignal, request: typeof fetch): Promise<Response> {
@@ -107,7 +113,7 @@ async function followGitHubAsset(url: string, method: "GET" | "HEAD", signal: Ab
   throw new Error("GitHub 更新下载重定向次数过多。");
 }
 
-async function checkReleaseFeed(currentVersion: string, request: typeof fetch): Promise<WindowsUpdateRelease | undefined> {
+async function checkReleaseFeed(currentVersion: string, request: typeof fetch, channel:UpdateChannel): Promise<WindowsUpdateRelease | undefined> {
   const current = parseVersion(currentVersion);
   if (!current) throw new Error("无法识别软件版本。");
   const signal = AbortSignal.timeout(45_000);
@@ -119,7 +125,7 @@ async function checkReleaseFeed(currentVersion: string, request: typeof fetch): 
     ([, href]) => href.startsWith(prefix) ? href.slice(prefix.length) : ""))]
     .flatMap((version) => {
       const parsed = parseVersion(version);
-      return parsed && (current.stage || !parsed.stage) && compare(parsed.order, current.order) > 0 ? [{ version, ...parsed }] : [];
+      return parsed && allowed(channel, parsed.stage) && compare(parsed.order, current.order) > 0 ? [{ version, ...parsed }] : [];
     }).sort((left, right) => compare(right.order, left.order));
 
   for (const candidate of versions) {
@@ -142,7 +148,7 @@ async function checkReleaseFeed(currentVersion: string, request: typeof fetch): 
       return { name, state: response.ok ? "uploaded" : "unavailable", size: Number(response.headers.get("content-length")),
         digest: "sha256:" + hashes.get(name), browser_download_url: url };
     }));
-    const update = selectWindowsUpdate([{ tag_name: tag, draft: false, prerelease: !!candidate.stage, assets }], currentVersion);
+    const update = selectWindowsUpdate([{ tag_name: tag, draft: false, prerelease: !!candidate.stage, assets }], currentVersion, channel);
     if (update) return update;
   }
 }

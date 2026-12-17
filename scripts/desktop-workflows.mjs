@@ -45,6 +45,7 @@ export async function desktopChecks(env) {
     const {testSchoolAccount}=await import("./campus-account-smoke.mjs");
     return testSchoolAccount(actions);
   }
+  if(process.argv.includes("--federated"))return (await import("./federated-smoke.mjs")).testReading(actions);
   if(process.argv.includes("--campus"))return campus(actions);
   if(process.argv.includes("--sections"))return sections(actions);
   return journey(actions);
@@ -138,6 +139,12 @@ async function campus({app,win,run,wait,input,click,has,choose,byText,tools,snap
     assert((await readFile(job.pdfPath)).equals(pdf));
   }
   assert.equal((await readdir(join(folder,"论文"))).length,2);
+  await wait(async()=>(await queue()).filter(j=>j.status==="succeeded").every(j=>j.previewPaperID||j.previewIssue),"automatic reading index");
+  const indexed=(await queue()).filter(j=>j.status==="succeeded");
+  assert(indexed.every(j=>j.previewPaperID && !j.previewIssue));
+  assert.equal(new Set(indexed.map(j=>j.previewPaperID)).size,1,"identical PDF bytes should reuse the reader entry");
+  assert(indexed.some(j=>j.projectReadingFolder),"dedicated reading folder created");
+  console.log("PASS auto-import, duplicate PDF reuse, project reading folder");
   await snapshot("downloads");
   console.log("PASS batch PDF resolution and file bytes, per-DOI authentication failure, project directory");
   await click('button[aria-label="项目"]');
@@ -202,7 +209,67 @@ async function campus({app,win,run,wait,input,click,has,choose,byText,tools,snap
   console.log("PASS project paper reader and clearing the campus session");
 }
 
+async function railDrag({win,run,wait,click}) {
+  const inspect=()=>run(()=>{
+    const node=document.querySelector(".rail-divider");
+    const rect=node.getBoundingClientRect();
+    const sidebar=document.querySelector(".sidebar").getBoundingClientRect();
+    const pane=document.querySelector(".workspace-pane").getBoundingClientRect();
+    const grip=getComputedStyle(node,"::after");
+    return {
+      x:Math.round(rect.x+rect.width/2), y:Math.round(rect.y+rect.height/2),
+      width:Math.round(sidebar.width), aligned:Math.abs(rect.left-sidebar.right)<1 && Math.abs(rect.right-pane.left)<1,
+      dragging:node.hasAttribute("data-drag"), height:parseFloat(grip.height), opacity:Number(grip.opacity),
+      saved:Object.entries(localStorage).find(([key])=>key.endsWith("sidebar-width"))?.[1],
+    };
+  });
+  const inspector=win.webContents.debugger;
+  inspector.attach("1.3");
+  try {
+    await click('button[aria-label="项目"]');
+    await pause(350);
+    const start=await inspect();
+    const mouse=(type,x,down)=>inspector.sendCommand("Input.dispatchMouseEvent",{
+      type,x,y:start.y,button:"left",buttons:down?1:0,clickCount:type==="mouseMoved"?0:1,
+    });
+    await mouse("mouseMoved",start.x,false);
+    await wait(async()=>(await inspect()).opacity>0,"visible resize grip");
+    await mouse("mousePressed",start.x,true);
+    await mouse("mouseMoved",start.x+60,true);
+    await wait(async()=>(await inspect()).width===start.width+60,"live sidebar width");
+    const wide=await inspect();
+    assert(wide.dragging && wide.aligned && wide.height<=48);
+    assert.equal(wide.saved,start.saved);
+    await mouse("mouseMoved",start.x+20,true);
+    await wait(async()=>(await inspect()).width===start.width+20,"live inward resize");
+    assert((await inspect()).aligned);
+    if(process.env.ILLUMINATE_TOOLBOX_EVIDENCE_DIR){
+      await pause(220);
+      const capture=await win.webContents.capturePage({x:0,y:0,width:start.x+96,height:start.y*2});
+      await writeFile(join(process.env.ILLUMINATE_TOOLBOX_EVIDENCE_DIR,"rail-drag.png"),capture.toPNG());
+    }
+    await inspector.sendCommand("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+    await inspector.sendCommand("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+    await mouse("mouseReleased",start.x+20,false);
+    await wait(async()=>{const r=await inspect();return !r.dragging && r.width===start.width && r.saved===start.saved;},"Esc restores width");
+    await mouse("mousePressed",start.x,true);
+    await mouse("mouseMoved",start.x+45,true);
+    await mouse("mouseReleased",start.x+45,false);
+    await wait(async()=>{const r=await inspect();return r.width===start.width+45 && Number(r.saved)===r.width && r.aligned;},"persist on release");
+    await mouse("mouseMoved",start.x+170,false);
+    await wait(async()=>(await inspect()).opacity===0,"idle grip hidden");
+    await inspector.sendCommand("Input.dispatchKeyEvent",{type:"keyDown",key:"ArrowLeft",code:"ArrowLeft",windowsVirtualKeyCode:37});
+    await inspector.sendCommand("Input.dispatchKeyEvent",{type:"keyUp",key:"ArrowLeft",code:"ArrowLeft",windowsVirtualKeyCode:37});
+    await wait(async()=>{const r=await inspect();return r.width===start.width+33 && r.opacity>0;},"keyboard cue after mouse input");
+    await run(()=>document.querySelector(".rail-divider").dispatchEvent(new MouseEvent("dblclick",{bubbles:true})));
+    await wait(async()=>(await inspect()).width===start.width,"reset after drag");
+    await click('button[aria-label="最近"]');
+    console.log("PASS live resize with short grip in the gutter, Escape, persistence and reset");
+  } finally { inspector.detach(); }
+}
+
 async function sections({click,input,send,mock,wait,done,fresh,run,snapshot,has,byText,reload,choose,win}){
+  await railDrag({win,run,wait,click});
   mock("ai:generate",async()=>"示例结果已完成。");
   await send("核对本周的色谱记录");await done(1);await fresh();
   await send("整理项目申请书");await done(1);
@@ -465,7 +532,17 @@ async function journey({run,wait,click,byText,snapshot,mock,has,input,tools,send
   await send("只查询 QxStudy 相关文献，不设计实验");await done(4);
   await has('.conversation-message:last-child .paper-number');
   await byText(".result-entry button","填入实测");
-  await input('input[aria-label="R1-02 产率"]',"42");
+  const reading='input[aria-label="R1-02 产率"]';
+  await input(reading,"0");
+  await click(".conversation-message:has(.result-entry) .result-tile");
+  await has(".research-result "+reading);
+  assert.equal(await run(s=>document.querySelector(s).value,".research-result "+reading),"0");
+  await input(".research-result "+reading,"42");
+  await click(".result-back");
+  await done(4);
+  await has(".conversation-message "+reading);
+  assert.equal(await run(s=>document.querySelector(s).value,".conversation-message "+reading),"42");
+  console.log("PASS unsent measurements, including zero, survive switching between chat and study details");
   await click(".result-entry button[type=submit]");await done(5);
   assert.match(await run(()=>document.querySelector(".conversation-message:last-child .journey-best").innerText),/42%/);
   console.log("PASS natural-language study, AI organizes edits, chat approves matrix, interleaved lookup and manual feedback");

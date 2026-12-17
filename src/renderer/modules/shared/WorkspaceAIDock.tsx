@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../../app/shortcuts";
 import { VoiceInput } from "../../components/VoiceInput";
 import {
   useCallback,
@@ -778,7 +779,7 @@ export function WorkspaceAIDock({
             type="button"
             className="icon-button"
             onClick={onToggle}
-            title="收起右侧 AI 助手（Ctrl+\）"
+            title="收起右侧 AI 助手"
             aria-label="收起右侧 AI 助手"
           >
             <Icon name="panel" size={15} />
@@ -1079,9 +1080,7 @@ export function WorkspaceAIDock({
                     }
                   }
                   if (
-                    event.key === "Enter" &&
-                    !event.shiftKey &&
-                    !event.nativeEvent.isComposing
+                    shortcutMatches("send",event.nativeEvent,true)
                   ) {
                     event.preventDefault();
                     if (

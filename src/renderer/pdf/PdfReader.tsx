@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../app/shortcuts";
 import {
   AnnotationType,
   GlobalWorkerOptions,
@@ -483,7 +484,8 @@ export function PdfReader({
 
   useEffect(() => {
     const focusSearch = (event: globalThis.KeyboardEvent) => {
-      if (event.ctrlKey && event.key.toLowerCase() === "f") {
+      if (document.querySelector("dialog[open]") || event.defaultPrevented) return;
+      if (shortcutMatches("find",event,true)) {
         event.preventDefault();
         searchInputRef.current?.focus();
       } else if (event.key === "Escape") {

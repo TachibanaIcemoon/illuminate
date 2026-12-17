@@ -56,7 +56,7 @@ export interface LiteratureWorkspaceBaseProps {
 const LazyLiteratureWorkspace = lazy(
   () =>
     import("../../literature").then((mod) => ({
-      default: mod.LiteratureWorkspace as ComponentType<LiteratureWorkspaceBaseProps>,
+      default: mod.LiteratureWorkspace,
     })),
 );
 
@@ -89,6 +89,9 @@ export function LiteratureHubModuleWorkspace({
         "正在打开 Literature 文献检索与管理工作区…",
       ),
       children: createElement(LazyLiteratureWorkspace, {
+        projectChoices:chrome.projects?.projects,
+        openProject:chrome.onOpenProjectWorkspace,
+        createProject:chrome.onCreateProject,
         destination: {
           projectID:chrome.projectID??chrome.projects?.selectedID??"default-workspace",
           projectName:chrome.projects?.projects.find(p=>p.id===(chrome.projectID??chrome.projects?.selectedID))?.name,

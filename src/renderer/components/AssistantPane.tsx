@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../app/shortcuts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { MindNode, Paper, VoiceEngine } from "../../shared/models";
@@ -143,7 +144,7 @@ export function AssistantPane({
         <button
           className="assistant-rail-button"
           onClick={onToggle}
-          title="显示助手（Ctrl+\\）"
+          title="显示助手"
           type="button"
         >
           <Icon name="spark" />
@@ -474,14 +475,14 @@ function ChatPanel({
           disabled={sending || busy || !desktopAvailable}
           onChange={(event) => setQuestion(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (shortcutMatches("send",event.nativeEvent,true)) {
               event.preventDefault();
               event.currentTarget.form?.requestSubmit();
             }
           }}
         />
         <div>
-          <span>Enter 发送 · Shift+Enter 换行</span>
+          <span />
           <VoiceInput input={input} scope={paper.id} voiceKey={voiceKey} voiceEngine={voiceEngine} onChange={setQuestion}/>
           <button className="button primary-button" disabled={!question.trim() || sending || busy || !desktopAvailable} type="submit">
             {sending ? "生成中" : "发送"}
@@ -676,14 +677,14 @@ function NotesPanel({
         onChange={(event) => setNotes(event.currentTarget.value)}
         onBlur={saveNotes}
         onKeyDown={(event) => {
-          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+          if (shortcutMatches("saveNotes",event.nativeEvent,true)) {
             event.preventDefault();
             saveNotes();
           }
         }}
       />
       <div className="notes-footer">
-        <span>{notes.length} 字 · Ctrl+Enter 保存</span>
+        <span>{notes.length} 字</span>
         <div className="notes-actions">
           <button
             className="button secondary-button export-button"

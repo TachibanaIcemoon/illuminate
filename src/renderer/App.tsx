@@ -1,3 +1,5 @@
+import { globalShortcut, setSavedBindings } from "./app/shortcuts";
+import { useSoftwareUpdate } from "./components/SoftwareUpdate";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { setBlindReviewState } from "../shared/anonymize";
 import { APP_NAME } from "../shared/brand";
@@ -195,7 +197,9 @@ export default function App({ slots }: AppProps) {
     writeSelection(window.matchMedia(narrowRail).matches?"rail-narrow":"rail-wide",compact?"compact":"expanded");
     setCompactNavigation(compact);
   };
-  const [settingsOpen, setSettingsOpen] = useState<boolean | "models" | "campus">(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean | "models" | "campus" | "updates">(false);
+  const openUpdates=useCallback(()=>setSettingsOpen("updates"),[]);
+  const updates=useSoftwareUpdate(openUpdates);
   useEffect(()=>{
     const campusSettings=()=>setSettingsOpen("campus");
     window.addEventListener("illuminate:campus-settings",campusSettings);
@@ -285,6 +289,21 @@ export default function App({ slots }: AppProps) {
     sendQuestion,
     runPaperTool,
   } = usePaperTasks(libraryState, setNotice);
+
+  // A completed download belongs to the project captured at enqueue, even
+  // when the user has moved to another page or switched projects.
+  useEffect(()=>{
+    const api=desktopAPI?.literature;
+    if(!api?.onDownloadEvent || !projects.ready)return;
+    return api.onDownloadEvent(({task})=>{
+      if(!task?.projectReadingFolder || !task.projectID)return;
+      const project=projects.projects.find(item=>item.id===task.projectID&&!item.archivedAt);
+      if(!project||project.paperFolderIDs.includes(task.projectReadingFolder))return;
+      void projects.togglePaperFolder(project.id,task.projectReadingFolder,true).catch(()=>{
+        setNotice({kind:"error",message:"论文已保存。请在项目中手动关联阅读文件夹。"});
+      });
+    });
+  },[desktopAPI,projects.ready,projects.projects,projects.togglePaperFolder]);
 
   const navigate = useCallback(
     (nextWorkspace: WorkspaceID, folderID?: string) => {
@@ -1289,47 +1308,26 @@ export default function App({ slots }: AppProps) {
   );
 
   useEffect(() => {
-    const handleShortcut = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        (event.target instanceof Element &&
-          event.target.closest(".terminal-viewport")) ||
-        document.querySelector("dialog[open]")
-      )
-        return;
-      if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey) {
-        if (event.key === "ArrowLeft") {
-          event.preventDefault();
-          workspaceHistory.back();
-        } else if (event.key === "ArrowRight") {
-          event.preventDefault();
-          workspaceHistory.forward();
-        }
-        return;
-      }
-      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey)
-        return;
-      const key = event.key.toLowerCase();
-      if (key === "o") {
-        event.preventDefault();
-        void importPDFs();
-      } else if (key==="k") {
-        event.preventDefault();
-        setQuickFind(true);
-      } else if (key === "n") {
-        event.preventDefault();
-        if (projects.ready && research.ready) void newConversation();
-      } else if (event.key === ",") {
-        event.preventDefault();
-        setSettingsOpen(true);
-      } else if (event.key === "\\") {
-        event.preventDefault();
-        toggleAssistant();
+    setSavedBindings(library.preferences); // Includes workspace and terminal bindings.
+    const handleShortcut = (event:KeyboardEvent) => {
+      const action=globalShortcut(event);
+      if(!action)return;
+      event.preventDefault();
+      switch(action){
+        case "newChat": if(projects.ready && research.ready)void newConversation(); break;
+        case "search": setQuickFind(true);break;
+        case "settings":setSettingsOpen(true);break;
+        case "assistant":toggleAssistant();break;
+        case "importPDF":void importPDFs();break;
+        case "back":workspaceHistory.back();break;
+        case "forward":workspaceHistory.forward();break;
+        default:void window.illuminate?.app.view?.(action);
       }
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   }, [
+    library.preferences,
     importPDFs,
     projects.ready,
     research.ready,
@@ -1433,7 +1431,7 @@ export default function App({ slots }: AppProps) {
           data-active={assistantOpen}
           aria-expanded={assistantOpen}
           aria-label={assistantLabel}
-          title={assistantLabel + "（Ctrl+\\）"}
+          title={assistantLabel}
           onClick={toggleAssistant}
         >
           <Icon name="spark" size={15} />
@@ -1491,6 +1489,8 @@ export default function App({ slots }: AppProps) {
         data-assistant={assistantOpen ? "open" : "closed"}
       >
         <Sidebar
+          updateState={updates.state}
+          onOpenUpdates={openUpdates}
           workspace={workspace}
           compact={compactNavigation}
           activeFolderID={activeFolderID}
@@ -1936,6 +1936,7 @@ export default function App({ slots }: AppProps) {
 
       {settingsOpen && (
         <SettingsDialog
+          updates={updates}
           initialTab={typeof settingsOpen==="string"?settingsOpen:"general"}
           onReplaySplash={() => setSplashReplay((run) => run + 1)}
           preferences={library.preferences}

@@ -1,7 +1,7 @@
 import type { SVGProps } from "react";
 
 export type IconName =
-  | "more" | "plus" | "history" | "section-add" | "download" | "arrow-right" | "sliders" | "shield" | "logout"
+  | "keyboard" | "more" | "plus" | "history" | "section-add" | "download" | "arrow-right" | "sliders" | "shield" | "logout"
   | "home"
   | "flask"
   | "library"
@@ -78,6 +78,7 @@ const paths: Record<IconName, React.ReactNode> = {
   plus: <path d="M12 4v16M4 12h16"/>,
   history: <><path d="M3 10a9 9 0 1 1 1.3 7M3 5v5h5"/><path d="M12 7v5l3 2"/></>,
   "section-add": <><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M3 14h8M3 19h6M18 13v8M14 17h8"/></>,
+  keyboard: <><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></>,
   download: <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>,
   "arrow-right": <path d="M4 12h16m-6-6 6 6-6 6"/>,
   sliders: <><path d="M3 7h4m6 0h8M3 17h9m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></>,

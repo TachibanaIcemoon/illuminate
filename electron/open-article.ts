@@ -5,6 +5,7 @@ import { atomicWriteFile } from "./atomic-file.js";
 import { articleProvider } from "../src/shared/literature/articleProvider.js";
 import { ArticleSourceError, checkPublicResponse, resolveArticleSource } from "./article-sources.js";
 import { normalizeDoi } from "../src/shared/literature/dedup.js";
+import { publisherPdf } from "./campus-download.js";
 import type { LiteratureSupplementItem } from "../src/shared/literature/types.js";
 
 const PMC = "https://pmc-oa-opendata.s3.amazonaws.com/";
@@ -227,6 +228,7 @@ const pdfOrigins = new Set([
   "proceedings.mlr.press","jmlr.org","www.jmlr.org","papers.nips.cc","proceedings.neurips.cc",
   "openaccess.thecvf.com","aclanthology.org","joss.theoj.org","www.nature.com","link.springer.com",
   "www.frontiersin.org","journals.aps.org","pubs.acs.org","www.science.org","academic.oup.com",
+  "onlinelibrary.wiley.com","www.tandfonline.com","www.mdpi.com","pubs.rsc.org",
 ]);
 
 // Only use HTTPS locations from an independently fetched, matching OA
@@ -267,7 +269,10 @@ export async function openIndexedArticle(fetchImpl:typeof fetch,doiValue:string,
   for (const location of [meta.best_oa_location,...(Array.isArray(meta.locations)?meta.locations:[])]) {
     if (location?.is_oa!==true) continue;
     indexedLink ||= !!location.pdf_url;
-    const url=repositoryPdf(location.pdf_url);
+    let url=repositoryPdf(location.pdf_url);
+    if(!url && typeof location.landing_page_url==="string"){
+      try {url=publisherPdf(new URL(location.landing_page_url),doi)?.href;} catch {/* Bad index metadata. */}
+    }
     if (!url || seen.has(url)) continue;
     seen.add(url);
     const host=new URL(url).hostname;
@@ -290,6 +295,37 @@ export async function openIndexedArticle(fetchImpl:typeof fetch,doiValue:string,
   if (failure instanceof ArticleSourceError || failure instanceof TypeError || (failure instanceof Error && failure.name==="TimeoutError")) throw failure;
   if (failed) throw new ArticleSourceError("invalid_pdf","有公开全文线索，但未取得完整 PDF。");
   if (indexedLink) throw new ArticleSourceError("unsupported_link","有公开全文线索，暂不支持自动获取该来源。");
+}
+
+/** Prefer a record's matching archive identifier over another network lookup.
+ * Neither a model-supplied URL nor any university credentials enter this path. */
+export async function openCatalogArticle(
+  fetchImpl:typeof fetch, record:{doi:string;pmcid?:string;arxivId?:string;pdfUrl?:string},
+  saveRoot:string,caller?:AbortSignal,
+) {
+  const {pmcid,arxivId,pdfUrl}=record;
+  const doi=normalizeDoi(record.doi);
+  let url:string|undefined;
+  if(pmcid && /^PMC\d+$/i.test(pmcid) && pdfUrl &&
+      pdfUrl==="https://europepmc.org/backend/ptpmcrender.fcgi?accid="+pmcid+"&blobtype=pdf")
+    url=pdfUrl;
+  if(arxivId && /^(?:[a-z-]+\/)?\d{4}\.?\d{3,5}(?:v\d+)?$/i.test(arxivId))
+    url="https://arxiv.org/pdf/"+arxivId;
+  if(!url && pdfUrl && doi){
+    const approved=repositoryPdf(pdfUrl);
+    if(approved && publisherPdf(new URL(approved),doi)?.href===approved)url=approved;
+  }
+  if(!url)return;
+  const signal=AbortSignal.any([AbortSignal.timeout(15000),...(caller?[caller]:[])]);
+  signal.throwIfAborted();
+  const response=await fetchImpl(url,{redirect:"error",credentials:"omit",signal});
+  checkPublicResponse(response);
+  const bytes=await readBounded(response,MAX_PDF_BYTES);
+  const {inspectPDF}=await import("./pdf-inspector.js");
+  await inspectPDF(bytes);
+  const name="catalog-"+createHash("sha256").update(url).digest("hex").slice(0,24);
+  const saved=await savePublicPdf(bytes,saveRoot,name,"catalog-pdf",new URL(url).hostname+" · "+(doi||arxivId||pmcid),[],signal);
+  return {...saved,isPreprint:new URL(url).hostname==="arxiv.org"};
 }
 
 export async function sizeArchiveSupplements(items:LiteratureSupplementItem[], fetchImpl:typeof fetch, signal?:AbortSignal) {

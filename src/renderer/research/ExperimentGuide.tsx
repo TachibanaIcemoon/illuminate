@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../app/shortcuts";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { BrandMark } from "../components/BrandMark";
@@ -77,10 +78,10 @@ export function ExperimentGuide({projectID,controller,openThread,toolbarThreadID
         <textarea aria-label="研究目标" ref={input} value={goal} rows={4} maxLength={4000} onChange={e=>setGoal(e.currentTarget.value)}
           placeholder="写下反应体系、目标产物和限制条件。也可以只描述想研究的问题。"
           onKeyDown={e=>{
-            if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void launch();}
+            if(shortcutMatches("send",e.nativeEvent,true)){e.preventDefault();void launch();}
           }}/>
         <div>
-          <small>Enter 开始 · Shift + Enter 换行</small>
+          <span />
           <button className="button primary-button" type="submit" disabled={!goal.trim()||controller.busy||creating||!controller.ready}>
             <Icon name="search" size={15}/>检索文献并拟定条件
           </button>

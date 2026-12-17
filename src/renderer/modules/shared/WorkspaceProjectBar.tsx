@@ -17,6 +17,7 @@ import { Icon, type IconName } from "../../components/Icon";
 import { DEFAULT_PROJECT_ID } from "../../projects/types";
 
 export interface WorkspaceProjectBarProject {
+  paperFolderIDs?:readonly string[];
   id: string;
   name: string;
   archivedAt?: number;

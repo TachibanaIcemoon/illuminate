@@ -10,11 +10,15 @@ illuminate 是面向化学和材料研究的 Windows 桌面平台。在对话中
 
 ## 从对话开始
 
+可以直接输入「列出 HPLC 批次」「提取 实验记录.docx 的正文」「计算当前轨迹的 RMSD 和回转半径」「用多智能体调研色谱方法」。也可以用「打开三维建模」进入相应工作区。依赖指定文件的任务请先绑定资料或提供项目内相对路径。
+
+对话、科研调研与实验工作流使用同一张 LangGraph.js 状态图。模型仍由本机的 AI 设置选择。详见[调度说明与测试方法](docs/AGENT_RUNTIME.md)。
+
 1. 从「设置 → AI 模型」配置服务并测试连接。按 Ctrl+N 发起一个课题，写清反应体系、目标产物和允许的条件范围。
 2. 打开回复里的结果卡片。右侧自动接续原会话，继续说“把横轴换成时间，加上回归线”或“比较这几组中产率最高的一组”。用「完整工具」展开专业参数。
 3. 在同一对话汇总各轮结果，导出报告。按 Ctrl+K 查找历史对话和工具，设置里的「使用教程」提供带步骤的练习。
 
-**语音输入**　按住 F8 或输入框旁的麦克风，说完松开，核对转写文字后再发送。在「设置 → 通用 → 语音输入」中可自定义按键和识别引擎。默认使用 Windows 本机听写。选择 DeepSeek 云端听写并保存后，松开按键会将当次录音发送到 DeepSeek 官方语音接口，按音频时长计费。
+**语音输入**　在对话输入框长按空格或麦克风说话，松开转写。短按空格照常打字。按 Esc 取消。文字先进入草稿。在「设置 → 快捷键 → 语音输入」中可自定义按键，切换 SenseVoice 本地听写、Windows 本机听写与 DeepSeek 云端听写。仅选择云端听写时会把当次录音发送到 DeepSeek 官方语音接口，按音频时长计费。
 
 **项目和最近**　从侧栏并列标签切换项目与最近对话。点右侧「新建分区」，把项目或对话拖入分区，也能在行末菜单选择「移入分区」。分区仅改变导航归类。选择「移动到项目」才会改变会话所属项目，引用的文件和分析结果留在原项目中。
 
@@ -33,7 +37,7 @@ illuminate 是面向化学和材料研究的 Windows 桌面平台。在对话中
 - **项目（`/project`）**：包含 **默认工作区**、用户自定义独立项目工作区与 **创建项目**。支持挂载本机磁盘文件夹、实时浏览预览文件并按 `projectId` 隔离或共享全流程科学实验数据。
 - **探索类工具**
   1. **`Experiment`（`/experiment`）**：多智能体实验研究总控平台，展开 7 个三级功能页：**Overview**、**Research Workflow**（按需智能拆解、结构化 JSON 总线、HITL 人工审核关卡与失败无损重试）、**Agent Management**、**Design**（`/design` 首轮全因子/部分因子/Plackett-Burman/LHS/Sobol 实验设计、配液计量与 SOP）、**Separate**（`/separate` SMILES 极性解析、净室像素级 TLC $R_f$ 识别与拖拽校准、带不确定度的洗脱剂推荐与硅胶柱层析梯度规划）、**Optimization**（`/optimization` 混合变量 ARD-GP、`EI`/`TS`/`q-EHVI`/`UCB`/`Active Learning` 多目标 Pareto 寻优及独立子进程 `EDBO+` / `Atlas` 适配器）与 **Research History**（审计谱系与 `v1 -> v2` 历史数据一键无损迁移）。其中 `/design`、`/separate`、`/optimization` 既可独立调用，也可由 `Experiment` 总控通过结构化 JSON 自动编排。
-  2. **`Literature`（`/literature`）**：以受控进程外 [PaperSearch](https://github.com/dr-dumpling/PaperSearch)（`v0.9.1`）为底层引擎的原生学术文献平台，保留全部 7 个三级子页面（`Search`、`Full Text`、`Metrics`、`Citations`、`Downloads`、`Zotero`、`Literature Settings`）。详见 [Literature & PaperSearch 指南](docs/LITERATURE_PAPERSEARCH.md)。
+2. **`Literature`（`/literature`）** 支持 OpenAlex、Europe PMC、PubMed、arXiv、Crossref 并行检索与去重，核验 DOI，查看题名、摘要和引文。可另接 [PaperSearch](https://github.com/dr-dumpling/PaperSearch) 使用扩展功能。在文献页选择下载目标项目并勾选「同步到阅读库」，可将有权下载的 PDF 归入项目并在阅读器中打开。详见 [文献使用指南](docs/LITERATURE_PAPERSEARCH.md)。
   3. **`Draw`（`/draw`）**：Reactio Draw 离线二维化学结构与反应式绘制，支持 ChemDraw CDX / CDXML 导入导出与空格 3D 预览。
   4. **`Model`（`/model`）**：三维原子、分子与晶体结构建模。
 - **数据类工具**
@@ -45,6 +49,9 @@ illuminate 是面向化学和材料研究的 Windows 桌面平台。在对话中
 - **终端（`/terminal`）**：单击直达，支持 **PowerShell**、**CMD** 与 **SSH / SFTP** 快速切换及右侧 AI 实时命令执行。
 
 ## Download
+
+首次使用请从 [Windows 测试版](https://github.com/TachibanaIcemoon/illuminate/releases) 下载。发现新版本后，点击侧栏底部的蓝色「更新」，选择「下载更新」，保存工作后再点「重启并更新」。也可以在「设置 → 软件更新」切换渠道和手动检查。
+
 
 Windows x64 用户可在 [GitHub Releases](https://github.com/TachibanaIcemoon/illuminate/releases) 选择一个已发布的版本，在该版本的 Assets 中下载软件。
 
@@ -61,8 +68,11 @@ Windows x64 用户可在 [GitHub Releases](https://github.com/TachibanaIcemoon/i
 git clone https://github.com/TachibanaIcemoon/illuminate.git
 cd illuminate
 npm ci
+npm run speech:restore
 npm start
 ```
+
+本地听写模型按 [清单](resources/speech-models/manifest.json) 下载并校验。开发时如只使用其他听写引擎，可跳过 `speech:restore`。Windows 打包会自动恢复并核验模型。已有官方归档时可用 `npm run speech:restore -- 路径/模型.tar.bz2`。
 
 - `npm run dev`：启动热重载桌面开发环境。
 - 用 `npm test` 运行 Vitest 单元与集成测试。

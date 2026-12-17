@@ -129,6 +129,7 @@ export const IPC_CHANNELS = {
   settingsSave: "settings:save",
   aiGenerate: "ai:generate",
   voiceArm: "voice:arm",
+  voiceLocalAvailable: "voice:local-available",
   voiceTranscribe: "voice:transcribe",
   voiceCancel: "voice:cancel",
   aiProgress: "ai:progress",
@@ -138,6 +139,10 @@ export const IPC_CHANNELS = {
   citationSearch: "citation:search",
   citationExpand: "citation:expand",
   appVersion: "app:version",
+  appView: "app:view-action",
+  updateStatus: "update:status",
+  updateAction: "update:action",
+  updateChanged: "update:changed",
   appShowMenu: "app:show-menu",
   atomicPerform: "atomic:perform",
   atomicCapabilities: "atomic:capabilities",
@@ -151,7 +156,8 @@ export const IPC_CHANNELS = {
 
 export interface IlluminateAPI {
   voice?: {
-    arm(id: string): Promise<void>;
+    localAvailable?(): Promise<boolean>;
+    arm(id: string, engine?: Preferences["voiceEngine"]): Promise<void>;
     transcribe(id: string, pcm: Uint8Array, engine?: Preferences["voiceEngine"]): Promise<string | undefined>;
     cancel(id: string): Promise<void>;
   };
@@ -208,6 +214,10 @@ export interface IlluminateAPI {
   app: {
     platform: NodeJS.Platform;
     version(): Promise<string>;
+    view?(action:"zoomIn"|"zoomOut"|"zoomReset"|"fullscreen"|"reload"):Promise<void>;
+    updateStatus?():Promise<import("./softwareUpdate.js").UpdateStatus>;
+    updateAction?(action:import("./softwareUpdate.js").UpdateAction):Promise<import("./softwareUpdate.js").UpdateStatus>;
+    onUpdate?(listener:(state:import("./softwareUpdate.js").UpdateStatus,open:boolean)=>void):()=>void;
     showMenu?(request?: import("./windowMenu.js").WindowMenuRequest): Promise<void>;
   };
 }

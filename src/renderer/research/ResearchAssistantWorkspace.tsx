@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../app/shortcuts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CITATION_NAMESPACE } from "../../shared/citations";
 import { APP_NAME } from "../../shared/brand";
@@ -484,7 +485,7 @@ export function ResearchAssistantWorkspace({
                       return;
                     }
                   }
-                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  if (shortcutMatches("send",event.nativeEvent,true)) {
                     event.preventDefault();
                     if (((slash && !draftInvocation) || showSkills) && skillOptions[safeSkillIndex]) {
                       insertSkill(skillOptions[safeSkillIndex]);

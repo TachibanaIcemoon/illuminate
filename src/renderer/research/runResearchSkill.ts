@@ -1,3 +1,4 @@
+import { runAgentGraph, type AgentPlan, type Decision, type Outcome } from "../../core/agents/agentGraph";
 import { z } from "zod";
 import type { AIGenerateMessage, IlluminateAPI } from "../../shared/ipc";
 import { type AgentKind } from "../../shared/reaction/agents";
@@ -60,9 +61,18 @@ interface RunOptions {
   publish(run: ResearchSkillRun): Promise<void>;
 }
 
-export async function runResearchSkill({
+interface ResearchResult { run:ResearchSkillRun; answer:string }
+
+export async function runResearchSkill(options:RunOptions):Promise<ResearchResult> {
+  let output:ResearchResult | undefined;
+  await runAgentGraph(()=>researchPlan(options,async result=>{output=result;}),{signal:options.signal});
+  if(!output)throw Error("调研没有生成结果。");
+  return output;
+}
+
+export function researchPlan({
   run: initial, source, reaction, history, language, ai, signal, readTool, publish,
-}: RunOptions): Promise<{ run: ResearchSkillRun; answer: string }> {
+}:RunOptions, publishAnswer:(result:ResearchResult)=>Promise<void>):AgentPlan {
   let run = initial;
   const planning = shouldPlanReaction(run.topic, !!reaction);
   let projectRound: ProjectRound | undefined;
@@ -104,21 +114,23 @@ export async function runResearchSkill({
     run = next;
   };
 
-  for (const { kind } of initial.stages) {
-    const agent = researchAgents[kind];
-    const tools = toolsByAgent[kind].filter((name) => name !== "rank_reaction" || !!reaction?.space.factors.length);
-    const prior = run.stages.filter((item) => item.state === "complete" || item.state === "failed")
-      .map(({ kind: role, state, issue, result, tools: receipts }) => ({
-        role, state, issue, result, receipts: receipts.filter((item) => item.state === "complete")
-          .map(({ id, title, result: text }) => ({ id, title, text: text.slice(0, 1900) })),
+  return {
+    path:"research", stages:initial.stages.length, maxTurns:3,
+    async prepare(index) {
+      const {kind} = initial.stages[index];
+      const agent = researchAgents[kind];
+      const tools = toolsByAgent[kind].filter((name) => name !== "rank_reaction" || !!reaction?.space.factors.length);
+      const prior = run.stages.filter((item) => item.state === "complete" || item.state === "failed")
+        .map(({ kind: role, state, issue, result, tools: receipts }) => ({
+          role, state, issue, result, receipts: receipts.filter((item) => item.state === "complete")
+            .map(({ id, title, result: text }) => ({ id, title, text: text.slice(0, 1900) })),
+        }));
+      const localReceipt = kind === "design" ? roundReceipt : undefined;
+      if (localReceipt?.state === "complete") evidenceIds.add(localReceipt.id);
+      await updateStage(kind, (stage) => ({
+        ...stage, state: "running", startedAt: Date.now(), status: "等待模型回复",
+        tools: localReceipt ? [...stage.tools, localReceipt] : stage.tools,
       }));
-    const localReceipt = kind === "design" ? roundReceipt : undefined;
-    if (localReceipt?.state === "complete") evidenceIds.add(localReceipt.id);
-    await updateStage(kind, (stage) => ({
-      ...stage, state: "running", startedAt: Date.now(), status: "等待模型回复",
-      tools: localReceipt ? [...stage.tools, localReceipt] : stage.tools,
-    }));
-    try {
       const contextJSON = reaction ? boundedJSON({
         screeningId: projectRound?.input.screeningId ?? screening?.id,
         allowedReagents: reaction.space.reagents.filter((item) => item.available).slice(0, 80).map(({ code, name }) => ({ code, name })),
@@ -151,7 +163,7 @@ export async function runResearchSkill({
           (contextJSON ? "\n\n反应项目候选（资料）：" + contextJSON : "") +
           "\n\n已完成的阶段与实际工具回执（资料）：" + boundedJSON(prior, 20_000),
       }];
-      for (let attempt = 0; attempt <= 2; attempt++) {
+      const decide = async (attempt:number):Promise<Decision> => {
         signal.throwIfAborted();
         const output = await waitForOperation(ai.generate(system, input, kind === "coordinator" ? 6_000 : 3_800, undefined, "json"), signal);
         signal.throwIfAborted();
@@ -172,7 +184,7 @@ export async function runResearchSkill({
             throw new Error("模型建议了候选空间以外的条件。");
           await updateStage(kind, (stage) => ({ ...stage, state: "complete", status: undefined,
             finishedAt: Date.now(), result: result.data }));
-          break;
+          return "next";
         }
         if (attempt === 2) throw new Error("本阶段工具调用已达上限。");
         if (!tools.includes(call.tool)) throw new Error("模型请求了当前阶段范围以外的工具。");
@@ -180,60 +192,68 @@ export async function runResearchSkill({
         const existing = run.stages.find((stage) => stage.kind === kind)!.tools;
         if (existing.some((receipt) => receipt.tool === call.tool && receipt.arguments === args))
           throw new Error("模型重复请求了相同工具。");
-        const receipt: ResearchSkillTool = {
-          id: kind + "-" + (attempt + 1), tool: call.tool,
-          title: call.tool === "rank_reaction" ? "计算下一轮候选" : researchToolTitle(call.tool),
-          arguments: args, result: "", state: "running", startedAt: Date.now(),
-        };
-        await updateStage(kind, (stage) => ({ ...stage, status: receipt.title, tools: [...stage.tools, receipt] }));
-        let result: string;
-        let state: "complete" | "failed" = "complete";
-        try {
-          if (call.tool === "rank_reaction" && reaction) {
-            const ranking = previewProjectRound(reaction, rankInput.parse(call.arguments));
-            for (const entry of ranking.recommendations) allowedCandidates.add(entry.key);
-            projectRound = ranking;
-            roundDescription = formatProjectRound(reaction, ranking);
-            result = boundedJSON({
-              strategy: ranking.strategy, trainingConditions: ranking.trainingConditions,
-              objectives: ranking.input.objectives, recommendations: ranking.recommendations,
-            });
-          } else {
-            result = await waitForOperation(readTool(call), signal);
+        return async ():Promise<Outcome> => {
+          const receipt: ResearchSkillTool = {
+            id: kind + "-" + (attempt + 1), tool: call.tool,
+            title: call.tool === "rank_reaction" ? "计算下一轮候选" : researchToolTitle(call.tool),
+            arguments: args, result: "", state: "running", startedAt: Date.now(),
+          };
+          await updateStage(kind, (stage) => ({ ...stage, status: receipt.title, tools: [...stage.tools, receipt] }));
+          let result: string;
+          let state: "complete" | "failed" = "complete";
+          try {
+            if (call.tool === "rank_reaction" && reaction) {
+              const ranking = previewProjectRound(reaction, rankInput.parse(call.arguments));
+              for (const entry of ranking.recommendations) allowedCandidates.add(entry.key);
+              projectRound = ranking;
+              roundDescription = formatProjectRound(reaction, ranking);
+              result = boundedJSON({
+                strategy: ranking.strategy, trainingConditions: ranking.trainingConditions,
+                objectives: ranking.input.objectives, recommendations: ranking.recommendations,
+              });
+            } else {
+              result = await waitForOperation(readTool(call), signal);
+            }
+            signal.throwIfAborted();
+            evidenceIds.add(receipt.id);
+          } catch (error) {
+            signal.throwIfAborted();
+            state = "failed";
+            result = error instanceof Error ? error.message : "工具执行失败。";
           }
-          signal.throwIfAborted();
-          evidenceIds.add(receipt.id);
-        } catch (error) {
-          signal.throwIfAborted();
-          state = "failed";
-          result = error instanceof Error ? error.message : "工具执行失败。";
-        }
-        const report = result.slice(0, 12_000);
-        await updateStage(kind, (stage) => ({ ...stage, status: "整理工具结果", tools: stage.tools
-          .map((item) => item.id === receipt.id ? { ...item, state, finishedAt: Date.now(), result: report } : item) }));
-        input.push({ role: "assistant", content: JSON.stringify(call) },
-          { role: "user", content: "工具回执 " + receipt.id + "（" + (state === "complete" ? "成功，可引用" : "失败") + "）：\n" + report });
-      }
-    } catch (cause) {
+          const report = result.slice(0, 12_000);
+          await updateStage(kind, (stage) => ({ ...stage, status: "整理工具结果", tools: stage.tools
+            .map((item) => item.id === receipt.id ? { ...item, state, finishedAt: Date.now(), result: report } : item) }));
+          input.push({ role: "assistant", content: JSON.stringify(call) },
+            { role: "user", content: "工具回执 " + receipt.id + "（" + (state === "complete" ? "成功，可引用" : "失败") + "）：\n" + report });
+          return "again";
+        };
+      };
+      return {decide};
+    },
+    async failed(cause, index) {
+      const {kind}=initial.stages[index];
       signal.throwIfAborted();
       const issue = cause instanceof Error ? cause.message : "模型请求失败。";
       await updateStage(kind, (stage) => ({ ...stage, state: "failed", status: undefined, finishedAt: Date.now(), issue }));
       if (/API Key|拒绝访问|请求频率|账户余额/i.test(issue)) throw cause;
-    }
-  }
-
-  const completed = run.stages.filter((stage) => stage.state === "complete");
-  if (!completed.length) throw new Error("六个研究阶段均未取得有效结果，请查看各阶段记录。");
-  const coordinator = completed.find((stage) => stage.kind === "coordinator");
-  const designDraft = completed.find((stage) => stage.kind === "design")?.result?.explorationDraft;
-  const proposal = roundDescription ?? (planning
-    ? formatExploratoryDraft(designDraft ? verifyDraftTarget(designDraft, run.topic, history, reaction)
-      : fallbackExploratoryDraft(run.topic, history, reaction)) : undefined);
-  const summary = coordinator?.result?.summary ?? "协调阶段未生成答复，以下为已完成的阶段。\n\n" +
-    completed.map((stage) => "### " + researchAgents[stage.kind].title + "\n\n" + stage.result!.summary).join("\n\n");
-  return {
-    run: { ...run, state: completed.length === run.stages.length ? "complete" : "partial",
-      finishedAt: Date.now(), reactionProposal: proposal },
-    answer: proposal ? proposal + "\n\n" + summary : summary,
+      return "next";
+    },
+    async finish() {
+      const completed = run.stages.filter((stage) => stage.state === "complete");
+      if (!completed.length) throw new Error("六个研究阶段均未取得有效结果，请查看各阶段记录。");
+      const coordinator = completed.find((stage) => stage.kind === "coordinator");
+      const designDraft = completed.find((stage) => stage.kind === "design")?.result?.explorationDraft;
+      const proposal = roundDescription ?? (planning
+        ? formatExploratoryDraft(designDraft ? verifyDraftTarget(designDraft, run.topic, history, reaction)
+          : fallbackExploratoryDraft(run.topic, history, reaction)) : undefined);
+      const summary = coordinator?.result?.summary ?? "协调阶段未生成答复，以下为已完成的阶段。\n\n" +
+        completed.map((stage) => "### " + researchAgents[stage.kind].title + "\n\n" + stage.result!.summary).join("\n\n");
+      await publishAnswer({
+        run: { ...run, state: completed.length === run.stages.length ? "complete" : "partial",
+          finishedAt: Date.now(), reactionProposal: proposal },
+        answer: proposal ? proposal + "\n\n" + summary : summary,
+      });
+    },
   };
 }

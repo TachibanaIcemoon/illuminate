@@ -16,8 +16,10 @@ import { Icon } from "./Icon";
 const TutorialPanel = lazy(() => import("../tutorials/TutorialPanel"));
 const CampusAccountPanel = lazy(() => import("../literature/CampusAccountPanel"));
 
-import { VoiceShortcut } from "./VoiceInput";
-type SettingsTab = "general" | "models" | "campus" | "tutorials" | "data";
+import { ShortcutSettings } from "./ShortcutSettings";
+import { SoftwareUpdate, type Updates } from "./SoftwareUpdate";
+import { shortcutMatches } from "../app/shortcuts";
+type SettingsTab = "general" | "models" | "campus" | "tutorials" | "data" | "shortcuts" | "updates";
 
 interface ConnectionTestStatus {
   kind: "success" | "error";
@@ -25,6 +27,7 @@ interface ConnectionTestStatus {
 }
 
 interface SettingsDialogProps {
+  updates?: Updates;
   initialTab?: SettingsTab;
   preferences: Preferences;
   paperCount: number;
@@ -54,6 +57,7 @@ const providerModelPresets: Readonly<Record<Provider, readonly string[]>> = {
 
 export function SettingsDialog({
   initialTab = "general",
+  updates,
   preferences,
   paperCount,
   appVersion,
@@ -76,6 +80,7 @@ export function SettingsDialog({
   const [testStatus, setTestStatus] = useState<ConnectionTestStatus>();
   const [error, setError] = useState<string>();
 
+  useEffect(()=>setTab(initialTab),[initialTab]);
   const provider = draft.provider;
   const configuration =
     draft.configurations[provider] ?? providerDefaults[provider];
@@ -138,7 +143,7 @@ export function SettingsDialog({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDialogElement>) => {
-    if (tab === "tutorials" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+    if (tab === "tutorials" && shortcutMatches("find",event.nativeEvent,true)) {
       event.preventDefault();
       event.stopPropagation();
       const search = dialogRef.current?.querySelector<HTMLInputElement>(".tutorial-search input");
@@ -329,7 +334,7 @@ export function SettingsDialog({
         <header className="settings-header">
           <div>
             <h1 id="settings-title">设置</h1>
-            <p>{tab === "tutorials" ? "查看操作步骤、界面示例与常见问题。" : tab==="campus" ? "管理学校认证和论文下载。" : "管理阅读偏好、模型连接和本地资料库。"}</p>
+            <p>{tab === "tutorials" ? "查看操作步骤、界面示例与常见问题。" : tab==="shortcuts" ? "自定义键位与语音输入。" : tab==="updates" ? "版本、下载与更新渠道。" : tab==="campus" ? "管理学校认证和论文下载。" : "管理阅读偏好、模型连接和本地资料库。"}</p>
           </div>
           <button
             className="icon-button"
@@ -350,6 +355,7 @@ export function SettingsDialog({
               active={tab === "general"}
               onClick={() => setTab("general")}
             />
+            <SettingsTabButton label="快捷键" icon="keyboard" active={tab==="shortcuts"} onClick={()=>setTab("shortcuts")}/>
             <SettingsTabButton
               label="AI 模型"
               icon="spark"
@@ -368,6 +374,7 @@ export function SettingsDialog({
               active={tab === "tutorials"}
               onClick={() => setTab("tutorials")}
             />
+            <SettingsTabButton label="软件更新" icon="refresh" active={tab==="updates"} onClick={()=>setTab("updates")}/>
             <SettingsTabButton
               label="资料库与关于"
               icon="library"
@@ -394,6 +401,10 @@ export function SettingsDialog({
             >
               {tab === "general" ? (
                 <GeneralSettings draft={draft} setDraft={setDraft} />
+              ) : tab==="shortcuts" ? (
+                <ShortcutSettings draft={draft} setDraft={setDraft}/>
+              ) : tab==="updates" && updates ? (
+                <SoftwareUpdate updates={updates} version={appVersion} draft={draft} setDraft={setDraft}/>
               ) : tab === "models" ? (
                 <ModelSettings
                   draft={draft}
@@ -484,9 +495,6 @@ function GeneralSettings({
         </label>
         <p>可以选择冰白、深海蓝，或跟随系统切换外观。</p>
       </div>
-      <VoiceShortcut settings={draft}
-        change={voiceKey => setDraft(current => ({ ...current, voiceKey }))}
-        changeEngine={voiceEngine => setDraft(current => ({ ...current, voiceEngine }))}/>
       <div className="form-group">
         <label>
           <span>读者身份</span>
@@ -830,7 +838,7 @@ function SettingsTabButton({
   onClick,
 }: {
   label: string;
-  icon: "settings" | "spark" | "library" | "book" | "shield";
+  icon: "settings" | "spark" | "library" | "book" | "shield" | "keyboard" | "refresh";
   active: boolean;
   onClick: () => void;
 }) {

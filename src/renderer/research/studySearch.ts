@@ -142,7 +142,7 @@ export async function findStudySources(
     fallbackStarted=true;
     progress("交叉检索 · " + query);
     try {
-      const alternatives = await limited(api.research.search(query), signal, 9_000);
+      const alternatives = await limited(api.research.search(query), signal, 12_000);
       completed = true;
       return alternatives.map(p => ({ ...p, via: "学术检索" }));
     } catch { signal.throwIfAborted(); }
@@ -163,8 +163,8 @@ export async function findStudySources(
     progress("检索文献 · " + query);
     try {
       const primary = api.literature.search({
-        query, mode: doiMode ? "doi" : "keyword", maxResults: 16, verifyDois: false,
-        sources: ["openalex", "crossref", "europepmc"], year: plan.year, sortBy: plan.sortBy,
+        query, mode: doiMode ? "doi" : "keyword", maxResults: 24, verifyDois: false,
+        sources: ["openalex", "europepmc", "arxiv", "pubmed", "crossref"], year: plan.year, sortBy: plan.sortBy,
       });
       let found;
       try {
@@ -188,7 +188,7 @@ export async function findStudySources(
       if (found.failedSources?.length) notices.push("部分来源没有响应，检索范围有限。");
     } catch {
       signal.throwIfAborted();
-      notices.push("PaperSearch 未及时返回，已尝试备用检索。");
+      notices.push("文献源未及时返回，已尝试备用检索。");
     }
   }
   const specific = /5-hydroxymethylfurfural/i.test(query) && /ABNO|copper/i.test(query);
@@ -206,7 +206,7 @@ export async function findStudySources(
     queries.push(broader);
     progress("未命中完整体系，补查底物氧化研究");
     try {
-      const related = await limited(api.research.search(broader), signal, 8_000);
+        const related = await limited(api.research.search(broader), signal, 12_000);
       completed = true;
       results.push(...related.map(p => ({ ...p, via: "扩展检索" })));
     } catch { signal.throwIfAborted(); }
@@ -234,7 +234,7 @@ export async function findStudySources(
   // Score the complete, merged pool, including project papers. Do not reserve the first
   // slots for local results or for any one reaction family.
   const ordered = rankStudySources(goal, query, uniqueSources([...sourcePapers, ...results]).filter(inYears));
-  const candidates = ordered.slice(0, 10);
+  const candidates = ordered.slice(0, 12);
   if (specific && candidates.length && !candidates.some(exact))
     notices.push("这些题录中未找到同时提及底物和指定催化体系的记录，只适合作为类比线索。");
   if (!candidates.some(s => !s.localId && s.via !== "本地文献清单")) notices.push(completed ? "本次在线检索未发现可列出的匹配题录。" : "在线检索未完成，无法据此判断是否有相关论文。");

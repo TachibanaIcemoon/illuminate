@@ -560,6 +560,8 @@ export async function executeLiteratureAgentTool(
     const request: LiteratureDownloadEnqueueRequest = {
       projectID: context.projectID,
       projectName: context.getCurrentProjects?.().find(project=>project.id===context.projectID)?.name,
+      previewFolderID:context.getCurrentProjects?.().find(project=>project.id===context.projectID)?.paperFolderIDs?.[0],
+      autoImportToPreview:true,
       items,
       includeSupplements:
         typeof call.arguments.includeSupplements === "boolean"

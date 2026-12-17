@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../app/shortcuts";
 import {
   forwardRef,
   useEffect,
@@ -230,17 +231,17 @@ export const FlatGraph = forwardRef<FlatGraphHandle, FlatGraphProps>(function Fl
   const handleKeyDown = (event: ReactKeyboardEvent<SVGSVGElement>): void => {
     const offset = event.shiftKey ? 64 : 28;
     const next = { ...activeViewRef.current };
-    if (event.key === "ArrowLeft") next.panX += offset;
-    else if (event.key === "ArrowRight") next.panX -= offset;
-    else if (event.key === "ArrowUp") next.panY += offset;
-    else if (event.key === "ArrowDown") next.panY -= offset;
-    else if (event.key === "+" || event.key === "=") {
+    if (shortcutMatches("graphLeft",event.nativeEvent)) next.panX += offset;
+    else if (shortcutMatches("graphRight",event.nativeEvent)) next.panX -= offset;
+    else if (shortcutMatches("graphUp",event.nativeEvent)) next.panY += offset;
+    else if (shortcutMatches("graphDown",event.nativeEvent)) next.panY -= offset;
+    else if (shortcutMatches("graphIn",event.nativeEvent)) {
       event.preventDefault();
       return updateScale(1.2);
-    } else if (event.key === "-") {
+    } else if (shortcutMatches("graphOut",event.nativeEvent)) {
       event.preventDefault();
       return updateScale(1 / 1.2);
-    } else if (event.key === "0") {
+    } else if (shortcutMatches("graphReset",event.nativeEvent)) {
       event.preventDefault();
       return commitView(fittedView);
     }

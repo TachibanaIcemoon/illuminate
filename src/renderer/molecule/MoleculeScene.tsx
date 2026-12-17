@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../app/shortcuts";
 import { useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type Ref } from "react";
 import {
   AmbientLight,
@@ -580,14 +581,14 @@ export function MoleculeScene({
       className={className}
       style={style}
       onKeyDown={(e) => {
-        if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
-        if (e.key === " " && onTogglePlay) {
+        if (shortcutMatches("play",e.nativeEvent) && onTogglePlay) {
           e.preventDefault();
           if (!e.repeat) onTogglePlay();
         }
-        if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && onStep) {
+        const back=shortcutMatches("previousFrame",e.nativeEvent);
+        if ((back || shortcutMatches("nextFrame",e.nativeEvent)) && onStep) {
           e.preventDefault();
-          onStep(e.key === "ArrowLeft" ? -1 : 1);
+          onStep(back ? -1 : 1);
         }
       }}
       data-atoms={frame.indices.length * frame.shifts.length}

@@ -1,0 +1,5 @@
+# SenseVoice local transcription
+
+illuminate uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.4 (Apache 2.0) and Microsoft ONNX Runtime (MIT). The model is the [2025-09-09 quantized SenseVoice model](https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html) converted by the sherpa-onnx project from [ASLP-lab / WSYue-ASR, SenseVoice_Small_Yue](https://huggingface.co/ASLP-lab/WSYue-ASR/tree/main/sensevoice_small_yue), based on [FunAudioLLM / SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) (Alibaba Group). See the corresponding license texts in this directory. The application uses the original converted weights and vocabulary without changes.
+
+Run `npm run speech:restore` before development if you need the local engine. To restore from a local official archive, use `npm run speech:restore -- path/to/archive.tar.bz2`. The archive and its two runtime files are verified against `manifest.json`. The model remains outside Git. No test recordings are included in the Windows release.

@@ -1,3 +1,4 @@
+import { runAgentGraph, type Outcome } from "../agentGraph";
 import { unifiedDataClient } from "../../data/unifiedDataClient";
 import { SkillRegistry, skillRegistry } from "../../skills/registry/SkillRegistry";
 import { SkillRuntime, skillRuntime } from "../../skills/runtime/SkillRuntime";
@@ -40,6 +41,7 @@ export interface CreateWorkflowTaskOptions {
   initialInputs?: Partial<Record<SpecialistAgentID, Record<string, unknown>>>;
   /** Whether to immediately start running after creating the plan (default: false). */
   autoRun?: boolean;
+  signal?: AbortSignal;
   ai?: OrchestratorAIAdapter;
 }
 
@@ -353,6 +355,7 @@ export class ExperimentOrchestrator {
   readonly dataClient: UnifiedSkillsIPC;
   readonly stepExecutor: AgentStepExecutor;
 
+  private readonly activeTasks = new Map<string, Promise<ResearchWorkflowTaskRecord>>();
   private readonly pausedTaskIds = new Set<string>();
   private readonly initialInputsByTask = new Map<
     string,
@@ -528,7 +531,7 @@ export class ExperimentOrchestrator {
 
     const saved = await this.persistTaskAndSyncExperiment(projectId, task);
     if (options.autoRun) {
-      return this.runTask(projectId, saved.taskId, { ai: options.ai });
+      return this.runTask(projectId, saved.taskId, { ai: options.ai, signal: options.signal });
     }
     return saved;
   }
@@ -541,190 +544,101 @@ export class ExperimentOrchestrator {
    * - `completed` (all steps completed and final conclusion synthesized).
    */
   async runTask(
-    projectId: string,
-    taskId: string,
-    options?: { ai?: OrchestratorAIAdapter },
+    projectId: string, taskId: string, options?: { ai?: OrchestratorAIAdapter; signal?: AbortSignal },
+  ): Promise<ResearchWorkflowTaskRecord> {
+    // Coalesce a double click or concurrent requests from chat and the workbench.
+    const key = JSON.stringify([projectId, taskId]);
+    const active = this.activeTasks.get(key);
+    if (active) return active;
+    const pending = this.dispatchTask(projectId, taskId, options);
+    this.activeTasks.set(key, pending);
+    try { return await pending; }
+    finally { this.activeTasks.delete(key); }
+  }
+
+  private async dispatchTask(
+    projectId: string, taskId: string, options?: { ai?: OrchestratorAIAdapter; signal?: AbortSignal },
   ): Promise<ResearchWorkflowTaskRecord> {
     this.pausedTaskIds.delete(taskId);
-    let snapshot = await this.dataClient.loadProjectSnapshot(projectId);
-    const found = snapshot.tasks.find((t) => t.taskId === taskId);
-    if (!found) {
-      throw new Error(`找不到研究工作流任务 (${taskId})。`);
-    }
-
-    let task: ResearchWorkflowTaskRecord = structuredClone(found);
-    if (task.status === "completed") {
-      return task;
-    }
-
-    // Find first non-completed step
-    const firstIncomplete = task.steps.findIndex((s) => s.status !== "completed");
-    if (firstIncomplete === -1) {
-      task.status = "completed";
-      task.currentStepIndex = Math.max(0, task.steps.length - 1);
+    const snapshot = await this.dataClient.loadProjectSnapshot(projectId);
+    const found = snapshot.tasks.find(t => t.taskId === taskId);
+    if (!found) throw new Error("找不到研究工作流任务 (" + taskId + ")。");
+    if (found.status === "completed") return found;
+    let task = structuredClone(found);
+    const persist = async () => {
       task.updatedAt = new Date().toISOString();
-      return this.persistTaskAndSyncExperiment(projectId, task);
-    }
-
-    task.currentStepIndex = firstIncomplete;
-
-    // If currently parked at waiting_approval on the active step, do not bypass human approval!
-    if (task.steps[firstIncomplete].status === "waiting_approval") {
-      task.status = "waiting_approval";
-      return this.persistTaskAndSyncExperiment(projectId, task);
-    }
-
-    task.status = "running";
-    task.updatedAt = new Date().toISOString();
-    task = await this.persistTaskAndSyncExperiment(projectId, task);
-
-    const seedMap = this.initialInputsByTask.get(taskId);
-
-    for (let i = firstIncomplete; i < task.steps.length; i++) {
-      if (this.pausedTaskIds.has(taskId)) {
-        task.status = "paused";
-        task.currentStepIndex = i;
-        if (task.steps[i].status === "running" || task.steps[i].status === "pending") {
-          task.steps[i] = { ...task.steps[i], status: "paused" };
-        }
-        task.updatedAt = new Date().toISOString();
-        return this.persistTaskAndSyncExperiment(projectId, task);
-      }
-
-      const step = task.steps[i];
-      if (step.status === "completed") continue;
-
-      snapshot = await this.dataClient.loadProjectSnapshot(projectId);
-      const completedUpstream = task.steps.slice(0, i).filter((s) => s.status === "completed");
-
-      const built = buildStructuredStepInput({
-        agentId: step.agentId,
-        goal: task.goal,
-        projectId,
-        experimentId: task.experimentId,
-        completedSteps: completedUpstream,
-        snapshot,
-        seedInput:
-          step.retryCount > 0
-            ? step.inputPayload
-            : { ...(seedMap?.[step.agentId] ?? {}), ...step.inputPayload },
-      });
-
-      // Re-merge fresh upstream structured handoff on top of initial template defaults while keeping user/retry overrides
-      const freshUpstream = buildStructuredStepInput({
-        agentId: step.agentId,
-        goal: task.goal,
-        projectId,
-        experimentId: task.experimentId,
-        completedSteps: completedUpstream,
-        snapshot,
-        seedInput: seedMap?.[step.agentId],
-      });
-      const effectiveInput =
-        step.retryCount > 0 ? { ...freshUpstream.payload, ...step.inputPayload } : freshUpstream.payload;
-
-      const stepStartedAt = new Date().toISOString();
-      task.currentStepIndex = i;
-      task.steps[i] = {
-        ...step,
-        skillId: built.skillId,
-        status: "running",
-        inputPayload: effectiveInput,
-        error: undefined,
-        startedAt: stepStartedAt,
-      };
-      task.updatedAt = stepStartedAt;
       task = await this.persistTaskAndSyncExperiment(projectId, task);
-
-      try {
-        const outcome = await this.stepExecutor.executeStep({
-          taskId: task.taskId,
-          stepId: step.stepId,
-          agentId: step.agentId,
-          skillId: built.skillId,
-          action: built.action,
-          inputPayload: effectiveInput,
-          projectId,
-          experimentId: task.experimentId,
-          ai: options?.ai,
-        });
-
-        // Re-check cooperative pause requested while step was executing
-        if (this.pausedTaskIds.has(taskId)) {
-          task.steps[i] = {
-            ...task.steps[i],
-            status: step.requiresApproval ? "waiting_approval" : "completed",
-            outputPayload: outcome.outputPayload,
-            outputSummary: outcome.outputSummary,
-            provenance: outcome.provenance,
-            finishedAt: step.requiresApproval ? undefined : outcome.finishedAt,
-          };
-          if (outcome.synthesisMarkdown) {
-            task.finalConclusionMarkdown = outcome.synthesisMarkdown;
-          }
-          const nextIdx = i + 1;
-          if (step.requiresApproval) {
-            task.status = "waiting_approval";
-            task.currentStepIndex = i;
-          } else if (nextIdx < task.steps.length) {
-            task.status = "paused";
-            task.currentStepIndex = nextIdx;
-            task.steps[nextIdx] = { ...task.steps[nextIdx], status: "paused" };
-          } else {
-            task.status = "completed";
-            task.currentStepIndex = i;
-          }
-          task.updatedAt = new Date().toISOString();
-          return this.persistTaskAndSyncExperiment(projectId, task);
-        }
-
-        if (step.requiresApproval && !step.approvedAt) {
-          task.steps[i] = {
-            ...task.steps[i],
-            status: "waiting_approval",
-            outputPayload: outcome.outputPayload,
-            outputSummary: `${outcome.outputSummary}（等待人工审核确认后继续下游流程）`,
-            provenance: outcome.provenance,
-          };
+    };
+    const paused = () => this.pausedTaskIds.has(taskId) || !!options?.signal?.aborted;
+    const park = async (index:number) => {
+      task.status = "paused";
+      task.currentStepIndex = index;
+      task.steps[index] = {...task.steps[index],status:"paused"};
+      await persist();
+    };
+    // The persisted scientific task is the sole checkpoint. Never replay an
+    // upstream step or a step with a result that is awaiting approval.
+    const first = task.steps.findIndex(s=>s.status !== "completed");
+    const seeds = this.initialInputsByTask.get(taskId);
+    await runAgentGraph(()=>({
+      path:"experiment", stages:task.steps.length, first:first<0?task.steps.length:first, maxTurns:1,
+      prepare: async i => {
+        const step = task.steps[i];
+        if (step.status === "completed") return "skip";
+        task.currentStepIndex = i;
+        if (step.status === "waiting_approval") {
           task.status = "waiting_approval";
-          task.currentStepIndex = i;
-          task.updatedAt = new Date().toISOString();
-          return this.persistTaskAndSyncExperiment(projectId, task);
+          await persist();
+          return "stop";
         }
-
-        task.steps[i] = {
-          ...task.steps[i],
-          status: "completed",
-          outputPayload: outcome.outputPayload,
-          outputSummary: outcome.outputSummary,
-          provenance: outcome.provenance,
-          finishedAt: outcome.finishedAt,
-        };
-        if (outcome.synthesisMarkdown) {
-          task.finalConclusionMarkdown = outcome.synthesisMarkdown;
-        }
-        task.updatedAt = outcome.finishedAt;
-        task = await this.persistTaskAndSyncExperiment(projectId, task);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const failedAt = new Date().toISOString();
-        task.steps[i] = {
-          ...task.steps[i],
-          status: "failed",
-          error: message,
-          finishedAt: failedAt,
-        };
+        if (paused()) { await park(i); return "stop"; }
+        const latest = await this.dataClient.loadProjectSnapshot(projectId);
+        const built = buildStructuredStepInput({
+          agentId:step.agentId, goal:task.goal, projectId, experimentId:task.experimentId,
+          completedSteps:task.steps.slice(0,i).filter(s=>s.status==="completed"), snapshot:latest,
+          seedInput:seeds?.[step.agentId],
+        });
+        const inputPayload = step.retryCount > 0 ? {...built.payload,...step.inputPayload} : built.payload;
+        task.status = "running";
+        task.steps[i] = {...step,skillId:built.skillId,status:"running",inputPayload,
+          error:undefined,startedAt:new Date().toISOString()};
+        await persist();
+        return {execute: async ():Promise<Outcome> => {
+          if (paused()) { await park(i); return "stop"; }
+          const outcome = await this.stepExecutor.executeStep({
+            taskId:task.taskId,stepId:step.stepId,agentId:step.agentId,
+            skillId:built.skillId,action:built.action,inputPayload,
+            projectId,experimentId:task.experimentId,ai:options?.ai,
+          });
+          const review = step.requiresApproval && !step.approvedAt;
+          task.steps[i] = {
+            ...task.steps[i], status:review?"waiting_approval":"completed",
+            outputPayload:outcome.outputPayload,provenance:outcome.provenance,
+            outputSummary:outcome.outputSummary+(review?"（等待人工审核确认后继续下游流程）":""),
+            finishedAt:review?undefined:outcome.finishedAt,
+          };
+          if (outcome.synthesisMarkdown) task.finalConclusionMarkdown = outcome.synthesisMarkdown;
+          if (review) task.status = "waiting_approval";
+          await persist();
+          return review?"stop":"next";
+        }};
+      },
+      failed: async (error,i) => {
         task.status = "failed";
         task.currentStepIndex = i;
-        task.updatedAt = failedAt;
-        return this.persistTaskAndSyncExperiment(projectId, task);
-      }
-    }
-
-    task.status = "completed";
-    task.currentStepIndex = Math.max(0, task.steps.length - 1);
-    task.updatedAt = new Date().toISOString();
-    return this.persistTaskAndSyncExperiment(projectId, task);
+        task.steps[i] = {...task.steps[i],status:"failed",finishedAt:new Date().toISOString(),
+          error:error instanceof Error?error.message:String(error)};
+        await persist();
+        return "stop";
+      },
+      finish: async () => {
+        task.status = "completed";
+        task.currentStepIndex = Math.max(0,task.steps.length-1);
+        await persist();
+        this.initialInputsByTask.delete(taskId);
+      },
+    }));
+    return task;
   }
 
   /**
@@ -799,7 +713,7 @@ export class ExperimentOrchestrator {
       ? task.steps.findIndex((s) => s.stepId === stepId)
       : task.steps.findIndex((s) => s.status === "waiting_approval");
 
-    if (targetIdx === -1) {
+    if (targetIdx === -1 || task.steps[targetIdx].status !== "waiting_approval" || targetIdx !== task.currentStepIndex) {
       throw new Error("当前没有处于待人工审核（Waiting for Approval）状态的步骤。");
     }
 
@@ -883,7 +797,7 @@ export class ExperimentOrchestrator {
       ? task.steps.findIndex((s) => s.stepId === options.stepId)
       : task.steps.findIndex((s) => s.status === "failed");
 
-    if (failedIdx === -1) {
+    if (failedIdx === -1 || task.steps[failedIdx].status !== "failed" || failedIdx !== task.currentStepIndex) {
       throw new Error("该工作流中没有处于失败（Failed）状态的步骤。");
     }
 

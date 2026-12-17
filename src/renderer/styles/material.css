@@ -14,14 +14,15 @@
 }
 .rail-divider[hidden] {display:none;}
 .rail-divider::after {
-  content:"";height:42px;width:3px;border-radius:4px;opacity:0;background:var(--muted);
-  transform:translateX(var(--drag-x,0px));pointer-events:none;
+  content:""; pointer-events:none;
+  width:3px; height:42px; border-radius:999px;
+  background:var(--muted); opacity:0; transform:scaleY(.55);
 }
-.rail-divider:hover::after {opacity:.42;}
-.rail-divider:focus-visible::after,.rail-divider[data-drag]::after {
-  background:var(--system-blue);opacity:.84;
+.rail-divider:hover::after {opacity:.46; transform:scaleY(.78);}
+.rail-divider:focus-visible:not([data-pointer-focus])::after,
+.rail-divider[data-drag]::after {
+  background:var(--system-blue); opacity:.76; transform:scaleY(1);
 }
-.rail-divider[data-drag]::after {height:calc(100% - 36px);box-shadow:0 0 0 2px var(--glass-rim);}
 .rail-divider:focus-visible {outline:none;}
 .app-root dialog.library-dialog :is(input:not([type=checkbox],[type=radio]),select,.button) {border-radius:11px;}
 .app-root dialog.library-dialog input:not([type=checkbox],[type=radio]):focus-visible {
@@ -68,8 +69,7 @@
   .projects-workspace .project-local-folder-actions {flex-wrap:wrap;}
 }
 .illuminate-shell:has(> .rail-divider[data-drag]) {user-select:none;cursor:col-resize;}
-/* During explicit sizing, and with a plot/reader mounted, commit the grid
-   geometry once. The panel contents still have their own entrance motion. */
+/* Keep direct manipulation in sync with the pointer, without easing the grid. */
 .illuminate-shell:not([data-page="research"]),
 .illuminate-shell:has(> .rail-divider[data-drag]),
 .illuminate-shell[data-rail-resize] {transition-property:none;}
@@ -148,7 +148,9 @@
   .app-root :is(.window-toolbar,.illuminate-shell) [data-light=true]::after {opacity:1;}
 }
 @media(prefers-reduced-motion:no-preference) {
-  .rail-divider::after {transition:height .2s var(--glass-ease),opacity .14s;}
+  .rail-divider::after {
+    transition:opacity .14s ease-out, transform .18s var(--glass-ease), background-color .14s ease-out;
+  }
   .window-chat-project > :is(button,label) {transition:background-color .15s,color .15s,transform .2s var(--ease-pop);}
   .window-chat-project>button:active {transform:scale(.93);}
   .app-root :is(.sidebar-new-conversation>button,.rail-view,.conversation-shortcuts button,.window-toolbar-controls,
@@ -161,5 +163,7 @@
   @keyframes quick-entry {from{opacity:0;transform:translateY(6px) scale(.985);}}
 }
 @media (forced-colors:active){
-  .rail-divider:focus-visible,.rail-view button[aria-pressed=true],.rail-chat[data-active=true] {outline:2px solid Highlight;}
+  .rail-divider::after {forced-color-adjust:none;background:CanvasText;}
+  .rail-divider:is(:focus-visible:not([data-pointer-focus]),[data-drag])::after {background:Highlight;opacity:1;}
+  .rail-view button[aria-pressed=true],.rail-chat[data-active=true] {outline:2px solid Highlight;}
 }

@@ -28,12 +28,12 @@ const synthesis = z.object({
   summary: line,
   steps: z.array(line).max(8),
   pending: z.array(line).max(5),
-  findings: z.array(z.object({ source: z.number().int().positive(), text: line })).max(10).default([]),
+  findings: z.array(z.object({ source: z.number().int().positive(), text: line })).max(12).default([]),
   ranking: z.array(z.object({
     source: z.number().int().positive(),
     relevance: z.enum(["direct", "related", "background"]),
     reason: z.string().trim().min(1).max(130),
-  })).max(10).optional().catch(undefined),
+  })).max(12).optional().catch(undefined),
   proposal: z.object({
     baseline: line, controls: line, readout: line, decision: line,
     bounds: z.string().trim().max(130).optional(),

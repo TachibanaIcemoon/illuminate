@@ -75,6 +75,7 @@ export function StudyPapers({ study, destination, writable, expanded, onOpenPape
       const added = await api.enqueueDownload({...paperDownloadRequest(sources, publicOnly ?? selected,
         publicOnly ? false : supplements, publicOnly ? false : afterLogin||institution),
         projectID:destination.projectID,projectName:destination.projectName,
+        previewFolderID:destination.previewFolderID,autoImportToPreview:true,
         useCampus:!publicOnly&&(afterLogin||campus.usable&&institution)});
       if (!added.length) throw new Error("未创建下载任务，请检查来源和下载设置。");
       setTasks(previous => [...added,...previous.filter(p=>!added.some(t=>t.taskId===p.taskId))]);
@@ -134,10 +135,15 @@ export function StudyPapers({ study, destination, writable, expanded, onOpenPape
         <b>{i+1}</b><span>{s.title}</span><small>{s.year??""}</small><Icon name="chevron" size={12}/></button>)}
     </div>}
     <details className="study-sources" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><Icon name="library" size={16} />候选文献 · {sources.length} 篇
-      <small>{sources.length ? "按相关性排序" : "暂无匹配"}</small><Icon name="chevron" size={14} />
+    <summary>
+      <Icon name="library" size={16} />
+      <span className="study-source-heading">
+        <span className="study-source-title">候选文献 <span className="study-source-count">{sources.length} 篇</span></span>
+        <small>{sources.length ? "按相关性排序" : "暂无匹配"}</small>
+      </span>
+      <Icon name="chevron" size={16} />
     </summary>
-    {query && <p className="study-query">检索词　{query}</p>}
+    {query && <p className="study-query"><span>检索词</span><span>{query}</span></p>}
     {!!sources.length && study.kind!=="search" && <small>相关性依据题名和可用的摘要。具体条件需回查正文。</small>}
     {canDownload && sources.some(downloadItem) && <div className="paper-queue">
       <button type="button" className="button secondary-button compact-button" onClick={() => void queue()} disabled={busy || !selected.length}>

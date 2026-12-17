@@ -1,3 +1,5 @@
+import { UpdateButton } from "./SoftwareUpdate";
+import type { UpdateStatus } from "../../shared/softwareUpdate";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import {
   anonymizePath,
@@ -19,6 +21,8 @@ import { Icon } from "./Icon";
 import { WORKSPACE_TITLES, type WorkspaceID } from "./libraryState";
 
 export interface SidebarProps {
+  updateState?:UpdateStatus;
+  onOpenUpdates?():void;
   workspace: WorkspaceID;
   compact: boolean;
   activeFolderID?: string;
@@ -55,6 +59,7 @@ export interface SidebarProps {
 }
 
 export function Sidebar({
+  updateState,onOpenUpdates,
   workspace,
   compact,
   activeFolderID,
@@ -211,13 +216,13 @@ export function Sidebar({
           type="button"
           className="button primary-button"
           aria-label="新对话"
-          title="新对话（Ctrl+N）"
+          title="新对话"
           disabled={!projectsReady}
           onClick={() => onNewConversation()}
         >
           <Icon name="compose" size={17} />
           <span className="nav-label">新对话</span>
-          <kbd className="nav-label">Ctrl+N</kbd>
+
         </button>
       </div>
       {isPreview && <div className="preview-badge">浏览器预览</div>}
@@ -225,10 +230,10 @@ export function Sidebar({
       <nav className="sidebar-navigation" onKeyDown={handleNavigationKeys} aria-label="侧栏">
         <div className="sidebar-find">
           <button type="button" className="sidebar-nav-item" aria-label="搜索对话和工具"
-            title="搜索对话和工具 (Ctrl+K)" onClick={onQuickFind}>
+            title="搜索对话和工具" onClick={onQuickFind}>
             <Icon name="search" size={17} />
             <span className="nav-label">搜索</span>
-            <kbd className="nav-label">Ctrl+K</kbd>
+
           </button>
           <button type="button" ref={trigger} className="sidebar-nav-item toolbox-trigger"
             aria-label={toolboxOpen ? "收起工具箱" : "打开工具箱"} title={compact ? "工具箱" : undefined}
@@ -266,13 +271,14 @@ export function Sidebar({
           type="button"
           className="sidebar-nav-item"
           onClick={onOpenSettings}
-          title="设置（Ctrl+,）"
+          title="设置"
           aria-label="设置"
         >
           <Icon name="settings" />
           <span className="nav-label">设置</span>
-          <kbd className="nav-label">Ctrl+,</kbd>
+
         </button>
+        {onOpenUpdates && <UpdateButton state={updateState} open={onOpenUpdates} compact={compact}/>}
       </div>
     </aside>
   );

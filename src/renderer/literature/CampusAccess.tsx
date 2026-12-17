@@ -4,16 +4,18 @@ import type { CampusProfile, CampusStatus, LiteratureAPI } from "../../shared/li
 import { FUDAN_WEBVPN } from "../../shared/literature/fudan";
 import { Icon } from "../components/Icon";
 import "./campus.css";
+import { portalChoices } from "./portals";
 
 export interface PaperProject {
   projectID:string;
   projectName?:string;
   local?:boolean;
+  previewFolderID?:string;
+  openProject?:(id:string)=>void;
 }
 
 const portals = [
-  {name:"CARSI 高校统一认证", url:"https://ds.carsi.edu.cn/"},
-  {name:"复旦大学 · 统一认证（UIS）", url:FUDAN_WEBVPN},
+  ...portalChoices.map(s=>({name:s.title,url:s.portal})),
   {name:"复旦大学 · 图书馆",url:"https://library.fudan.edu.cn/15/list.htm"},
 ];
 const eventName="illuminate:campus-session";
@@ -138,13 +140,26 @@ export function CampusLogin({campus,compact=false,doi,onSignedIn,label}:{
   </>;
 }
 
-export function CampusBar({campus,project}: {campus:CampusController; project:PaperProject}) {
+export function CampusBar({campus,project,choices,choose,create,autoImport,toggleImport,saving}: {
+  campus:CampusController; project:PaperProject;
+  choices?:readonly {id:string;name:string}[];choose?:(id:string)=>void;create?:()=>void;
+  autoImport?:boolean;toggleImport?:(enabled:boolean)=>void;saving?:boolean;
+}) {
   return <section className="campus-bar" aria-label="学校访问与下载位置">
     <div className="campus-location">
-      <span className="campus-symbol"><Icon name="folder" size={17}/></span>
-      <div><small>下载至{project.local?"工作文件夹":"项目目录"}</small>
-        <strong>{anonymizeText(project.projectName||"默认工作区")} / 论文</strong></div>
+      <button className="campus-symbol" aria-label="打开目标项目" title="打开目标项目" type="button"
+        disabled={!project.openProject} onClick={()=>project.openProject?.(project.projectID)}><Icon name="folder" size={17}/></button>
+      <div><small>下载至{project.local?"工作文件夹":"项目目录"} / 论文</small>
+        {choices?.length&&choose?<select className="campus-project-select" aria-label="论文下载目标项目"
+          value={project.projectID} onChange={e=>choose(e.currentTarget.value)}>
+          {choices.map(p=><option key={p.id} value={p.id}>{anonymizeText(p.name)}</option>)}
+        </select>:<strong>{anonymizeText(project.projectName||"默认工作区")} / 论文</strong>}
+      </div>
+      {create&&<button type="button" className="icon-button" aria-label="新建下载项目" title="创建项目" onClick={create}><Icon name="plus" size={15}/></button>}
     </div>
+    {toggleImport&&<label className="campus-reading" title="下载后自动加入论文阅读库，按项目关联文献文件夹">
+      <input type="checkbox" disabled={saving} checked={!!autoImport} onChange={e=>toggleImport(e.currentTarget.checked)}/>同步到阅读库
+    </label>}
     <div className="campus-identity" data-connected={campus.connected}>
       {campus.usable ? <label><input type="checkbox" checked={campus.enabled} onChange={e=>campus.setEnabled(e.currentTarget.checked)}/>
         {campus.connected?"使用学校会话":campus.status?.account?.requiresUISBinding?"使用统一认证":"使用保存的学校账号"}</label>:<span>{campus.busy?"等待完成登录":"公开全文"}</span>}

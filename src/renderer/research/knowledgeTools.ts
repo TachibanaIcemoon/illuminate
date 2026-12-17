@@ -23,12 +23,15 @@ export function localKnowledgeRequest(topic: string): ResearchToolCall | undefin
   if (expand) return tool("citation_expand", { paper: expand[1], localOnly });
   const compare = /^(比较|对比|路径|关联|compare|path)\s*([\s\S]*)$/iu.exec(input);
   if (compare) {
-    const argumentsText = compare[2].trim();
+    // In prose the relationship follows the second DOI. Keep both IDs clean.
+    const pathSuffix = /\s*的(?:引文|引用|关联)路径[。！？?]?\s*$/u;
+    const paths = pathSuffix.test(compare[2]);
+    const argumentsText = compare[2].replace(pathSuffix,"").trim();
     const delimiter = /[|｜]/u.test(argumentsText) ? /\s*[|｜]\s*/u : /\s+(?:vs\.?|与|和)\s+|\s*→\s*/iu;
     const pair = argumentsText.split(delimiter).map((value) => value.trim());
     if (pair.length !== 2 || !pair[0] || !pair[1]) return;
     return tool("citation_compare", {
-      from: pair[0], to: pair[1], localOnly, view: /^(路径|关联|path)$/iu.test(compare[1]) ? "paths" : "compare",
+      from: pair[0], to: pair[1], localOnly, view: paths || /^(路径|关联|path)$/iu.test(compare[1]) ? "paths" : "compare",
     });
   }
   if (/^(?:当前论文|当前资料)$/u.test(input)) return tool("citation_expand", { localOnly });

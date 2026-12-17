@@ -14,6 +14,7 @@ import type {
   UnifiedLiteratureRecord,
 } from "../../shared/literature/types";
 import type { Paper } from "../../shared/models";
+import { FEDERATED_SOURCES } from "../../shared/literature/types";
 import { Icon } from "../components/Icon";
 import { MarkdownText } from "../components/MarkdownText";
 import {
@@ -28,6 +29,8 @@ import {
 } from "./deepseekPlanner";
 
 export interface SearchTabProps {
+  active: boolean;
+  targetProjectName?:string;
   api?: LiteratureAPI;
   ai?: LiteratureAIAdapter;
   environment?: PaperSearchEnvironmentStatus;
@@ -92,7 +95,25 @@ const SEARCH_MODES: ReadonlyArray<{
   },
 ];
 
+const doiLimit = 100;
+
+function verificationNotice(total: number, result: LiteratureDoiVerifyResponse) {
+  const checked = result.found.filter(p => p.verified?.doiVerified && !p.verified.doubtful).length;
+  const missing = result.notFound.length;
+  const skipped = Math.max(0, total - doiLimit);
+  const incomplete = Math.max(result.lookupFailed.length, total - checked - missing - skipped);
+  const message = [
+    `DOI 已核验 ${checked} 条`,
+    missing && `未查到 ${missing} 条`,
+    incomplete && `暂未完成 ${incomplete} 条`,
+    skipped && `还有 ${skipped} 条未提交，请分批核验`,
+  ].filter(Boolean).join(" · ");
+  return {message, partial: Boolean(missing || incomplete || skipped)};
+}
+
 export function SearchTab({
+  active,
+  targetProjectName,
   api,
   ai,
   environment,
@@ -125,6 +146,9 @@ export function SearchTab({
       ? [...environment.adapterSettings.defaultSources]
       : [...DEFAULT_OPEN_SOURCES],
   );
+  const native = !environment?.installed || environment.adapterSettings.catalogMode === "federated";
+  const [nativeSources, setNativeSources] = useState<string[]>([...FEDERATED_SOURCES]);
+  const activeSources = native ? nativeSources : selectedSources;
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -144,7 +168,7 @@ export function SearchTab({
   const [verifying, setVerifying] = useState(false);
   const [synthesizing, setSynthesizing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>();
-  const [statusNotice, setStatusNotice] = useState<string>();
+  const [statusNotice, setStatusNotice] = useState<ReturnType<typeof verificationNotice>>();
   const [lastResponse, setLastResponse] = useState<LiteratureSearchResponse>();
   const [lastVerifyResult, setLastVerifyResult] = useState<LiteratureDoiVerifyResponse>();
   const [activePlan, setActivePlan] = useState<LiteratureQueryPlan>();
@@ -218,14 +242,12 @@ export function SearchTab({
           ),
         );
         if (splitDois.length > 1) {
-          const verified = await api.verifyDois(splitDois);
+          const verified = await api.verifyDois(splitDois.slice(0, doiLimit));
+          setLastResponse(undefined);
           setLastVerifyResult(verified);
+          setSelectedIds(new Set());
           onRecordsMerged(verified.found);
-          setStatusNotice(
-            `DOI 批量核验完成：成功核验 ${verified.found.length} 篇` +
-              (verified.notFound.length ? `，未找到 ${verified.notFound.length} 个` : "") +
-              (verified.lookupFailed.length ? `，查询异常 ${verified.lookupFailed.length} 个` : ""),
-          );
+          setStatusNotice(verificationNotice(splitDois.length, verified));
           return;
         }
       }
@@ -239,8 +261,8 @@ export function SearchTab({
         override?.sources ??
         (activeMode === "cnki"
           ? ["cnki"]
-          : selectedSources.length > 0
-            ? selectedSources
+          : activeSources.length > 0
+            ? activeSources
             : [...DEFAULT_OPEN_SOURCES]);
 
       if (activeMode === "natural") {
@@ -280,6 +302,11 @@ export function SearchTab({
         }
       }
 
+      if (native && activeMode !== "cnki") {
+        const available = override?.sources ? [...FEDERATED_SOURCES] : nativeSources;
+        const requested = available.filter(s => effectiveSources.includes(s));
+        effectiveSources = requested.length ? requested : available;
+      }
       const response = await api.search({
         query: effectiveQuery,
         mode: activeMode,
@@ -327,6 +354,7 @@ export function SearchTab({
 
   // Merge latest shared records snapshot into current search results so download/Preview state stays live
   const baseResults = useMemo(() => {
+    if (!active) return [];
     const byId = new Map(records.map((r) => [r.id, r]));
     const byDoi = new Map<string, UnifiedLiteratureRecord>();
     for (const rec of records) {
@@ -346,7 +374,7 @@ export function SearchTab({
       const norm = normalizeLiteratureDoi(item.doi);
       return (norm && byDoi.get(norm)) || item;
     });
-  }, [lastResponse, lastVerifyResult, records]);
+  }, [active, lastResponse, lastVerifyResult, records]);
 
   const displayedRecords = useMemo(() => {
     let list = [...baseResults];
@@ -400,6 +428,12 @@ export function SearchTab({
   ]);
 
   const toggleSource = (id: string) => {
+    if (native) {
+      setNativeSources(prev => prev.includes(id)
+        ? prev.length > 1 ? prev.filter(s => s !== id) : prev
+        : [...prev, id]);
+      return;
+    }
     setSelectedSources((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
@@ -421,23 +455,19 @@ export function SearchTab({
 
   const handleBatchVerifyDois = async () => {
     if (!api) return;
-    const targets = (selectedRecords.length > 0 ? selectedRecords : displayedRecords)
-      .map((r) => r.doi)
-      .filter(Boolean)
-      .slice(0, 25);
+    const rows = selectedRecords.length > 0 ? selectedRecords : displayedRecords;
+    const targets = [...new Set(rows.map(r => normalizeLiteratureDoi(r.doi)).filter(Boolean))];
     if (targets.length === 0) {
       setErrorMessage("当前选中或显示的文献中没有可核验的 DOI。");
       return;
     }
     setVerifying(true);
     setErrorMessage(undefined);
+    setStatusNotice(undefined);
     try {
-      const res = await api.verifyDois(targets);
+      const res = await api.verifyDois(targets.slice(0, doiLimit));
       onRecordsMerged(res.found);
-      setStatusNotice(
-        `已完成 ${targets.length} 条 DOI 权威核验：确认有效 ${res.found.length} 条` +
-          (res.notFound.length ? `，未注册/无效 ${res.notFound.length} 条` : ""),
-      );
+      setStatusNotice(verificationNotice(targets.length, res));
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
@@ -465,6 +495,7 @@ export function SearchTab({
     }
   };
 
+  if (!active) return null;
   const currentModeConfig =
     SEARCH_MODES.find((item) => item.id === mode) ?? SEARCH_MODES[0];
 
@@ -489,7 +520,7 @@ export function SearchTab({
               onClick={() => setSourcesExpanded((v) => !v)}
             >
               <Icon name="library" size={14} />
-              检索源 · {selectedSources.length || "默认"}
+            检索源 · {activeSources.length || "默认"}
               <Icon name="chevron" size={12} />
             </button>
           )}
@@ -630,11 +661,11 @@ export function SearchTab({
                 <button
                   type="button"
                   className="lit-btn lit-btn-sm"
-                  onClick={() => setSelectedSources([...DEFAULT_OPEN_SOURCES])}
+                  onClick={() => native ? setNativeSources([...FEDERATED_SOURCES]) : setSelectedSources([...DEFAULT_OPEN_SOURCES])}
                 >
-                  推荐核心源
+                  {native ? "选择全部" : "推荐核心源"}
                 </button>
-                <button
+                {!native && <><button
                   type="button"
                   className="lit-btn lit-btn-sm"
                   onClick={() =>
@@ -655,14 +686,14 @@ export function SearchTab({
                   }
                 >
                   预印本库
-                </button>
+                </button></>}
               </div>
             </div>
             <div className="lit-chip-row">
               {LITERATURE_SOURCE_CATALOG.filter(
-                (src) => src.id !== "cnki",
+                (src) => src.id !== "cnki" && (!native || FEDERATED_SOURCES.some(s => s === src.id)),
               ).map((src) => {
-                const isSelected = selectedSources.includes(src.id);
+                const isSelected = activeSources.includes(src.id);
                 const keyReady = isSourceKeyReady(src.id, src.apiKeyName);
                 return (
                   <button
@@ -675,7 +706,7 @@ export function SearchTab({
                     onClick={() => toggleSource(src.id)}
                   >
                     <span>{src.label}</span>
-                    {src.requiresApiKey && (
+                    {!native && src.requiresApiKey && (
                       <span className="lit-key-tag" data-ok={keyReady || undefined}>
                         {keyReady ? "Key就绪" : "需配置 Key"}
                       </span>
@@ -760,7 +791,10 @@ export function SearchTab({
                   setMode(entry.mode);
                   setQueryInput(entry.query);
                   if (entry.sources.length > 0 && entry.mode !== "cnki") {
-                    setSelectedSources(entry.sources);
+                      if (native) {
+                        const sources = FEDERATED_SOURCES.filter(s => entry.sources.includes(s));
+                        setNativeSources(sources.length ? sources : [...FEDERATED_SOURCES]);
+                      } else setSelectedSources(entry.sources);
                   }
                   void executeSearch({
                     rawQuery: entry.query,
@@ -845,10 +879,10 @@ export function SearchTab({
       )}
 
       {statusNotice && (
-        <div className="lit-banner" data-tone="success" role="status">
+        <div className="lit-banner" data-tone={statusNotice.partial ? "warning" : "success"} role="status">
           <div className="lit-banner-copy">
-            <Icon name="check" size={16} />
-            <span>{scrub(statusNotice)}</span>
+            <Icon name={statusNotice.partial ? "warning" : "check"} size={16} />
+            <span>{statusNotice.message}</span>
           </div>
         </div>
       )}
@@ -867,13 +901,13 @@ export function SearchTab({
                 : ""}
             </span>
           </div>
-          <button
+          {!native && <button
             type="button"
             className="lit-btn lit-btn-sm"
             onClick={() => onJumpToSettings("api-keys")}
           >
             检查数据源与 Key
-          </button>
+          </button>}
         </div>
       )}
 
@@ -928,7 +962,8 @@ export function SearchTab({
             }}
           >
             <Icon name="import" size={13} />
-            {selectedRecords.length>0?"下载所选 ("+selectedRecords.length+")":"下载前 "+Math.min(10,displayedRecords.length)+" 篇"}
+              {selectedRecords.length>0?"下载所选 "+selectedRecords.length+" 篇":"下载前 "+Math.min(10,displayedRecords.length)+" 篇"}
+              {targetProjectName&&<span className="lit-batch-project" title={scrub(targetProjectName)}>至「{scrub(targetProjectName)}」</span>}
           </button>
 
           <button

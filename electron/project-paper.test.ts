@@ -29,7 +29,8 @@ async function fixture() {
   const campus:CampusGateway={state:()=>({profile:defaultCampus,phase:"ready"}),dispose:vi.fn(),
     download:vi.fn(async()=>({bytes,host:"example.edu"}))};
   const adapter={dispose:vi.fn(),downloadSinglePaper:vi.fn(),verifyDois:vi.fn()};
-  const store=new LiteratureStore(root,new LibraryStore(root),adapter as unknown as PaperSearchAdapter,campus);
+  const library=new LibraryStore(root);
+  const store=new LiteratureStore(root,library,adapter as unknown as PaperSearchAdapter,campus);
   stores.push(store);
   const add=(projectID:string, suffix:string)=>store.enqueueDownload({projectID,projectName:"Sample",useCampus:true,
     items:[{doi:"10.9999/"+suffix,title:"QA "+suffix}],includeSupplements:false});
@@ -41,10 +42,42 @@ async function fixture() {
     },{timeout:4000,interval:15});
     return (await store.listDownloads()).find(t=>t.taskId===id)!;
   };
-  return {root,bytes,project,local,campus,adapter,store,add,wait};
+  return {root,bytes,project,local,campus,adapter,store,library,add,wait};
 }
 
 describe("project-specific PDF storage",()=>{
+  it("links downloaded PDFs to a project once without overwriting an edited title",async()=>{
+    const {library,store}=await fixture();
+    const archive=async(suffix:string)=>{
+      const [job]=await store.enqueueDownload({projectID:"alpha",projectName:"Sample",useCampus:true,
+        items:[{doi:"10.9999/"+suffix,title:"QA "+suffix}],autoImportToPreview:true,includeSupplements:false});
+      return vi.waitFor(async()=>{
+        const task=(await store.listDownloads()).find(t=>t.taskId===job.taskId)!;
+        expect(task.previewIssue).toBeUndefined();
+        expect(task.previewPaperID).toBeTruthy();
+        return task;
+      },{timeout:4000,interval:25});
+    };
+    const first=await archive("one");
+    const data=await library.load();
+    expect(first.projectReadingFolder).toBeTruthy();
+    expect(data.folders.find(f=>f.id===first.projectReadingFolder)?.name).toBe("Sample · 文献");
+    expect(data.papers[0].folderID).toBe(first.projectReadingFolder);
+    data.papers[0].title="Edited by user";
+    await library.save(data);
+    const again=await archive("two");
+    expect(again.previewPaperID).toBe(first.previewPaperID);
+    expect((await library.load()).papers.map(p=>p.title)).toEqual(["Edited by user"]);
+  });
+  it("can save only the project PDF when reader sync is off",async()=>{
+    const {store,library,wait}=await fixture();
+    await store.saveAdapterSettings({autoImportToPreview:false});
+    const [job]=await store.enqueueDownload({projectID:"alpha",useCampus:true,
+      items:[{doi:"10.9999/nosync"}],autoImportToPreview:true,includeSupplements:false});
+    expect(job.autoImportToPreview).toBeFalsy();
+    expect((await wait(job.taskId)).status).toBe("succeeded");
+    expect((await library.load()).papers).toHaveLength(0);
+  });
   it("signs in once for the list and rechecks the project folder before starting",async()=>{
     const {project,campus,local,store,wait}=await fixture();
     const account={loginPage:"https://example.edu/login",profile:defaultCampus,

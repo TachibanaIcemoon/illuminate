@@ -98,6 +98,10 @@ export function latestStudy(messages: readonly ResearchMessage[]): StudyRecord |
 /** Keep general questions, attached documents and explicit specialist commands on their own routes. */
 export function studyRequest(topic: string, conversation: Pick<ResearchConversation, "context" | "messages">, skill?: string): StudyRequest | undefined {
   if (skill && skill !== "experiment" && skill !== "literature" && skill !== "design") return;
+  // A project name can contain "design" or "study". Do not mistake an
+  // explicit operation on a legacy project for a new experimental brief.
+  if (!skill && /^(?:请|帮我|请帮我)?(?:新建|创建|查看|列出|打开|读取|导入|载入|切换到).{0,110}反应项目/.test(topic)
+      && !/并(?:且)?(?:帮我)?(?:研究|设计|安排|规划|检索)/.test(topic)) return;
   if (/(?:加样表|分装表|移液表|SOP|正交设计|拉丁超立方|Latin.hypercube|均匀设计|Box.Behnken|中心复合|Sobol|Plackett)/i.test(topic) &&
       !/查.*文献|检索|调研/.test(topic)) return;
   if (!topic.trim() || /^(?:翻译|改写|润色|解释一下|怎么使用|如何使用|帮我画|画出|translate|rewrite)/i.test(topic)) return;

@@ -5,10 +5,10 @@ import { anonymizeText } from "../../shared/anonymize";
 import { Icon } from "../components/Icon";
 import { notifyCampusChanged } from "./CampusAccess";
 import "./campus-account.css";
+import { portalChoices } from "./portals";
 
 const schools=[
-  {id:"fudan",title:"复旦大学 · 统一认证（UIS）",portal:FUDAN_WEBVPN,login:FUDAN_UIS_LOGIN},
-  {id:"carsi",title:"CARSI · 选择学校",portal:"https://ds.carsi.edu.cn/",login:""},
+  ...portalChoices,
   {id:"custom",title:"其他学校或图书馆",portal:"",login:""},
 ];
 
@@ -49,7 +49,7 @@ export default function CampusAccountPanel({close}:{close:()=>void}){
     if(secret.current)secret.current.value="";
   };
   const preset=(id:string)=>{
-    const s=schools.find(item=>item.id===id)??schools[2];
+    const s=schools.find(item=>item.id===id)??schools[schools.length-1];
     setSchool(s.id);setPortal(s.portal);setLogin(s.login);setResolver("");setAdvanced(false);
     setQuickJump(id==="fudan");
     setSubmit(id!=="fudan");

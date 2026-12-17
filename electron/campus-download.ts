@@ -133,6 +133,27 @@ export function pdfLinks(html:string, page:URL, doi:string):URL[] {
 export interface CampusReply { status:number; location?:string; contentType:string; bytes:Uint8Array }
 export type CampusRead=(url:URL,signal:AbortSignal)=>Promise<CampusReply>;
 
+/** Common publisher formats, restricted to the publisher which served this
+ * exact DOI. A login page, access denial or rate limit is always terminal. */
+export function publisherPdf(page:URL, value:string):URL|undefined {
+  const doi=cleanDisplayDoi(value);
+  if(!/^10\.\d{4,9}\/[a-z0-9.()_+:/;-]{1,320}$/i.test(doi) || page.port ||
+     page.protocol!=="https:" || page.username || page.password ||
+     doi.split("/").some(part=>["",".",".."].includes(part)))return;
+  const suffix=doi.slice(doi.indexOf("/")+1);
+  const host=page.hostname;
+  let path:string;
+  if(host==="www.nature.com"&&/^10\.1038\/[a-z0-9._-]+$/i.test(doi))path="/articles/"+suffix+".pdf";
+  else if(host==="link.springer.com"&&/^10\.1007\//i.test(doi))path="/content/pdf/"+doi+".pdf";
+  else if(host==="pubs.acs.org"&&/^10\.1021\//i.test(doi))path="/doi/pdf/"+doi;
+  else if(host==="onlinelibrary.wiley.com"&&/^10\.1002\//i.test(doi))path="/doi/pdfdirect/"+doi;
+  else if(host==="www.science.org"&&/^10\.1126\//i.test(doi))path="/doi/pdf/"+doi;
+  else if(host==="www.tandfonline.com"&&/^10\.1080\//i.test(doi))path="/doi/pdf/"+doi;
+  else if(host==="journals.aps.org"&&/^10\.1103\/[a-z]+\./i.test(doi))path="/"+suffix.split(".")[0].toLowerCase()+"/pdf/"+doi;
+  else return;
+  return new URL(path,page.origin);
+}
+
 async function requestChain(url:URL, read:CampusRead, signal:AbortSignal){
   const visited=new Set<string>();
   for(let n=0;n<9;n++){
@@ -173,7 +194,13 @@ export async function campusArticle(profile:CampusProfile, doi:string, read:Camp
   const {url,result}=await requestChain(start,read,signal);
   if(checkPdf(result.bytes))return {bytes:result.bytes,host:url.host};
   if(result.bytes.length>campusPageLimit || /pdf/i.test(result.contentType))throw new CampusError("format");
-  const links=pdfLinks(new TextDecoder().decode(result.bytes),url,doi);
+  const html=new TextDecoder().decode(result.bytes);
+  const links=pdfLinks(html,url,doi);
+  if(!links.length && !profile.resolver && start===article &&
+    html.toLowerCase().includes(normalizeDoi(doi)) && !/captcha|access denied|verify you are human/i.test(html)){
+    const published=publisherPdf(url,doi);
+    if(published&&published.href!==url.href)links.push(published);
+  }
   if(!links.length) throw new CampusError("page");
   let failure:unknown;
   for(const pdf of links) {

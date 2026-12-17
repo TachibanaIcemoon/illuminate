@@ -484,7 +484,7 @@ export const conversationSkills: readonly ConversationSkill[] = [
       "rank_reaction_conditions",
       "open_workspace",
     ],
-    aliases: ["反应"],
+    aliases: ["反应","历史反应","反应项目"],
   },
   {
     id: "terminal",
@@ -508,6 +508,7 @@ export const conversationSkills: readonly ConversationSkill[] = [
     id: "settings",
     command: "/settings",
     title: "设置",
+    aliases: ["偏好设置","软件设置","模型设置","应用设置"],
     icon: "settings",
     description: "打开模型、主题与应用设置。",
     tools: [],
@@ -548,6 +549,8 @@ export const findConversationSkill = (
   const direct = conversationSkills.find(
     (skill) =>
       skill.id === normalized ||
+      skill.title.replace(/\s/g,"").toLowerCase() === normalized.replace(/\s/g,"") ||
+      toolTitles[skill.id]?.toLowerCase() === normalized ||
       skill.aliases?.some((alias) => alias.toLowerCase() === normalized),
   );
   if (
@@ -569,7 +572,7 @@ export const toolTitles: Partial<Record<ConversationSkillID | "knowledge", strin
 };
 
 export function parseConversationSkill(text: string) {
-  const open = /^(?:请帮我|请|帮我)?(?:打开|进入|切换到|切到)\s*([^。！!]+?)[。！!]?$/u.exec(text.trim());
+  const open = /^(?:(?:请|麻烦)?(?:帮我|给我)?(?:打开|进入|切换到|切到|带我去)|(?:please +)?(?:open|show|go to) +)\s*([^。！!]+?)(?:界面|页面|面板)?[。！!]?$/iu.exec(text.trim());
   if (open) {
     const label = open[1].replace(/\s/g, "").toLowerCase();
     const key = Object.entries(toolTitles).find(([,title]) => title.replace(/\s/g, "").toLowerCase() === label)?.[0];

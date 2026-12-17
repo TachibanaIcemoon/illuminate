@@ -32,6 +32,20 @@ export async function showApplicationError(
   else await dialog.showMessageBox(options);
 }
 
+export function viewAction(window:BrowserWindow|null,action:unknown) {
+  if(!window||window.isDestroyed())return;
+  const view=window.webContents;
+  switch(action){
+    case "reload":view.reload();break;
+    case "fullscreen":window.setFullScreen(!window.isFullScreen());break;
+    case "zoomReset":view.setZoomLevel(0);break;
+    case "zoomIn":case "zoomOut":
+      view.setZoomLevel(Math.min(5,Math.max(-3,view.getZoomLevel()+(action==="zoomIn"?1:-1))));
+      break;
+    default:throw Error("未知视图操作");
+  }
+}
+
 export function createApplicationMenu({
   services,
   chooseAndImportPDFs,
@@ -44,7 +58,6 @@ export function createApplicationMenu({
       submenu: [
         {
           label: "导入 PDF…",
-          accelerator: "CmdOrCtrl+O",
           click: () => void chooseAndImportPDFs().catch(showMenuError),
         },
         {
@@ -73,12 +86,12 @@ export function createApplicationMenu({
     {
       id: "view", label: windowMenuLabels.view,
       submenu: [
-        { role: "reload", label: "重新载入" },
-        { role: "resetZoom", label: "实际大小" },
-        { role: "zoomIn", label: "放大" },
-        { role: "zoomOut", label: "缩小" },
+        { click:()=>viewAction(BrowserWindow.getFocusedWindow(),"reload"), label: "重新载入" },
+        { click:()=>viewAction(BrowserWindow.getFocusedWindow(),"zoomReset"), label: "实际大小" },
+        { click:()=>viewAction(BrowserWindow.getFocusedWindow(),"zoomIn"), label: "放大" },
+        { click:()=>viewAction(BrowserWindow.getFocusedWindow(),"zoomOut"), label: "缩小" },
         { type: "separator" },
-        { role: "togglefullscreen", label: "全屏" },
+        { click:()=>viewAction(BrowserWindow.getFocusedWindow(),"fullscreen"), label: "全屏" },
         ...(!app.isPackaged
           ? ([{ role: "toggleDevTools", label: "开发者工具" }] as MenuItemConstructorOptions[])
           : []),

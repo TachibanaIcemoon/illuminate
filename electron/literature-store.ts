@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { lstat, mkdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -123,6 +123,7 @@ function defaultDownloadDirectory(dataRoot: string): string {
 
 export function createDefaultLiteratureSettings(dataRoot: string): LiteratureAdapterSettings {
   return {
+    catalogMode:"auto", autoImportToPreview:true,
     customCliPath: "",
     downloadDirectory: defaultDownloadDirectory(dataRoot),
     defaultSources: ["crossref", "openalex", "pubmed", "europepmc", "arxiv"],
@@ -153,6 +154,8 @@ function normalizeSettings(
 
   return {
     ...(raw?.campusProfile ? { campusProfile:checkedProfile(raw.campusProfile) } : {}),
+    catalogMode:raw?.catalogMode==="federated"?"federated":"auto",
+    autoImportToPreview:raw?.autoImportToPreview!==false,
     customCliPath:
       typeof raw?.customCliPath === "string" ? raw.customCliPath.trim() : fallback.customCliPath,
     downloadDirectory:
@@ -217,6 +220,8 @@ export class LiteratureStore {
   private pumpingQueue = false;
   private readonly projectFiles: ProjectFileStore;
   private activeCampus = false;
+  private readingQueue:Promise<void>=Promise.resolve();
+  private readonly readingDigests = new Map<string, { stamp:string; digest:string }>();
   private readonly activeRecords = new Set<string>();
   private disposed = false;
 
@@ -851,6 +856,9 @@ export class LiteratureStore {
 
         const task: LiteratureDownloadTask = {
           taskId,
+          ...(projectID && request.autoImportToPreview===true && state.settings.autoImportToPreview!==false
+            ? {autoImportToPreview:true,previewFolderID:typeof request.previewFolderID==="string"?request.previewFolderID:undefined}
+            : {}),
           ...(projectID && target ? { projectID, projectStamp:target.stamp, projectStorage:target.storage,
             projectName:typeof request.projectName==="string"?request.projectName.trim().slice(0,100):undefined } : {}),
           ...(useCampus ? {useCampus,campusProfile} : {}),
@@ -1001,6 +1009,7 @@ export class LiteratureStore {
         projectID, projectStorage:destination?.storage, projectStamp:destination?.stamp,
         useEntitledAccess:optedIn, useCampus, useSciHub:useCampus?false:existing.useSciHub,
         campusProfile:useCampus&&session?this.campus?.identity?.()??profileKey(session.profile):undefined,
+        previewIssue:undefined,previewPaperID:undefined,
         status: "queued",
         stageLabel: "等待重新下载",
         attempts: [],
@@ -1230,6 +1239,8 @@ export class LiteratureStore {
           job.settings,
           {
             source: job.isCnki ? "cnki" : enrichedRecord?.sources[0] || "crossref",
+            catalogRecord:enrichedRecord?{doi:enrichedRecord.doi,pmcid:enrichedRecord.pmcid,
+              arxivId:enrichedRecord.arxivId,pdfUrl:enrichedRecord.pdfUrl}:undefined,
             paperId: job.task.paperId || enrichedRecord?.paperId || job.task.doi,
             pmcid: enrichedRecord?.pmcid,
             cnkiId: enrichedRecord?.cnkiId,
@@ -1441,6 +1452,11 @@ export class LiteratureStore {
           type: "updated",
           ...finalUpdate,
         });
+        if(finalUpdate.task.autoImportToPreview && finalUpdate.task.projectID && finalUpdate.task.pdfPath &&
+            (finalUpdate.task.status==="succeeded"||finalUpdate.task.status==="partial")){
+          // An indexing error must not turn a successfully saved PDF into a failed transfer.
+          await this.indexProjectPaper(finalUpdate.task).catch(()=>undefined);
+        }
       }
     } catch (error) {
       const aborted = job.controller.signal.aborted;
@@ -1716,7 +1732,39 @@ export class LiteratureStore {
    * - Imports & enriches metadata when new, and automatically links saved `.pdf` Supporting
    *   Information files so users can toggle Main PDF <-> SI PDF inside Preview in 1 click.
    */
-  async openInPreview(request: OpenInPreviewRequest): Promise<OpenInPreviewResult> {
+  private async indexProjectPaper(task:LiteratureDownloadTask) {
+    let result:OpenInPreviewResult|undefined;
+    try{
+      result=await this.schedulePreview({
+        taskId:task.taskId,recordId:task.recordId,projectID:task.projectID,folderId:task.previewFolderID,target:"main",
+      },task);
+    }catch{/* Preserve the original download and give the user a manual retry. */}
+    const updated=await this.mutate(async()=>{
+      const state=await this.ensureStateLoadedUnlocked();
+      const index=state.downloads.findIndex(t=>t.taskId===task.taskId && t.finishedAt===task.finishedAt);
+      if(index===-1)return;
+      const current=state.downloads[index];
+      const indexed:LiteratureDownloadTask=result?
+        {...current,previewPaperID:result.paperId,projectReadingFolder:result.projectReadingFolder}:
+        {...current,previewIssue:"PDF 已保存，未能加入阅读库。可点「阅读 PDF」重试。"};
+      state.downloads[index]=indexed;
+      await this.persistStateUnlocked();
+      return {task:indexed,record:result?.record,tasks:state.downloads.map(t=>({...t}))};
+    });
+    if(updated)this.emitDownloadEvent({type:"updated",...updated});
+  }
+
+  openInPreview(request: OpenInPreviewRequest): Promise<OpenInPreviewResult> {
+    return this.schedulePreview(request);
+  }
+
+  private schedulePreview(request:OpenInPreviewRequest,auto?:LiteratureDownloadTask) {
+    const next=this.readingQueue.then(()=>this.openPreviewUnlocked(request,auto));
+    this.readingQueue=next.then(()=>undefined,()=>undefined);
+    return next;
+  }
+
+  private async openPreviewUnlocked(request: OpenInPreviewRequest,auto?:LiteratureDownloadTask): Promise<OpenInPreviewResult> {
     const records = await this.listRecords();
     const record = records.find((r) => r.id === request.recordId);
     if (!record) {
@@ -1756,19 +1804,40 @@ export class LiteratureStore {
     }
 
     let library = await this.libraryStore.load();
-    const validFolderId =
+    let validFolderId =
       request.folderId && library.folders.some((f) => f.id === request.folderId)
         ? request.folderId
         : undefined;
+    let createdFolder:{id:string;name:string}|undefined;
+    let projectReadingFolder:string|undefined;
+    if(auto?.projectID&&!validFolderId){
+      // A stable, project-specific UUID. Projects with the same name must not share a folder.
+      const h=createHash("sha256").update("illuminate:reading:"+auto.projectID).digest("hex");
+      const id=[h.slice(0,8),h.slice(8,12),"4"+h.slice(13,16),"8"+h.slice(17,20),h.slice(20,32)].join("-");
+      const name=(auto.projectName||"默认工作区")+" · 文献";
+      validFolderId=id;
+      createdFolder={id,name:library.folders.some(f=>f.name===name&&f.id!==id)?name+" "+h.slice(0,5):name};
+    }
 
-    // Build SHA-256 index of existing Preview PDFs for 100% zero-duplication check
+    // Hash each unchanged PDF once per session, without loading the whole library into memory.
     const shaByPaperId = new Map<string, string>();
     const paperBySha = new Map<string, PreviewLinkedPaper>();
+    const present = new Set(library.papers.map(p=>p.id));
+    for (const id of this.readingDigests.keys()) if (!present.has(id)) this.readingDigests.delete(id);
     for (const paper of library.papers as PreviewLinkedPaper[]) {
       const storedPdfPath = this.libraryStore.pdfPath(paper.id);
-      if (!existsSync(storedPdfPath)) continue;
       try {
-        const digest = sha256Hex(await readFile(storedPdfPath));
+        const meta = await lstat(storedPdfPath,{bigint:true});
+        if (!meta.isFile()) continue;
+        const stamp = [meta.dev,meta.ino,meta.ctimeNs,meta.mtimeNs,meta.size].join(":");
+        const cached = this.readingDigests.get(paper.id);
+        let digest = cached?.stamp === stamp ? cached.digest : undefined;
+        if (!digest) {
+          const hasher = createHash("sha256");
+          for await (const chunk of createReadStream(storedPdfPath)) hasher.update(chunk);
+          digest = hasher.digest("hex");
+          this.readingDigests.set(paper.id,{stamp,digest});
+        }
         shaByPaperId.set(paper.id, digest);
         if (!paperBySha.has(digest)) {
           paperBySha.set(digest, paper);
@@ -1831,12 +1900,13 @@ export class LiteratureStore {
       }
 
       // Enrich linkage metadata cleanly (only setting defined fields so library-schema stays valid)
+      const before={...matched};
       let paperChanged = !alreadyInPreview;
       if (!alreadyInPreview && params.title.trim()) {
         matched.title = params.title.trim();
         paperChanged = true;
       }
-      if (record.doi && matched.doi !== record.doi) {
+      if (record.doi && !matched.doi) {
         matched.doi = record.doi;
         paperChanged = true;
       }
@@ -1852,7 +1922,7 @@ export class LiteratureStore {
         matched.year = record.year;
         paperChanged = true;
       }
-      if (matched.literatureRecordId !== record.id) {
+      if (!matched.literatureRecordId) {
         matched.literatureRecordId = record.id;
         paperChanged = true;
       }
@@ -1868,13 +1938,10 @@ export class LiteratureStore {
         matched.supplementPaths = params.supplementPaths;
         paperChanged = true;
       }
-      if (validFolderId && !matched.folderID) {
-        matched.folderID = validFolderId;
-        paperChanged = true;
-      }
-
-      if (paperChanged) {
-        await this.libraryStore.save(library);
+      if (paperChanged || (validFolderId&&!matched.folderID)) {
+        const metadata=Object.fromEntries(Object.entries(matched).filter(([k,v])=>before[k as keyof PreviewLinkedPaper]!==v));
+        const assigned=await this.libraryStore.linkLiteraturePaper(matched.id,metadata,validFolderId,createdFolder);
+        if(params.role==="main"&&createdFolder&&assigned===createdFolder.id)projectReadingFolder=assigned;
         libraryMutated = true;
       }
 
@@ -2009,6 +2076,7 @@ export class LiteratureStore {
 
     return {
       paperId: targetPaperId,
+      ...(projectReadingFolder?{projectReadingFolder}:{}),
       record: savedRecord,
       alreadyInPreview: targetAlreadyInPreview,
       importedSupplementPaperIds,

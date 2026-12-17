@@ -5,6 +5,37 @@ export const resultLabels = {
 } as const;
 export type ResultKey = keyof typeof resultLabels;
 export type Readings = Partial<Record<ResultKey, number>>;
+
+// Only the active matrix in each conversation has editable measurements.
+// Keep these strings out of saved conversations, model prompts and numeric analysis.
+export function createReadingDrafts() {
+  const drafts = new Map<string, {sourceID:string; values:Record<string,string>}>();
+  const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach(fn => fn());
+  const get = (threadID:string, sourceID:string) => {
+    const draft = drafts.get(threadID);
+    return draft?.sourceID === sourceID ? draft.values : undefined;
+  };
+  return {
+    get,
+    subscribe(fn:()=>void) {
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    },
+    edit(threadID:string, sourceID:string, field:string, value:string) {
+      const values = {...get(threadID, sourceID)};
+      if (value !== "") values[field] = value;
+      else delete values[field];
+      if (Object.keys(values).length) drafts.set(threadID, {sourceID, values});
+      else drafts.delete(threadID);
+      notify();
+    },
+    clear(threadID:string) {
+      if (drafts.delete(threadID)) notify();
+    },
+  };
+}
+
 export interface SampleReading {
   id: string;
   metrics: Readings;

@@ -21,6 +21,7 @@ const channels = {
   settingsSave: "settings:save",
   aiGenerate: "ai:generate",
   voiceArm: "voice:arm",
+  voiceLocalAvailable: "voice:local-available",
   voiceTranscribe: "voice:transcribe",
   voiceCancel: "voice:cancel",
   aiProgress: "ai:progress",
@@ -30,6 +31,10 @@ const channels = {
   citationExpand: "citation:expand",
   researchGithubReadme: "research:github-readme",
   appVersion: "app:version",
+  appView: "app:view-action",
+  updateStatus: "update:status",
+  updateAction: "update:action",
+  updateChanged: "update:changed",
   appShowMenu: "app:show-menu",
   atomicPerform: "atomic:perform",
   atomicCapabilities: "atomic:capabilities",
@@ -114,7 +119,8 @@ const unifiedSkillsChannelMap = {
 
 const api: IlluminateAPI = {
   voice: {
-    arm: id => ipcRenderer.invoke(channels.voiceArm, id),
+    localAvailable: () => ipcRenderer.invoke(channels.voiceLocalAvailable),
+    arm: (id,engine) => ipcRenderer.invoke(channels.voiceArm, id, engine),
     transcribe: (id, pcm, engine) => ipcRenderer.invoke(channels.voiceTranscribe, id, pcm, engine),
     cancel: id => ipcRenderer.invoke(channels.voiceCancel, id),
   },
@@ -345,6 +351,14 @@ const api: IlluminateAPI = {
   app: {
     platform: process.platform,
     version: () => ipcRenderer.invoke(channels.appVersion),
+    view: action=>ipcRenderer.invoke(channels.appView,action),
+    updateStatus: () => ipcRenderer.invoke(channels.updateStatus),
+    updateAction: action => ipcRenderer.invoke(channels.updateAction,action),
+    onUpdate: listener => {
+      const callback=(_e:Electron.IpcRendererEvent,state:import("../src/shared/softwareUpdate.js").UpdateStatus,open:boolean)=>listener(state,open);
+      ipcRenderer.on(channels.updateChanged,callback);
+      return ()=>ipcRenderer.removeListener(channels.updateChanged,callback);
+    },
     showMenu: (request) => ipcRenderer.invoke(channels.appShowMenu, request),
   },
 };

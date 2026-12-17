@@ -77,7 +77,7 @@ export function DrawingToolbar({
       <button
         disabled={!store.canUndo || busy}
         onClick={store.undo}
-        title="Ctrl+Z"
+        title="撤销"
       >
         撤销
       </button>

@@ -44,6 +44,9 @@ import { ZoteroTab } from "./ZoteroTab";
 
 export interface LiteratureWorkspaceProps {
   destination?:PaperProject;
+  projectChoices?:readonly import("../modules/shared/WorkspaceProjectBar").WorkspaceProjectBarProject[];
+  openProject?:(id:string)=>void;
+  createProject?:()=>void;
   api?: LiteratureAPI;
   ai?: Pick<IlluminateAPI["ai"], "generate" | "cancel">;
   papers: readonly Paper[];
@@ -78,7 +81,8 @@ type ExtendedPaper = Paper & {
 };
 
 export function LiteratureWorkspace({
-  destination={projectID:"default-workspace"},
+  destination:initialDestination={projectID:"default-workspace"},
+  projectChoices,openProject,createProject,
   api,
   ai,
   papers,
@@ -122,13 +126,31 @@ export function LiteratureWorkspace({
   const [records, setRecords] = useState<UnifiedLiteratureRecord[]>([]);
   const [downloads, setDownloads] = useState<LiteratureDownloadTask[]>([]);
   const campus=useCampus(api);
-  const {projectID,projectName}=destination;
+  const choices=projectChoices?.filter(p=>!p.archivedAt)??[];
+  const [chosen,setChosen]=useState<string>();
+  const target=choices.find(p=>p.id===chosen)??choices.find(p=>p.id===initialDestination.projectID);
+  const projectID=target?.id??initialDestination.projectID;
+  const projectName=target?.name??initialDestination.projectName;
+  useEffect(()=>setChosen(undefined),[initialDestination.projectID]);
   const useCampusAccess=campus.enabled&&campus.usable;
   const useEntitledAccess=campus.usable?useCampusAccess:Boolean(environment?.school.enabled);
-  useEffect(()=>{pendingAutoPreviewIdsRef.current.clear();},[projectID]);
+  useEffect(()=>{pendingAutoPreviewIdsRef.current.clear();setTargetPreviewFolderId("");},[projectID]);
   const [history, setHistory] = useState<LiteratureSearchHistoryEntry[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string>();
   const [targetPreviewFolderId, setTargetPreviewFolderId] = useState<string>("");
+  const previewFolderID=targetPreviewFolderId||target?.paperFolderIDs?.find(id=>folders.some(f=>f.id===id));
+  const destination:PaperProject={projectID,projectName,previewFolderID,
+    local:target?!!target.localFolderPath:initialDestination.local,openProject};
+  const [savingAccess,setSavingAccess]=useState(false);
+  const updateAccess=async(patch:Partial<import("../../shared/literature/types").LiteratureAdapterSettings>)=>{
+    if(!api || savingAccess)return;
+    setSavingAccess(true);
+    try {
+      const adapterSettings=await api.saveAdapterSettings(patch);
+      setEnvironment(previous=>previous?{...previous,adapterSettings}:previous);
+    }catch{setGlobalError("文献设置未能保存，请重试。");}
+    finally{setSavingAccess(false);}
+  };
   const [globalError, setGlobalError] = useState<string>();
   const [drawerBusy, setDrawerBusy] = useState(false);
 
@@ -264,6 +286,7 @@ export function LiteratureWorkspace({
           void api
             .openInPreview({
               recordId: completedTask.recordId,
+              taskId:completedTask.taskId,projectID:completedTask.projectID,
               target: "main",
               folderId: targetPreviewFolderId || undefined,
             })
@@ -448,7 +471,7 @@ export function LiteratureWorkspace({
           includeSupplements: true,
           discoverOpenAccessSupplements:
             environment?.adapterSettings.discoverOaSupplements ?? true,
-          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,
+          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,previewFolderID,autoImportToPreview:true,
           useSciHub: environment?.adapterSettings.useSciHubFallback ?? false,
         });
         setDownloads((prev) => {
@@ -464,7 +487,7 @@ export function LiteratureWorkspace({
         setGlobalError(err instanceof Error ? err.message : String(err));
       }
     },
-    [api, environment, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess],
+    [api, environment, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess,previewFolderID],
   );
 
   const handleBatchDownloadRecords = useCallback(
@@ -486,7 +509,7 @@ export function LiteratureWorkspace({
           includeSupplements: true,
           discoverOpenAccessSupplements:
             environment?.adapterSettings.discoverOaSupplements ?? true,
-          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,
+          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,previewFolderID,autoImportToPreview:true,
           useSciHub: environment?.adapterSettings.useSciHubFallback ?? false,
         });
         setDownloads((prev) => {
@@ -499,7 +522,7 @@ export function LiteratureWorkspace({
         setGlobalError(err instanceof Error ? err.message : String(err));
       }
     },
-    [api, environment, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess],
+    [api, environment, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess,previewFolderID],
   );
 
   const handleQueueDoisFromZotero = useCallback(
@@ -511,7 +534,7 @@ export function LiteratureWorkspace({
           items: dois.map((doi) => ({ doi })),
           includeSupplements: true,
           discoverOpenAccessSupplements: true,
-          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,
+          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,previewFolderID,autoImportToPreview:true,
         });
         await refreshDownloadsAndRecords();
         selectTab("downloads");
@@ -519,7 +542,7 @@ export function LiteratureWorkspace({
         setGlobalError(err instanceof Error ? err.message : String(err));
       }
     },
-    [api, environment, refreshDownloadsAndRecords, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess],
+    [api, environment, refreshDownloadsAndRecords, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess,previewFolderID],
   );
 
   const jumpToSearch = useCallback(
@@ -645,22 +668,14 @@ export function LiteratureWorkspace({
             </span>
           )}
 
-          <button
-            type="button"
-            className="lit-cli-pill"
-            data-ready={api ? String(cliReady) : undefined}
-            onClick={() => jumpToSettings("cli")}
-            title="点击查看或配置外部 PaperSearch CLI 引擎"
-          >
-            <span className="lit-status-dot" />
-            <span>
-              {!api
-                ? "浏览器界面预览"
-                : cliReady
-                  ? `PaperSearch v${cliVersionLabel} 就绪`
-                : "内置 Crossref"}
-            </span>
-          </button>
+          {api&&cliReady ? <select className="lit-engine-picker" aria-label="文献检索引擎"
+            disabled={savingAccess} title="选择检索、DOI 核验和引文数据来源"
+            value={environment?.adapterSettings.catalogMode??"auto"}
+            onChange={e=>void updateAccess({catalogMode:e.currentTarget.value==="federated"?"federated":"auto"})}>
+              <option value="auto">PaperSearch v{cliVersionLabel}</option>
+              <option value="federated">内置五源</option>
+          </select> : <button className="lit-cli-pill" type="button" onClick={()=>jumpToSettings("cli")}>
+            {api?"内置五源":"浏览器预览"}</button>}
 
           {api && (
             <button
@@ -682,7 +697,10 @@ export function LiteratureWorkspace({
       {/* Main Scrollable Sub-Feature View */}
       <div className="lit-body">
         {(currentTab==="search" || currentTab==="downloads" || currentTab==="settings") &&
-          <CampusBar campus={campus} project={destination}/>}
+          <CampusBar campus={campus} project={destination} choices={choices} choose={setChosen} create={createProject}
+            autoImport={environment?.adapterSettings.autoImportToPreview!==false}
+            toggleImport={api&&environment?enabled=>void updateAccess({autoImportToPreview:enabled}):undefined}
+            saving={savingAccess}/>}
         {!api && (
           <div className="lit-banner" data-tone="info" role="status">
             <div className="lit-banner-copy">
@@ -713,28 +731,29 @@ export function LiteratureWorkspace({
           </div>
         )}
 
-        {currentTab === "search" && (
-          <SearchTab
-            api={api}
-            ai={ai}
-            environment={environment}
-            records={records}
-            papers={papers}
-            history={history}
-            externalRequest={searchNavReq}
-            findLinkedPreviewPaper={findLinkedPreviewPaper}
-            onRecordsMerged={mergeRecordsList}
-            onRefreshHistory={() => void refreshHistory()}
-            onSelectRecord={(rec) => setSelectedRecordId(rec.id)}
-            onDownloadRecord={handleDownloadRecord}
-            onBatchDownload={handleBatchDownloadRecords}
-            onOpenInPreview={handleOpenRecordInPreview}
-            onJumpToCitations={jumpToCitations}
-            onJumpToMetrics={jumpToMetrics}
-            onJumpToFullText={jumpToFullText}
-            onJumpToSettings={jumpToSettings}
-          />
-        )}
+        {/* Preserve the search form, result set and selection while visiting a record or download. */}
+        <SearchTab
+          active={currentTab === "search"}
+          targetProjectName={projectName}
+          api={api}
+          ai={ai}
+          environment={environment}
+          records={records}
+          papers={papers}
+          history={history}
+          externalRequest={currentTab === "search" ? searchNavReq : undefined}
+          findLinkedPreviewPaper={findLinkedPreviewPaper}
+          onRecordsMerged={mergeRecordsList}
+          onRefreshHistory={() => void refreshHistory()}
+          onSelectRecord={(rec) => setSelectedRecordId(rec.id)}
+          onDownloadRecord={handleDownloadRecord}
+          onBatchDownload={handleBatchDownloadRecords}
+          onOpenInPreview={handleOpenRecordInPreview}
+          onJumpToCitations={jumpToCitations}
+          onJumpToMetrics={jumpToMetrics}
+          onJumpToFullText={jumpToFullText}
+          onJumpToSettings={jumpToSettings}
+        />
 
         {currentTab === "fulltext" && (
           <FullTextTab

@@ -5,6 +5,19 @@ export const conversations: Chapter = {
   icon: "folder",
   lessons: [
     {
+      id: "dictation",
+      title: "用语音输入草稿",
+      entry: "设置 → 快捷键 → 语音输入",
+      intro: "主对话、右侧助手和论文问答都能听写。已有听写引擎和按键设置会保留。",
+      steps: [
+        "选择「SenseVoice 本地听写」并保存设置。需要时可更改快捷键。选择 DeepSeek 云端听写会在结束时上传录音，按时长计费。",
+        "把光标放到输入位置。长按空格 或麦克风按钮，看到「正在听」再说话，松开转写。短按空格正常打字。也可点击麦克风开始，再点一次结束。",
+        "录音时按 Esc 可取消。转写后核对化学名称、数字和单位，选择是否应用术语建议，再点击发送。",
+      ],
+      result: "文字插入光标位置或替换选区，保留在草稿里。",
+      keywords: "语音 说话 听写 空格 麦克风 SenseVoice Windows DeepSeek 识别",
+    },
+    {
       id: "projects",
       title: "创建和切换项目",
       command: "/project",

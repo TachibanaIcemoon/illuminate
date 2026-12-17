@@ -2,6 +2,35 @@
 
 ## 一、随包与内嵌组件
 
+- **LangGraph.js**。应用使用 [LangGraph.js](https://github.com/langchain-ai/langgraphjs) 1.8.1 与 [@langchain/core](https://github.com/langchain-ai/langchainjs) 1.5.6。随包依赖包括 LangGraph Checkpoint、LangGraph SDK、LangChain Protocol 和 LangSmith JS。相关 MIT 许可如下。
+
+The MIT License
+
+Copyright (c) 2024 LangChain
+Copyright (c) LangChain, Inc.
+Copyright (c) 2024 LangChain, Inc.
+Copyright (c) 2026 LangChain, Inc.
+Copyright 2026 langChain
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+- **本地语音识别**。Windows x64 版使用 [sherpa-onnx 2.0.4](https://github.com/k2-fsa/sherpa-onnx)（[Apache 2.0](resources/speech-models/sherpa-license.txt)）和 Microsoft ONNX Runtime（[MIT](resources/speech-models/onnxruntime-license.txt)）。SenseVoice 量化模型源自 ASLP-lab 的 WSYue-ASR，基于 Alibaba Group 的 FunAudioLLM / SenseVoiceSmall。[模型来源说明](resources/speech-models/README.md)、[许可原文](resources/speech-models/funasr-license.txt)与校验信息见 `resources/speech-models`。模型及词表未经修改。
 - **Reactio Draw 1.16**。内嵌离线编辑器及其适配器使用 `MPL-2.0`。源码、上游版本和原始发行包校验值见 [源码来源](vendor/reactio-draw/SOURCE.md)，第三方代码和数据的许可见 [原始声明](vendor/reactio-draw/THIRD-PARTY-NOTICES.md) 和 [许可目录](vendor/reactio-draw/LICENSES)。
 - **7-Zip 26.06**。用于 Spectrum / HPLC 的压缩文件读取。保留 Windows x64 程序、动态库及 [原始许可](resources/hplc-archive/License.txt)。匹配版本的 [对应源代码归档](resources/hplc-archive/7z2606-src.7z) 来自 [7-Zip 官方发行](https://github.com/ip7z/7zip/releases/tag/26.06)。
 - **Multiwfn 与 Henkelman Bader**。许可、引用、版本和来源见 [引擎声明](resources/wavefunction-engine/NOTICE.txt)。Bader 的 [GPL 许可](resources/wavefunction-engine/bader/COPYING)、[对应源代码](resources/wavefunction-engine/bader/Bader-source.zip)、构建脚本和编译运行库声明在同一目录。

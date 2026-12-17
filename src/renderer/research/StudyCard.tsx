@@ -30,7 +30,8 @@ export function StudyCard({ message, thread, controller, onSave, onAttach, onCon
   if (!message.study) return null;
   const study = presentationRecord(message.study);
   const project=controller?.projects.find(p=>p.id===thread?.projectID);
-  const destination={projectID:thread?.projectID??"default-workspace", projectName:project?.name, local:!!project?.localFolderPath};
+  const destination={projectID:thread?.projectID??"default-workspace", projectName:project?.name,
+    previewFolderID:project?.paperFolderIDs?.[0],local:!!project?.localFolderPath};
   const { kind, sources, matrix, query, steps, pending, notices, saved } = study;
   const showPilot = pilotForStudy(study);
   const report = kind === "study" ? "研究方案" : kind === "search" ? "文献检索" : study.rounds?.conclusion ? "阶段报告" : study.rounds ? "实验结果" : "批次复核";

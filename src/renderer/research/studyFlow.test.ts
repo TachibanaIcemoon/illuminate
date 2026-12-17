@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { sampleKey, readTrialTable, readTrialText } from "./trialReadings";
+import { createReadingDrafts, sampleKey, readTrialTable, readTrialText } from "./trialReadings";
 import { analyzeReadings, feedbackIntent, roundSheet, trialDesign, type ActiveDesign } from "./studyRounds";
 import { statedFactors, studyMatrix } from "./studyDesign";
 import { rankStudySources } from "./studyRelevance";
@@ -8,6 +8,26 @@ import { paperDownloadRequest, requestedDownloads } from "./paperSelection";
 import { interpretEvidence } from "./agentReply";
 import type { StudyRecord } from "./studyRoute";
 import type { ResearchMessage } from "./types";
+
+it("keeps unsent readings in the active conversation and matrix only", () => {
+  const drafts = createReadingDrafts();
+  const render = vi.fn();
+  const unsubscribe = drafts.subscribe(render);
+  drafts.edit("chat", "m1", "R1-01yieldPct", "0");
+  drafts.edit("chat", "m1", "R1-02yieldPct", "42.1");
+  const previous = drafts.get("chat", "m1");
+  expect(previous).toEqual({"R1-01yieldPct":"0","R1-02yieldPct":"42.1"});
+  expect(drafts.get("other", "m1")).toBeUndefined();
+  expect(drafts.get("chat", "m2")).toBeUndefined();
+  expect(createReadingDrafts().get("chat", "m1")).toBeUndefined();
+  drafts.edit("chat", "m1", "R1-02yieldPct", "");
+  expect(drafts.get("chat", "m1")).toEqual({"R1-01yieldPct":"0"});
+  expect(previous?.["R1-02yieldPct"]).toBe("42.1");
+  unsubscribe();
+  drafts.clear("chat");
+  expect(drafts.get("chat", "m1")).toBeUndefined();
+  expect(render).toHaveBeenCalledTimes(3);
+});
 
 const goal = "研究一种催化反应，目标产物是 X，温度 20 至 40 °C，时间 1 到 3 小时";
 const plan: StudyRecord = {kind:"study",goal,steps:[],notices:[],sources:[],pending:[]};

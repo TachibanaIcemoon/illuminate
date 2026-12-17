@@ -161,6 +161,7 @@ export function DownloadsTab({
           };
         }),
         includeSupplements,projectID:destination.projectID,projectName:destination.projectName,useCampus:afterLogin||useCampus,
+        previewFolderID:destination.previewFolderID,autoImportToPreview:true,
         discoverOpenAccessSupplements: discoverOaSi,
         useEntitledAccess:afterLogin||useEntitledAccess,
         useSciHub: afterLogin||useCampus?false:environment?.adapterSettings.useSciHubFallback ?? false,
@@ -449,6 +450,10 @@ export function DownloadsTab({
                         {task.journal && <span>{scrubText(task.journal)}</span>}
                         {task.projectID&&<span className="campus-saved">{scrubText(task.projectName??"项目")} / {task.projectStorage==="local"?"工作文件夹":"项目目录"} / 论文</span>}
                         <span>{scrubText(failure?.title ?? task.stageLabel)}</span>
+                        {task.previewPaperID&&<span className="campus-saved">已加入阅读库</span>}
+                        {task.previewIssue&&<span role="status">{task.previewIssue}</span>}
+                        {task.projectID&&task.projectFile&&destination.openProject&&<button type="button" className="lit-btn lit-btn-sm"
+                          onClick={()=>destination.openProject?.(task.projectID!)}>在项目中查看</button>}
                         {failure?.institutionUnavailable && <button className="lit-btn lit-btn-sm" type="button"
                           onClick={()=>onJumpToSettings("school")}>机构服务未就绪 · 检查设置</button>}
                       </div>

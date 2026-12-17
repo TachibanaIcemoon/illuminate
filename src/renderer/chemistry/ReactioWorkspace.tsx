@@ -1,3 +1,4 @@
+import { shortcutMatches } from "../app/shortcuts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { useWorkspaceResearchSource } from "../research/workspaceSource";
@@ -186,13 +187,12 @@ export function ReactioWorkspace({ projectID = "default-workspace", className = 
 
   return <section className={"reactio-workspace " + className} aria-label="Reactio Draw 结构绘制"
     onKeyDown={(event) => {
-      if (event.target !== frame.current || event.nativeEvent.isComposing ||
-        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      if (event.target !== frame.current || event.nativeEvent.isComposing) return;
       if (event.key === "Escape") {
         if (!event.repeat) void updatePreview3D(true);
         return;
       }
-      if (event.code !== "Space") return;
+      if (!shortcutMatches("preview3D",event.nativeEvent)) return;
       event.preventDefault();
       if (!event.repeat) void updatePreview3D();
     }}
@@ -214,7 +214,7 @@ export function ReactioWorkspace({ projectID = "default-workspace", className = 
         onChange={(event) => setTitle(event.target.value)} onBlur={rename}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />}
       {drawing && <button type="button" className="button" disabled={!client.current || loading || busy}
-        title="3D 预览（空格）" onClick={() => void updatePreview3D()}>
+        title="3D 预览" onClick={() => void updatePreview3D()}>
         <Icon name="cube" size={15} /> 3D 预览
       </button>}
       {drawing && <div className="reactio-export-buttons">

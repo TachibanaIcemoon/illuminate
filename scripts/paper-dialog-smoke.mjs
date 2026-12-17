@@ -15,6 +15,53 @@ export async function paperChecks({run,mock,has,click,done,fresh,wait,win,target
     },selector);
     await writeFile(join(folder,name+".png"),(await win.webContents.capturePage(box)).toPNG());
   };
+  const checkHeading = async (selector, name) => {
+    const heading=selector+" > summary";
+    await has(heading);
+    await run(s=>document.querySelector(s).scrollIntoView({block:"center"}),selector);
+    const check = async open => {
+      await wait(()=>run((s,value)=>{
+        const el=document.querySelector(s);
+        const icon=el.querySelector(":scope > summary > svg:last-child");
+        const turn=new DOMMatrixReadOnly(getComputedStyle(icon).transform);
+        return el.open===value && Math.abs(turn.b-Number(value))<0.001;
+      },selector,open),"disclosure angle "+name);
+      const result=await run(s=>{
+        const summary=document.querySelector(s+" > summary");
+        const [books,arrow]=summary.querySelectorAll(":scope > svg");
+        const title=summary.querySelector(".study-source-title");
+        const hint=summary.querySelector("small");
+        const rect=el=>el.getBoundingClientRect();
+        const gap=(a,b)=>rect(b).left-rect(a).right;
+        const center=el=>rect(el).top+rect(el).height/2;
+        return {
+          marker:getComputedStyle(summary).listStyleType,
+          booksAligned:gap(books,title)>=6 && Math.abs(center(books)-center(arrow))<1 && Math.abs(center(books)-center(title))<1,
+          spaced:gap(title,hint)>=6 || rect(hint).top>=rect(title).bottom,
+          rightAligned:Math.abs(rect(arrow).right-rect(summary).right)<2,
+          fits:summary.scrollWidth<=summary.clientWidth+1 && rect(hint).right<=rect(arrow).left-5,
+        };
+      },selector);
+      assert.deepEqual(result,{marker:"none",booksAligned:true,spaced:true,rightAligned:true,fits:true});
+    };
+    await check(true);
+    await shot(name+"-header",heading);
+    await click(heading);await check(false);
+    await run(s=>{
+      const detail=document.querySelector(s);
+      detail.style.inlineSize="224px";
+      detail.querySelector(".study-source-count").textContent="10 篇";
+    },selector);
+    await check(false);
+    await shot(name+"-narrow",heading);
+    await run(s=>{
+      const detail=document.querySelector(s);
+      detail.style.removeProperty("inline-size");
+      detail.querySelector(".study-source-count").textContent=detail.querySelectorAll(".study-paper").length+" 篇";
+    },selector);
+    await click(heading);await check(true);
+    console.log("PASS "+name+" summary alignment, narrow wrapping and collapse/expand");
+  };
   const records=[
     {id:"one",title:"Neural networks",year:2012,doi:"10.1016/s0893-6080(11)00319-4"},
     {id:"two",title:"Hybrid neural networks",year:1988,doi:"10.1016/0893-6080(88)90047-0"},
@@ -69,6 +116,7 @@ export async function paperChecks({run,mock,has,click,done,fresh,wait,win,target
   await wait(()=>run(()=>document.querySelectorAll(".study-paper").length===3 &&
     [...document.querySelectorAll(".study-paper")].every(p=>p.innerText.includes("DOI 已核验"))),"verified records");
   assert.equal(await run(()=>document.querySelectorAll(".paper-diagnosis").length),2);
+  await checkHeading('.study-card[data-kind="search"] .study-sources',"chat");
   assert.match(await run(()=>document.querySelector(".study-paper").innerText),/预印本/);
   await click('.paper-number input');await quiet();
   await click('.paper-queue button:enabled');
@@ -104,6 +152,7 @@ export async function paperChecks({run,mock,has,click,done,fresh,wait,win,target
   await win.loadFile(join(target,"dist","index.html"));await done(1);
   await has(".paper-diagnosis");await quiet();
   await click(".study-card .result-tile");await has(".research-result .paper-diagnosis");
+  await checkHeading(".research-result .study-sources","detail");
   await quiet();await click(".paper-diagnosis summary");
   await run(()=>document.querySelector(".study-sources").scrollIntoView({block:"center"}));
   await shot("search",".study-sources");

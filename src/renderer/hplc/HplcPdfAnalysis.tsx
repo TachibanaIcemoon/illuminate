@@ -151,7 +151,7 @@ export function HplcPdfAnalysis({ batch, initialFileID, onOriginal, onOpenQuanti
         </table>
       </div>
       {groups.some((item) => reports.some((report) => report.group === item && report.groupInferred)) &&
-        <p className="hplc-caption">* 未设置分组规则时按样品编号前缀自动推断实验组（如 325B-A-1 → 325B-A）。</p>}
+        <p className="hplc-caption">* 未设置分组规则时按样品编号前缀自动推断实验组（如 101X-A-1 → 101X-A）。</p>}
       {!filtered.length && <p className="hplc-caption">当前筛选条件下没有 PDF。</p>}
     </section>
     {selected && <HplcPdfDetail key={selected.reportID} batch={batch} report={selected} reports={reports} onOriginal={onOriginal}
