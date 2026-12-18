@@ -85,6 +85,11 @@ import {
 import { Icon } from "../components/Icon";
 import { MarkdownText } from "../components/MarkdownText";
 import { ScientificEngineHubPanel } from "../components/ScientificEngineHubPanel";
+import { LookupBibCleanerCard } from "./LookupBibCleanerCard";
+import { LookupBibliometricsBurstPanel } from "./LookupBibliometricsBurstPanel";
+import { LookupManuscriptPreflightPanel } from "./LookupManuscriptPreflightPanel";
+import { LookupMetaAndPrismaPanel } from "./LookupMetaAndPrismaPanel";
+import { LookupPatentAndReproPanel } from "./LookupPatentAndReproPanel";
 import {
   WorkspaceModuleShell,
   type WorkspaceModuleChromeProps,
@@ -5715,6 +5720,25 @@ export function PaperLookupWorkspace({
                 onFeedback={setFeedbackBanner}
               />
 
+              <LookupMetaAndPrismaPanel
+                initialCollapsed
+                projectId={effectiveProjectID}
+                topicQuery={webQuery || query}
+                onFeedback={setFeedbackBanner}
+              />
+
+              <LookupBibliometricsBurstPanel
+                defaultExpanded={false}
+                papers={webResponse?.items}
+              />
+
+              <LookupPatentAndReproPanel
+                defaultCollapsed
+                onFeedback={setFeedbackBanner}
+              />
+
+              <LookupManuscriptPreflightPanel initialExpanded={false} />
+
               <ScientificEngineHubPanel
                 defaultDomain="literature-intel"
                 title="文献计量、合规审计与八大领域 128 科研计算总控台"
@@ -5913,6 +5937,8 @@ export function PaperLookupWorkspace({
                     </div>
                   </>
                 )}
+
+                <LookupBibCleanerCard defaultExpanded={false} />
               </section>
 
               <LookupZoteroSyncCard
@@ -6144,6 +6170,8 @@ export function PaperLookupWorkspace({
                     </div>
                   </>
                 )}
+
+                <LookupBibCleanerCard defaultExpanded={false} />
               </section>
             </>
           )}

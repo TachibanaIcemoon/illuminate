@@ -119,6 +119,7 @@ describe("6 scientific calculation, compliance audit & FAIR RO-Crate open tools"
       "audit_literature_conflicts_and_si",
       "export_fair_rocrate_provenance",
       "run_scientific_suite_engine",
+      "synthesize_literature_corpus",
     ]);
 
     const titles = new Set<string>();
@@ -773,8 +774,25 @@ describe("6 scientific calculation, compliance audit & FAIR RO-Crate open tools"
         engineId: "casRegistryValidator",
         functionName: "validateCasNumber",
         args: ["50-78-2"],
+        exportFormat: "markdown",
       }),
     );
     expect(r7Compute).toMatch(/50-78-2|"valid":\s*true/);
+    expect(r7Compute).toMatch(/formattedReport/);
+
+    const r7Recommend = await run(
+      toolCall("run_scientific_suite_engine", {
+        action: "recommend",
+        query: "XRD Scherrer 晶粒尺寸",
+      }),
+    );
+    expect(r7Recommend).toMatch(/xrdScherrerWilliamsonHall/);
+
+    const r8Corpus = await run(
+      toolCall("synthesize_literature_corpus", {
+        text: "Water (CAS 7732-18-5) and Density Functional Theory (DFT) under NSFC 22372001.",
+      }),
+    );
+    expect(r8Corpus).toMatch(/7732-18-5|DFT/);
   });
 });

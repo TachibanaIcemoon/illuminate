@@ -31,6 +31,8 @@ import type {
 } from "../../../shared/unified-skills/types";
 import { loadProjectDesigns, persistDesignToProjectStore } from "./executor";
 import { GreenStoichiometryPanel } from "./GreenStoichiometryPanel";
+import { OptimalDoeAndRsmPanel } from "./OptimalDoeAndRsmPanel";
+import { SafetyQuenchAndSchlenkPanel } from "./SafetyQuenchAndSchlenkPanel";
 import "./design.css";
 
 export interface DesignWorkspaceProps {
@@ -1676,6 +1678,13 @@ export function DesignWorkspace({
           syncSourceScaleMmol={plan.referenceScaleMmol}
         />
       </details>
+
+      <SafetyQuenchAndSchlenkPanel defaultCollapsed />
+
+      <OptimalDoeAndRsmPanel
+        defaultExpanded={false}
+        projectTitle={plan.title}
+      />
     </div>
   );
 }

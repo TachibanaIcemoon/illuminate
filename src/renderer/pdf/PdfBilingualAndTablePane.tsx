@@ -33,6 +33,7 @@ import {
   segmentPlainPageTextIntoParagraphBlocks,
   translateAlignedBlocksWithAIOrFallback,
 } from "./pdfBilingualAlign";
+import { PdfPageScientificInspector } from "./PdfPageScientificInspector";
 
 export const BILINGUAL_ALIGN_SPLIT_ID = "__bilingual_align__" as const;
 export const TABLE_OCSR_SPLIT_ID = "__table_ocsr__" as const;
@@ -972,6 +973,14 @@ export function PdfBilingualAndTablePane({
             </div>
           )}
         </section>
+
+        <PdfPageScientificInspector
+          pageNumber={pageNumber}
+          plainPageText={plainPageText}
+          paperTitle={paper.title}
+          defaultCollapsed
+          onHighlightSnippet={onHighlightAnchor}
+        />
       </div>
     </div>
   );

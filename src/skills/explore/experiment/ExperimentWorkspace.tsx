@@ -30,8 +30,12 @@ import {
   type UnifiedExperimentRecord,
 } from "../../../shared/unified-skills/types";
 import { DesignWorkspace } from "../../experiment-subskills/design";
+import { AdvancedKineticsMechanismPanel } from "./AdvancedKineticsMechanismPanel";
+import { CleanEnergyElectroDevicePanel } from "./CleanEnergyElectroDevicePanel";
 import { ElectroPhotoCatalysisPanel } from "./ElectroPhotoCatalysisPanel";
 import { KineticsAndGibbsPanel } from "./KineticsAndGibbsPanel";
+import { MaterialsCrystallographyPanel } from "./MaterialsCrystallographyPanel";
+import { ReactorTransportAndSafetyPanel } from "./ReactorTransportAndSafetyPanel";
 import "./experiment.css";
 
 const LazySeparateWorkspace = lazy(() =>
@@ -1135,13 +1139,26 @@ export function ExperimentWorkspace({
                     </div>
 
                     {(scientificWorkbenchSection === "all" ||
-                      scientificWorkbenchSection === "kinetics") && <KineticsAndGibbsPanel />}
+                      scientificWorkbenchSection === "kinetics") && (
+                      <>
+                        <KineticsAndGibbsPanel />
+                        <AdvancedKineticsMechanismPanel defaultCollapsed />
+                        <ReactorTransportAndSafetyPanel
+                          defaultCollapsed
+                          initialReactionTitle={activeExperiment?.title}
+                        />
+                      </>
+                    )}
 
                     {(scientificWorkbenchSection === "all" ||
                       scientificWorkbenchSection === "electro-photo") && (
-                      <ElectroPhotoCatalysisPanel
-                        initialReactionTitle={activeExperiment?.title}
-                      />
+                      <>
+                        <ElectroPhotoCatalysisPanel
+                          initialReactionTitle={activeExperiment?.title}
+                        />
+                        <CleanEnergyElectroDevicePanel defaultExpanded={false} />
+                        <MaterialsCrystallographyPanel defaultCollapsed />
+                      </>
                     )}
 
                     {(scientificWorkbenchSection === "all" ||

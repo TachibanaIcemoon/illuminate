@@ -112,6 +112,7 @@ export async function audit(env) {
     compute_stoichiometry_and_green_metrics:"核算 1 mmol 规模试剂称量质量与 CHEM21 绿色化学指标",
     evaluate_electro_and_photocatalysis:"基于 420 nm 辐照功率与产物毫摩尔数计算表观量子产率 AQY",
     audit_literature_conflicts_and_si:"核验表征段落的核磁谱学完整性与跨来源证据冲突",
+    synthesize_literature_corpus:"综合提取文献段落中的核验 CAS 化学物质清单与缩略语词表",
     export_fair_rocrate_provenance:"导出课题 FAIR RO-Crate 溯源归档包与 SHA-256 摘要",
     run_scientific_suite_engine:"调用科研计算引擎核验阿司匹林 CAS 注册号 50-78-2 模十校验位",
     analyze_data:"统计 series 的数据表",analyze_spectrum:"对拉曼光谱做寻峰",spectrum_interpretation:"解读拉曼谱图",
@@ -285,6 +286,7 @@ export async function audit(env) {
   await test("audit_literature_conflicts_and_si",{text:"Compound A: 1H NMR (400 MHz, CDCl3) delta 9.86 (s, 2H). 13C NMR (100 MHz, CDCl3) delta 179.2."},"审查补充材料合规性与证据冲突",/readinessScore|nmr|compliance|conflict/i);
   await test("export_fair_rocrate_provenance",{topicQuery:"HMF oxidation"},"导出科研溯源归档包",/ro-crate|sha256|SHA256/i);
   await test("run_scientific_suite_engine",{action:"compute",engineId:"casRegistryValidator",functionName:"validateCasNumber",args:["50-78-2"]},"核验阿司匹林 CAS 号校验位",/50-78-2|valid/i);
+  await test("synthesize_literature_corpus",{text:"Aspirin (CAS 50-78-2) was oxidized using Density Functional Theory (DFT) under N2 (NSFC 22372001)."},"提取多文献 CAS 清单与缩略语档案",/50-78-2|DFT/i);
   const existingSessions=await run(async()=> (await window.illuminate.terminal.listSessions()).map(s=>s.id));
   await test("terminal_open_session",{shell:"cmd"},"打开 CMD 终端");
   await test("terminal_list_sessions",{},"查看终端会话");
@@ -302,7 +304,7 @@ export async function audit(env) {
   await test("paper_open_in_preview",{recordId},"打开论文");
   const missing=[...catalog].filter(tool=>!passed.has(tool));
   console.log("CHAT TOOL AUDIT",passed.size,"passed",catalog.size,"advertised",missing,"missing",failures,"failed");
-  assert(catalog.size>=74);
+  assert(catalog.size>=75);
   assert.deepEqual(missing,[]);
   assert.deepEqual([...passed].filter(tool=>!catalog.has(tool)),[]);
   assert.deepEqual(failures,[]);

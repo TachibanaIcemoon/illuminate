@@ -57,6 +57,9 @@ import {
 import { consumeLiteratureSpectrumHandoff } from "../../../shared/literature/siSpectrumFingerprints";
 import { IsotopeAndDeconvPanel } from "./IsotopeAndDeconvPanel";
 import { LiteratureFingerprintPanel } from "./LiteratureFingerprintPanel";
+import { ChromatographyAndElementalPanel } from "./ChromatographyAndElementalPanel";
+import { MolecularSpectroscopyAssayPanel } from "./MolecularSpectroscopyAssayPanel";
+import { SolidStateCharacterizationPanel } from "./SolidStateCharacterizationPanel";
 import "./spectrum-unified.css";
 
 const SUBPAGE_META: ReadonlyArray<{
@@ -1181,6 +1184,19 @@ export function SpectrumUnifiedWorkspace({
                   })}>打开优化工作台</button>
                 </div>
               </details>
+
+              <SolidStateCharacterizationPanel
+                defaultExpanded={false}
+                activeSampleName={activeComparisonSampleLabel}
+              />
+              <MolecularSpectroscopyAssayPanel
+                defaultCollapsed
+                activeSampleName={activeComparisonSampleLabel}
+              />
+              <ChromatographyAndElementalPanel
+                defaultExpanded={false}
+                activeSampleName={activeComparisonSampleLabel}
+              />
             </div>
           )}
 

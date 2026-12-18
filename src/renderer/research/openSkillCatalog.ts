@@ -80,6 +80,7 @@ export const SCIENTIFIC_OPEN_TOOL_NAMES = [
   "audit_literature_conflicts_and_si",
   "export_fair_rocrate_provenance",
   "run_scientific_suite_engine",
+  "synthesize_literature_corpus",
 ] as const;
 
 export type ScientificOpenToolName = (typeof SCIENTIFIC_OPEN_TOOL_NAMES)[number];
@@ -147,14 +148,16 @@ export const OPEN_SKILL_TOOL_DEFINITIONS: Readonly<Record<string, string>> = {
   export_fair_rocrate_provenance:
     '{"topicQuery":"课题检索主题，省略时使用当前项目名","text":"可选补充文献/SI文本","paperId":"可选指定本地论文id"} 汇总当前项目已核验文献引文、重建实验表格、化学结构 SMILES、SI 谱学指纹、反应条件与 SOTA 对标数据，生成符合 W3C RO-Crate 1.1 规范的 JSON-LD 科研溯源数据包、RFC 6234 SHA256SUMS.txt 校验清单与 Merkle 根哈希，并现场执行防篡改完整性自校验。',
   run_scientific_suite_engine:
-    '{"action":"list|describe|compute","domain":"可选 literature-intel|kinetics|spectroscopy|electro-energy|cheminfo|chemometrics|materials|bio-manuscript","query":"可选检索关键词","engineId":"计算模块id，如 casRegistryValidator、marcusPhotoredoxEt、xrdScherrerWilliamsonHall、algebraicRedoxBalancer","functionName":"可选导出函数名，省略则调用默认主函数","args":"传入计算参数（数组按位置展开，对象按单参数调用）"} 统一检索、查看并确定性调用八大科研与文献领域全部 128 项零幻觉专业数值计算引擎（文献计量与合规 16、反应动力学与催化 16、现代谱学与表征 16、电化学与清洁能源 16、化学信息学与合成 16、化学计量学与统计 DoE 16、晶体高分子与材料 16、化学生物学安全与论文工程 16）。',
+    '{"action":"list|recommend|describe|compute|pipeline","domain":"可选 literature-intel|kinetics|spectroscopy|electro-energy|cheminfo|chemometrics|materials|bio-manuscript","query":"可选自然语言任务或检索关键词","engineId":"计算模块id，如 casRegistryValidator、marcusPhotoredoxEt、xrdScherrerWilliamsonHall、algebraicRedoxBalancer","functionName":"可选导出函数名，省略则调用默认主函数","args":"传入计算参数（省略时可启用 useDefaultPreset）","useDefaultPreset":false,"pipelineId":"可选跨领域多步管线模板id","exportFormat":"可选 markdown|latex|csv"} 统一检索、双语自然语言智能推荐（recommend）、查看默认算例参数提示（describe）、单模块确定性调用（compute）或运行跨领域多步 DAG 计算管线（pipeline），覆盖八大科研领域全部 128 项零幻觉专业数值引擎并支持一键生成 ELN Markdown、LaTeX booktabs 三线表与 CSV 报告。',
+  synthesize_literature_corpus:
+    '{"documents":[{"docId":"p1","title":"论文标题","journal":"J. Am. Chem. Soc.","year":2025,"text":"正文或实验段落"}],"rawBibliography":"可选粘贴 .bib 或 .ris 题录文本","journalStyle":"iso4_abbrev|expanded_full|preserve","textEncoding":"unicode|bibtex_latex|preserve","upgradePreprints":true} 跨多篇论文或项目本地 PDF 综合生成文献情报档案（模10核验去重 CAS 化学物质清单、跨文献同缩写异义冲突词表、ISO-4 期刊分布、多国基金资助提取与 12 维实验可重复性评分报告），或对 .bib/.ris 参考文献库执行预印本升级正式版、无损去重、ISO-4 刊名缩写与 LaTeX/mhchem 编码规范化。',
 };
 
 export const OPEN_NATURAL_LANGUAGE_TOOL_SPEC = [
   "【全工作区开放自然语言技能目录（无需 / 命令前缀，可直接按用户自然语言意图自由组合调用）】",
   "- 项目与本地文件夹（/project）：list_projects、get_project_local_folder、bind_project_local_folder、list_project_files、search_project_files、read_project_file、analyze_project_file、create_project_directory、write_project_file、edit_project_file、list_project_assets、inspect_asset、create_project、save_note",
   "- 探索 · Experiment 主控、科学计算工作台与专职实验技能（/experiment、/design、/separate、/optimization）：experiment_plan_workflow、experiment_run_workflow、design_generate_plan（首轮 DoE 因子设计与配液 SOP）、separate_plan_purification（TLC 洗脱剂推荐与硅胶柱层析梯度）、optimization_recommend_next（多目标高斯过程与 EDBO+/Atlas 贝叶斯优化）、compute_kinetics_and_gibbs（Arrhenius/Eyring 活化参数拟合、KIE 动力学同位素效应与多路径吉布斯自由能能垒跨度）、compute_stoichiometry_and_green_metrics（实验台纯度折算称量移液表、CHEM21 溶剂安全分级与 AE/PMI/E-Factor 绿色化学评估）、evaluate_electro_and_photocatalysis（电催化极化 Tafel/法拉第效率/ECSA/Nyquist 阻抗拟合与光催化 AQY 表观量子产率及作用光谱）、run_scientific_suite_engine（八大领域 128 项科研与文献确定性计算总控引擎），兼容历史反应工具 list_reaction_projects、read_reaction_project、create_photoreaction_bo_project、backfill_hplc_to_reaction、screen_reaction_conditions、rank_reaction_conditions",
-  "- 文献与资料 · 论文查阅（/lookup 公开学术接口自主论文查阅与跨模块实验闭环）：public_paper_lookup（优先并发查询 OpenAlex / Crossref / Europe PMC / PubMed / arXiv / Semantic Scholar / DBLP 七大免密钥公开学术库，融合去重 DOI、撤稿/勘误预警、OpenAlex 公开期刊指标、开放全文段落与 6 种标准引文）、lookup_paper_passages（跨本地论文与 SI PDF 秒级全文检索 [p.X] 原文片段与标准引文）、lookup_extract_table_and_smiles（重建论文/SI 实验表格 CSV 与化学物质 SMILES 识别，可直推 /draw 二维绘图）、lookup_extract_si_fingerprints（提取 SI 1H/13C NMR、HRMS、IR、HPLC tR 谱学指纹并与实测峰核验，可直推 /spectrum）、lookup_watch_digest（课题关键词 / 作者 ORCID / 期刊 ISSN 文献追踪订阅与增量新文献巡检简报）、lookup_diagnose_sota_benchmark（实测产率条件与文献 SOTA 基准多维对标诊断、生成论文 Discussion 对比段落并可直推 /optimization 条件优化）、audit_literature_conflicts_and_si（多文献机理分歧/产率离群点/撤稿污染检测与 ACS/RSC/Wiley/Nature 五维投稿 SI 合规自检）、export_fair_rocrate_provenance（W3C RO-Crate 1.1 科研溯源包与 SHA256SUMS.txt 防篡改完整性校验）",
+  "- 文献与资料 · 论文查阅（/lookup 公开学术接口自主论文查阅与跨模块实验闭环）：public_paper_lookup（优先并发查询 OpenAlex / Crossref / Europe PMC / PubMed / arXiv / Semantic Scholar / DBLP 七大免密钥公开学术库，融合去重 DOI、撤稿/勘误预警、OpenAlex 公开期刊指标、开放全文段落与 6 种标准引文）、lookup_paper_passages（跨本地论文与 SI PDF 秒级全文检索 [p.X] 原文片段与标准引文）、lookup_extract_table_and_smiles（重建论文/SI 实验表格 CSV 与化学物质 SMILES 识别，可直推 /draw 二维绘图）、lookup_extract_si_fingerprints（提取 SI 1H/13C NMR、HRMS、IR、HPLC tR 谱学指纹并与实测峰核验，可直推 /spectrum）、lookup_watch_digest（课题关键词 / 作者 ORCID / 期刊 ISSN 文献追踪订阅与增量新文献巡检简报）、lookup_diagnose_sota_benchmark（实测产率条件与文献 SOTA 基准多维对标诊断、生成论文 Discussion 对比段落并可直推 /optimization 条件优化）、audit_literature_conflicts_and_si（多文献机理分歧/产率离群点/撤稿污染检测与 ACS/RSC/Wiley/Nature 五维投稿 SI 合规自检）、synthesize_literature_corpus（多文献 CAS 试剂清单/缩略语冲突/基金分布/12 维可重复性综合档案与 BibTeX/RIS 预印本升级及 ISO-4 规范化清洗）、export_fair_rocrate_provenance（W3C RO-Crate 1.1 科研溯源包与 SHA256SUMS.txt 防篡改完整性校验）",
   "- 探索 · Literature（/literature PaperSearch 权威多源学术文献平台）：paper_search_query（多源文献检索与自动 DOI 核验）、paper_verify_doi（批量 DOI 真实性核验）、paper_search_snippets（论文正文 Full Text 片段检索）、paper_journal_metrics（期刊影响因子 IF 与 JCR/中科院/新锐分区查询）、paper_citations（参考文献与施引文献网络）、paper_download（合法授权全文 PDF 与 SI 补充材料下载）、paper_open_in_preview（一键导入并在 Preview 阅读器打开）、search_literature",
   "- 探索 · Draw（/draw 二维化学绘图）：reactio_draw（传入分子 SMILES 或反应 SMILES 新建图稿）、reactio_import（导入 CDX/CDXML）",
   "- 探索 · Model（/model 三维原子建模）：modeling_tool（晶体/分子构建、对称性、位点与几何测量）",
@@ -3968,15 +3971,21 @@ export async function executeScientificOpenTool(
       "engineId",
       "functionName",
       "args",
+      "useDefaultPreset",
+      "pipelineId",
+      "pipelineInput",
+      "exportFormat",
       "includeSvg",
     ]);
 
     const rawAction =
       typeof call.arguments.action === "string" && call.arguments.action.trim()
         ? call.arguments.action.trim().toLowerCase()
-        : call.arguments.engineId !== undefined
-          ? "compute"
-          : "list";
+        : call.arguments.pipelineId !== undefined
+          ? "pipeline"
+          : call.arguments.engineId !== undefined
+            ? "compute"
+            : "list";
     const domain =
       typeof call.arguments.domain === "string" && call.arguments.domain.trim()
         ? call.arguments.domain.trim()
@@ -3986,14 +3995,41 @@ export async function executeScientificOpenTool(
         ? call.arguments.query.trim()
         : undefined;
     const includeSvg = call.arguments.includeSvg === true;
+    const exportFormat =
+      typeof call.arguments.exportFormat === "string" && call.arguments.exportFormat.trim()
+        ? call.arguments.exportFormat.trim().toLowerCase()
+        : undefined;
 
-    const {
-      SCIENTIFIC_ENGINE_DOMAINS,
-      findScientificEngine,
-      invokeScientificSuiteEngine,
-      listScientificEngines,
-    } = await import("../../shared/scientific-engines/scientificEngineCatalog");
+    const [
+      {
+        SCIENTIFIC_ENGINE_DOMAINS,
+        findScientificEngine,
+        invokeScientificSuiteEngine,
+        listScientificEngines,
+      },
+      { getPresetForEngine },
+    ] = await Promise.all([
+      import("../../shared/scientific-engines/scientificEngineCatalog"),
+      import("../../shared/scientific-engines/presets/allEnginePresets"),
+    ]);
     context.signal.throwIfAborted();
+
+    const buildFormattedReport = async (source: Parameters<
+      typeof import("../../shared/scientific-engines/scientificReportExporter").formatEngineRunMarkdownReport
+    >[0]) => {
+      if (!exportFormat) return undefined;
+      const exporter = await import("../../shared/scientific-engines/scientificReportExporter");
+      if (exportFormat === "markdown" || exportFormat === "md") {
+        return exporter.formatEngineRunMarkdownReport(source);
+      }
+      if (exportFormat === "latex" || exportFormat === "tex") {
+        return exporter.formatEngineRunLatexAppendix(source);
+      }
+      if (exportFormat === "csv") {
+        return exporter.formatEngineRunCsvSummary(source);
+      }
+      throw new Error(`不支持的 exportFormat "${exportFormat}"，可选值为 markdown | latex | csv。`);
+    };
 
     if (rawAction === "list") {
       const matched = listScientificEngines({ domain, query });
@@ -4015,12 +4051,32 @@ export async function executeScientificOpenTool(
       });
     }
 
+    if (rawAction === "recommend") {
+      const { recommendScientificEngines } = await import(
+        "../../shared/scientific-engines/nlEngineRecommender"
+      );
+      context.signal.throwIfAborted();
+      const q = query ?? argumentString(call, "query", 400);
+      const recommendations = recommendScientificEngines(q, {
+        limit: 8,
+        ...(domain ? { domain: domain as never } : {}),
+      });
+      return boundedJSON({
+        ok: true,
+        tool: "run_scientific_suite_engine",
+        action: "recommend",
+        query: q,
+        recommendations,
+      });
+    }
+
     if (rawAction === "describe") {
       const engineId = argumentString(call, "engineId", 120);
       const entry = findScientificEngine(engineId);
       if (!entry) {
-        throw new Error(`未找到科学计算引擎 "${engineId}"，请先使用 action="list" 检索。`);
+        throw new Error(`未找到科学计算引擎 "${engineId}"，请先使用 action="list" 或 "recommend" 检索。`);
       }
+      const preset = getPresetForEngine(entry.id);
       return boundedJSON({
         ok: true,
         tool: "run_scientific_suite_engine",
@@ -4033,12 +4089,72 @@ export async function executeScientificOpenTool(
           summaryZh: entry.summaryZh,
           defaultFunction: entry.defaultFunction,
           exportedFunctions: entry.exportedFunctions,
+          ...(preset
+            ? {
+                defaultPresetLabelZh: preset.labelZh,
+                parameterHints: preset.parameterHints,
+                sampleArgs: preset.args,
+              }
+            : {}),
         },
       });
     }
 
+    if (rawAction === "pipeline") {
+      const { CURATED_SCIENTIFIC_PIPELINES, runCuratedScientificPipeline } = await import(
+        "../../shared/scientific-engines/scientificPipelineRunner"
+      );
+      context.signal.throwIfAborted();
+      const pipelineId =
+        typeof call.arguments.pipelineId === "string" && call.arguments.pipelineId.trim()
+          ? call.arguments.pipelineId.trim()
+          : undefined;
+      if (!pipelineId) {
+        return boundedJSON({
+          ok: true,
+          tool: "run_scientific_suite_engine",
+          action: "pipeline",
+          availablePipelines: CURATED_SCIENTIFIC_PIPELINES.map((p) => ({
+            id: p.id,
+            titleZh: p.titleZh,
+            domains: p.domains,
+            stepCount: p.steps.length,
+            descriptionZh: p.descriptionZh,
+          })),
+        });
+      }
+      const overrideInput =
+        call.arguments.pipelineInput &&
+        typeof call.arguments.pipelineInput === "object" &&
+        !Array.isArray(call.arguments.pipelineInput)
+          ? (call.arguments.pipelineInput as Record<string, unknown>)
+          : undefined;
+      const runResult = await runCuratedScientificPipeline(pipelineId, overrideInput);
+      const formattedReport = await buildFormattedReport(runResult);
+      context.signal.throwIfAborted();
+      return boundedJSON({
+        ok: true,
+        tool: "run_scientific_suite_engine",
+        action: "pipeline",
+        pipelineId: runResult.pipelineId,
+        titleZh: runResult.titleZh,
+        provenanceHash: runResult.provenanceHash,
+        steps: runResult.steps.map((s) => ({
+          stepId: s.stepId,
+          labelZh: s.labelZh,
+          engineId: s.engineId,
+          functionName: s.functionName,
+          result: s.result,
+          hasSvgPreview: Boolean(s.svgPreview),
+        })),
+        ...(formattedReport ? { formattedReport } : {}),
+      });
+    }
+
     if (rawAction !== "compute") {
-      throw new Error(`不支持的 action "${rawAction}"，可选值为 list | describe | compute。`);
+      throw new Error(
+        `不支持的 action "${rawAction}"，可选值为 list | recommend | describe | compute | pipeline。`,
+      );
     }
 
     const engineId = argumentString(call, "engineId", 120);
@@ -4046,12 +4162,22 @@ export async function executeScientificOpenTool(
       typeof call.arguments.functionName === "string" && call.arguments.functionName.trim()
         ? call.arguments.functionName.trim()
         : undefined;
+    const effectiveArgs =
+      call.arguments.args !== undefined
+        ? call.arguments.args
+        : call.arguments.useDefaultPreset === true
+          ? getPresetForEngine(engineId)?.args
+          : undefined;
 
     try {
       const response = await invokeScientificSuiteEngine({
         engineId,
         ...(functionName ? { functionName } : {}),
-        args: call.arguments.args,
+        args: effectiveArgs,
+      });
+      const formattedReport = await buildFormattedReport({
+        response,
+        args: effectiveArgs,
       });
       context.signal.throwIfAborted();
       return boundedJSON({
@@ -4064,11 +4190,137 @@ export async function executeScientificOpenTool(
         functionName: response.functionName,
         result: response.result,
         hasSvgPreview: Boolean(response.svgPreview),
+        ...(formattedReport ? { formattedReport } : {}),
         ...(includeSvg && response.svgPreview ? { svgPreview: response.svgPreview } : {}),
       });
     } catch (cause) {
       throw normalizeEngineError(cause, `科学计算引擎 ${engineId} 执行失败`);
     }
+  }
+
+  if (call.tool === "synthesize_literature_corpus") {
+    knownKeys(call.arguments, [
+      "documents",
+      "text",
+      "paperId",
+      "rawBibliography",
+      "format",
+      "journalStyle",
+      "textEncoding",
+      "upgradePreprints",
+    ]);
+
+    const rawBibliography =
+      typeof call.arguments.rawBibliography === "string" && call.arguments.rawBibliography.trim()
+        ? call.arguments.rawBibliography
+        : undefined;
+
+    if (rawBibliography) {
+      const { cleanAndNormalizeBibliography } = await import(
+        "../../shared/literature/citationBibCleanupPipeline"
+      );
+      context.signal.throwIfAborted();
+      const formatArg =
+        call.arguments.format === "bibtex" ||
+        call.arguments.format === "ris" ||
+        call.arguments.format === "auto"
+          ? call.arguments.format
+          : "auto";
+      const journalStyle =
+        call.arguments.journalStyle === "iso4_abbrev" ||
+        call.arguments.journalStyle === "expanded_full" ||
+        call.arguments.journalStyle === "preserve"
+          ? call.arguments.journalStyle
+          : "iso4_abbrev";
+      const textEncoding =
+        call.arguments.textEncoding === "unicode" ||
+        call.arguments.textEncoding === "bibtex_latex" ||
+        call.arguments.textEncoding === "preserve"
+          ? call.arguments.textEncoding
+          : "unicode";
+      const upgradePreprints = call.arguments.upgradePreprints !== false;
+
+      const cleaned = cleanAndNormalizeBibliography({
+        rawText: rawBibliography,
+        format: formatArg,
+        journalStyle,
+        textEncoding,
+        upgradePreprints,
+      });
+      return boundedJSON({
+        ok: true,
+        tool: "synthesize_literature_corpus",
+        mode: "bibliography_cleanup",
+        detectedFormat: cleaned.detectedFormat,
+        stats: cleaned.stats,
+        changeLog: cleaned.changeLog,
+        cleanedText: cleaned.cleanedText,
+        markdownDiffReport: cleaned.markdownDiffReport,
+      });
+    }
+
+    const { synthesizeLiteratureCorpusDossier } = await import(
+      "../../shared/literature/literatureCorpusSynthesizer"
+    );
+    context.signal.throwIfAborted();
+
+    const explicitDocs = Array.isArray(call.arguments.documents)
+      ? call.arguments.documents
+          .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === "object"))
+          .slice(0, 30)
+          .map((d, idx) => ({
+            docId: typeof d.docId === "string" && d.docId.trim() ? d.docId.trim() : `doc-${idx + 1}`,
+            title:
+              typeof d.title === "string" && d.title.trim()
+                ? d.title.trim()
+                : `Document ${idx + 1}`,
+            ...(typeof d.journal === "string" && d.journal.trim() ? { journal: d.journal.trim() } : {}),
+            ...(typeof d.year === "number" && Number.isFinite(d.year) ? { year: d.year } : {}),
+            text: typeof d.text === "string" ? d.text : "",
+          }))
+      : [];
+
+    let corpusDocs = explicitDocs;
+    if (corpusDocs.length === 0) {
+      const { segments, targetPapers } = await collectProjectPapersAndSegmentsForAudit(
+        call,
+        context,
+        currentProject,
+        { includeProjectPapersWhenDirectTextPresent: false, maxPapers: 12 },
+      );
+      if (targetPapers.length > 0) {
+        corpusDocs = targetPapers.map((p) => ({
+          docId: p.id,
+          title: p.title,
+          text: segments
+            .filter((s) => s.paperId === p.id)
+            .map((s) => s.text)
+            .join("\n\n"),
+        }));
+      } else if (segments.length > 0) {
+        corpusDocs = segments.map((seg, idx) => ({
+          docId: `seg-${idx + 1}`,
+          title: seg.paperTitle || `Passage ${idx + 1}`,
+          text: seg.text,
+        }));
+      }
+    }
+
+    const dossier = synthesizeLiteratureCorpusDossier(corpusDocs);
+    return boundedJSON({
+      ok: true,
+      tool: "synthesize_literature_corpus",
+      mode: "corpus_dossier",
+      documentCount: dossier.documentCount,
+      casInventory: dossier.casInventory,
+      acronymCollisions: dossier.acronymCollisions,
+      acronymGlossaryCount: dossier.acronymGlossary.length,
+      venueDistribution: dossier.venueDistribution,
+      grantAgencyBreakdown: dossier.grantAgencyBreakdown,
+      reproducibilitySummary: dossier.reproducibilitySummary,
+      citationIntentSummary: dossier.citationIntentSummary,
+      markdownReport: dossier.markdownReport,
+    });
   }
 
   throw new Error(`未知的科学计算或文献审计开放工具：${call.tool}`);

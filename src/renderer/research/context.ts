@@ -747,6 +747,7 @@ export const researchToolTitle = (tool: string): string =>
     compute_stoichiometry_and_green_metrics: "计算化学计量称量配液与绿色化学指标",
     evaluate_electro_and_photocatalysis: "评估电催化极化阻抗与光催化量子产率",
     audit_literature_conflicts_and_si: "审计多文献证据冲突与投稿 SI 合规性",
+    synthesize_literature_corpus: "综合多文献试剂缩略语档案与题录规范化清洗",
     export_fair_rocrate_provenance: "导出 FAIR RO-Crate 科研溯源与校验包",
     run_scientific_suite_engine: "调用八大领域 128 项科研与文献确定性计算引擎",
     analyze_data: "计算完整数据统计",

@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ScientificEngineHubPanel } from "./ScientificEngineHubPanel";
 
-describe("ScientificEngineHubPanel", () => {
+describe("ScientificEngineHubPanel (128-preset + NL recommender + DAG pipeline hub)", () => {
   it("renders collapsed summary banner by default without keyboard kbd tags", () => {
     const html = renderToStaticMarkup(<ScientificEngineHubPanel />);
     expect(html).toContain("八大领域 128 项科研与文献确定性计算总控台");
@@ -11,19 +11,17 @@ describe("ScientificEngineHubPanel", () => {
     expect(html).not.toContain("<kbd");
   });
 
-  it("renders all 8 domain tabs, featured presets, and 128 engine options when expanded", () => {
+  it("renders 8 domain tabs, smart form mode, NL recommender, DAG pipeline mode, and preloaded default preset when expanded", () => {
     const html = renderToStaticMarkup(
       <ScientificEngineHubPanel defaultExpanded defaultDomain="literature-intel" />,
     );
     expect(html).toContain("全部领域 (128)");
-    expect(html).toContain("文献计量与出版合规 (16)");
-    expect(html).toContain("反应动力学与反应器工程 (16)");
-    expect(html).toContain("现代谱学与物理表征 (16)");
-    expect(html).toContain("电化学与清洁能源 (16)");
-    expect(html).toContain("化学信息学与合成工艺 (16)");
-    expect(html).toContain("化学计量学与统计实验设计 (16)");
-    expect(html).toContain("晶体学、高分子与功能材料 (16)");
-    expect(html).toContain("化学生物学、安全与论文工程 (16)");
+    expect(html).toContain("单引擎交互计算 (128 全预置)");
+    expect(html).toContain("跨领域多步 DAG 管线");
+    expect(html).toContain("智能表单参数");
+    expect(html).toContain("Excel / Origin 表格粘贴导入");
     expect(html).toContain("casRegistryValidator");
+    expect(html).toContain("已载入默认算例");
+    expect(html).not.toContain("<kbd");
   });
 });

@@ -37,6 +37,9 @@ import { HeatmapPlot, PlotExportButtons, WorkbenchPlot } from "./WorkbenchPlot";
 import { WorkspaceAssistant } from "./WorkspaceAssistant";
 import { ScientificTools } from "./ScientificTools";
 import { WorkspaceInspector, type InspectorPanel } from "./WorkspaceInspector";
+import { AnalyticalStatisticsQcPanel } from "./AnalyticalStatisticsQcPanel";
+import { BioAssayAndMsPanel } from "./BioAssayAndMsPanel";
+import { ChemometricsMultivariatePanel } from "./ChemometricsMultivariatePanel";
 import "./workspace.css";
 
 import { defaultAnalysis, type AnalysisSettings } from "./analysisSettings";
@@ -635,6 +638,11 @@ function ScientificWorkspaceContent({
             </>
           )}
         </WorkspaceInspector>
+      </div>
+      <div style={{ padding: "0 14px 10px", display: "flex", flexDirection: "column", gap: 8 }}>
+        <ChemometricsMultivariatePanel defaultExpanded={false} table={table ?? null} />
+        <AnalyticalStatisticsQcPanel defaultExpanded={false} />
+        <BioAssayAndMsPanel defaultOpen={false} />
       </div>
       {(table || library.loading || importing || status) && <footer className="numeric-status" role="status">
         <span>

@@ -5,6 +5,8 @@ import {
 } from "../../../../shared/literature/advancedLookupContracts";
 import { consumeLiteratureDrawHandoff } from "../../../../shared/literature/pdfTableOcsr";
 import { DEFAULT_PROJECT_ID } from "../../../projects/types";
+import { DrawCheminfoInspectorPanel } from "../../../chemistry/DrawCheminfoInspectorPanel";
+import { DrawSynthesisAndProsePanel } from "../../../chemistry/DrawSynthesisAndProsePanel";
 import { EXPLORE_MODULES } from "../../registry";
 import {
   WorkspaceModuleShell,
@@ -408,6 +410,37 @@ export function DrawModuleWorkspace({
             />
           </Suspense>
         </div>
+
+        <details
+          style={{
+            flex: "0 0 auto",
+            margin: "0 9px 8px",
+            padding: "7px 12px",
+            borderRadius: 12,
+            border: "1px solid rgba(37, 99, 235, 0.18)",
+            background: "rgba(255, 255, 255, 0.88)",
+            maxHeight: "46vh",
+            overflowY: "auto",
+          }}
+        >
+          <summary
+            style={{
+              cursor: "pointer",
+              fontSize: 12.5,
+              fontWeight: 650,
+              color: "#1e3a8a",
+            }}
+          >
+            化学信息学 · ADME 类药性 · Karplus 构象 · 光催化/拔氢碱匹配与 JOC 实验表征段落生成台
+          </summary>
+          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 10 }}>
+            <DrawCheminfoInspectorPanel
+              initialSmiles={drawHandoff?.smiles}
+              defaultCollapsed={false}
+            />
+            <DrawSynthesisAndProsePanel defaultExpanded={false} />
+          </div>
+        </details>
       </div>
     </WorkspaceModuleShell>
   );

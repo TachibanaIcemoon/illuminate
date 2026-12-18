@@ -67,6 +67,7 @@ export const OPEN_SKILL_TOOLS: readonly string[] = [
   "lookup_watch_digest",
   "lookup_diagnose_sota_benchmark",
   "audit_literature_conflicts_and_si",
+  "synthesize_literature_corpus",
   "export_fair_rocrate_provenance",
   "read_paper",
   "read_docx",
