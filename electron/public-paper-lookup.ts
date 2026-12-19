@@ -103,14 +103,37 @@ const VALID_PMCID_PATTERN = /^PMC[1-9]\d{1,11}$/;
 const ARXIV_ID_EXTRACT_PATTERN = /(\d{4}\.\d{4,5}(?:v[1-9]\d*)?)/i;
 
 const openAlexVenueSourceHints = new Map<string, string>();
+const openAlexVenueMetricsCache = new Map<string, PublicVenueMetrics>();
 
 function rememberOpenAlexVenueSourceHint(key: string, sourceId: string): void {
   if (!key || !sourceId) return;
-  if (openAlexVenueSourceHints.size >= 2_000) {
+  if (openAlexVenueSourceHints.size >= 2_000 && !openAlexVenueSourceHints.has(key)) {
     const oldest = openAlexVenueSourceHints.keys().next().value;
     if (oldest !== undefined) openAlexVenueSourceHints.delete(oldest);
   }
   openAlexVenueSourceHints.set(key, sourceId);
+}
+
+function rememberOpenAlexVenueMetrics(
+  metrics: PublicVenueMetrics,
+  allIssns: readonly string[] = [],
+): void {
+  const put = (key: string) => {
+    if (!key) return;
+    if (openAlexVenueMetricsCache.size >= 2_000 && !openAlexVenueMetricsCache.has(key)) {
+      const oldest = openAlexVenueMetricsCache.keys().next().value;
+      if (oldest !== undefined) openAlexVenueMetricsCache.delete(oldest);
+    }
+    openAlexVenueMetricsCache.set(key, metrics);
+  };
+  if (metrics.sourceId) put(`src:${metrics.sourceId}`);
+  if (metrics.issn) put(`issn:${metrics.issn}`);
+  for (const issn of allIssns) {
+    put(`issn:${issn}`);
+  }
+  if (metrics.displayName) {
+    put(`journal:${metrics.displayName.toLowerCase()}`);
+  }
 }
 
 const ALL_PUBLIC_SOURCE_IDS: readonly PublicAcademicSourceID[] = PUBLIC_ACADEMIC_SOURCES.map(
@@ -602,12 +625,73 @@ function isLikelyHttpsPdfUrl(raw: unknown): string | undefined {
   if (!url) return undefined;
   if (
     /\.pdf(?:$|[?#])/i.test(url) ||
-    /\/(?:pdf|pdfdirect|articlepdf)(?:\/|$|[?#])/i.test(url) ||
-    /blobtype=pdf/i.test(url)
+    /\/(?:pdf|pdfdirect|articlepdf|epdf)(?:\/|$|[?#])/i.test(url) ||
+    /(?:blobtype=pdf|[?&]pdf=)/i.test(url)
   ) {
     return url;
   }
   return undefined;
+}
+
+function extractArxivIdFromUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  const match =
+    /^https?:\/\/(?:export\.)?arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v[1-9]\d*)?)(?:\.pdf)?(?:$|[?#])/i.exec(
+      raw.trim(),
+    );
+  return match ? match[1] : undefined;
+}
+
+function isTrustedOpenAccessPdfHostOrPath(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathLower = parsed.pathname.toLowerCase();
+    if (
+      host === "arxiv.org" ||
+      host.endsWith(".arxiv.org") ||
+      host === "europepmc.org" ||
+      host.endsWith(".europepmc.org") ||
+      host === "www.ebi.ac.uk" ||
+      (host.endsWith("ncbi.nlm.nih.gov") && pathLower.includes("/pmc/")) ||
+      host.endsWith("biorxiv.org") ||
+      host.endsWith("medrxiv.org") ||
+      host.endsWith("chemrxiv.org") ||
+      host === "zenodo.org" ||
+      host === "osf.io" ||
+      host.endsWith("mdpi.com") ||
+      host.endsWith("frontiersin.org") ||
+      host.endsWith("plos.org") ||
+      host.endsWith("biomedcentral.com") ||
+      host.endsWith("hindawi.com") ||
+      host === "joss.theoj.org" ||
+      host.endsWith("hal.science") ||
+      host.endsWith("scielo.br")
+    ) {
+      return true;
+    }
+    if (/\/(?:open-access|openaccess|oa-pdf)(?:\/|$)/i.test(pathLower)) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function isGatedPublisherTdmUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathLower = parsed.pathname.toLowerCase();
+    return (
+      host === "api.elsevier.com" ||
+      (host === "api.wiley.com" && pathLower.includes("/tdm/")) ||
+      host === "syndication.highwire.org"
+    );
+  } catch {
+    return false;
+  }
 }
 
 async function readBoundedBuffer(response: Response, maxBytes: number): Promise<Buffer> {
@@ -779,7 +863,34 @@ function parseSingleOpenAlexWork(
   const ids = asRecord(work.ids);
   const pmcid = normalizePmcidValue(ids?.pmcid);
   const pmid = normalizePmidValue(ids?.pmid);
-  const arxivId = arxivIdFromDoi(doi);
+
+  const primaryLoc = asRecord(work.primary_location);
+  const bestOaLoc = asRecord(work.best_oa_location);
+  const rawLocations = Array.isArray(work.locations) ? work.locations : [];
+  const oaLocRecords: Record<string, unknown>[] = [];
+  const otherLocRecords: Record<string, unknown>[] = [];
+  for (const rawLoc of rawLocations) {
+    const locObj = asRecord(rawLoc);
+    if (!locObj) continue;
+    if (locObj.is_oa === true) oaLocRecords.push(locObj);
+    else otherLocRecords.push(locObj);
+  }
+
+  let discoveredArxivId =
+    arxivIdFromDoi(doi) ??
+    normalizeArxivIdValue(ids?.arxiv) ??
+    extractArxivIdFromUrl(bestOaLoc?.pdf_url) ??
+    extractArxivIdFromUrl(bestOaLoc?.landing_page_url) ??
+    extractArxivIdFromUrl(primaryLoc?.pdf_url) ??
+    extractArxivIdFromUrl(primaryLoc?.landing_page_url);
+  if (!discoveredArxivId) {
+    for (const locObj of [...oaLocRecords, ...otherLocRecords]) {
+      discoveredArxivId =
+        extractArxivIdFromUrl(locObj.pdf_url) ?? extractArxivIdFromUrl(locObj.landing_page_url);
+      if (discoveredArxivId) break;
+    }
+  }
+  const arxivId = normalizeArxivIdValue(discoveredArxivId);
 
   const authorships = Array.isArray(work.authorships) ? work.authorships : [];
   const authors: string[] = [];
@@ -795,7 +906,6 @@ function parseSingleOpenAlexWork(
   }
 
   const year = parseValidYear(work.publication_year);
-  const primaryLoc = asRecord(work.primary_location);
   const primarySource = asRecord(primaryLoc?.source);
   const journal = stripJatsAndHtmlMarkup(primarySource?.display_name) || undefined;
   const sourceId = normalizeOpenAlexSourceId(primarySource?.id);
@@ -810,6 +920,19 @@ function parseSingleOpenAlexWork(
     if (openAlexId) rememberOpenAlexVenueSourceHint(`work:${openAlexId}`, sourceId);
     if (issn) rememberOpenAlexVenueSourceHint(`issn:${issn}`, sourceId);
     if (journal) rememberOpenAlexVenueSourceHint(`journal:${journal.toLowerCase()}`, sourceId);
+  }
+
+  const inlineSourceStats = asRecord(primarySource?.summary_stats);
+  const hasInlineVenueMetrics =
+    inlineSourceStats?.["2yr_mean_citedness"] !== undefined ||
+    inlineSourceStats?.h_index !== undefined ||
+    primarySource?.works_count !== undefined ||
+    primarySource?.cited_by_count !== undefined;
+  const inlineVenueParsed = hasInlineVenueMetrics
+    ? parseOpenAlexSourceVenueMetrics(primarySource)
+    : undefined;
+  if (inlineVenueParsed) {
+    rememberOpenAlexVenueMetrics(inlineVenueParsed.metrics, inlineVenueParsed.allIssns);
   }
 
   const rawRefWorks = Array.isArray(work.referenced_works) ? work.referenced_works : [];
@@ -856,11 +979,36 @@ function parseSingleOpenAlexWork(
   const abstract = reconstructOpenAlexAbstract(work.abstract_inverted_index);
 
   const openAccess = asRecord(work.open_access);
-  const bestOaLoc = asRecord(work.best_oa_location);
-  const bestPdfUrl = cleanHttpsUrl(bestOaLoc?.pdf_url);
-  const fallbackOaPdf = isLikelyHttpsPdfUrl(openAccess?.oa_url);
-  const openAccessPdfUrl = bestPdfUrl ?? fallbackOaPdf;
-  const isOpenAccess = Boolean(openAccess?.is_oa || bestOaLoc?.is_oa || openAccessPdfUrl || pmcid || arxivId);
+  const pdfUrlCandidates: unknown[] = [
+    bestOaLoc?.pdf_url,
+    primaryLoc?.pdf_url,
+    ...oaLocRecords.map((loc) => loc.pdf_url),
+    ...otherLocRecords.map((loc) => loc.pdf_url),
+    openAccess?.oa_url,
+  ];
+  const preferredHttpsPdfUrl = pdfUrlCandidates
+    .map((u) => isLikelyHttpsPdfUrl(u))
+    .find((u): u is string => Boolean(u));
+  const explicitSlotHttpsPdfUrl = [
+    bestOaLoc?.pdf_url,
+    ...(primaryLoc?.is_oa ? [primaryLoc.pdf_url] : []),
+    ...oaLocRecords.map((loc) => loc.pdf_url),
+  ]
+    .map((u) => cleanHttpsUrl(u))
+    .find((u): u is string => Boolean(u));
+  const openAccessPdfUrl =
+    preferredHttpsPdfUrl ??
+    explicitSlotHttpsPdfUrl ??
+    (arxivId ? `https://arxiv.org/pdf/${arxivId}.pdf` : undefined);
+  const isOpenAccess = Boolean(
+    openAccess?.is_oa ||
+      bestOaLoc?.is_oa ||
+      primaryLoc?.is_oa ||
+      oaLocRecords.length > 0 ||
+      openAccessPdfUrl ||
+      pmcid ||
+      arxivId,
+  );
   const isPreprint =
     work.type === "preprint" ||
     bestOaLoc?.version === "submittedVersion" ||
@@ -891,6 +1039,7 @@ function parseSingleOpenAlexWork(
     ...(isPreprint ? { isPreprint: true } : {}),
     ...(isRetracted ? { isRetracted: true } : {}),
     ...(editorialAlerts.length > 0 ? { editorialAlerts } : {}),
+    ...(inlineVenueParsed ? { venueMetrics: inlineVenueParsed.metrics } : {}),
     ...(referencedOpenAlexIds.length > 0 ? { referencedOpenAlexIds } : {}),
     ...(citationCount !== undefined ? { citationCount } : {}),
     ...(abstract ? { abstract } : {}),
@@ -1079,29 +1228,97 @@ function parseSingleCrossrefWork(
   const citationCount = parseNonNegativeInt(item["is-referenced-by-count"]);
   const abstract = stripJatsAndHtmlMarkup(item.abstract) || undefined;
 
-  let pdfLinkUrl: string | undefined;
-  const rawLinks = Array.isArray(item.link) ? item.link : [];
-  for (const rawLink of rawLinks) {
-    const linkObj = asRecord(rawLink);
-    if (!linkObj) continue;
-    const contentType = typeof linkObj["content-type"] === "string" ? linkObj["content-type"].toLowerCase() : "";
-    if (contentType === "application/pdf") {
-      const candidate = cleanHttpsUrl(linkObj.URL);
-      if (candidate) {
-        pdfLinkUrl = candidate;
-        break;
-      }
-    }
-  }
-
   const licenses = Array.isArray(item.license) ? item.license : [];
   const hasOpenLicense = licenses.some((lic) => {
     const licObj = asRecord(lic);
-    const url = typeof licObj?.URL === "string" ? licObj.URL.toLowerCase() : "";
-    return url.includes("creativecommons.org") || url.includes("arxiv.org/licenses");
+    const licUrl = typeof licObj?.URL === "string" ? licObj.URL.trim().toLowerCase() : "";
+    return (
+      licUrl.includes("creativecommons.org") ||
+      licUrl.includes("arxiv.org/licenses") ||
+      licUrl.includes("opensource.org/licenses") ||
+      licUrl.includes("spdx.org/licenses/cc") ||
+      /(?:^|[/_-])open[-_]?access(?:$|[/_.-])/i.test(licUrl) ||
+      /authorchoice[_-]?(?:cc|oa)/i.test(licUrl)
+    );
+  });
+  const hasExplicitClosedLicense = licenses.length > 0 && !hasOpenLicense;
+
+  const doiArxivId = arxivIdFromDoi(doi);
+  const rawLinks = Array.isArray(item.link) ? item.link : [];
+  const rankedPdfLinks: Array<{ url: string; score: number; order: number }> = [];
+  let linkArxivId: string | undefined;
+
+  rawLinks.forEach((rawLink, order) => {
+    const linkObj = asRecord(rawLink);
+    if (!linkObj) return;
+    const candidate = cleanHttpsUrl(linkObj.URL);
+    if (!candidate) return;
+    if (!linkArxivId) {
+      linkArxivId = extractArxivIdFromUrl(candidate);
+    }
+    const contentType =
+      typeof linkObj["content-type"] === "string"
+        ? linkObj["content-type"].trim().toLowerCase()
+        : "";
+    if (
+      /^(?:text\/(?:xml|html|plain|csv)|application\/(?:xml|json|xhtml\+xml))\b/.test(contentType)
+    ) {
+      return;
+    }
+    const isExplicitPdfType =
+      contentType === "application/pdf" || contentType.startsWith("application/pdf;");
+    const hasDotPdfPath = /\.pdf(?:$|[?#])/i.test(candidate);
+    const hasPdfUrlHint = Boolean(isLikelyHttpsPdfUrl(candidate));
+    if (!isExplicitPdfType && !hasPdfUrlHint) {
+      return;
+    }
+
+    const intendedApp =
+      typeof linkObj["intended-application"] === "string"
+        ? linkObj["intended-application"].trim().toLowerCase()
+        : "";
+    const contentVersion =
+      typeof linkObj["content-version"] === "string"
+        ? linkObj["content-version"].trim().toLowerCase()
+        : "";
+
+    const isOaHost = isTrustedOpenAccessPdfHostOrPath(candidate);
+    const isGatedTdm = isGatedPublisherTdmUrl(candidate);
+    const isCrawlerOnlyApp =
+      intendedApp === "similarity-checking" || intendedApp === "text-mining";
+    const isVorOrAm =
+      intendedApp === "vor" ||
+      intendedApp === "am" ||
+      contentVersion === "vor" ||
+      contentVersion === "am";
+
+    if (isGatedTdm && !hasOpenLicense) return;
+
+    const allowAsOpenAccessPdf =
+      isOaHost ||
+      hasOpenLicense ||
+      Boolean(doiArxivId) ||
+      item.type === "posted-content" ||
+      (!hasExplicitClosedLicense && (!isCrawlerOnlyApp || isVorOrAm));
+    if (!allowAsOpenAccessPdf) return;
+
+    let score = 0;
+    if (isOaHost) score += 6;
+    if (isExplicitPdfType) score += 8;
+    if (hasDotPdfPath) score += 5;
+    else if (hasPdfUrlHint) score += 3;
+    if (contentVersion === "vor" || intendedApp === "vor") score += 3;
+    else if (contentVersion === "am" || intendedApp === "am") score += 2;
+    if (isCrawlerOnlyApp) score += 1;
+    if (isGatedTdm) score -= 5;
+
+    rankedPdfLinks.push({ url: candidate, score, order });
   });
 
-  const arxivId = arxivIdFromDoi(doi);
+  rankedPdfLinks.sort((a, b) => b.score - a.score || a.order - b.order);
+  const arxivId = normalizeArxivIdValue(doiArxivId ?? linkArxivId);
+  const pdfLinkUrl =
+    rankedPdfLinks[0]?.url ?? (arxivId ? `https://arxiv.org/pdf/${arxivId}.pdf` : undefined);
   const isPreprint = item.type === "posted-content" || Boolean(arxivId);
   const isOpenAccess = Boolean(hasOpenLicense || pdfLinkUrl || arxivId);
   const url = doi ? `https://doi.org/${doi}` : cleanHttpsUrl(item.URL);
@@ -1301,11 +1518,74 @@ export function parseEuropePmcSearchPayload(
   return items;
 }
 
+/**
+ * Extracts high-signal ASCII scientific tokens (chemical formulas, supported catalysts
+ * such as `Au-Pd/TiO2`, `Ru1/CeO2`, `Pd(OAc)2`, `C2+`, `CO2RR`, acronyms, and English keywords)
+ * from pure-English or mixed CJK + chemical formula queries after NFKC normalization and CJK stripping.
+ */
+export function extractAsciiScientificTokens(query: string): string[] {
+  if (typeof query !== "string" || !query.trim()) return [];
+  const normalized = query
+    .normalize("NFKC")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]+/gu,
+      " ",
+    );
+
+  const rawChunks = normalized.split(/[\s,;:|"'`<>!?]+/);
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+
+  for (const chunk of rawChunks) {
+    if (!chunk) continue;
+    let cleaned = chunk
+      .replace(/^[^A-Za-z0-9([\]]+/, "")
+      .replace(/[^A-Za-z0-9+)\]+-]+$/, "");
+    while (
+      (cleaned.startsWith("(") && cleaned.endsWith(")") && !cleaned.slice(1, -1).includes("(")) ||
+      (cleaned.startsWith("[") && cleaned.endsWith("]") && !cleaned.slice(1, -1).includes("["))
+    ) {
+      cleaned = cleaned.slice(1, -1).trim();
+    }
+    if (cleaned.startsWith("(") && !cleaned.includes(")")) {
+      cleaned = cleaned.slice(1);
+    }
+    if (cleaned.endsWith(")") && !cleaned.includes("(")) {
+      cleaned = cleaned.slice(0, -1);
+    }
+    cleaned = cleaned.replace(/^[+-]+/, "").replace(/\/+$/, "");
+    if (!/\d-$/.test(cleaned)) {
+      cleaned = cleaned.replace(/-+$/, "");
+    }
+
+    if (
+      cleaned.length < 2 ||
+      cleaned.length > 48 ||
+      !/[A-Za-z]/.test(cleaned) ||
+      !/^[A-Za-z0-9][A-Za-z0-9+\-/@()[\],.]*$/.test(cleaned)
+    ) {
+      continue;
+    }
+
+    const lower = cleaned.toLowerCase();
+    if (STOPWORDS.has(lower) || seen.has(lower)) continue;
+    seen.add(lower);
+    tokens.push(cleaned);
+  }
+
+  return tokens;
+}
+
 function tokenizeQueryKeywords(queries: readonly string[]): string[] {
   const seen = new Set<string>();
   const tokens: string[] = [];
   for (const query of queries) {
-    const normalized = query.normalize("NFKC").toLowerCase();
+    const normalized = query
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/([\u2e80-\u9fff\uf900-\ufaff])([a-z0-9])/gu, "$1 $2")
+      .replace(/([a-z0-9])([\u2e80-\u9fff\uf900-\ufaff])/gu, "$1 $2");
     for (const part of normalized.split(/[^\p{L}\p{N}-]+/u)) {
       const cleaned = part.replace(/^-+|-+$/g, "");
       if (cleaned.length < 2 || STOPWORDS.has(cleaned)) continue;
@@ -1984,9 +2264,7 @@ export function buildPubmedEsearchUrl(
       return undefined;
     }
     if (hasCjk) {
-      const asciiTokens = (q.match(/[A-Za-z0-9][A-Za-z0-9+-]{1,40}/g) ?? []).filter(
-        (t) => !STOPWORDS.has(t.toLowerCase()),
-      );
+      const asciiTokens = extractAsciiScientificTokens(q);
       if (asciiTokens.length === 0) {
         return undefined;
       }
@@ -2145,6 +2423,7 @@ export function buildDblpQueryUrl(
   query: string,
   displayDoiQuery: string | undefined,
   perSourceLimit: number,
+  options?: { hasEnglishSibling?: boolean },
 ): string | undefined {
   if (displayDoiQuery) {
     return `https://dblp.org/search/publ/api?q=${encodeURIComponent(displayDoiQuery)}&h=${perSourceLimit}&format=json`;
@@ -2152,15 +2431,18 @@ export function buildDblpQueryUrl(
   const q = query.trim();
   if (!q) return undefined;
 
-  // Skip pure-CJK sub-queries immediately (return empty hits like arXiv)
-  const asciiTokens = (q.match(/[A-Za-z][A-Za-z0-9+-]{1,40}/g) ?? []).filter(
-    (tok) => !STOPWORDS.has(tok.toLowerCase()),
-  );
+  const hasCjk = /[\u4e00-\u9fff]/u.test(q);
+  if (hasCjk && options?.hasEnglishSibling) {
+    return undefined;
+  }
+
+  // Extract ASCII scientific tokens (formulas, supported catalysts like Au-Pd/TiO2, acronyms); skip pure-CJK queries
+  const asciiTokens = extractAsciiScientificTokens(q);
   if (asciiTokens.length === 0) {
     return undefined;
   }
 
-  const effectiveQuery = /[\u4e00-\u9fff]/u.test(q)
+  const effectiveQuery = hasCjk
     ? asciiTokens.slice(0, 6).join(" ")
     : (buildEuropePmcQueryString(q, undefined, false) ?? asciiTokens.slice(0, 6).join(" "));
   if (!effectiveQuery.trim()) return undefined;
@@ -2194,23 +2476,18 @@ export function buildArxivQueryUrl(
   query: string,
   displayDoiQuery: string | undefined,
   perSourceLimit: number,
+  options?: { hasEnglishSibling?: boolean },
 ): string | undefined {
   const exactId = arxivIdFromDoi(displayDoiQuery) ?? normalizeArxivIdValue(query);
   if (exactId) {
     return `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(exactId)}`;
   }
 
-  const rawTokens = query.match(/[A-Za-z][A-Za-z0-9+-]{1,30}/g) ?? [];
-  const seen = new Set<string>();
-  const uniqueTokens: string[] = [];
-  for (const tok of rawTokens) {
-    const cleaned = tok.replace(/^[+-]+|[+-]+$/g, "");
-    const lower = cleaned.toLowerCase();
-    if (cleaned.length < 2 || STOPWORDS.has(lower) || seen.has(lower)) continue;
-    seen.add(lower);
-    uniqueTokens.push(cleaned);
+  if (/[\u4e00-\u9fff]/u.test(query) && options?.hasEnglishSibling) {
+    return undefined;
   }
 
+  const uniqueTokens = extractAsciiScientificTokens(query);
   if (uniqueTokens.length === 0) {
     return undefined;
   }
@@ -2228,7 +2505,9 @@ export function buildArxivQueryUrl(
         ].slice(0, 4)
       : uniqueTokens.slice(0, 4);
 
-  const luceneQuery = chosen.map((tok) => `all:${tok}`).join(" AND ");
+  const luceneQuery = chosen
+    .map((tok) => (/^[A-Za-z0-9+-]+$/.test(tok) ? `all:${tok}` : `all:"${tok}"`))
+    .join(" AND ");
   return `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(luceneQuery)}&start=0&max_results=${perSourceLimit}`;
 }
 
@@ -2248,6 +2527,12 @@ export function buildEuropePmcQueryString(
   const hasCjk = /[\u4e00-\u9fff]/u.test(query);
   if (hasCjk && hasEnglishSibling) {
     return undefined;
+  }
+  if (hasCjk) {
+    const asciiTokens = extractAsciiScientificTokens(query);
+    if (asciiTokens.length > 0) {
+      return asciiTokens.slice(0, 6).join(" ");
+    }
   }
   const parts = query
     .normalize("NFKC")
@@ -2628,7 +2913,9 @@ async function querySinglePublicSource(
     }
 
     if (source === "arxiv") {
-      const url = buildArxivQueryUrl(q, displayDoiQuery, perSourceLimit);
+      const url = buildArxivQueryUrl(q, displayDoiQuery, perSourceLimit, {
+        hasEnglishSibling: Boolean(options?.hasEnglishSibling),
+      });
       if (!url) {
         return {
           items: [],
@@ -2663,20 +2950,9 @@ async function querySinglePublicSource(
     }
 
     if (source === "dblp") {
-      if (!displayDoiQuery && /[\u4e00-\u9fff]/u.test(q) && Boolean(options?.hasEnglishSibling)) {
-        return {
-          items: [],
-          trace: {
-            source,
-            query: q,
-            status: "ok",
-            count: 0,
-            durationMs: 0,
-            message: "已由英文学术检索式合并覆盖",
-          },
-        };
-      }
-      const url = buildDblpQueryUrl(q, displayDoiQuery, perSourceLimit);
+      const url = buildDblpQueryUrl(q, displayDoiQuery, perSourceLimit, {
+        hasEnglishSibling: Boolean(options?.hasEnglishSibling),
+      });
       if (!url) {
         return {
           items: [],
@@ -3240,6 +3516,39 @@ export function parseOpenAlexSourceVenueMetrics(rawSource: unknown): {
   };
 }
 
+function resolveOpenAlexItemSourceIdHint(item: PublicLookupPaperItem): string | undefined {
+  return (
+    (item.openAlexId ? openAlexVenueSourceHints.get(`work:${item.openAlexId}`) : undefined) ??
+    (item.issn ? openAlexVenueSourceHints.get(`issn:${item.issn}`) : undefined) ??
+    (item.journal
+      ? openAlexVenueSourceHints.get(`journal:${item.journal.toLowerCase()}`)
+      : undefined)
+  );
+}
+
+function applyCachedOpenAlexVenueMetrics(
+  items: readonly PublicLookupPaperItem[],
+): PublicLookupPaperItem[] {
+  if (items.length === 0 || openAlexVenueMetricsCache.size === 0) return [...items];
+  return items.map((item) => {
+    if (item.venueMetrics) return item;
+    const hintSourceId = resolveOpenAlexItemSourceIdHint(item);
+    const normIssn = normalizeIssnValue(item.issn);
+    const cached =
+      (hintSourceId ? openAlexVenueMetricsCache.get(`src:${hintSourceId}`) : undefined) ??
+      (normIssn ? openAlexVenueMetricsCache.get(`issn:${normIssn}`) : undefined) ??
+      (item.journal
+        ? openAlexVenueMetricsCache.get(`journal:${item.journal.toLowerCase()}`)
+        : undefined);
+    if (!cached) return item;
+    return {
+      ...item,
+      venueMetrics: cached,
+      ...(!item.issn && cached.issn ? { issn: cached.issn } : {}),
+    };
+  });
+}
+
 async function enrichItemsWithOpenAlexVenueMetrics(
   items: readonly PublicLookupPaperItem[],
   fetchImpl: typeof fetch,
@@ -3251,16 +3560,10 @@ async function enrichItemsWithOpenAlexVenueMetrics(
   const uniqueIssns: string[] = [];
   const venueKeysSeen = new Set<string>();
 
-  const resolveItemSourceIdHint = (item: PublicLookupPaperItem): string | undefined =>
-    (item.openAlexId ? openAlexVenueSourceHints.get(`work:${item.openAlexId}`) : undefined) ??
-    (item.issn ? openAlexVenueSourceHints.get(`issn:${item.issn}`) : undefined) ??
-    (item.journal
-      ? openAlexVenueSourceHints.get(`journal:${item.journal.toLowerCase()}`)
-      : undefined);
-
   for (const item of items) {
+    if (item.venueMetrics) continue;
     if (venueKeysSeen.size >= 12) break;
-    const hintSourceId = resolveItemSourceIdHint(item);
+    const hintSourceId = resolveOpenAlexItemSourceIdHint(item);
     const normIssn = normalizeIssnValue(item.issn);
     const venueKey = hintSourceId ? `src:${hintSourceId}` : normIssn ? `issn:${normIssn}` : "";
     if (!venueKey || venueKeysSeen.has(venueKey)) continue;
@@ -3304,6 +3607,7 @@ async function enrichItemsWithOpenAlexVenueMetrics(
     for (const rawSrc of rawList) {
       const parsed = parseOpenAlexSourceVenueMetrics(rawSrc);
       if (!parsed) continue;
+      rememberOpenAlexVenueMetrics(parsed.metrics, parsed.allIssns);
       if (parsed.metrics.sourceId) {
         bySourceId.set(parsed.metrics.sourceId, parsed.metrics);
       }
@@ -3324,7 +3628,7 @@ async function enrichItemsWithOpenAlexVenueMetrics(
 
     return items.map((item) => {
       if (item.venueMetrics) return item;
-      const hintSourceId = resolveItemSourceIdHint(item);
+      const hintSourceId = resolveOpenAlexItemSourceIdHint(item);
       const normIssn = normalizeIssnValue(item.issn);
       const matched =
         (hintSourceId ? bySourceId.get(hintSourceId) : undefined) ??
@@ -3524,6 +3828,9 @@ export async function runPublicPaperLookup(
         (b.year ?? 0) - (a.year ?? 0),
     );
 
+  const isSingleSource = sourcesQueried.length === 1;
+  const singleSource = isSingleSource ? sourcesQueried[0] : undefined;
+
   const epmcNetworkTraces = traces.filter(
     (t) => t.source === "europepmc" && !t.message?.includes("合并覆盖"),
   );
@@ -3531,7 +3838,14 @@ export async function runPublicPaperLookup(
     epmcNetworkTraces.length === 0 ||
     epmcNetworkTraces.some((t) => t.status === "ok");
 
-  if (request.includeFullTextSnippets !== false && epmcReachable) {
+  const allowEuropePmcSnippets =
+    request.includeFullTextSnippets !== false &&
+    epmcReachable &&
+    (!isSingleSource ||
+      singleSource === "europepmc" ||
+      (singleSource !== "arxiv" && singleSource !== "dblp"));
+
+  if (allowEuropePmcSnippets) {
     const snippetTargets: Array<{ index: number; pmcid: string }> = [];
     for (let i = 0; i < fused.length && snippetTargets.length < 4; i += 1) {
       const candidate = fused[i];
@@ -3584,12 +3898,20 @@ export async function runPublicPaperLookup(
     )
     .slice(0, limit);
 
-  if (request.includeVenueMetrics !== false && scoredAndSorted.length > 0) {
+  const shouldFetchVenueMetricsOverNetwork =
+    scoredAndSorted.length > 0 &&
+    (isSingleSource && singleSource !== "openalex"
+      ? request.includeVenueMetrics === true
+      : request.includeVenueMetrics !== false);
+
+  if (shouldFetchVenueMetricsOverNetwork) {
     scoredAndSorted = await enrichItemsWithOpenAlexVenueMetrics(
       scoredAndSorted,
       fetchImpl,
       context.signal,
     );
+  } else if (request.includeVenueMetrics !== false && scoredAndSorted.length > 0) {
+    scoredAndSorted = applyCachedOpenAlexVenueMetrics(scoredAndSorted);
   }
 
   const items = attachLocalLibraryLinks(scoredAndSorted, context);

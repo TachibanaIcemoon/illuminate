@@ -342,6 +342,157 @@ describe("pdfBilingualAlign — Direction 3 Paragraph-Aligned Bilingual Reading 
         findPdfTextMatches([rawPageText], block.searchAnchorSnippet).length,
       ).toBeGreaterThanOrEqual(1);
     });
+
+    it("preserves chemical locants, metal/catalyst prefixes, and scientific compound hyphens across line wraps while healing ordinary broken English words", () => {
+      const items: PdfPositionedTextAtom[] = [
+        {
+          str: "The photocata-",
+          x: 50,
+          y: 720,
+          width: 92,
+          height: 10.5,
+          hasEOL: true,
+        },
+        {
+          str: "lytic oxidation of 5-",
+          x: 50,
+          y: 706,
+          width: 118,
+          height: 10.5,
+          hasEOL: true,
+        },
+        {
+          str: "hydroxymethylfurfural and 2,5-",
+          x: 50,
+          y: 692,
+          width: 162,
+          height: 10.5,
+          hasEOL: true,
+        },
+        {
+          str: "diformylfuran over N-",
+          x: 50,
+          y: 678,
+          width: 124,
+          height: 10.5,
+          hasEOL: true,
+        },
+        {
+          str: "doped single-",
+          x: 50,
+          y: 664,
+          width: 84,
+          height: 10.5,
+          hasEOL: true,
+        },
+        {
+          str: "atom and Au-",
+          x: 50,
+          y: 650,
+          width: 82,
+          height: 10.5,
+          hasEOL: true,
+        },
+        {
+          str: "Pd/TiO2 catalysts in γ-",
+          x: 50,
+          y: 636,
+          width: 132,
+          height: 10.5,
+          hasEOL: true,
+        },
+        {
+          str: "valerolactone was in-",
+          x: 50,
+          y: 622,
+          width: 120,
+          height: 10.5,
+          hasEOL: true,
+        },
+        {
+          str: "vestigated via in-",
+          x: 50,
+          y: 608,
+          width: 108,
+          height: 10.5,
+          hasEOL: true,
+        },
+        {
+          str: "situ spectroscopy, delivering 97.5% selec-",
+          x: 50,
+          y: 594,
+          width: 210,
+          height: 10.5,
+          hasEOL: true,
+        },
+        {
+          str: "tivity toward FDCA under mild reaction conditions in deionized water.",
+          x: 50,
+          y: 580,
+          width: 245,
+          height: 10.5,
+          hasEOL: true,
+        },
+      ];
+
+      const blocks = segmentPdfPageIntoParagraphBlocks({
+        pageNumber: 3,
+        pageHeightPt: 792,
+        items,
+      });
+
+      expect(blocks).toHaveLength(1);
+      const block = blocks[0];
+
+      // Chemical & scientific hyphens are preserved
+      expect(block.sourceText).toContain("5-hydroxymethylfurfural");
+      expect(block.sourceText).toContain("2,5-diformylfuran");
+      expect(block.sourceText).toContain("N-doped");
+      expect(block.sourceText).toContain("single-atom");
+      expect(block.sourceText).toContain("Au-Pd/TiO2");
+      expect(block.sourceText).toContain("γ-valerolactone");
+      expect(block.sourceText).toContain("in-situ");
+
+      // Ordinary English words broken across lines are healed
+      expect(block.sourceText).toContain("photocatalytic");
+      expect(block.sourceText).toContain("was investigated");
+      expect(block.sourceText).toContain("97.5% selectivity");
+      expect(block.sourceText).not.toContain("photocata-lytic");
+      expect(block.sourceText).not.toContain("selec-tivity");
+      expect(block.sourceText).not.toContain("in-vestigated");
+
+      // Also verify additional chemical prefixes & digit/uppercase suffixes via direct normalizer
+      const directSample = [
+        "Pd-\ncatalyzed and tert-\nbutyl hydroperoxide in propan-\n2-ol with solid-\nstate spin-\npolarized operando-\nXAS and ex-\nsitu XRD",
+        "in the ex-\nperimental section.",
+      ].join(" ");
+      expect(normalizePdfLigaturesAndMarkup(directSample)).toBe(
+        "Pd-catalyzed and tert-butyl hydroperoxide in propan-2-ol with solid-state spin-polarized operando-XAS and ex-situ XRD in the experimental section.",
+      );
+
+      // Reconstructed chemical terms anchor accurately in glossary
+      const anchoredEn = block.anchoredTerms.map((t) => t.termEn);
+      expect(anchoredEn).toEqual(
+        expect.arrayContaining([
+          "5-hydroxymethylfurfural",
+          "2,5-diformylfuran",
+          "Au-Pd/TiO2",
+          "selectivity",
+          "FDCA",
+        ]),
+      );
+
+      // Provenance-aware searchAnchorSnippet matches both healed sourceText and raw PDF text items
+      expect(block.sourceText.includes(block.searchAnchorSnippet)).toBe(true);
+      const rawTextItems = items.map((item) => item.str);
+      const rawPageText = items.map((item) => `${item.str}\n`).join("").trim();
+      expect(
+        findPdfTextItemMatches(rawTextItems, block.searchAnchorSnippet).length,
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        findPdfTextMatches([rawPageText], block.searchAnchorSnippet).length,
+      ).toBeGreaterThanOrEqual(1);
+    });
   });
 
   describe("1-column and 2-column PDF positioned atom layout grouping", () => {
@@ -668,6 +819,248 @@ describe("pdfBilingualAlign — Direction 3 Paragraph-Aligned Bilingual Reading 
           pageText: "   \n\n  ",
         }),
       ).toEqual([]);
+    });
+
+    it("segments 2-column academic pages vertically into bands around mid-page spanning Figure/Table/Scheme captions (Top-Left -> Top-Right -> Mid Spanning Caption -> Bottom-Left -> Bottom-Right)", () => {
+      const items: PdfPositionedTextAtom[] = [
+        // Band 0 — Top-Left prose (y = 720..692)
+        {
+          str: "[TL] Selective oxidation of HMF over supported gold nanoparticles",
+          x: 48,
+          y: 720,
+          width: 228,
+          height: 10.5,
+        },
+        {
+          str: "proceeds rapidly in alkaline aqueous media at 80 °C",
+          x: 48,
+          y: 706,
+          width: 224,
+          height: 10.5,
+        },
+        {
+          str: "with minimal humin formation [3].",
+          x: 48,
+          y: 692,
+          width: 172,
+          height: 10.5,
+        },
+        // Band 0 — Top-Right prose (y = 720..692)
+        {
+          str: "[TR] Kinetic isotope measurements revealed that C-H bond cleavage",
+          x: 318,
+          y: 720,
+          width: 230,
+          height: 10.5,
+        },
+        {
+          str: "serves as the rate-determining step during aldehyde oxidation",
+          x: 318,
+          y: 706,
+          width: 226,
+          height: 10.5,
+        },
+        {
+          str: "on bimetallic active sites [4].",
+          x: 318,
+          y: 692,
+          width: 164,
+          height: 10.5,
+        },
+        // Mid-page full-width spanning Figure caption (2 lines, y = 468..455)
+        {
+          str: "Figure 2. Operando DRIFTS spectra and DFT free-energy profiles for aerobic HMF oxidation",
+          x: 48,
+          y: 468,
+          width: 500,
+          height: 9.5,
+        },
+        {
+          str: "over Au-Pd/TiO2 catalysts in deionized water under 1 atm molecular oxygen.",
+          x: 48,
+          y: 455,
+          width: 468,
+          height: 9.5,
+        },
+        // Band 1 — Bottom-Left prose (y = 360..332)
+        {
+          str: "[BL] Recyclability experiments demonstrated stable FDCA selectivity",
+          x: 48,
+          y: 360,
+          width: 230,
+          height: 10.5,
+        },
+        {
+          str: "above 96.2% across seven consecutive catalytic runs",
+          x: 48,
+          y: 346,
+          width: 224,
+          height: 10.5,
+        },
+        {
+          str: "without detectable noble-metal leaching.",
+          x: 48,
+          y: 332,
+          width: 190,
+          height: 10.5,
+        },
+        // Band 1 — Bottom-Right prose (y = 360..332)
+        {
+          str: "[BR] Post-reaction ICP-OES and HAADF-STEM analyses confirmed preserved",
+          x: 318,
+          y: 360,
+          width: 232,
+          height: 10.5,
+        },
+        {
+          str: "nanoparticle dispersion and unchanged oxidation states on the TiO2 support",
+          x: 318,
+          y: 346,
+          width: 230,
+          height: 10.5,
+        },
+        {
+          str: "after hot filtration tests [5].",
+          x: 318,
+          y: 332,
+          width: 162,
+          height: 10.5,
+        },
+      ];
+
+      const blocks = segmentPdfPageIntoParagraphBlocks({
+        pageNumber: 4,
+        pageHeightPt: 792,
+        items,
+      });
+
+      expect(blocks).toHaveLength(5);
+
+      // Exact human 2-column reading order around mid-page spanning figure:
+      // Top-Left -> Top-Right -> Mid Spanning Figure Caption -> Bottom-Left -> Bottom-Right
+      expect(blocks[0].sourceText).toContain("[TL] Selective oxidation of HMF");
+      expect(blocks[0].sourceText).not.toContain("[BL]");
+
+      expect(blocks[1].sourceText).toContain("[TR] Kinetic isotope measurements");
+      expect(blocks[1].sourceText).not.toContain("[BR]");
+
+      expect(blocks[2].role).toBe("caption");
+      expect(blocks[2].sourceText).toContain("Figure 2. Operando DRIFTS spectra");
+      expect(blocks[2].sourceText).toContain("over Au-Pd/TiO2 catalysts");
+
+      expect(blocks[3].sourceText).toContain("[BL] Recyclability experiments");
+      expect(blocks[3].sourceText).not.toContain("[TL]");
+
+      expect(blocks[4].sourceText).toContain("[BR] Post-reaction ICP-OES");
+      expect(blocks[4].sourceText).not.toContain("[TR]");
+
+      // Also verify top-banner + mid-page spanning Scheme + bottom-banner coexist cleanly on Page 1
+      const mixedPage1WithMidSpan: PdfPositionedTextAtom[] = [
+        {
+          str: "Bimetallic Catalysis for Selective HMF Valorization in Water",
+          x: 60,
+          y: 772,
+          width: 470,
+          height: 16.5,
+        },
+        {
+          str: "Abstract: Selective aerobic oxidation of 5-hydroxymethylfurfural into FDCA is demonstrated under mild conditions.",
+          x: 52,
+          y: 746,
+          width: 488,
+          height: 10,
+        },
+        ...items,
+        {
+          str: "Table 1. Summary of conversion, FDCA yield, and TOF across supported bimetallic catalysts.",
+          x: 48,
+          y: 112,
+          width: 496,
+          height: 9.5,
+        },
+      ];
+
+      const page1Blocks = segmentPdfPageIntoParagraphBlocks({
+        pageNumber: 1,
+        pageHeightPt: 800,
+        items: mixedPage1WithMidSpan,
+      });
+
+      expect(page1Blocks.map((b) => b.role)).toEqual([
+        "title",
+        "abstract",
+        "body",
+        "body",
+        "caption",
+        "body",
+        "body",
+        "caption",
+      ]);
+      expect(page1Blocks[2].sourceText).toContain("[TL]");
+      expect(page1Blocks[3].sourceText).toContain("[TR]");
+      expect(page1Blocks[4].sourceText).toContain("Figure 2.");
+      expect(page1Blocks[5].sourceText).toContain("[BL]");
+      expect(page1Blocks[6].sourceText).toContain("[BR]");
+      expect(page1Blocks[7].sourceText).toContain("Table 1.");
+    });
+
+    it("absorbs displaced smaller-font chemical subscript and superscript atoms (TiO2, H2O2, Fe3O4, sp3, Cu2+) onto the parent baseline without stray noise blocks or spaces", () => {
+      // Main baseline at y = 700, height = 10.5pt;
+      // Subscripts at y = 694.0 (-0.57 * H), height = 7.2pt (0.69 * H);
+      // Superscripts at y = 706.0 (+0.57 * H), height = 7.2pt (0.69 * H).
+      const items: PdfPositionedTextAtom[] = [
+        { str: "Fenton-like activation of H", x: 52, y: 700, width: 122, height: 10.5 },
+        { str: "2", x: 175.2, y: 694.0, width: 3.8, height: 7.2 },
+        { str: "O", x: 180.0, y: 700, width: 7.8, height: 10.5 },
+        { str: "2", x: 188.8, y: 694.0, width: 3.8, height: 7.2 },
+        { str: " over magnetic Fe", x: 193.5, y: 700, width: 82, height: 10.5 },
+        { str: "3", x: 276.8, y: 694.0, width: 3.8, height: 7.2 },
+        { str: "O", x: 281.6, y: 700, width: 7.8, height: 10.5 },
+        { str: "4", x: 290.4, y: 694.0, width: 3.8, height: 7.2 },
+        { str: " and anatase TiO", x: 295.0, y: 700, width: 76, height: 10.5 },
+        { str: "2", x: 372.4, y: 694.0, width: 3.8, height: 7.2 },
+        { str: " with sp", x: 377.0, y: 700, width: 36, height: 10.5 },
+        { str: "3", x: 414.2, y: 706.0, width: 3.8, height: 7.2 },
+        { str: " carbon and Cu", x: 419.0, y: 700, width: 68, height: 10.5 },
+        { str: "2+", x: 488.5, y: 706.0, width: 7.5, height: 7.2 },
+        {
+          str: " centers afforded 95.8% conversion under mild reaction conditions in deionized water.",
+          x: 52,
+          y: 684,
+          width: 392,
+          height: 10.5,
+        },
+      ];
+
+      const blocks = segmentPdfPageIntoParagraphBlocks({
+        pageNumber: 2,
+        pageHeightPt: 792,
+        items,
+      });
+
+      // Must merge into 1 clean paragraph with ZERO stray "2", "3", "4", or "2+" blocks
+      expect(blocks).toHaveLength(1);
+      const block = blocks[0];
+
+      expect(block.sourceText).toBe(
+        "Fenton-like activation of H2O2 over magnetic Fe3O4 and anatase TiO2 with sp3 carbon and Cu2+ centers afforded 95.8% conversion under mild reaction conditions in deionized water.",
+      );
+      expect(block.sourceText).not.toContain("TiO 2");
+      expect(block.sourceText).not.toContain("H 2");
+      expect(block.sourceText).not.toContain("Fe 3");
+
+      // Reconstructed H2O2 and TiO2 formulas match scientific glossary entries cleanly
+      const anchoredEn = block.anchoredTerms.map((t) => t.termEn);
+      expect(anchoredEn).toContain("H2O2");
+      expect(anchoredEn).toContain("TiO2");
+      expect(anchoredEn).toContain("conversion");
+
+      // Provenance-aware searchAnchorSnippet hits verbatim in both sourceText and PdfReader raw text items
+      expect(block.sourceText.includes(block.searchAnchorSnippet)).toBe(true);
+      const rawTextItems = items.map((item) => item.str);
+      expect(
+        findPdfTextItemMatches(rawTextItems, block.searchAnchorSnippet).length,
+      ).toBeGreaterThanOrEqual(1);
     });
   });
 

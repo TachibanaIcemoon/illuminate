@@ -23,7 +23,7 @@ import {
   type ServerUpgradeBreakdown,
   type UpgradeFieldDiff,
   type UpgraderOptions,
-} from "../scientific-engines/bio-manuscript/bibliographyPreprintUpgrader.js";
+} from "./intel/bibliographyPreprintUpgrader.js";
 import {
   abbreviateJournalIso4,
   canonicalizeJournalTitle,

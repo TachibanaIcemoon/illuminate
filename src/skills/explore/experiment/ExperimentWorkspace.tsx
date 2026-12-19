@@ -16,7 +16,6 @@ import { skillRegistry, skillRuntime } from "../../../core/skills";
 import { Icon, type IconName } from "../../../renderer/components/Icon";
 import { useSelectionMotion } from "../../../renderer/app/useSelectionMotion";
 import { MarkdownText } from "../../../renderer/components/MarkdownText";
-import { ScientificEngineHubPanel } from "../../../renderer/components/ScientificEngineHubPanel";
 import {
   WorkspaceProjectBar,
   type WorkspaceModuleChromeProps,
@@ -30,12 +29,6 @@ import {
   type UnifiedExperimentRecord,
 } from "../../../shared/unified-skills/types";
 import { DesignWorkspace } from "../../experiment-subskills/design";
-import { AdvancedKineticsMechanismPanel } from "./AdvancedKineticsMechanismPanel";
-import { CleanEnergyElectroDevicePanel } from "./CleanEnergyElectroDevicePanel";
-import { ElectroPhotoCatalysisPanel } from "./ElectroPhotoCatalysisPanel";
-import { KineticsAndGibbsPanel } from "./KineticsAndGibbsPanel";
-import { MaterialsCrystallographyPanel } from "./MaterialsCrystallographyPanel";
-import { ReactorTransportAndSafetyPanel } from "./ReactorTransportAndSafetyPanel";
 import "./experiment.css";
 
 const LazySeparateWorkspace = lazy(() =>
@@ -212,11 +205,6 @@ export function ExperimentWorkspace({
   const [professional, setProfessional] = useState<boolean>(
     () => handoffForcedProfessionalRef.current,
   );
-  const [showScientificWorkbench, setShowScientificWorkbench] = useState(false);
-  const [scientificWorkbenchSection, setScientificWorkbenchSection] = useState<
-    "all" | "kinetics" | "electro-photo" | "suite-128"
-  >("all");
-  const preserveProfessionalOnOverviewRef = useRef(false);
   const lastProjectIdRef = useRef(effectiveProjectId);
   useEffect(() => {
     if (lastProjectIdRef.current !== effectiveProjectId) {
@@ -224,10 +212,6 @@ export function ExperimentWorkspace({
       handoffForcedProfessionalRef.current = hasAnyPendingLiteratureHandoff();
     } else if (hasAnyPendingLiteratureHandoff()) {
       handoffForcedProfessionalRef.current = true;
-    }
-    if (preserveProfessionalOnOverviewRef.current) {
-      preserveProfessionalOnOverviewRef.current = false;
-      return;
     }
     if (handoffForcedProfessionalRef.current) {
       setProfessional(true);
@@ -691,24 +675,6 @@ export function ExperimentWorkspace({
           </div>
 
           <div className="experiment-context-controls">
-            {guiding && (
-              <button
-                className="button secondary-button compact-button"
-                type="button"
-                data-testid="experiment-toggle-scientific-workbench"
-                onClick={() => {
-                  if (activeSubpage !== "overview") {
-                    preserveProfessionalOnOverviewRef.current = true;
-                    selectSubpage("overview");
-                  }
-                  setProfessional(true);
-                  setShowScientificWorkbench(true);
-                }}
-              >
-                <Icon name="chart" size={14} />
-                <span>物理化学动力学 · 电催化与光催化数值工作台</span>
-              </button>
-            )}
             {canGuide && <button className="button secondary-button compact-button guide-mode" type="button"
               onClick={()=>setProfessional(value=>!value)}>
               <Icon name={professional?"spark":"sliders"} size={14}/>{professional?"返回引导设计":"专业模式"}
@@ -1017,159 +983,6 @@ export function ExperimentWorkspace({
                 </button>
               </div>
               ) : null}
-
-              <article
-                className="exp-glass-card"
-                data-testid="experiment-scientific-workbench-drawer"
-              >
-                <div
-                  className="exp-card-header"
-                  style={{ marginBottom: showScientificWorkbench ? 12 : 0 }}
-                >
-                  <div>
-                    <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <Icon name="chart" size={16} />
-                      <span>物理化学动力学 · 电催化与光催化数值工作台</span>
-                    </h3>
-                    <p>
-                      按需展开多路径 Gibbs 自由能剖面与 Arrhenius/Eyring/KIE 过渡态拟合器，以及光催化表观量子产率 (AQY) 作用光谱与电催化 Tafel / FE / C_dl-ECSA / Randles EIS 复阻抗工作台。
-                    </p>
-                  </div>
-                  <div className="exp-btn-row">
-                    <button
-                      type="button"
-                      className={`button compact-button ${
-                        showScientificWorkbench ? "secondary-button" : "primary-button"
-                      }`}
-                      data-testid="experiment-toggle-scientific-workbench"
-                      aria-expanded={showScientificWorkbench}
-                      onClick={() => setShowScientificWorkbench((prev) => !prev)}
-                    >
-                      <Icon name={showScientificWorkbench ? "chevron" : "spark"} size={14} />
-                      <span>
-                        {showScientificWorkbench ? "收起数值工作台" : "打开数值工作台"}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                {showScientificWorkbench && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                    <div
-                      className="exp-preset-chips"
-                      role="tablist"
-                      aria-label="切换物理化学与光电催化工作台视图"
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={scientificWorkbenchSection === "all"}
-                        className="exp-chip"
-                        style={
-                          scientificWorkbenchSection === "all"
-                            ? {
-                                borderColor: "var(--exp-accent-border)",
-                                background: "var(--exp-accent-soft)",
-                                color: "var(--exp-accent)",
-                                fontWeight: 620,
-                              }
-                            : undefined
-                        }
-                        onClick={() => setScientificWorkbenchSection("all")}
-                      >
-                        全部展开 (Gibbs · Eyring/KIE · AQY · Tafel/EIS)
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={scientificWorkbenchSection === "kinetics"}
-                        className="exp-chip"
-                        style={
-                          scientificWorkbenchSection === "kinetics"
-                            ? {
-                                borderColor: "var(--exp-accent-border)",
-                                background: "var(--exp-accent-soft)",
-                                color: "var(--exp-accent)",
-                                fontWeight: 620,
-                              }
-                            : undefined
-                        }
-                        onClick={() => setScientificWorkbenchSection("kinetics")}
-                      >
-                        自由能剖面与过渡态动力学 (Gibbs · Arrhenius · Eyring · KIE)
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={scientificWorkbenchSection === "electro-photo"}
-                        className="exp-chip"
-                        style={
-                          scientificWorkbenchSection === "electro-photo"
-                            ? {
-                                borderColor: "var(--exp-accent-border)",
-                                background: "var(--exp-accent-soft)",
-                                color: "var(--exp-accent)",
-                                fontWeight: 620,
-                              }
-                            : undefined
-                        }
-                        onClick={() => setScientificWorkbenchSection("electro-photo")}
-                      >
-                        光催化 AQY 与电催化阻抗工作台 (AQY · Tafel · FE · ECSA · EIS)
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={scientificWorkbenchSection === "suite-128"}
-                        className="exp-chip"
-                        style={
-                          scientificWorkbenchSection === "suite-128"
-                            ? {
-                                borderColor: "var(--exp-accent-border)",
-                                background: "var(--exp-accent-soft)",
-                                color: "var(--exp-accent)",
-                                fontWeight: 620,
-                              }
-                            : undefined
-                        }
-                        onClick={() => setScientificWorkbenchSection("suite-128")}
-                      >
-                        八大领域 128 科研计算总控台 (文献 · 动力学 · 谱学 · 电能源 · 合成 · 计量 · 材料 · 生化)
-                      </button>
-                    </div>
-
-                    {(scientificWorkbenchSection === "all" ||
-                      scientificWorkbenchSection === "kinetics") && (
-                      <>
-                        <KineticsAndGibbsPanel />
-                        <AdvancedKineticsMechanismPanel defaultCollapsed />
-                        <ReactorTransportAndSafetyPanel
-                          defaultCollapsed
-                          initialReactionTitle={activeExperiment?.title}
-                        />
-                      </>
-                    )}
-
-                    {(scientificWorkbenchSection === "all" ||
-                      scientificWorkbenchSection === "electro-photo") && (
-                      <>
-                        <ElectroPhotoCatalysisPanel
-                          initialReactionTitle={activeExperiment?.title}
-                        />
-                        <CleanEnergyElectroDevicePanel defaultExpanded={false} />
-                        <MaterialsCrystallographyPanel defaultCollapsed />
-                      </>
-                    )}
-
-                    {(scientificWorkbenchSection === "all" ||
-                      scientificWorkbenchSection === "suite-128") && (
-                      <ScientificEngineHubPanel
-                        defaultExpanded={scientificWorkbenchSection === "suite-128"}
-                      />
-                    )}
-                  </div>
-                )}
-              </article>
 
               <details className="focus-details exp-lineage-details">
                 <summary>项目数据关联{loading && " · 同步中…"}</summary>

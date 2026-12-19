@@ -727,6 +727,7 @@ const COMPOUND_HYPHEN_PREFIXES = new Set([
   "single",
   "double",
   "triple",
+  "dual",
   "multi",
   "self",
   "non",
@@ -737,6 +738,12 @@ const COMPOUND_HYPHEN_PREFIXES = new Set([
   "cross",
   "high",
   "low",
+  "solid",
+  "liquid",
+  "gas",
+  "metal",
+  "open",
+  "closed",
   "well",
   "full",
   "half",
@@ -751,16 +758,87 @@ const COMPOUND_HYPHEN_PREFIXES = new Set([
   "rate",
   "space",
   "time",
+  "spin",
+  "charge",
+  "band",
+  "light",
+  "water",
+  "acid",
+  "base",
+  "free",
+  "solvent",
+  "earth",
+  "noble",
+  "room",
+  "long",
+  "short",
+  "real",
   "gram",
   "tert",
   "sec",
+  "iso",
+  "neo",
   "cis",
   "trans",
+  "syn",
+  "anti",
+  "endo",
+  "exo",
+  "fac",
+  "mer",
+  "rac",
+  "meso",
+  "ortho",
+  "meta",
+  "para",
   "alpha",
   "beta",
   "gamma",
   "delta",
+  "operando",
 ]);
+
+const METAL_AND_ELEMENT_HYPHEN_PREFIXES = new Set([
+  "Au",
+  "Pd",
+  "Pt",
+  "Ru",
+  "Rh",
+  "Ir",
+  "Ag",
+  "Cu",
+  "Fe",
+  "Co",
+  "Ni",
+  "Zn",
+  "Mn",
+  "Cr",
+  "Mo",
+  "Ti",
+  "Zr",
+  "Hf",
+  "Ce",
+  "La",
+  "Al",
+  "Ga",
+  "Sn",
+  "Bi",
+  "Li",
+  "Na",
+  "Cs",
+  "Mg",
+  "Ca",
+  "Ba",
+  "Cd",
+  "Si",
+  "Se",
+  "Te",
+  "Br",
+  "Cl",
+]);
+
+const UNHYPHENATED_IN_EX_WORDS_REGEX =
+  /^(?:in(?:vestigat|creas|dicat|troduc|termediat|corporat|itial|depend|fluenc|clud|habit|hibit|ject|organ|sulat|tegrat|tens|teract|terest|terfac|tern|terpret|trins|vit|volv|form|heren|evitab|fer|fin|flam|frared|gredien|spic|spir|stabil|stanc|stant|stead|stitut|struct|strument|sufficien|tak|tuit)|ex(?:periment|hibit|tract|chang|cellen|ceed|cit|clus|ecut|haust|ist|pand|pans|pect|pens|perien|plain|planat|plicit|ploit|plor|pos|press|tend|tens|tern|trem|amin|ampl))/iu;
 
 const COMPOUND_HYPHEN_SUFFIXES = new Set([
   "free",
@@ -794,15 +872,37 @@ function expandPdfLigaturesInToken(token: string): string {
 function shouldPreserveHyphenOnLineWrap(
   prefixWord: string,
   suffixWord: string,
+  hyphenChar = "-",
 ): boolean {
+  if (hyphenChar === "\u2011") {
+    return true;
+  }
+  // Numeric/letter locants ("5-", "2,5-", "N-", "O-", "C-", "S-", "p-", "m-", "o-", "n-", "α-", "β-", "γ-", "δ-", "(R)-", "TiO2-")
   if (!/^[A-Za-z]{2,}$/u.test(prefixWord)) {
     return true;
   }
-  if (/^[A-Z]/u.test(suffixWord)) {
+  // Acronym or camelCase formula prefix followed by a suffix ("DMSO-d6", "pH-dependent", "MOF-derived")
+  if (/[A-Z]/u.test(prefixWord.slice(1))) {
+    return true;
+  }
+  // Uppercase, digit, or Greek letter starting suffix ("Au-Pd/TiO2", "propan-2-ol", "trans-β-methylstyrene")
+  if (/^[A-Z0-9\u0370-\u03FF]/u.test(suffixWord)) {
+    return true;
+  }
+  // Capitalized metal/catalyst element tokens ("Au-", "Pd-", "Pt-", "Ru-", "Cu-", "Fe-", "Co-", "Ni-", "Zn-", "Ti-", "Ce-", "Li-", "Na-")
+  if (METAL_AND_ELEMENT_HYPHEN_PREFIXES.has(prefixWord)) {
     return true;
   }
   const pLower = prefixWord.toLowerCase();
   const sLower = suffixWord.toLowerCase();
+  // Guard "sec-ond" (broken "second") while preserving "sec-butyl", "sec-alcohol", etc.
+  if (pLower === "sec" && /^ond(?:s|ary|arily)?$/u.test(sLower)) {
+    return false;
+  }
+  // Preserve scientific "in-situ", "in-plane", "in-operando", "ex-situ", etc. while healing "in-vestigated", "ex-perimental"
+  if (pLower === "in" || pLower === "ex") {
+    return !UNHYPHENATED_IN_EX_WORDS_REGEX.test(`${pLower}${sLower}`);
+  }
   if (
     GLOSSARY_HYPHENATED_WORDS.has(`${pLower}-${sLower}`) ||
     COMPOUND_HYPHEN_PREFIXES.has(pLower) ||
@@ -856,12 +956,18 @@ function normalizeParagraphWithAnchorMetadata(
     }
   };
 
-  const getTrailingAlnumWord = (): string => {
+  const getTrailingHyphenPrefix = (): string => {
     let idx = chars.length - 1;
-    while (idx >= 0 && /[A-Za-z0-9]/u.test(chars[idx])) {
+    if (idx >= 0 && chars[idx] === ")") {
+      while (idx >= 0 && /[A-Za-z0-9,()'′]/u.test(chars[idx])) {
+        idx -= 1;
+      }
+      return chars.slice(idx + 1).join("");
+    }
+    while (idx >= 0 && /[A-Za-z0-9,\u0370-\u03FF'′]/u.test(chars[idx])) {
       idx -= 1;
     }
-    return chars.slice(idx + 1).join("");
+    return chars.slice(idx + 1).join("").replace(/^[,']+/u, "");
   };
 
   let cursor = 0;
@@ -913,16 +1019,17 @@ function normalizeParagraphWithAnchorMetadata(
     }
 
     // 5. Heal hyphenated line wraps (e.g. "catal-\nyst" -> "catalyst", "selec-\ntivity" -> "selectivity")
+    // while preserving chemical locants, metal/catalyst prefixes, and scientific compounds ("5-hydroxymethylfurfural", "Au-Pd/TiO2", "single-atom")
     if (ch === "-" || ch === "\u2010" || ch === "\u2011") {
       const wrapLookahead =
-        /^([-‐\u2011][ \t]*\r?\n[ \t]*)([A-Za-z\uFB00-\uFB06][A-Za-z0-9\uFB00-\uFB06]*)/u.exec(
+        /^([-‐\u2011][ \t]*\r?\n[ \t]*)([A-Za-z0-9\u0370-\u03FF\uFB00-\uFB06][A-Za-z0-9\u0370-\u03FF\uFB00-\uFB06]*)/u.exec(
           rawInput.slice(cursor),
         );
-      const prefixWord = wrapLookahead ? getTrailingAlnumWord() : "";
+      const prefixWord = wrapLookahead ? getTrailingHyphenPrefix() : "";
       if (wrapLookahead && prefixWord.length > 0) {
         const suffixWord = expandPdfLigaturesInToken(wrapLookahead[2]);
         cursor += wrapLookahead[1].length;
-        if (shouldPreserveHyphenOnLineWrap(prefixWord, suffixWord)) {
+        if (shouldPreserveHyphenOnLineWrap(prefixWord, suffixWord, ch)) {
           pushOut("-", ch === "-");
           pendingNfkcBreak = true;
         } else if (chars.length > 0) {
@@ -1037,7 +1144,7 @@ function pickSearchAnchorFromProvenance(
     let we = e;
     if (
       ws > 0 &&
-      /[A-Za-z0-9]/u.test(cleanText[ws - 1]) &&
+      (/[A-Za-z0-9]/u.test(cleanText[ws - 1]) || cleanText[ws - 1] === "-") &&
       /[A-Za-z0-9]/u.test(cleanText[ws])
     ) {
       while (ws < we && !/\s/u.test(cleanText[ws])) {
@@ -2140,6 +2247,68 @@ function computeMedian(values: readonly number[], fallback: number): number {
     : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+const CHEM_SUB_SUP_TOKEN_REGEX =
+  /^(?:\d+(?:\.\d+)?(?:[+\-−•*]+)?|[+\-−•]+|\d*[+\-−]\d*|\d+[+-][xyδ]|(?:[δΔ][+\-−])|[•*][+\-−]?|\(\d+[+\-−]?\))$/u;
+const CHEM_VAR_SUB_TOKEN_REGEX = /^[nxyδ]$/u;
+const CAPTION_OR_SECTION_LABEL_END_REGEX =
+  /\b(?:Table|Tables|Figure|Figures|Fig|Figs|Scheme|Schemes|Chart|Charts|Section|Entry|Run|Step|Page)$/iu;
+const FORMULA_ELEMENT_CONTINUATION_REGEX =
+  /^(?:[([/\-·•+−]|[A-Z][a-z]?(?=$|[^a-z]))/u;
+const PROSE_SHORT_CAPITAL_WORD_WITH_SPACE_REGEX =
+  /^(?:In|On|At|As|Of|Or|To|By|If|Is|It|We|He|An|No|Up|So|Do|Go|A|I)\s/u;
+
+function isChemicalSubOrSupToken(raw: string, yOffsetPt: number): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 10) {
+    return false;
+  }
+  if (CHEM_SUB_SUP_TOKEN_REGEX.test(trimmed)) {
+    return true;
+  }
+  return yOffsetPt >= 1.2 && CHEM_VAR_SUB_TOKEN_REGEX.test(trimmed);
+}
+
+function shouldTightJoinFormulaAtoms(
+  outSoFar: string,
+  prev: SanitizedAtom,
+  curr: SanitizedAtom,
+  gap: number,
+): boolean {
+  if (gap < -2.5 || gap > 3.8) {
+    return false;
+  }
+  const cleanOut = outSoFar.replace(/[\u200B-\u200D\uFEFF]/gu, "");
+  const yDiff = Math.abs(curr.y - prev.y);
+
+  // Case 1: curr is a chemical subscript/superscript immediately following a formula/element/paren atom
+  const currLooksSubOrSup =
+    isChemicalSubOrSupToken(curr.str, yDiff) &&
+    (curr.height <= prev.height * 0.84 ||
+      yDiff >= Math.max(1.2, Math.min(prev.height, curr.height) * 0.18));
+  if (
+    currLooksSubOrSup &&
+    /[A-Za-z0-9)\]}]$/u.test(cleanOut) &&
+    !(yDiff < 1.0 && CAPTION_OR_SECTION_LABEL_END_REGEX.test(cleanOut))
+  ) {
+    return true;
+  }
+
+  // Case 2: prev was a chemical subscript/superscript and curr continues the formula (e.g. "H" + "2" + "O" + "2", "Fe" + "3" + "O" + "4", "13" + "C NMR")
+  const prevLooksSubOrSup =
+    isChemicalSubOrSupToken(prev.str, yDiff) &&
+    (prev.height <= curr.height * 0.84 ||
+      yDiff >= Math.max(1.2, Math.min(prev.height, curr.height) * 0.18));
+  if (
+    prevLooksSubOrSup &&
+    FORMULA_ELEMENT_CONTINUATION_REGEX.test(curr.str) &&
+    !PROSE_SHORT_CAPITAL_WORD_WITH_SPACE_REGEX.test(curr.str)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 function joinAtomsOnSingleLine(atoms: readonly SanitizedAtom[]): string {
   if (atoms.length === 0) return "";
   let out = atoms[0].str;
@@ -2155,22 +2324,151 @@ function joinAtomsOnSingleLine(atoms: readonly SanitizedAtom[]): string {
       continue;
     }
 
+    const gap = curr.x - (prev.x + prev.width);
+    if (shouldTightJoinFormulaAtoms(out, prev, curr, gap)) {
+      out += `\u200B${curr.str}`;
+      continue;
+    }
+
     if (prev.hasExplicitWidth) {
-      const gap = curr.x - (prev.x + prev.width);
       const minSpaceGap = Math.max(1.2, Math.min(prev.height, curr.height) * 0.14);
       if (gap > minSpaceGap && !/^[,.;:!?)%\]]/u.test(curr.str)) {
         out += ` ${curr.str}`;
       } else {
-        out += curr.str;
+        out += `\u200B${curr.str}`;
       }
     } else if (!/^[,.;:!?)%\]]/u.test(curr.str) && !/[-/([]$/u.test(out)) {
       out += ` ${curr.str}`;
     } else {
-      out += curr.str;
+      out += `\u200B${curr.str}`;
     }
   }
 
   return normalizeInlineWhitespace(out);
+}
+
+function computeRowReferenceStats(row: readonly SanitizedAtom[]): {
+  readonly refY: number;
+  readonly refH: number;
+} {
+  const maxH = Math.max(...row.map((a) => a.height));
+  const dominant = row.filter((a) => a.height >= maxH * 0.85);
+  const basis = dominant.length > 0 ? dominant : row;
+  return {
+    refY: computeMedian(
+      basis.map((a) => a.y),
+      basis[0].y,
+    ),
+    refH: computeMedian(
+      basis.map((a) => a.height),
+      maxH,
+    ),
+  };
+}
+
+function absorbAdjacentChemicalSubSupRows(
+  rawRows: SanitizedAtom[][],
+): SanitizedAtom[][] {
+  if (rawRows.length <= 1) {
+    return rawRows;
+  }
+
+  const rowStats = rawRows.map((row) => computeRowReferenceStats(row));
+
+  for (let rIdx = 0; rIdx < rawRows.length; rIdx += 1) {
+    const candRow = rawRows[rIdx];
+    if (candRow.length === 0) continue;
+
+    // Sort left-to-right so chained sub/superscripts (e.g. "4" then "2-" in SO4^2-) absorb sequentially
+    candRow.sort((a, b) => a.x - b.x);
+    const remainingInCandRow: SanitizedAtom[] = [];
+
+    for (const subAtom of candRow) {
+      const subTrim = subAtom.str.trim();
+      if (!subTrim || subTrim.length > 10) {
+        remainingInCandRow.push(subAtom);
+        continue;
+      }
+
+      let bestParentIdx = -1;
+      let bestDy = Infinity;
+
+      // If candRow itself already contains dominant full-height parent atoms within yTol,
+      // do not let a more distant line steal an already-placed sub/superscript.
+      const ownStats = rowStats[rIdx];
+      if (subAtom.height <= ownStats.refH * 0.84) {
+        bestDy = Math.abs(subAtom.y - ownStats.refY);
+      }
+
+      for (let pIdx = 0; pIdx < rawRows.length; pIdx += 1) {
+        if (pIdx === rIdx || rawRows[pIdx].length === 0) continue;
+        const pStats = rowStats[pIdx];
+        if (subAtom.height > pStats.refH * 0.84) {
+          continue;
+        }
+        const dy = Math.abs(subAtom.y - pStats.refY);
+        if (dy > pStats.refH * 0.64) {
+          continue;
+        }
+        if (!isChemicalSubOrSupToken(subTrim, dy)) {
+          continue;
+        }
+
+        const parentRow = rawRows[pIdx];
+        let hasAdjacentFormulaHost = false;
+
+        for (const host of parentRow) {
+          const hostTrimEnd = host.str.trimEnd();
+          const gapAfterHost = subAtom.x - (host.x + host.width);
+          if (gapAfterHost >= -2.5 && gapAfterHost <= 3.8) {
+            const hostEndsFormulaChar =
+              /[A-Za-z)\]}•]$/u.test(hostTrimEnd) &&
+              !CAPTION_OR_SECTION_LABEL_END_REGEX.test(hostTrimEnd);
+            const hostIsChainedSubDigit =
+              /^\d+$/u.test(hostTrimEnd) &&
+              /^(?:[+\-−•*]+|\d+[+\-−])$/u.test(subTrim);
+            if (hostEndsFormulaChar || hostIsChainedSubDigit) {
+              hasAdjacentFormulaHost = true;
+              break;
+            }
+          }
+
+          // Leading isotope superscripts (e.g. "13" + "C NMR", "1" + "H NMR")
+          if (
+            /^\d{1,3}$/u.test(subTrim) &&
+            subAtom.y > pStats.refY + 1.0
+          ) {
+            const gapBeforeHost = host.x - (subAtom.x + subAtom.width);
+            const hostTrimStart = host.str.trimStart();
+            if (
+              gapBeforeHost >= -2.0 &&
+              gapBeforeHost <= 3.5 &&
+              FORMULA_ELEMENT_CONTINUATION_REGEX.test(hostTrimStart) &&
+              !PROSE_SHORT_CAPITAL_WORD_WITH_SPACE_REGEX.test(hostTrimStart)
+            ) {
+              hasAdjacentFormulaHost = true;
+              break;
+            }
+          }
+        }
+
+        if (hasAdjacentFormulaHost && dy < bestDy) {
+          bestDy = dy;
+          bestParentIdx = pIdx;
+        }
+      }
+
+      if (bestParentIdx >= 0) {
+        rawRows[bestParentIdx].push(subAtom);
+      } else {
+        remainingInCandRow.push(subAtom);
+      }
+    }
+
+    rawRows[rIdx] = remainingInCandRow;
+  }
+
+  return rawRows.filter((row) => row.length > 0);
 }
 
 function buildBaselineFragments(atoms: readonly SanitizedAtom[]): LineFragment[] {
@@ -2184,12 +2482,12 @@ function buildBaselineFragments(atoms: readonly SanitizedAtom[]): LineFragment[]
     return a.x - b.x;
   });
 
-  // Group into horizontal baseline clusters
-  const baselineRows: SanitizedAtom[][] = [];
+  // Pass 1: Group into primary horizontal baseline clusters
+  const primaryRows: SanitizedAtom[][] = [];
   for (const atom of sorted) {
     let placed = false;
-    for (let idx = baselineRows.length - 1; idx >= Math.max(0, baselineRows.length - 4); idx -= 1) {
-      const row = baselineRows[idx];
+    for (let idx = primaryRows.length - 1; idx >= Math.max(0, primaryRows.length - 4); idx -= 1) {
+      const row = primaryRows[idx];
       const rowMeanY = row.reduce((s, a) => s + a.y, 0) / row.length;
       const rowMeanH = row.reduce((s, a) => s + a.height, 0) / row.length;
       const yTol = Math.max(3.5, Math.min(atom.height, rowMeanH) * 0.48);
@@ -2200,9 +2498,13 @@ function buildBaselineFragments(atoms: readonly SanitizedAtom[]): LineFragment[]
       }
     }
     if (!placed) {
-      baselineRows.push([atom]);
+      primaryRows.push([atom]);
     }
   }
+
+  // Pass 2: Absorb adjacent chemical subscript/superscript atoms (e.g. "2" in TiO2, H2O2, "3"/"4" in Fe3O4, "3" in sp3, "2+"/"3+")
+  // onto their parent baseline row instead of stranding them on separate noise lines.
+  const baselineRows = absorbAdjacentChemicalSubSupRows(primaryRows);
 
   const fragments: LineFragment[] = [];
 
@@ -2275,8 +2577,10 @@ function buildBaselineFragments(atoms: readonly SanitizedAtom[]): LineFragment[]
       if (typeof overrideRight === "number") {
         right = Math.min(right, Math.max(left + 20, overrideRight));
       }
-      const meanY = group.reduce((s, a) => s + a.y, 0) / group.length;
       const maxH = Math.max(...group.map((a) => a.height));
+      const dominantAtoms = group.filter((a) => a.height >= maxH * 0.85);
+      const yBasis = dominantAtoms.length > 0 ? dominantAtoms : group;
+      const meanY = yBasis.reduce((s, a) => s + a.y, 0) / yBasis.length;
       const topY = Math.max(...group.map((a) => a.y + a.height));
       const bottomY = Math.min(...group.map((a) => a.y));
       const allExplicit = group.every((a) => a.hasExplicitWidth);
@@ -2392,8 +2696,14 @@ function detectTwoColumnSplitX(fragments: LineFragment[]): number | null {
     const interiorSpanning = spanningFrags.filter(
       (f) => f.y < twoColTop - 8 && f.y > twoColBottom + 8,
     );
+    const nonCaptionInteriorSpanning = interiorSpanning.filter(
+      (f) => !isCaptionText(f.text),
+    );
     const colTotal = leftFrags.length + rightFrags.length;
-    if (interiorSpanning.length > Math.floor(colTotal * 0.22)) {
+    if (
+      interiorSpanning.length >= colTotal ||
+      nonCaptionInteriorSpanning.length > Math.max(1, Math.floor(colTotal * 0.25))
+    ) {
       continue;
     }
 
@@ -2447,6 +2757,13 @@ function orderFragmentsInReadingOrder(
   const colFrags = fragments.filter((f) => !isSpanning(f));
   const spanFrags = fragments.filter(isSpanning);
 
+  if (colFrags.length === 0) {
+    return sortTopDown(fragments).map((frag) => ({
+      ...frag,
+      streamId: "single-col",
+    }));
+  }
+
   const twoColTop = Math.max(...colFrags.map((f) => f.y));
   const twoColBottom = Math.min(...colFrags.map((f) => f.y));
 
@@ -2470,29 +2787,120 @@ function orderFragmentsInReadingOrder(
     }
   }
 
-  const leftCol = sortTopDown(
-    bodyColFrags.filter((f) => (f.left + f.right) / 2 <= splitX),
-  );
-  const rightCol = sortTopDown(
-    bodyColFrags.filter((f) => (f.left + f.right) / 2 > splitX),
-  );
-
-  // Separate mid-page spanning captions from bottom spanning captions cleanly
+  // Separate mid-page spanning captions/blocks from bottom spanning captions cleanly
   const midOrBottomSpan = sortTopDown(
     bottomSpan.filter((f) => f.y <= twoColTop),
   );
+
+  // Cluster contiguous mid-page/bottom spanning lines that have no 2-column body lines strictly between them
+  const spanClusters: LineFragment[][] = [];
+  for (const spanLine of midOrBottomSpan) {
+    const prevCluster = spanClusters[spanClusters.length - 1];
+    if (!prevCluster) {
+      spanClusters.push([spanLine]);
+      continue;
+    }
+    const prevBottomLine = prevCluster[prevCluster.length - 1];
+    const hasBodyColBetween = bodyColFrags.some(
+      (f) => f.y < prevBottomLine.y - 2 && f.y > spanLine.y + 2,
+    );
+    if (!hasBodyColBetween) {
+      prevCluster.push(spanLine);
+    } else {
+      spanClusters.push([spanLine]);
+    }
+  }
+
+  const isWideMidSpanDivider = (f: LineFragment): boolean =>
+    f.left < splitX - 18 && f.right > splitX + 18;
 
   const ordered: OrderedStreamLine[] = [];
   for (const line of sortTopDown(headerLines)) {
     ordered.push({ ...line, streamId: "banner-top" });
   }
-  for (const line of leftCol) {
-    ordered.push({ ...line, streamId: "col-left" });
+
+  let remainingColFrags = [...bodyColFrags];
+  const trailingSpanLines: LineFragment[] = [];
+  let bandIdx = 0;
+  let midBannerIdx = 0;
+
+  for (const cluster of spanClusters) {
+    const clusterTopY = Math.max(...cluster.map((f) => f.y));
+    const clusterBottomY = Math.min(...cluster.map((f) => f.y));
+    const hasWideSpan = cluster.some(isWideMidSpanDivider);
+    const colLinesAbove = remainingColFrags.filter((f) => f.y > clusterTopY + 4);
+    const colLinesBelow = remainingColFrags.filter(
+      (f) => f.y < clusterBottomY - 4,
+    );
+
+    if (
+      hasWideSpan &&
+      colLinesAbove.length >= 2 &&
+      colLinesBelow.length >= 2
+    ) {
+      const midCutY = (clusterTopY + clusterBottomY) / 2;
+      const bandFrags = remainingColFrags.filter((f) => f.y >= midCutY);
+      remainingColFrags = remainingColFrags.filter((f) => f.y < midCutY);
+
+      const bandLeft = sortTopDown(
+        bandFrags.filter((f) => (f.left + f.right) / 2 <= splitX),
+      );
+      const bandRight = sortTopDown(
+        bandFrags.filter((f) => (f.left + f.right) / 2 > splitX),
+      );
+
+      for (const line of bandLeft) {
+        ordered.push({ ...line, streamId: `col-left-b${bandIdx}` });
+      }
+      for (const line of bandRight) {
+        ordered.push({ ...line, streamId: `col-right-b${bandIdx}` });
+      }
+      for (const line of sortTopDown(cluster)) {
+        ordered.push({ ...line, streamId: `banner-mid-${midBannerIdx}` });
+      }
+
+      bandIdx += 1;
+      midBannerIdx += 1;
+    } else {
+      trailingSpanLines.push(...cluster);
+    }
   }
-  for (const line of rightCol) {
-    ordered.push({ ...line, streamId: "col-right" });
+
+  if (midBannerIdx === 0) {
+    const leftCol = sortTopDown(
+      bodyColFrags.filter((f) => (f.left + f.right) / 2 <= splitX),
+    );
+    const rightCol = sortTopDown(
+      bodyColFrags.filter((f) => (f.left + f.right) / 2 > splitX),
+    );
+    for (const line of leftCol) {
+      ordered.push({ ...line, streamId: "col-left" });
+    }
+    for (const line of rightCol) {
+      ordered.push({ ...line, streamId: "col-right" });
+    }
+    for (const line of midOrBottomSpan) {
+      ordered.push({
+        ...line,
+        streamId: line.y < twoColBottom + 6 ? "banner-bottom" : "banner-span",
+      });
+    }
+    return ordered;
   }
-  for (const line of midOrBottomSpan) {
+
+  const finalLeft = sortTopDown(
+    remainingColFrags.filter((f) => (f.left + f.right) / 2 <= splitX),
+  );
+  const finalRight = sortTopDown(
+    remainingColFrags.filter((f) => (f.left + f.right) / 2 > splitX),
+  );
+  for (const line of finalLeft) {
+    ordered.push({ ...line, streamId: `col-left-b${bandIdx}` });
+  }
+  for (const line of finalRight) {
+    ordered.push({ ...line, streamId: `col-right-b${bandIdx}` });
+  }
+  for (const line of sortTopDown(trailingSpanLines)) {
     ordered.push({
       ...line,
       streamId: line.y < twoColBottom + 6 ? "banner-bottom" : "banner-span",

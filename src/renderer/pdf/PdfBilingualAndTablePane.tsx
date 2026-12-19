@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type {
   AlignedPdfParagraphBlock,
   AnchoredScientificTerm,
@@ -20,6 +13,7 @@ import {
   requestLiteratureDesignHandoff,
   type ConditionExtractionSourceInput,
 } from "../../shared/literature/designHandoff";
+import { validateCasNumber } from "../../shared/literature/intel/casRegistryValidator";
 import {
   recognizeChemicalEntitiesInText,
   reconstructTablesFromPlainText,
@@ -33,15 +27,11 @@ import {
   segmentPlainPageTextIntoParagraphBlocks,
   translateAlignedBlocksWithAIOrFallback,
 } from "./pdfBilingualAlign";
-import { PdfPageScientificInspector } from "./PdfPageScientificInspector";
 
 export const BILINGUAL_ALIGN_SPLIT_ID = "__bilingual_align__" as const;
 export const TABLE_OCSR_SPLIT_ID = "__table_ocsr__" as const;
-
-export const BILINGUAL_ALIGN_SPLIT_LABEL =
-  "双语精读对照：本页段落中译与术语锚定" as const;
-export const TABLE_OCSR_SPLIT_LABEL =
-  "表格与结构解析：本页 Table CSV 与化学 SMILES" as const;
+export const BILINGUAL_ALIGN_SPLIT_LABEL = "双语精读对照：本页段落中译与术语锚定" as const;
+export const TABLE_OCSR_SPLIT_LABEL = "表格与结构解析：本页 Table CSV 与化学 SMILES" as const;
 
 export type PdfSmartSplitMode = "bilingual" | "table-ocsr";
 
@@ -55,6 +45,8 @@ export interface PdfBilingualAndTablePaneProps {
   readonly pageHeightPt?: number;
   readonly isExtractingAtoms?: boolean;
   readonly projectId?: string;
+  readonly initialActiveBlockId?: string | null;
+  readonly initialCopiedBlockId?: string | null;
 }
 
 const ROLE_LABELS: Readonly<Record<PdfParagraphRole, string>> = {
@@ -67,18 +59,14 @@ const ROLE_LABELS: Readonly<Record<PdfParagraphRole, string>> = {
   body: "正文段落",
 };
 
-const TERM_CATEGORY_LABELS: Readonly<
-  Record<AnchoredScientificTerm["category"], string>
-> = {
+const TERM_CATEGORY_LABELS: Readonly<Record<AnchoredScientificTerm["category"], string>> = {
   catalyst: "催化剂",
   chemical: "化学物",
   metric: "指标",
   method: "方法",
 };
 
-const CHEMICAL_ROLE_LABELS: Readonly<
-  Record<RecognizedChemicalEntity["role"], string>
-> = {
+const CHEMICAL_ROLE_LABELS: Readonly<Record<RecognizedChemicalEntity["role"], string>> = {
   substrate: "底物",
   product: "产物",
   catalyst: "催化剂",
@@ -195,12 +183,16 @@ function buildConditionSourcesForTable(
           const isMin = /min|分/i.test(header);
           return `${header}: ${trimmedCell} ${isMin ? "min" : "h"}`;
         }
-        if (
-          /(?:yield|conv|selectivity|收率|产率|转化率|选择性)/i.test(header) &&
-          /^\d+(?:\.\d+)?%?$/.test(trimmedCell)
-        ) {
-          const withPct = trimmedCell.endsWith("%") ? trimmedCell : `${trimmedCell}%`;
-          return `${withPct} yield`;
+        if (/(?:yield|conv|selectivity|收率|产率|转化率|选择性)/i.test(header)) {
+          const pctLead = /^[>≥]?\s*(\d{1,3}(?:\.\d+)?)\s*%?/.exec(trimmedCell);
+          if (pctLead && !/^[<≤]/.test(trimmedCell)) {
+            const metricWord = /sel|选择性/i.test(header)
+              ? "selectivity"
+              : /conv|转化率/i.test(header)
+                ? "conversion"
+                : "yield";
+            return `${pctLead[1]}% ${metricWord}`;
+          }
         }
         return `${header}: ${trimmedCell}`;
       })
@@ -264,34 +256,27 @@ export function PdfBilingualAndTablePane({
   pageHeightPt,
   isExtractingAtoms = false,
   projectId = "default",
+  initialActiveBlockId = null,
+  initialCopiedBlockId = null,
 }: PdfBilingualAndTablePaneProps) {
   const paperTitle = useMemo(
     () => (paper.title || paper.filename || paper.id).trim(),
     [paper.filename, paper.id, paper.title],
   );
 
-  // ==========================================================================
   // Mode 1: Paragraph-Aligned Bilingual Reading & Terminology Anchoring
-  // ==========================================================================
   const baseBlocks = useMemo<AlignedPdfParagraphBlock[]>(() => {
-    if (mode !== "bilingual") {
-      return [];
-    }
+    if (mode !== "bilingual") return [];
     if (positionedAtoms.length > 0) {
       const fromAtoms = segmentPdfPageIntoParagraphBlocks({
         pageNumber,
         pageHeightPt,
         items: positionedAtoms,
       });
-      if (fromAtoms.length > 0) {
-        return fromAtoms;
-      }
+      if (fromAtoms.length > 0) return fromAtoms;
     }
     if (plainPageText.trim().length > 0) {
-      return segmentPlainPageTextIntoParagraphBlocks({
-        pageNumber,
-        pageText: plainPageText,
-      });
+      return segmentPlainPageTextIntoParagraphBlocks({ pageNumber, pageText: plainPageText });
     }
     return [];
   }, [mode, pageHeightPt, pageNumber, plainPageText, positionedAtoms]);
@@ -304,60 +289,56 @@ export function PdfBilingualAndTablePane({
   const [aiBlocksByPageKey, setAiBlocksByPageKey] = useState<
     Record<string, readonly AlignedPdfParagraphBlock[]>
   >({});
-  const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(initialActiveBlockId);
+  const [copiedBlockId, setCopiedBlockId] = useState<string | null>(initialCopiedBlockId);
   const [showSourceInline, setShowSourceInline] = useState(false);
   const [isAiTranslating, setIsAiTranslating] = useState(false);
   const [bilingualNotice, setBilingualNotice] = useState("");
   const aiAbortRef = useRef<AbortController | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resetScopeKey = `${paper.id}::${pageNumber}::${mode}`;
+  const prevResetScopeRef = useRef(resetScopeKey);
 
   useEffect(() => {
+    if (prevResetScopeRef.current === resetScopeKey) return;
+    prevResetScopeRef.current = resetScopeKey;
     setActiveBlockId(null);
+    setCopiedBlockId(null);
     setBilingualNotice("");
     aiAbortRef.current?.abort();
     aiAbortRef.current = null;
     setIsAiTranslating(false);
-  }, [pageNumber, paper.id, mode]);
+  }, [resetScopeKey]);
 
   useEffect(() => {
     return () => {
       aiAbortRef.current?.abort();
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
   const displayedBlocks = aiBlocksByPageKey[pageBlocksKey] ?? baseBlocks;
   const isCurrentPageAiTranslated = useMemo(
-    () =>
-      displayedBlocks.length > 0 &&
-      displayedBlocks.some((block) => block.translationOrigin === "ai-aligned"),
+    () => displayedBlocks.some((block) => block.translationOrigin === "ai-aligned"),
     [displayedBlocks],
   );
   const totalAnchoredTerms = useMemo(
-    () =>
-      displayedBlocks.reduce(
-        (sum, block) => sum + block.anchoredTerms.length,
-        0,
-      ),
+    () => displayedBlocks.reduce((sum, block) => sum + block.anchoredTerms.length, 0),
     [displayedBlocks],
   );
 
   const handleSelectParagraphBlock = useCallback(
     (block: AlignedPdfParagraphBlock) => {
       setActiveBlockId(block.id);
-      const anchor = (
-        block.searchAnchorSnippet || block.sourceText.slice(0, 48)
-      ).trim();
-      if (anchor) {
-        onHighlightAnchor(anchor);
-      }
+      const anchor = (block.searchAnchorSnippet || block.sourceText.slice(0, 64)).trim();
+      if (anchor) onHighlightAnchor(anchor);
     },
     [onHighlightAnchor],
   );
 
   const handleBlockKeyDown = useCallback(
-    (
-      event: KeyboardEvent<HTMLDivElement>,
-      block: AlignedPdfParagraphBlock,
-    ) => {
+    (event: KeyboardEvent<HTMLDivElement>, block: AlignedPdfParagraphBlock) => {
+      if (event.target !== event.currentTarget) return;
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         handleSelectParagraphBlock(block);
@@ -365,6 +346,18 @@ export function PdfBilingualAndTablePane({
     },
     [handleSelectParagraphBlock],
   );
+
+  const handleCopyBlockTranslation = useCallback((block: AlignedPdfParagraphBlock) => {
+    const payload = `${block.translatedZhText}\n(${block.sourceText})`;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(payload).catch(() => {});
+    }
+    setCopiedBlockId(block.id);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedBlockId((cur) => (cur === block.id ? null : cur));
+    }, 1800);
+  }, []);
 
   const handleRunAiTranslation = useCallback(async () => {
     if (baseBlocks.length === 0 || isAiTranslating) {
@@ -470,14 +463,16 @@ export function PdfBilingualAndTablePane({
       : [];
 
     const merged: RecognizedChemicalEntity[] = [];
-    const seen = new Set<string>();
+    const indexByKey = new Map<string, number>();
     const pushUnique = (entity: RecognizedChemicalEntity) => {
       const key = `${entity.smiles}::${entity.canonicalName.toLowerCase()}`;
-      if (seen.has(key)) {
-        return;
+      const existingIdx = indexByKey.get(key);
+      if (existingIdx === undefined) {
+        indexByKey.set(key, merged.length);
+        merged.push(entity);
+      } else if (!merged[existingIdx].casNumber && entity.casNumber) {
+        merged[existingIdx] = { ...merged[existingIdx], casNumber: entity.casNumber };
       }
-      seen.add(key);
-      merged.push(entity);
     };
 
     for (const entity of directEntities) {
@@ -589,27 +584,17 @@ export function PdfBilingualAndTablePane({
             <span className="pdf-smart-pane__page-pill">
               第 {pageNumber} 页 · {displayedBlocks.length} 段对译
             </span>
-            <span
-              className={`pdf-smart-pane__origin-pill${
-                isCurrentPageAiTranslated ? " is-ai" : ""
-              }`}
-            >
-              {isCurrentPageAiTranslated
-                ? "AI 深度学术精译"
-                : "离线术语锚定精读"}
+            <span className={`pdf-smart-pane__origin-pill${isCurrentPageAiTranslated ? " is-ai" : ""}`}>
+              {isCurrentPageAiTranslated ? "AI 深度学术精译" : "离线术语锚定精读"}
             </span>
             {totalAnchoredTerms > 0 && (
-              <span className="pdf-smart-pane__stat-pill">
-                专业术语 {totalAnchoredTerms}
-              </span>
+              <span className="pdf-smart-pane__stat-pill">专业术语 {totalAnchoredTerms}</span>
             )}
           </div>
           <div className="pdf-smart-pane__actions">
             <button
               type="button"
-              className={`pdf-smart-pane__ghost-btn${
-                showSourceInline ? " is-active" : ""
-              }`}
+              className={`pdf-smart-pane__ghost-btn${showSourceInline ? " is-active" : ""}`}
               onClick={() => setShowSourceInline((prev) => !prev)}
             >
               {showSourceInline ? "收起英文原文" : "展开英文原文"}
@@ -627,11 +612,7 @@ export function PdfBilingualAndTablePane({
         </div>
 
         {bilingualNotice && (
-          <div
-            className="pdf-smart-pane__notice"
-            role="status"
-            aria-live="polite"
-          >
+          <div className="pdf-smart-pane__notice" role="status" aria-live="polite">
             <span>{bilingualNotice}</span>
           </div>
         )}
@@ -651,15 +632,17 @@ export function PdfBilingualAndTablePane({
             </div>
           ) : (
             <div className="pdf-smart-pane__block-list">
-              {displayedBlocks.map((block) => {
+              {displayedBlocks.map((block, idx) => {
                 const isActive = activeBlockId === block.id;
+                const isCopied = copiedBlockId === block.id;
                 return (
                   <div
                     key={block.id}
                     role="button"
                     tabIndex={0}
                     aria-pressed={isActive}
-                    data-testid={`pdf-bilingual-block-${block.blockIndex}`}
+                    data-active={isActive ? "true" : undefined}
+                    data-testid={`pdf-bilingual-block-${idx}`}
                     className={`pdf-smart-pane__block pdf-smart-pane__block--${block.role}${
                       isActive ? " is-active" : ""
                     }`}
@@ -668,49 +651,45 @@ export function PdfBilingualAndTablePane({
                   >
                     <div className="pdf-smart-pane__block-head">
                       <div className="pdf-smart-pane__block-badges">
-                        <span className="pdf-smart-pane__block-index">
-                          §{block.blockIndex + 1}
-                        </span>
-                        <span
-                          className={`pdf-smart-pane__role-badge pdf-smart-pane__role-badge--${block.role}`}
-                        >
+                        <span className="pdf-smart-pane__block-index">§{block.blockIndex + 1}</span>
+                        <span className={`pdf-smart-pane__role-badge pdf-smart-pane__role-badge--${block.role}`}>
                           {ROLE_LABELS[block.role] ?? "正文段落"}
                         </span>
                         <span className="pdf-smart-pane__y-pos">
                           页位 {Math.round(block.pdfYTopRatio * 100)}%
                         </span>
                       </div>
-                      <span className="pdf-smart-pane__sync-hint">
-                        {isActive ? "已同步高亮左栏原文" : "点击高亮左栏原文"}
-                      </span>
+                      <div className="pdf-smart-pane__block-badges">
+                        <span className="pdf-smart-pane__sync-hint">
+                          {isActive ? "已同步高亮左栏原文" : "点击高亮左栏原文"}
+                        </span>
+                        <button
+                          type="button"
+                          className="pdf-smart-pane__ghost-btn pdf-smart-pane__ghost-btn--xs"
+                          data-testid={`pdf-bilingual-copy-${idx}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleCopyBlockTranslation(block);
+                          }}
+                          onKeyDown={(event) => event.stopPropagation()}
+                        >
+                          {isCopied ? "已复制 ✓" : "复制译文"}
+                        </button>
+                      </div>
                     </div>
 
-                    <p className="pdf-smart-pane__zh-text">
-                      {block.translatedZhText}
-                    </p>
-
-                    {showSourceInline && (
-                      <p className="pdf-smart-pane__en-text">
-                        {block.sourceText}
-                      </p>
-                    )}
+                    <p className="pdf-smart-pane__zh-text">{block.translatedZhText}</p>
+                    {showSourceInline && <p className="pdf-smart-pane__en-text">{block.sourceText}</p>}
 
                     {block.anchoredTerms.length > 0 && (
-                      <div
-                        className="pdf-smart-pane__terms"
-                        aria-label="本段锚定专业术语"
-                      >
+                      <div className="pdf-smart-pane__terms" aria-label="本段锚定专业术语">
                         {block.anchoredTerms.map((term, termIdx) => (
                           <span
                             key={`${term.category}-${term.termEn}-${termIdx}`}
                             className={`pdf-term-pill pdf-term-pill--${term.category}`}
                           >
-                            <span className="pdf-term-pill__cat">
-                              {TERM_CATEGORY_LABELS[term.category]}
-                            </span>
-                            <span className="pdf-term-pill__label">
-                              {term.termEn} · {term.termZh}
-                            </span>
+                            <span className="pdf-term-pill__cat">{TERM_CATEGORY_LABELS[term.category]}</span>
+                            <span className="pdf-term-pill__label">{term.termEn} · {term.termZh}</span>
                           </span>
                         ))}
                       </div>
@@ -726,37 +705,23 @@ export function PdfBilingualAndTablePane({
   }
 
   return (
-    <div
-      className="pdf-smart-pane pdf-smart-pane--table-ocsr"
-      data-testid="pdf-table-ocsr-pane"
-    >
+    <div className="pdf-smart-pane pdf-smart-pane--table-ocsr" data-testid="pdf-table-ocsr-pane">
       <div className="pdf-smart-pane__toolbar">
         <div className="pdf-smart-pane__meta">
           <span className="pdf-smart-pane__page-pill">第 {pageNumber} 页</span>
-          <span className="pdf-smart-pane__stat-pill">
-            重构表格 {reconstructedTables.length}
-          </span>
-          <span className="pdf-smart-pane__stat-pill">
-            化学结构 {recognizedChemicals.length}
-          </span>
+          <span className="pdf-smart-pane__stat-pill">重构表格 {reconstructedTables.length}</span>
+          <span className="pdf-smart-pane__stat-pill">化学结构 {recognizedChemicals.length}</span>
         </div>
       </div>
 
       {ocsrNotice && (
-        <div
-          className="pdf-smart-pane__notice"
-          role="status"
-          aria-live="polite"
-        >
+        <div className="pdf-smart-pane__notice" role="status" aria-live="polite">
           <span>{ocsrNotice}</span>
         </div>
       )}
 
       <div className="pdf-smart-pane__scroll">
-        <section
-          className="pdf-smart-pane__section"
-          aria-label="本页重构实验数据表格"
-        >
+        <section className="pdf-smart-pane__section" aria-label="本页重构实验数据表格">
           <div className="pdf-smart-pane__section-head">
             <h3>重构多列实验筛选表</h3>
             <span>保留空单元格列对齐 · 支持 RFC 4180 CSV 与 DoE 流转</span>
@@ -777,13 +742,9 @@ export function PdfBilingualAndTablePane({
           ) : (
             <div className="pdf-smart-pane__table-list">
               {reconstructedTables.map((table, tableIdx) => {
-                const colCount = Math.max(
-                  table.headers.length,
-                  ...table.rows.map((r) => r.length),
-                  0,
-                );
-                const entriesWithReactionSmiles = table.reactionEntries.filter(
-                  (entry) => Boolean(entry.reactionSmiles),
+                const colCount = Math.max(table.headers.length, ...table.rows.map((r) => r.length), 0);
+                const entriesWithReactionSmiles = table.reactionEntries.filter((entry) =>
+                  Boolean(entry.reactionSmiles),
                 );
                 return (
                   <article
@@ -793,10 +754,7 @@ export function PdfBilingualAndTablePane({
                   >
                     <div className="pdf-ocsr-table-card__header">
                       <div className="pdf-ocsr-table-card__title-group">
-                        <strong>
-                          {table.caption ||
-                            `第 ${pageNumber} 页重构数据表 #${tableIdx + 1}`}
-                        </strong>
+                        <strong>{table.caption || `第 ${pageNumber} 页重构数据表 #${tableIdx + 1}`}</strong>
                         <span className="pdf-smart-pane__stat-pill">
                           {table.rows.length} 行 × {colCount} 列
                         </span>
@@ -835,13 +793,11 @@ export function PdfBilingualAndTablePane({
                         <tbody>
                           {table.rows.map((row, rIdx) => (
                             <tr key={`r-${rIdx}`}>
-                              {Array.from({
-                                length: Math.max(table.headers.length, row.length),
-                              }).map((_, cIdx) => (
-                                <td key={`c-${rIdx}-${cIdx}`}>
-                                  {row[cIdx] ?? ""}
-                                </td>
-                              ))}
+                              {Array.from({ length: Math.max(table.headers.length, row.length) }).map(
+                                (_, cIdx) => (
+                                  <td key={`c-${rIdx}-${cIdx}`}>{row[cIdx] ?? ""}</td>
+                                ),
+                              )}
                             </tr>
                           ))}
                         </tbody>
@@ -851,18 +807,12 @@ export function PdfBilingualAndTablePane({
                     {entriesWithReactionSmiles.length > 0 && (
                       <div className="pdf-ocsr-reactions">
                         {entriesWithReactionSmiles.slice(0, 4).map((entry, eIdx) => (
-                          <div
-                            key={`${entry.entryLabel}-${eIdx}`}
-                            className="pdf-ocsr-reaction-row"
-                          >
+                          <div key={`${entry.entryLabel}-${eIdx}`} className="pdf-ocsr-reaction-row">
                             <span className="pdf-ocsr-reaction-row__label">
-                              Entry {entry.entryLabel}:{" "}
-                              {entry.substrateName ?? "底物"} →{" "}
+                              Entry {entry.entryLabel}: {entry.substrateName ?? "底物"} →{" "}
                               {entry.productName ?? "产物"}
                             </span>
-                            <code className="pdf-ocsr-reaction-row__smiles">
-                              {entry.reactionSmiles}
-                            </code>
+                            <code className="pdf-ocsr-reaction-row__smiles">{entry.reactionSmiles}</code>
                             <button
                               type="button"
                               className="pdf-smart-pane__ghost-btn pdf-smart-pane__ghost-btn--xs"
@@ -870,9 +820,7 @@ export function PdfBilingualAndTablePane({
                                 handleHandoffChemicalToDraw({
                                   label: `${entry.substrateName ?? "Substrate"} → ${entry.productName ?? "Product"} (Entry ${entry.entryLabel})`,
                                   smiles:
-                                    entry.productSmiles ||
-                                    entry.substrateSmiles ||
-                                    entry.reactionSmiles!,
+                                    entry.productSmiles || entry.substrateSmiles || entry.reactionSmiles!,
                                   reactionSmiles: entry.reactionSmiles,
                                 })
                               }
@@ -909,78 +857,77 @@ export function PdfBilingualAndTablePane({
             </div>
           ) : (
             <div className="pdf-chem-grid">
-              {recognizedChemicals.map((chem, chemIdx) => (
-                <article
-                  key={`${chem.smiles}-${chem.canonicalName}-${chemIdx}`}
-                  className="pdf-chem-card"
-                  data-testid={`pdf-ocsr-chemical-card-${chemIdx}`}
-                >
-                  <div className="pdf-chem-card__top">
-                    <div className="pdf-chem-card__titles">
-                      <strong className="pdf-chem-card__name">
-                        {chem.canonicalName}
-                      </strong>
-                      {chem.rawToken.trim().toLowerCase() !==
-                        chem.canonicalName.trim().toLowerCase() && (
-                        <span className="pdf-chem-card__token">
-                          原文: {chem.rawToken}
+              {recognizedChemicals.map((chem, chemIdx) => {
+                const verifiedCas =
+                  chem.casNumber && validateCasNumber(chem.casNumber).valid
+                    ? validateCasNumber(chem.casNumber).normalized
+                    : undefined;
+                return (
+                  <article
+                    key={`${chem.smiles}-${chem.canonicalName}-${chemIdx}`}
+                    className="pdf-chem-card"
+                    data-testid={`pdf-ocsr-chemical-card-${chemIdx}`}
+                  >
+                    <div className="pdf-chem-card__top">
+                      <div className="pdf-chem-card__titles">
+                        <strong className="pdf-chem-card__name">{chem.canonicalName}</strong>
+                        {chem.rawToken.trim().toLowerCase() !==
+                          chem.canonicalName.trim().toLowerCase() && (
+                          <span className="pdf-chem-card__token">原文: {chem.rawToken}</span>
+                        )}
+                      </div>
+                      <span className={`pdf-chem-card__role pdf-chem-card__role--${chem.role}`}>
+                        {CHEMICAL_ROLE_LABELS[chem.role] ?? chem.role}
+                      </span>
+                    </div>
+
+                    <div className="pdf-chem-card__meta">
+                      {chem.molecularFormula && (
+                        <span className="pdf-chem-card__formula">
+                          分子式: <strong>{chem.molecularFormula}</strong>
                         </span>
                       )}
-                    </div>
-                    <span
-                      className={`pdf-chem-card__role pdf-chem-card__role--${chem.role}`}
-                    >
-                      {CHEMICAL_ROLE_LABELS[chem.role] ?? chem.role}
-                    </span>
-                  </div>
-
-                  <div className="pdf-chem-card__meta">
-                    {chem.molecularFormula && (
-                      <span className="pdf-chem-card__formula">
-                        分子式: <strong>{chem.molecularFormula}</strong>
+                      {verifiedCas && (
+                        <span
+                          className="pdf-chem-card__role pdf-chem-card__role--substrate"
+                          data-testid="pdf-ocsr-verified-cas"
+                          title="CAS Registry Mod-10 校验通过"
+                        >
+                          CAS {verifiedCas} ✓
+                        </span>
+                      )}
+                      <span className="pdf-chem-card__confidence">
+                        {chem.confidence === "exact-dictionary" ? "标准化学词典" : "IUPAC 规则解析"}
                       </span>
-                    )}
-                    <span className="pdf-chem-card__confidence">
-                      {chem.confidence === "exact-dictionary"
-                        ? "标准化学词典"
-                        : "IUPAC 规则解析"}
-                    </span>
-                  </div>
+                    </div>
 
-                  <div className="pdf-chem-card__smiles-box">
-                    <span className="pdf-chem-card__smiles-label">SMILES</span>
-                    <code className="pdf-chem-card__smiles">{chem.smiles}</code>
-                  </div>
+                    <div className="pdf-chem-card__smiles-box">
+                      <span className="pdf-chem-card__smiles-label">SMILES</span>
+                      <code className="pdf-chem-card__smiles">{chem.smiles}</code>
+                    </div>
 
-                  <div className="pdf-chem-card__actions">
-                    <button
-                      type="button"
-                      className="pdf-smart-pane__primary-btn pdf-smart-pane__primary-btn--full"
-                      data-testid={`pdf-chem-handoff-draw-${chemIdx}`}
-                      onClick={() =>
-                        handleHandoffChemicalToDraw({
-                          label: chem.canonicalName,
-                          smiles: chem.smiles,
-                          molecularFormula: chem.molecularFormula,
-                        })
-                      }
-                    >
-                      送入 /draw 绘图
-                    </button>
-                  </div>
-                </article>
-              ))}
+                    <div className="pdf-chem-card__actions">
+                      <button
+                        type="button"
+                        className="pdf-smart-pane__primary-btn pdf-smart-pane__primary-btn--full"
+                        data-testid={`pdf-chem-handoff-draw-${chemIdx}`}
+                        onClick={() =>
+                          handleHandoffChemicalToDraw({
+                            label: chem.canonicalName,
+                            smiles: chem.smiles,
+                            molecularFormula: chem.molecularFormula,
+                          })
+                        }
+                      >
+                        送入 /draw 绘图
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
-
-        <PdfPageScientificInspector
-          pageNumber={pageNumber}
-          plainPageText={plainPageText}
-          paperTitle={paper.title}
-          defaultCollapsed
-          onHighlightSnippet={onHighlightAnchor}
-        />
       </div>
     </div>
   );

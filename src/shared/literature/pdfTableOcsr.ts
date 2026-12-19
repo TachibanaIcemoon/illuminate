@@ -6,6 +6,11 @@ import {
   type ReconstructedPdfTable,
   type ReconstructedReactionTableRow,
 } from "./advancedLookupContracts.js";
+import {
+  extractVerifiedCasNumbers,
+  validateCasNumber,
+  type VerifiedCasMatch,
+} from "./intel/casRegistryValidator.js";
 
 export {
   ILLUMINATE_LITERATURE_DRAW_HANDOFF_EVENT,
@@ -2526,10 +2531,216 @@ function capitalizeFirst(value: string): string {
   return value[0].toUpperCase() + value.slice(1);
 }
 
+const CONTEXT_CAS_WINDOW_CHARS = 48;
+
+const CURATED_CAS_CANDIDATES_BY_CANONICAL_NAME: Readonly<
+  Record<string, string>
+> = {
+  "5-Hydroxymethylfurfural (HMF)": "67-47-0",
+  "2,5-Diformylfuran (DFF)": "823-82-5",
+  "2,5-Furandicarboxylic acid (FDCA)": "3238-40-2",
+  "5-Hydroxymethyl-2-furancarboxylic acid (HMFCA)": "6338-41-6",
+  "5-Formyl-2-furancarboxylic acid (FFCA)": "13529-17-4",
+  Furfural: "98-01-1",
+  "Furfuryl alcohol": "98-00-0",
+  "2,5-Bis(hydroxymethyl)furan (BHMF)": "1883-75-6",
+  "2,5-Dimethylfuran": "625-86-5",
+  "2-Methylfuran": "534-22-5",
+  Furan: "110-00-9",
+  "2-Furoic acid": "88-14-2",
+  "Tetrahydrofurfuryl alcohol (THFA)": "97-99-4",
+  "Levulinic acid": "123-76-2",
+  "gamma-Valerolactone (GVL)": "108-29-2",
+  "Maleic anhydride": "108-31-6",
+  "Succinic acid": "110-15-6",
+  "D-Glucose": "50-99-7",
+  "D-Fructose": "57-48-7",
+  Glycerol: "56-81-5",
+  "gamma-Butyrolactone (GBL)": "96-48-0",
+  Vanillin: "121-33-5",
+  Benzophenone: "119-61-9",
+  Benzhydrol: "91-01-0",
+  Benzopinacol: "464-72-2",
+  Acetophenone: "98-86-2",
+  Benzaldehyde: "100-52-7",
+  "Benzyl alcohol": "100-51-6",
+  "Benzoic acid": "65-85-0",
+  Styrene: "100-42-5",
+  Bromobenzene: "108-86-1",
+  Chlorobenzene: "108-90-7",
+  Iodobenzene: "591-50-4",
+  "4-Bromoanisole": "104-92-7",
+  "Phenylboronic acid": "98-80-6",
+  Biphenyl: "92-52-4",
+  "4-Methoxybiphenyl": "613-37-6",
+  Aniline: "62-53-3",
+  Morpholine: "110-91-8",
+  Nitrobenzene: "98-95-3",
+  Phenol: "108-95-2",
+  Anisole: "100-66-3",
+  Pyridine: "110-86-1",
+  MeCN: "75-05-8",
+  Toluene: "108-88-3",
+  DMF: "68-12-2",
+  DMSO: "67-68-5",
+  THF: "109-99-9",
+  "1,4-Dioxane": "123-91-1",
+  MeOH: "67-56-1",
+  EtOH: "64-17-5",
+  iPrOH: "67-63-0",
+  H2O: "7732-18-5",
+  DCM: "75-09-2",
+  Chloroform: "67-66-3",
+  CDCl3: "865-49-6",
+  EtOAc: "141-78-6",
+  Acetone: "67-64-1",
+  "Diethyl ether": "60-29-7",
+  "n-Hexane": "110-54-3",
+  Benzene: "71-43-2",
+  "Acetic acid": "64-19-7",
+  TEMPO: "2564-83-2",
+  K2CO3: "584-08-7",
+  Cs2CO3: "534-17-8",
+  Na2CO3: "497-19-8",
+  NaHCO3: "144-55-8",
+  KOH: "1310-58-3",
+  NaOH: "1310-73-2",
+  KOtBu: "865-47-4",
+  K3PO4: "7778-53-2",
+  Et3N: "121-44-8",
+  DIPEA: "7087-68-5",
+  DBU: "6674-22-2",
+  DMAP: "1122-58-3",
+  TBHP: "75-91-2",
+  H2O2: "7722-84-1",
+  O2: "7782-44-7",
+  H2: "1333-74-0",
+  NaBH4: "16940-66-2",
+  NBS: "128-08-5",
+  NCS: "128-09-6",
+  TFA: "76-05-1",
+  "Pd(OAc)2": "3375-31-3",
+  PdCl2: "7647-10-1",
+  "Pd(PPh3)4": "14221-01-3",
+  "Pd2(dba)3": "51364-51-3",
+  CuBr2: "7789-45-9",
+  CuCl2: "7447-39-4",
+  CuI: "7681-65-4",
+  PPh3: "603-35-0",
+  XPhos: "564483-18-7",
+  SPhos: "657408-07-6",
+  RuPhos: "787618-22-8",
+  Xantphos: "161265-03-8",
+  MnO2: "1313-13-9",
+  TiO2: "13463-67-7",
+  CeO2: "1306-38-3",
+  B2pin2: "73183-34-3",
+  Selectfluor: "140681-55-6",
+  "4CzIPN": "1416881-52-1",
+};
+
+const VERIFIED_DICTIONARY_CAS_MAP: ReadonlyMap<string, string> = (() => {
+  const map = new Map<string, string>();
+  for (const [canonicalName, rawCas] of Object.entries(
+    CURATED_CAS_CANDIDATES_BY_CANONICAL_NAME,
+  )) {
+    const validated = validateCasNumber(rawCas);
+    if (validated.valid) {
+      map.set(canonicalName, validated.normalized);
+    }
+  }
+  return map;
+})();
+
 interface CandidateEntitySpan {
   readonly start: number;
   readonly end: number;
   readonly entity: RecognizedChemicalEntity;
+}
+
+function assignNearbyContextCasBySpanIndex(
+  text: string,
+  accepted: readonly CandidateEntitySpan[],
+  verifiedMatches: readonly VerifiedCasMatch[],
+): ReadonlyMap<number, string> {
+  const assigned = new Map<number, string>();
+  if (accepted.length === 0 || verifiedMatches.length === 0) {
+    return assigned;
+  }
+
+  for (const match of verifiedMatches) {
+    const validated = validateCasNumber(match.cas);
+    if (!validated.valid) {
+      continue;
+    }
+
+    let bestIdx = -1;
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (let idx = 0; idx < accepted.length; idx += 1) {
+      const span = accepted[idx];
+
+      // Case 1: CAS written within +48 chars after the compound token
+      if (
+        match.startIndex >= span.end &&
+        match.startIndex - span.end <= CONTEXT_CAS_WINDOW_CHARS
+      ) {
+        const between = text.slice(span.end, match.startIndex);
+        if (/[;\n|]|\.\s+[A-Z]/.test(between)) {
+          continue;
+        }
+        if (/\b(?:and|or|with|into|vs\.?)\b/i.test(between)) {
+          continue;
+        }
+        const crossesOtherCompound = accepted.some(
+          (other, otherIdx) =>
+            otherIdx !== idx &&
+            other.start >= span.end &&
+            other.end <= match.startIndex &&
+            other.entity.smiles !== span.entity.smiles,
+        );
+        if (crossesOtherCompound) {
+          continue;
+        }
+        const dist = match.startIndex - span.end;
+        if (dist < bestScore) {
+          bestScore = dist;
+          bestIdx = idx;
+        }
+      } else if (
+        // Case 2: CAS written within -48 chars before the compound token (e.g. "CAS 104-87-0: 4-methylbenzaldehyde")
+        match.endIndex <= span.start &&
+        span.start - match.endIndex <= CONTEXT_CAS_WINDOW_CHARS
+      ) {
+        const between = text.slice(match.endIndex, span.start);
+        if (!/^[\s,;:–—\-([/]*$/.test(between) || /^[)\]]/.test(between.trim())) {
+          continue;
+        }
+        const crossesOtherCompound = accepted.some(
+          (other, otherIdx) =>
+            otherIdx !== idx &&
+            other.start >= match.endIndex &&
+            other.end <= span.start &&
+            other.entity.smiles !== span.entity.smiles,
+        );
+        if (crossesOtherCompound) {
+          continue;
+        }
+        // Slight penalty vs trailing parenthetical CAS so "HMF (67-47-0), furfural" binds to HMF
+        const dist = span.start - match.endIndex + 24;
+        if (dist < bestScore) {
+          bestScore = dist;
+          bestIdx = idx;
+        }
+      }
+    }
+
+    if (bestIdx !== -1 && !assigned.has(bestIdx)) {
+      assigned.set(bestIdx, validated.normalized);
+    }
+  }
+
+  return assigned;
 }
 
 /**
@@ -2553,6 +2764,7 @@ export function recognizeChemicalEntitiesInText(
     let match: RegExpExecArray | null;
     while ((match = regex.exec(text)) !== null) {
       const rawToken = match[0];
+      const curatedCas = VERIFIED_DICTIONARY_CAS_MAP.get(record.canonicalName);
       candidates.push({
         start: match.index,
         end: match.index + rawToken.length,
@@ -2563,6 +2775,7 @@ export function recognizeChemicalEntitiesInText(
           molecularFormula: record.molecularFormula,
           role: record.role,
           confidence: "exact-dictionary",
+          ...(curatedCas ? { casNumber: curatedCas } : {}),
           ...(pageNumber !== undefined ? { pageNumber } : {}),
         },
       });
@@ -2730,15 +2943,35 @@ export function recognizeChemicalEntitiesInText(
 
   accepted.sort((a, b) => a.start - b.start);
 
-  const seenCanonical = new Set<string>();
+  const verifiedCasMatches = /\d/.test(text)
+    ? extractVerifiedCasNumbers(text).verifiedMatches
+    : [];
+  const nearbyCasBySpanIdx = assignNearbyContextCasBySpanIndex(
+    text,
+    accepted,
+    verifiedCasMatches,
+  );
+
+  const indexByCanonical = new Map<string, number>();
   const results: RecognizedChemicalEntity[] = [];
-  for (const { entity } of accepted) {
-    const key = `${entity.canonicalName.toLowerCase()}::${entity.smiles}`;
-    if (!seenCanonical.has(key)) {
-      seenCanonical.add(key);
-      results.push(entity);
+  accepted.forEach(({ entity }, spanIdx) => {
+    const resolvedCas = entity.casNumber ?? nearbyCasBySpanIdx.get(spanIdx);
+    const enrichedEntity: RecognizedChemicalEntity =
+      resolvedCas && resolvedCas !== entity.casNumber
+        ? { ...entity, casNumber: resolvedCas }
+        : entity;
+    const key = `${enrichedEntity.canonicalName.toLowerCase()}::${enrichedEntity.smiles}`;
+    const existingIdx = indexByCanonical.get(key);
+    if (existingIdx === undefined) {
+      indexByCanonical.set(key, results.length);
+      results.push(enrichedEntity);
+    } else if (!results[existingIdx].casNumber && enrichedEntity.casNumber) {
+      results[existingIdx] = {
+        ...results[existingIdx],
+        casNumber: enrichedEntity.casNumber,
+      };
     }
-  }
+  });
 
   return results;
 }
@@ -2789,6 +3022,32 @@ function roundTo(num: number, decimals = 2): number {
   return Math.round(num * factor) / factor;
 }
 
+const SUPERSCRIPT_FOOTNOTE_CHARS =
+  "\\u00AA\\u00B2\\u00B3\\u00B9\\u02B0\\u02B2\\u02B3\\u02B7\\u02B8\\u02E1-\\u02E3\\u1D2C-\\u1D43\\u1D47-\\u1D49\\u1D4D\\u1D4F\\u1D50\\u1D52\\u1D56-\\u1D58\\u1D5B\\u1D9C\\u1DA0\\u1DBB\\u2070\\u2071\\u2074-\\u2079\\u207F†‡§*";
+
+const SUPERSCRIPT_FOOTNOTE_RUN_RE = new RegExp(
+  `[${SUPERSCRIPT_FOOTNOTE_CHARS}]+(?:\\s*[,/]\\s*[${SUPERSCRIPT_FOOTNOTE_CHARS}]+)*`,
+  "g",
+);
+
+const ONLY_SUPERSCRIPT_FOOTNOTE_RE = new RegExp(
+  `^[${SUPERSCRIPT_FOOTNOTE_CHARS}]+(?:[,/][${SUPERSCRIPT_FOOTNOTE_CHARS}]+)*$`,
+);
+
+const BRACKETED_FOOTNOTE_RE =
+  /\[\s*(?:[a-z*†‡§]{1,2}|\d{1,2})(?:\s*[,/]\s*(?:[a-z*†‡§]{1,2}|\d{1,2}))*\s*\]/gi;
+
+const ONLY_BRACKETED_FOOTNOTE_RE =
+  /^\[\s*(?:[a-z*†‡§]{1,2}|\d{1,2})(?:\s*[,/]\s*(?:[a-z*†‡§]{1,2}|\d{1,2}))*\s*\]$/i;
+
+function stripTableFootnoteMarkers(value: string): string {
+  return cleanCellText(
+    value
+      .replace(SUPERSCRIPT_FOOTNOTE_RUN_RE, " ")
+      .replace(BRACKETED_FOOTNOTE_RE, " "),
+  );
+}
+
 const TABLE_CAPTION_LINE_RE =
   /^(?:Table|Tab\.?)\s*(?:S?\d+|[IVX]+)\b[:.\s–—-]*|^表\s*S?\d+\b[:.\s、.–—-]*/i;
 
@@ -2798,7 +3057,7 @@ const TABLE_HEADER_KEYWORD_RE =
 function countHeaderKeywords(cells: readonly string[]): number {
   let count = 0;
   for (const cell of cells) {
-    if (TABLE_HEADER_KEYWORD_RE.test(cell)) {
+    if (TABLE_HEADER_KEYWORD_RE.test(stripTableFootnoteMarkers(cell))) {
       count += 1;
     }
   }
@@ -2821,18 +3080,19 @@ function parseTemperatureValue(
   headerText = "",
 ): { temperatureRaw?: string; temperatureC?: number } {
   const cleaned = cleanCellText(rawCell);
-  if (isEmptyPlaceholder(cleaned)) return {};
+  const norm = stripTableFootnoteMarkers(cleaned);
+  if (isEmptyPlaceholder(norm)) return {};
 
-  if (/^(?:r\.?t\.?|room\s+temp(?:erature)?|ambient)|室温/i.test(cleaned)) {
-    return { temperatureRaw: cleaned, temperatureC: 25 };
+  if (/^(?:r\.?t\.?|room\s+temp(?:erature)?|ambient)|室温/i.test(norm)) {
+    return { temperatureRaw: norm, temperatureC: 25 };
   }
-  if (/\breflux\b|回流/i.test(cleaned)) {
-    return { temperatureRaw: cleaned };
+  if (/\breflux\b|回流/i.test(norm)) {
+    return { temperatureRaw: norm };
   }
 
   const rangeMatch =
     /(-?\d{1,3}(?:\.\d+)?)\s*(?:[-–~]|to)\s*(-?\d{1,3}(?:\.\d+)?)\s*(°\s*C|℃|deg\s*C|K)?/i.exec(
-      cleaned,
+      norm,
     );
   if (rangeMatch && (rangeMatch[3] || /temp|^T\b|°\s*C|℃|\bK\b|温度/i.test(headerText))) {
     const v1 = Number(rangeMatch[1]);
@@ -2841,36 +3101,36 @@ function parseTemperatureValue(
     if (Number.isFinite(v1) && Number.isFinite(v2)) {
       const mid = (v1 + v2) / 2;
       const tempC = /^k$/i.test(unit.trim()) ? roundTo(mid - 273.15, 1) : roundTo(mid, 1);
-      return { temperatureRaw: cleaned, temperatureC: tempC };
+      return { temperatureRaw: norm, temperatureC: tempC };
     }
   }
 
-  const kelvinMatch = /\b(2[4-9]\d|[3-9]\d{2}(?:\.\d+)?)\s*K\b/.exec(cleaned);
+  const kelvinMatch = /\b(2[4-9]\d|[3-9]\d{2}(?:\.\d+)?)\s*K\b/.exec(norm);
   if (kelvinMatch) {
     const kVal = Number(kelvinMatch[1]);
     return {
-      temperatureRaw: cleaned,
+      temperatureRaw: norm,
       temperatureC: roundTo(kVal - 273.15, 1),
     };
   }
 
-  const celsiusMatch = /(-?\d{1,3}(?:\.\d+)?)\s*(?:°\s*C|℃|deg\s*C)/i.exec(cleaned);
+  const celsiusMatch = /(-?\d{1,3}(?:\.\d+)?)\s*(?:°\s*C|℃|deg\s*C)/i.exec(norm);
   if (celsiusMatch) {
     const cVal = Number(celsiusMatch[1]);
     if (cVal >= -120 && cVal <= 1200) {
-      return { temperatureRaw: cleaned, temperatureC: cVal };
+      return { temperatureRaw: norm, temperatureC: cVal };
     }
   }
 
   // Bare number inside an explicit Temperature column
   if (/temp|^T\s*[(/[]|°\s*C|℃|\(K\)|温度/i.test(headerText)) {
-    const bare = /^-?\d{1,4}(?:\.\d+)?/.exec(cleaned);
+    const bare = /^-?\d{1,4}(?:\.\d+)?/.exec(norm);
     if (bare) {
       const num = Number(bare[0]);
       if (Number.isFinite(num)) {
         const isKelvin = /\(\s*K\s*\)|\/\s*K\b/i.test(headerText);
         return {
-          temperatureRaw: isKelvin ? `${cleaned} K` : `${cleaned} °C`,
+          temperatureRaw: isKelvin ? `${bare[0]} K` : `${bare[0]} °C`,
           temperatureC: isKelvin ? roundTo(num - 273.15, 1) : num,
         };
       }
@@ -2885,14 +3145,15 @@ function parseTimeValue(
   headerText = "",
 ): { timeRaw?: string; timeHours?: number } {
   const cleaned = cleanCellText(rawCell);
-  if (isEmptyPlaceholder(cleaned)) return {};
+  const norm = stripTableFootnoteMarkers(cleaned);
+  if (isEmptyPlaceholder(norm)) return {};
 
   const withUnit =
     /(\d{1,3}(?:\.\d+)?)\s*(?:[-–~]|to)\s*(\d{1,3}(?:\.\d+)?)\s*(h|hr|hrs|hours?|min|mins|minutes?|d|days?|小时|分钟)\b/i.exec(
-      cleaned,
+      norm,
     ) ??
     /(\d{1,3}(?:\.\d+)?)\s*(h|hr|hrs|hours?|min|mins|minutes?|d|days?|小时|分钟)\b/i.exec(
-      cleaned,
+      norm,
     );
 
   if (withUnit) {
@@ -2913,18 +3174,18 @@ function parseTimeValue(
       } else {
         hours = roundTo(val, 2);
       }
-      return { timeRaw: cleaned, timeHours: hours };
+      return { timeRaw: norm, timeHours: hours };
     }
   }
 
   if (/time|duration|^t\s*[(/[]|时间/i.test(headerText)) {
-    const bare = /^\d{1,3}(?:\.\d+)?/.exec(cleaned);
+    const bare = /^\d{1,3}(?:\.\d+)?/.exec(norm);
     if (bare) {
       const num = Number(bare[0]);
       if (Number.isFinite(num) && num > 0) {
         const isMin = /\bmin\b|分钟/i.test(headerText);
         return {
-          timeRaw: isMin ? `${cleaned} min` : `${cleaned} h`,
+          timeRaw: isMin ? `${bare[0]} min` : `${bare[0]} h`,
           timeHours: isMin ? roundTo(num / 60, 2) : roundTo(num, 2),
         };
       }
@@ -2939,19 +3200,58 @@ function parsePercentageValue(
   allowBareNumber: boolean,
 ): number | undefined {
   const cleaned = cleanCellText(rawCell);
+  if (isEmptyPlaceholder(cleaned)) {
+    return undefined;
+  }
+
+  let norm = stripTableFootnoteMarkers(cleaned);
+  norm = norm
+    .replace(
+      /(\d(?:\.\d+)?\s*%?)\s*[a-h](?:[,/][a-h])*(?=\s*(?:$|[()±/]))/gi,
+      "$1",
+    )
+    .trim();
+
+  if (isEmptyPlaceholder(norm)) {
+    return undefined;
+  }
+
+  // Explicit parenthetical zero alongside qualitative label, e.g. "n.d. (0%)" or "trace (0)"
   if (
-    isEmptyPlaceholder(cleaned) ||
-    /^(?:trace|n\.?d\.?|n\.?r\.?|decomp\.?)$/i.test(cleaned)
+    /^(?:trace|n\.?d\.?|n\.?r\.?|no\s+reaction|decomp\.?)\s*\(\s*0(?:\.0+)?\s*%?\s*\)$/i.test(
+      norm,
+    )
+  ) {
+    return 0;
+  }
+
+  if (
+    /^(?:trace|n\.?d\.?|n\.?r\.?|no\s+reaction|decomp\.?)$/i.test(norm)
   ) {
     return undefined;
   }
-  if (/^[<>]\s*\d/.test(cleaned)) {
-    // Keep strict grounded behavior: e.g. "<5%" or ">99%" -> do not fabricate or parse?
-    // ">99%" has a lower bound 99, "<5%" is trace; avoid fabricating "<".
-    if (cleaned.startsWith("<")) return undefined;
+
+  if (/^[<≤]\s*\d/.test(norm)) {
+    // Upper-bound trace threshold (e.g. "<5%"): never fabricate as an exact numeric yield.
+    return undefined;
   }
 
-  const pctMatch = /(\d{1,3}(?:\.\d+)?)\s*%/.exec(cleaned);
+  // Primary leading percentage / bare cell value with optional ">"/ "≥", ± SD, or parenthetical isolated yield e.g. "92% (89%)"
+  const leadingMatch =
+    /^[>≥~≈]?\s*(\d{1,3}(?:\.\d+)?)\s*(%)?(?:\s*±\s*\d+(?:\.\d+)?\s*%?)?(?:\s*\([^)]*\))?$/i.exec(
+      norm,
+    );
+  if (leadingMatch) {
+    const hasPercentSign = Boolean(leadingMatch[2]) || norm.includes("%");
+    if (hasPercentSign || allowBareNumber) {
+      const val = Number(leadingMatch[1]);
+      if (Number.isFinite(val) && val >= 0 && val <= 100) {
+        return val;
+      }
+    }
+  }
+
+  const pctMatch = /(?<![<≤]\s*)(\d{1,3}(?:\.\d+)?)\s*%/.exec(norm);
   if (pctMatch) {
     const val = Number(pctMatch[1]);
     if (Number.isFinite(val) && val >= 0 && val <= 100) {
@@ -2960,9 +3260,10 @@ function parsePercentageValue(
   }
 
   if (allowBareNumber) {
-    const bareMatch = /^>?\s*(\d{1,3}(?:\.\d+)?)(?:\s*\(\d+(?:\.\d+)?\))?/.exec(
-      cleaned,
-    );
+    const bareMatch =
+      /^[>≥]?\s*(\d{1,3}(?:\.\d+)?)(?:\s*(?:\/\s*[>≥]?\s*\d{1,3}(?:\.\d+)?|\([^)]*\)))?/.exec(
+        norm,
+      );
     if (bareMatch) {
       const val = Number(bareMatch[1]);
       if (Number.isFinite(val) && val >= 0 && val <= 100) {
@@ -3004,7 +3305,7 @@ function detectColumnRoles(headers: readonly string[]): ColumnRoleMapping {
   };
 
   headers.forEach((rawHeader, idx) => {
-    const h = cleanCellText(rawHeader);
+    const h = stripTableFootnoteMarkers(cleanCellText(rawHeader));
     if (!h) return;
 
     if (
@@ -3494,13 +3795,28 @@ function groupPositionedAtomsIntoRows(
           ) &&
           x - prev.x >= 0 &&
           x - prev.x <= 28;
+        const isFootnoteSuffix =
+          /[\d%]$/.test(prev.text) &&
+          (ONLY_SUPERSCRIPT_FOOTNOTE_RE.test(str) ||
+            ONLY_BRACKETED_FOOTNOTE_RE.test(str)) &&
+          x - prev.x >= 0 &&
+          x - prev.x <= 32;
+        const isParentheticalYieldSuffix =
+          /\d\s*%?$/.test(stripTableFootnoteMarkers(prev.text)) &&
+          /^\(\s*[>≥]?\s*\d{1,3}(?:\.\d+)?\s*%?[^()]{0,16}\)$/.test(str) &&
+          x - prev.x >= 0 &&
+          x - prev.x <= 40;
         const shouldMerge =
           isNumberPlusUnit ||
+          isFootnoteSuffix ||
+          isParentheticalYieldSuffix ||
           (prev.hasExplicitWidth && hasExplicitWidth
             ? x - prev.xEnd >= -2 && x - prev.xEnd <= 6.5
             : Math.abs(x - prev.x) <= 2.5);
         if (shouldMerge) {
-          prev.text = str === "%" ? `${prev.text}%` : `${prev.text} ${str}`;
+          const glueNoSpace =
+            str === "%" || ONLY_SUPERSCRIPT_FOOTNOTE_RE.test(str);
+          prev.text = glueNoSpace ? `${prev.text}${str}` : `${prev.text} ${str}`;
           prev.xEnd = Math.max(prev.xEnd, xEnd);
           prev.hasExplicitWidth = prev.hasExplicitWidth && hasExplicitWidth;
           continue;
@@ -4043,7 +4359,7 @@ function parseInlineScreeningLine(
     );
   const pctMatches = [
     ...body.matchAll(
-      /(\d{1,3}(?:\.\d+)?\s*%)(?:\s*(yield|conv(?:ersion)?|sel(?:ectivity)?|ee))?/gi,
+      /(?:[>≥]\s*)?(\d{1,3}(?:\.\d+)?\s*%)(?:[^\w\s,%()[\].;-]+|\s*\[[a-z0-9*†‡,]+\])?(?:\s*\(\s*\d{1,3}(?:\.\d+)?\s*%?[^()]{0,14}\))?(?:\s*(yield|conv(?:ersion)?|sel(?:ectivity)?|ee))?/gi,
     ),
   ];
 

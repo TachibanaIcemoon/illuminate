@@ -226,41 +226,40 @@ flowchart TB
 
 ---
 
-### 2. 开放自然语言 AI 对话工具参考（6 个查阅与实验闭环工具）
+### 2. 开放自然语言 AI 对话工具参考（7 个查阅、题录净化与实验闭环工具）
 
-以下 6 个工具均已在 `src/renderer/research/conversationSkills.ts`、`src/renderer/research/researchToolRunner.ts` 与 `src/renderer/research/openSkillCatalog.ts` 中开放注册。用户在主对话或任意工作区右侧 `<WorkspaceAIDock />` 中使用自然语言提问时（无需显式输入 `/lookup` 前缀），模型即可按需组合调用：
+以下 7 个工具均已在 `src/renderer/research/conversationSkills.ts`、`src/renderer/research/researchToolRunner.ts` 与 `src/renderer/research/openSkillCatalog.ts` 中开放注册。用户在主对话或任意工作区右侧 `<WorkspaceAIDock />` 中使用自然语言提问时（无需显式输入 `/lookup` 前缀），模型即可按需组合调用：
 
 | 工具名称 (`tool`) | 核心参数 Schema（均经 `knownKeys` 严格白名单校验） | 功能职责与跨模块联动 | 零幻觉与安全防护规则 |
 | --- | --- | --- | --- |
 | `public_paper_lookup` | `query` (必填, `<=500` 字), `expandedQueries?` (`<=3` 条), `sources?` (7 源子集), `openAccessOnly?` (`boolean`), `yearFrom?`, `yearTo?`, `limit?` (`1–40`, 默认 `12`), `citationStyle?` (`gbt7714` / `acs` / `apa` / `bibtex` / `ris` / `csljson`) | 并发检索七大免密钥公开学术接口，自动关联本地 `Preview` 已缓存论文 ID（`localPreviewPaperId`），返回去重题录、撤稿预警、OpenAlex 公开指标、Europe PMC 全文片段与 6 种标准引文 | 未知参数键直接拒绝；无桌面网络通道时返回 `offlineFallback: true` 空列表，绝不伪造外部文献；自动将核验条目写入会话真实引文池 |
 | `lookup_paper_passages` | `query` (必填, 支持 `"..."` 精确短语, `<=400` 字), `folderId?` (文件夹 ID 或名称), `paperId?`, `limit?` (`1–40`, 默认 `12`), `citationStyle?` (默认 `gbt7714`) | 按需增量索引（单批最多 `20` 篇）并跨本地论文与 SI PDF 分页缓存、导读摘要与笔记执行全文检索，返回带 `[p.X]` 页码出处的原文片段与标准引文 | 仅从本地真实 PDF 页文本与用户库记录切片（verbatim slicing）；全程绑定会话 `AbortSignal` 支持随时中断；输出经 `boundedJSON` 限长防上下文溢出 |
-| `lookup_extract_table_and_smiles` | `text?` (论文/SI 表格或实验文本), `paperId?` (指定本地论文 ID), `handoffToDraw?` (`boolean`, 默认 `false`) | 从传入文本或项目关联的本地 PDF 分页缓存中重建多列实验筛选表（表头、行、CSV、反应条目），识别标准化学名、分子式、角色与 `SMILES`；`handoffToDraw: true` 时自动派发事件并导航至 `/draw` | **零输入或无匹配时如实返回空数组，绝不编造未知化学 `SMILES` 或虚构表格行**；仅接纳标准化学词典精确匹配或确定性 IUPAC 规则解析结果 |
+| `lookup_extract_table_and_smiles` | `text?` (论文/SI 表格或实验文本), `paperId?` (指定本地论文 ID), `handoffToDraw?` (`boolean`, 默认 `false`) | 从传入文本或项目关联的本地 PDF 分页缓存中重建多列实验筛选表（表头、行、CSV、反应条目），识别标准化学名、分子式、Mod-10 核验 CAS 号、角色与 `SMILES`；`handoffToDraw: true` 时自动派发事件并导航至 `/draw` | **零输入或无匹配时如实返回空数组，绝不编造未知化学 `SMILES`、CAS 号或虚构表格行**；仅接纳标准化学词典精确匹配或确定性 IUPAC 规则解析结果 |
 | `lookup_extract_si_fingerprints` | `text?` (SI 表征文本), `paperId?`, `measuredPeaks?` (`Array<{ position: number, unit, label?: string }>`, `unit` 为 `ppm` / `min` / `cm-1` / `m/z`), `handoffToSpectrum?` (`boolean`, 默认 `false`) | 提取文献/SI 中的 `1H NMR`、`13C NMR`、`HRMS`、`IR`、`HPLC tR` 谱学指纹；传入 `measuredPeaks` 时即时执行容差匹配并输出 `matchReports`；`handoffToSpectrum: true` 时直推 `/spectrum` | 严格校验 `measuredPeaks` 数值有限性与单位枚举白名单；原文未报告的谱学维度绝不补全虚构峰位 |
 | `lookup_watch_digest` | `action?` (`"list"` / `"subscribe"` / `"run"`, 默认 `"list"`), `kind?` (`"topic"` / `"author"` / `"journal"`), `query?` (关键词 / ORCID / ISSN), `label?`, `forceAll?` (`boolean`), `intervalHours?` (`1–8760`) | 管理当前项目的课题、学者 ORCID 或期刊 ISSN 追踪订阅：查看未读计数与最新简报（`list`）、新增/更新订阅（`subscribe`，自动识别 ORCID/ISSN 类型）或立即在线巡检生成增量简报（`run`） | 严格按当前活动 `projectID` 隔离订阅存储；`intervalHours` 强制边界约束 `[1, 8760]`；巡检发现的新文献自动写入会话可溯源引文列表 |
 | `lookup_diagnose_sota_benchmark` | `text?`, `paperId?`, `topicTitle?`, `measuredYieldPercent?` (`0–100`), `measuredSelectivityPercent?` (`0–100`), `measuredTemperatureC?` (`-150–1500`), `measuredTimeHours?` (`(0, 10000]`), `measuredSolvent?`, `measuredCatalyst?`, `handoffToOptimization?` (`boolean`) | 提取文献反应条件与 SOTA 产率基准，融合当前项目统一实验存储中的实测数据（或显式传入的实测参数）执行差距归因诊断，生成带引文出处的论文 Discussion 对比段落，可选直推 `/optimization` | 所有实测产率、选择性、温度、时间参数均经物理合理区间校验；仅基于真实抽取的文献条件与实测记录计算差值，无实测数据时明确标记 `no_measured_data` |
-| `run_scientific_suite_engine` | `action?` (`"list"` / `"recommend"` / `"describe"` / `"compute"` / `"pipeline"`, 默认 `"list"`), `domain?` (`8` 大科研领域 ID), `query?`, `engineId?` (`128` 项模块 ID), `functionName?`, `args?`, `useDefaultPreset?`, `pipelineId?`, `exportFormat?` (`"markdown"` / `"latex"` / `"csv"`), `includeSvg?` | 统一检索、双语自然语言意图推荐（`recommend`）、查看 128 项完整默认算例（`describe`）、单引擎调用（`compute`）或跨领域多步 DAG 管线执行（`pipeline`），支持一键输出 ELN Markdown、LaTeX `booktabs` 三线表与 RFC-4180 CSV | 严格 `knownKeys` 白名单校验、零外部云端依赖、100% 纯本地确定性数值计算与 SHA-256 溯源摘要 |
-| `synthesize_literature_corpus` | `documents?` (多文献数组), `text?`, `paperId?`, `rawBibliography?` (`.bib`/`.ris` 文本), `journalStyle?` (`"iso4_abbrev"` / `"expanded_full"` / `"preserve"`), `textEncoding?`, `upgradePreprints?` | 跨多篇论文或项目本地 PDF 生成模10核验去重 CAS 试剂清单、跨文献缩略语异义冲突词表、ISO-4 期刊分布、多国基金统计与 12 维实验可重复性档案；或对 `.bib`/`.ris` 执行预印本升级正式版与无损去重规范化 | 仅接纳模10校验通过的真实 CAS 号与原文实证定义，预印本升级 100% 保留本地 PDF 附件与用户标签 |
+| `lookup_clean_bibliography` | `rawText` (必填 `.bib` / `.ris` 参考文献文本), `format?` (`"auto"` / `"bibtex"` / `"ris"`), `outputFormat?` (`"bibtex"` / `"ris"`), `journalStyle?` (`"iso4_abbrev"` / `"expanded_full"` / `"preserve"`), `textEncoding?` (`"unicode"` / `"bibtex_latex"` / `"preserve"`), `upgradePreprints?` (`boolean`), `protectAcronymsInBibtex?` (`boolean`) | 对 `.bib` / `.ris` 参考文献库执行预印本（arXiv / ChemRxiv / bioRxiv / medRxiv / SSRN）自动升级正式同行评审期刊条目、无损去重、ISO-4 期刊标准缩写规范化及 LaTeX / `mhchem` 化学式与 Unicode 双向清洗 | 100% 纯本地确定性清洗，不编造不存在的期刊出版记录，无损保留全部本地 PDF 附件路径、标签与备注 |
 
 ---
 
 ## 四、核心源码模块索引（Module Map）
 
+> [!NOTE]
+> 为保持主工作区纯净克制、杜绝冗余工具卡片堆叠，早期探索构建的 **八大领域 128 项通用科研公式计算器与 22 套专职计算工作台**已完整无损归档至独立分支 **`archive/scientific-calculators-128`**（提交 `ae3e3f6`）。主功能分支 `feature/paper-lookup-and-reading` 仅保留文献查阅与精读所需的后台纯函数基础设施及按需触发的跨工作区无痕流转接收器。
+
 | 层级 | 文件路径 | 核心职责说明 |
-| --- | --- | --- |
-| **共享算法总控层** | `src/shared/scientific-engines/scientificEngineCatalog.ts` | 八大科研与文献领域 **128 项确定性数值引擎**统一元数据目录、按需动态加载器、9 项一键典型算例与 `invokeScientificSuiteEngine` 执行调度器（含伴随 `render*Svg` 自动图谱预览） |
-| **八大领域引擎群** | `src/shared/literature/intel/*.ts` & `src/shared/scientific-engines/{kinetics,spectroscopy,electro-energy,cheminfo,chemometrics,materials,bio-manuscript}/*.ts` | 128 项纯 TypeScript 确定性科研计算模块 + 128 套同目录 Vitest 单元测试（总计 256 个严格隔离模块与单测文件） |
-| **总控工作台 UI** | `src/renderer/components/ScientificEngineHubPanel.tsx` | 挂载于 `/lookup` 与 `/experiment` 的 128 引擎交互式总控台（支持八大领域筛选、关键词检索、一键算例、导出函数切换、JSON 参数执行与安全 `<img data:image/svg+xml>` 矢量图渲染） |
 | --- | --- | --- |
 | **共享契约层** | `src/shared/literature/publicLookupTypes.ts` | 七大公开学术接口元数据、查阅请求/响应、五级 OA PDF 拉取、双向滚雪球、引文防幻觉核验与反应条件抽取类型契约 |
 | **共享契约层** | `src/shared/literature/advancedLookupContracts.ts` | 六大跨模块闭环核心类型契约与跨模块 CustomEvent 常量（`/draw`、`/spectrum`、双语段落对齐、文献追踪订阅、SOTA 对标诊断、Zotero Dry-Run 同步） |
-| **共享算法层** | `src/shared/literature/pdfTableOcsr.ts` | PDF 坐标网格与纯文本多列实验筛选表重建（RFC 4180 CSV / Markdown）及词典 + IUPAC 规则化学实体 `SMILES` 识别引擎 |
+| **共享算法层** | `src/shared/literature/pdfTableOcsr.ts` | PDF 坐标网格与纯文本多列实验筛选表重建（支持上标脚注数值清洗与 RFC 4180 CSV / Markdown）及词典 + IUPAC 规则化学实体 `SMILES` + Mod-10 核验 CAS 号识别引擎 |
 | **共享算法层** | `src/shared/literature/siSpectrumFingerprints.ts` | SI `1H/13C NMR`、`HRMS`、`IR`、`HPLC tR` 谱学指纹解析与实测峰位容差匹配引擎 |
 | **共享算法层** | `src/shared/literature/designHandoff.ts` | 文献反应条件结构化抽取、连续/离散因子归纳与 `/design` 首轮 DoE 实验矩阵流转载荷构造器 |
 | **共享算法层** | `src/shared/literature/sotaBenchmarkDiagnosis.ts` | 项目实测结果与文献 SOTA 基准叠加诊断及论文 Discussion 对标段落生成器 |
-| **主进程服务层** | `electron/public-paper-lookup.ts` | `illuminate-public-lookup` 系统代理感知网络分区、七源并发连接器、JATS XML 清洗与正文抽取、OpenAlex 期刊指标补全、五级验证 PDF 下载、双向滚雪球及批量引文幻觉核验 |
+| **题录底层净化层** | `src/shared/literature/citationBibCleanupPipeline.ts` & `src/shared/literature/intel/{casRegistryValidator,journalAbbrevIso4,latexBibtexUnicode,bibliographyPreprintUpgrader}.ts` | 隐形后台题录基础设施：CAS Registry Mod-10 校验、3000+ 期刊 ISO-4 标准缩写、LaTeX/`mhchem` ↔ Unicode 学术字符清洗、预印本至正式期刊自动升级与无损去重 |
+| **主进程服务层** | `electron/public-paper-lookup.ts` | `illuminate-public-lookup` 系统代理感知网络分区、七源并发与单源快速流式通道、中英双语+化学式混合查询提取、直接 OA PDF 优选、五级验证 PDF 下载、双向滚雪球及批量引文幻觉核验 |
 | **主进程服务层** | `electron/zotero-lookup-sync.ts` | 本地 Zotero 状态探测、统一文献库先行暂存、10 分钟一次性 `approvalToken` Dry-Run 预检与增量提交、子笔记挂载及 `.ris`/`CSL-JSON` 无损导出回退 |
 | **主进程 IPC 层** | `electron/literature-ipc.ts` | `assertTrustedWindow` 主窗口帧鉴权与 `literature:public-*`、`literature:lookup-zotero-*` IPC 路由绑定 |
-| **渲染工作台层** | `src/renderer/lookup/paperLookupEngine.ts` | `illuminate-pdf-lookup-index-v1` IndexedDB 分页全文缓存、确定性多路查询规划、跨论文片段检索、多文献对比矩阵与 PRISMA 综述报告生成 |
-| **渲染工作台层** | `src/renderer/lookup/PaperLookupWorkspace.tsx` | `/lookup` 论文查阅主工作台（全网公开查阅、本地全文检索、多文献条件对比表、标准引文与防幻觉核验，挂载 SI/Zotero 与追踪/SOTA 高级闭环面板） |
-| **渲染精读层** | `src/renderer/pdf/PdfBilingualAndTablePane.tsx` | `/preview` 阅读器右侧段落级双语精读（离线术语锚定 + AI 深度学术精译 + 左栏原文联动高亮）与页内表格 CSV / 化学结构 OCSR 智能分屏 |
-| **对话技能层** | `src/renderer/research/openSkillCatalog.ts` & `researchToolRunner.ts` | 6 个开放自然语言论文查阅与跨模块实验闭环 AI 工具的参数校验、执行编排与跨工作区自动导航 |
+| **渐进流式编排层** | `src/renderer/lookup/progressivePublicLookup.ts` & `invisibleCitationEnhancer.ts` | 七大公开源渐进流式并发编排（首屏秒开、增量融合去重与直接 OA PDF 排序）及引文导出栏后台无感预印本升级 / ISO-4 / 化学式净化 |
+| **模块化查阅视图层** | `src/renderer/lookup/{PaperLookupWorkspace,LookupWebSearchView,LookupSnowballDrawer,LookupLocalSearchView,LookupComparisonMatrixView,LookupCitationsView}.tsx` | 全部控制在 `< 1,000` 行的四阶段蓝白液态玻璃模块化查阅台（① 全网渐进流式查阅 → ② 引文滚雪球与课题追踪 → ③ 本地 PDF 检索与横向对比流转 → ④ 纯净题录导出与 Zotero 同步） |
+| **渲染精读层** | `src/renderer/pdf/{pdfBilingualAlign.ts,PdfBilingualAndTablePane.tsx}` | `/preview` 双栏跨图/表分带阅读序重构、化学式上下标基线融合、IUPAC 连字符跨行愈合、双向点击段落锚定与页内表格 CSV / 化学结构 SMILES + Mod-10 CAS 胶囊智能分屏 |
+| **对话技能层** | `src/renderer/research/openSkillCatalog.ts` & `researchToolRunner.ts` | 7 个开放自然语言论文查阅、题录净化与跨模块实验闭环 AI 工具的参数校验、执行编排与跨工作区自动导航 |

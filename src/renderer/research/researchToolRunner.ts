@@ -28,11 +28,9 @@ import {
 import {
   executeLookupAdvancedTool,
   executeProjectFolderTool,
-  executeScientificOpenTool,
   executeUnifiedExperimentTool,
   isLookupAdvancedToolName,
   isProjectFolderToolName,
-  isScientificOpenToolName,
   isUnifiedExperimentToolName,
 } from "./openSkillCatalog";
 import {
@@ -195,20 +193,6 @@ export function createResearchToolRunner({
     }
     if (isLookupAdvancedToolName(call.tool)) {
       return executeLookupAdvancedTool(call, {
-        projectID: conversation.projectID,
-        mode: conversation.mode,
-        conversationContext:
-          getConversation()?.context ?? conversation.context,
-        getCurrentProjects,
-        papers: currentOptions.papers,
-        api,
-        citations,
-        onNavigate: currentOptions.onNavigate,
-        signal,
-      });
-    }
-    if (isScientificOpenToolName(call.tool)) {
-      return executeScientificOpenTool(call, {
         projectID: conversation.projectID,
         mode: conversation.mode,
         conversationContext:

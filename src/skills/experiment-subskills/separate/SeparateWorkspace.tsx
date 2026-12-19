@@ -19,7 +19,6 @@ import type {
   TlcSpotMeasurement,
 } from "../../../shared/unified-skills/types";
 import { loadProjectSeparations, persistSeparationToProjectStore } from "./executor";
-import { WorkupExtractionRecrystPanel } from "./WorkupExtractionRecrystPanel";
 import "./separate.css";
 
 export interface SeparateWorkspaceProps {
@@ -1263,11 +1262,6 @@ export function SeparateWorkspace({
           </div>
         )}
       </section>
-
-      <WorkupExtractionRecrystPanel
-        defaultExpanded={false}
-        crudeMassMg={plan.crudeMassMg}
-      />
     </div>
   );
 }

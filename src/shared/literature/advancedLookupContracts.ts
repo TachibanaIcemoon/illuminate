@@ -29,6 +29,7 @@ export interface RecognizedChemicalEntity {
     | "solvent"
     | "reagent";
   readonly confidence: "exact-dictionary" | "iupac-rule";
+  readonly casNumber?: string;
   readonly pageNumber?: number;
 }
 

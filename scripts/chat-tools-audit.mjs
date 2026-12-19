@@ -107,14 +107,7 @@ export async function audit(env) {
     lookup_extract_si_fingerprints:"提取补充材料中的核磁谱学指纹并核验化学位移",
     lookup_watch_digest:"查看课题追踪订阅清单与巡检简报",
     lookup_diagnose_sota_benchmark:"对标实测产率与 SOTA 基准数值差距",
-    compute_kinetics_and_gibbs:"根据多温度速率常数拟合阿伦尼乌斯活化能与艾林焓熵",
-    simulate_hrms_and_deconvolve:"模拟分子式 C6H4O3 加合离子的高分辨质谱同位素包络",
-    compute_stoichiometry_and_green_metrics:"核算 1 mmol 规模试剂称量质量与 CHEM21 绿色化学指标",
-    evaluate_electro_and_photocatalysis:"基于 420 nm 辐照功率与产物毫摩尔数计算表观量子产率 AQY",
-    audit_literature_conflicts_and_si:"核验表征段落的核磁谱学完整性与跨来源证据冲突",
-    synthesize_literature_corpus:"综合提取文献段落中的核验 CAS 化学物质清单与缩略语词表",
-    export_fair_rocrate_provenance:"导出课题 FAIR RO-Crate 溯源归档包与 SHA-256 摘要",
-    run_scientific_suite_engine:"调用科研计算引擎核验阿司匹林 CAS 注册号 50-78-2 模十校验位",
+    lookup_clean_bibliography:"把这段 BibTeX 参考文献规范化为 ISO-4 期刊缩写并升级预印本",
     analyze_data:"统计 series 的数据表",analyze_spectrum:"对拉曼光谱做寻峰",spectrum_interpretation:"解读拉曼谱图",
     analyze_molecule:"统计分子轨迹 RMSD",analyze_volume:"分析电子密度网格沿 Z 轴的平面平均",
     reactio_draw:"新建一份甲醇的二维图稿",reactio_import:"导入 drawing.cdxml 图稿",
@@ -279,14 +272,7 @@ export async function audit(env) {
   await test("separate_plan_purification",{title:"QA separation",crudeMassMg:150});
   await test("optimization_recommend_next",{title:"QA next",batchSize:3});
   await test("experiment_run_workflow",{goal});
-  await test("compute_kinetics_and_gibbs",{points:[{temperatureK:300,rateConstant:0.012},{temperatureK:320,rateConstant:0.048},{temperatureK:340,rateConstant:0.165}]},"拟合阿伦尼乌斯与艾林参数",/activationEnergy|deltaH|Eyring|Arrhenius/i);
-  await test("simulate_hrms_and_deconvolve",{formula:"C6H4O3",adduct:"[M+H]+"},"模拟高分辨质谱同位素包络",/125\.02/);
-  await test("compute_stoichiometry_and_green_metrics",{solvent:"water",limitingSubstrateMmol:1,reagents:[{name:"HMF",role:"limiting_substrate",phase:"solid",molecularWeightGPerMol:126.11,equivalents:1}]},"计算化学计量称量与绿色化学指标",/126\.1|recommended|HMF/i);
-  await test("evaluate_electro_and_photocatalysis",{wavelengthNm:420,irradianceMwPerCm2:10,illuminatedAreaCm2:1,irradiationTimeSec:3600,productMmol:0.05,electronsPerMolecule:2},"计算表观量子产率",/aqyPercent|photon/i);
-  await test("audit_literature_conflicts_and_si",{text:"Compound A: 1H NMR (400 MHz, CDCl3) delta 9.86 (s, 2H). 13C NMR (100 MHz, CDCl3) delta 179.2."},"审查补充材料合规性与证据冲突",/readinessScore|nmr|compliance|conflict/i);
-  await test("export_fair_rocrate_provenance",{topicQuery:"HMF oxidation"},"导出科研溯源归档包",/ro-crate|sha256|SHA256/i);
-  await test("run_scientific_suite_engine",{action:"compute",engineId:"casRegistryValidator",functionName:"validateCasNumber",args:["50-78-2"]},"核验阿司匹林 CAS 号校验位",/50-78-2|valid/i);
-  await test("synthesize_literature_corpus",{text:"Aspirin (CAS 50-78-2) was oxidized using Density Functional Theory (DFT) under N2 (NSFC 22372001)."},"提取多文献 CAS 清单与缩略语档案",/50-78-2|DFT/i);
+  await test("lookup_clean_bibliography",{rawText:"@article{demo2025, title={Catalytic Oxidation}, author={Zhang, Wei}, journal={Journal of the American Chemical Society}, year={2025}}"},"规范化整理 BibTeX 期刊缩写",/J\.\s*Am\.\s*Chem\.\s*Soc\./);
   const existingSessions=await run(async()=> (await window.illuminate.terminal.listSessions()).map(s=>s.id));
   await test("terminal_open_session",{shell:"cmd"},"打开 CMD 终端");
   await test("terminal_list_sessions",{},"查看终端会话");
@@ -304,7 +290,7 @@ export async function audit(env) {
   await test("paper_open_in_preview",{recordId},"打开论文");
   const missing=[...catalog].filter(tool=>!passed.has(tool));
   console.log("CHAT TOOL AUDIT",passed.size,"passed",catalog.size,"advertised",missing,"missing",failures,"failed");
-  assert(catalog.size>=75);
+  assert(catalog.size>=68);
   assert.deepEqual(missing,[]);
   assert.deepEqual([...passed].filter(tool=>!catalog.has(tool)),[]);
   assert.deepEqual(failures,[]);

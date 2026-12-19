@@ -55,11 +55,7 @@ import {
   type MeasuredPeakComparisonInput,
 } from "../../../shared/literature/advancedLookupContracts";
 import { consumeLiteratureSpectrumHandoff } from "../../../shared/literature/siSpectrumFingerprints";
-import { IsotopeAndDeconvPanel } from "./IsotopeAndDeconvPanel";
 import { LiteratureFingerprintPanel } from "./LiteratureFingerprintPanel";
-import { ChromatographyAndElementalPanel } from "./ChromatographyAndElementalPanel";
-import { MolecularSpectroscopyAssayPanel } from "./MolecularSpectroscopyAssayPanel";
-import { SolidStateCharacterizationPanel } from "./SolidStateCharacterizationPanel";
 import "./spectrum-unified.css";
 
 const SUBPAGE_META: ReadonlyArray<{
@@ -345,7 +341,6 @@ export function SpectrumUnifiedWorkspace({
     undefined,
   );
   const [fingerprintPanelOpen, setFingerprintPanelOpen] = useState<boolean>(false);
-  const [deconvPanelOpen, setDeconvPanelOpen] = useState<boolean>(false);
 
   const applySpectrumHandoff = useCallback(
     (payload?: LiteratureSpectrumHandoffPayload) => {
@@ -876,31 +871,20 @@ export function SpectrumUnifiedWorkspace({
           {includesExamples && !embeddedHplc && (
             <span className="focus-example-flag" title="当前谱图批次包括内置示例，结果仅用于演示">含示例数据</span>
           )}
-          <button
-            type="button"
-            className={`spec-btn ${fingerprintPanelOpen ? "spec-btn-soft" : ""}`.trim()}
-            data-testid="spectrum-toggle-fingerprint-panel"
-            aria-pressed={fingerprintPanelOpen}
-            onClick={() => setFingerprintPanelOpen((prev) => !prev)}
-            title="打开或收起 SI 文献谱图指纹 (1H/13C NMR · HRMS · HPLC tR) 实测峰比对面板"
-          >
-            <Icon name="book" size={13} />
-            <span>SI 文献谱图指纹比对</span>
-            {handoffFingerprints.length > 0 && (
+          {handoffFingerprints.length > 0 && (
+            <button
+              type="button"
+              className={`spec-btn ${fingerprintPanelOpen ? "spec-btn-soft" : ""}`.trim()}
+              data-testid="spectrum-toggle-fingerprint-panel"
+              aria-pressed={fingerprintPanelOpen}
+              onClick={() => setFingerprintPanelOpen((prev) => !prev)}
+              title="打开或收起 SI 文献谱图指纹 (1H/13C NMR · HRMS · HPLC tR) 实测峰比对面板"
+            >
+              <Icon name="book" size={13} />
+              <span>SI 文献谱图指纹比对</span>
               <span className="spec-fp-count-pill">{handoffFingerprints.length}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            className={`spec-btn ${deconvPanelOpen ? "spec-btn-soft" : ""}`.trim()}
-            data-testid="spectrum-toggle-deconv-panel"
-            aria-pressed={deconvPanelOpen}
-            onClick={() => setDeconvPanelOpen((prev) => !prev)}
-            title="打开或收起 IUPAC 高分辨质谱同位素包络 (5 ppm 核验) 与 ALS 重叠峰 Pseudo-Voigt 解卷积工作台"
-          >
-            <Icon name="spectrum" size={13} />
-            <span>同位素包络与多峰解卷积</span>
-          </button>
+            </button>
+          )}
           {syncedCount > 0 && <span
             className="spec-status-pill"
             data-synced={syncedCount > 0}
@@ -965,22 +949,6 @@ export function SpectrumUnifiedWorkspace({
                 setHandoffFingerprints([]);
                 setHandoffSourceSummary(undefined);
               }}
-            />
-          </div>
-        )}
-
-      {deconvPanelOpen &&
-        (currentSubpage === "hplc-analysis" ||
-          (currentSubpage === "data-import" && importSubMode === "spectroscopy")) && (
-          <div className="spec-fp-embedded-dock">
-            <IsotopeAndDeconvPanel
-              initialX={currentRun?.parsed.timeMin}
-              initialY={currentRun?.parsed.rawIntensity}
-              activeSampleName={activeComparisonSampleLabel}
-              xUnitLabel={currentRun?.parsed.xUnit}
-              yUnitLabel={currentRun?.parsed.yUnit}
-              defaultToPreset
-              onDismiss={() => setDeconvPanelOpen(false)}
             />
           </div>
         )}
@@ -1057,20 +1025,6 @@ export function SpectrumUnifiedWorkspace({
                   setHandoffFingerprints([]);
                   setHandoffSourceSummary(undefined);
                 }}
-              />
-            </div>
-          )}
-
-          {deconvPanelOpen && (
-            <div className="spec-fp-body-dock">
-              <IsotopeAndDeconvPanel
-                initialX={currentRun?.parsed.timeMin}
-                initialY={currentRun?.parsed.rawIntensity}
-                activeSampleName={activeComparisonSampleLabel}
-                xUnitLabel={currentRun?.parsed.xUnit}
-                yUnitLabel={currentRun?.parsed.yUnit}
-                defaultToPreset
-                onDismiss={() => setDeconvPanelOpen(false)}
               />
             </div>
           )}
@@ -1184,19 +1138,6 @@ export function SpectrumUnifiedWorkspace({
                   })}>打开优化工作台</button>
                 </div>
               </details>
-
-              <SolidStateCharacterizationPanel
-                defaultExpanded={false}
-                activeSampleName={activeComparisonSampleLabel}
-              />
-              <MolecularSpectroscopyAssayPanel
-                defaultCollapsed
-                activeSampleName={activeComparisonSampleLabel}
-              />
-              <ChromatographyAndElementalPanel
-                defaultExpanded={false}
-                activeSampleName={activeComparisonSampleLabel}
-              />
             </div>
           )}
 

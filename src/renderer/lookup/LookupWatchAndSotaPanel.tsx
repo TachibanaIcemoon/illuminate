@@ -1,86 +1,55 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import {
-  anonymizeText,
-  getBlindReviewState,
-  subscribeBlindReviewState,
-} from "../../shared/anonymize";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { anonymizeText, getBlindReviewState, subscribeBlindReviewState } from "../../shared/anonymize";
 import type {
-  LiteratureSotaPoint,
-  LiteratureVsMeasuredDiagnosis,
   LiteratureWatchDigest,
   LiteratureWatchKind,
   LiteratureWatchSubscription,
   MeasuredExperimentPoint,
 } from "../../shared/literature/advancedLookupContracts";
-import type {
-  ExtractedReactionConditionRow,
-  PublicLookupPaperItem,
-} from "../../shared/literature/publicLookupTypes";
-import {
-  diagnoseMeasuredVsLiteratureSota,
-  extractLiteratureSotaPoints,
-  extractMeasuredPointsFromUnifiedSnapshot,
-  requestLiteratureBenchmarkHandoff,
-} from "../../shared/literature/sotaBenchmarkDiagnosis";
+import type { ExtractedReactionConditionRow, PublicLookupPaperItem } from "../../shared/literature/publicLookupTypes";
+import { diagnoseMeasuredVsLiteratureSota, extractLiteratureSotaPoints } from "../../shared/literature/sotaBenchmarkDiagnosis";
 import type { UnifiedLiteratureRecord } from "../../shared/literature/types";
 import type { Paper } from "../../shared/models";
 import { Icon } from "../components/Icon";
 import { MarkdownText } from "../components/MarkdownText";
 import { downloadText } from "../utils/download";
+import type { PublicLiteratureCapableAPI } from "./paperLookupEngine";
 import {
-  runPublicPaperLookupClient,
-  type PublicLiteratureCapableAPI,
-} from "./paperLookupEngine";
+  SOTA_STATUS_META,
+  WATCH_KIND_LABELS,
+  WATCH_KIND_PLACEHOLDERS,
+  buildSotaScatterGeometry,
+  collectUniqueWatchDigestItems,
+  ensureAndRunWatchDigest,
+  executeWatchLookupRequest,
+  loadProjectMeasuredPoints,
+  mergeWatchItemsAndRefresh,
+  resolveProjectSnapshotLoader,
+  triggerSotaOptimizationHandoff,
+  writeTextToClipboardSafe,
+  type SotaChartPointGeometry,
+  type SotaScatterChartGeometry,
+} from "./sotaPanelHelpers";
 import {
   deleteWatchSubscription,
   getLatestProjectWatchDigest,
   listWatchSubscriptions,
   markWatchSubscriptionRead,
-  runProjectWatchDigestCheck,
   upsertWatchSubscription,
 } from "./topicWatchStore";
 
-const WATCH_KIND_LABELS: Readonly<Record<LiteratureWatchKind, string>> = {
-  topic: "课题关键词",
-  author: "作者 ORCID",
-  journal: "期刊 ISSN",
+export {
+  buildSotaScatterGeometry,
+  loadProjectMeasuredPoints,
+  triggerSotaOptimizationHandoff,
+  type SotaChartPointGeometry,
+  type SotaScatterChartGeometry,
 };
 
-const WATCH_KIND_PLACEHOLDERS: Readonly<Record<LiteratureWatchKind, string>> = {
-  topic: "输入课题关键词（如 HMF selective oxidation DFF catalyst）…",
-  author: "输入学者姓名或 ORCID（如 0000-0002-1825-0097）…",
-  journal: "输入期刊名或 ISSN（如 ACS Catalysis 或 2155-5435）…",
-};
-
-const SOTA_STATUS_META: Readonly<
-  Record<
-    LiteratureVsMeasuredDiagnosis["status"],
-    { readonly label: string; readonly badgeClass: string }
-  >
-> = {
-  surpassed_sota: {
-    label: "🏆 已超越文献 SOTA",
-    badgeClass: "paper-lookup-badge paper-lookup-badge--oa",
-  },
-  approaching_sota: {
-    label: "⚡ 逼近文献 SOTA",
-    badgeClass: "paper-lookup-badge paper-lookup-badge--venue",
-  },
-  gap_identified: {
-    label: "🔍 识别到收率优化空间",
-    badgeClass: "paper-lookup-badge paper-lookup-badge--erratum",
-  },
-  no_measured_data: {
-    label: "📊 待关联本项目实测数据",
-    badgeClass: "paper-lookup-badge paper-lookup-badge--source",
-  },
-};
+function useBlindReviewScrub(): (value: string) => string {
+  const blindReview = useSyncExternalStore(subscribeBlindReviewState, getBlindReviewState, getBlindReviewState);
+  return useCallback((value: string) => (blindReview.enabled ? anonymizeText(value) : value), [blindReview.enabled]);
+}
 
 export interface LookupTopicWatchBarProps {
   readonly projectId: string;
@@ -115,27 +84,16 @@ export function LookupTopicWatchBar({
   initialDigest,
   initialDigestExpanded,
 }: LookupTopicWatchBarProps) {
-  const blindReview = useSyncExternalStore(
-    subscribeBlindReviewState,
-    getBlindReviewState,
-    getBlindReviewState,
-  );
-  const scrub = useCallback(
-    (value: string) => (blindReview.enabled ? anonymizeText(value) : value),
-    [blindReview.enabled],
-  );
+  const scrub = useBlindReviewScrub();
 
-  const [subscriptions, setSubscriptions] = useState<
-    LiteratureWatchSubscription[]
-  >(() => listWatchSubscriptions(projectId));
+  const [subscriptions, setSubscriptions] = useState<LiteratureWatchSubscription[]>(
+    () => listWatchSubscriptions(projectId),
+  );
   const [digest, setDigest] = useState<LiteratureWatchDigest | undefined>(
     () => initialDigest ?? getLatestProjectWatchDigest(projectId),
   );
   const [digestExpanded, setDigestExpanded] = useState<boolean>(() =>
-    Boolean(
-      initialDigestExpanded ??
-        (initialDigest && initialDigest.totalNewCount > 0),
-    ),
+    Boolean(initialDigestExpanded ?? (initialDigest && initialDigest.totalNewCount > 0)),
   );
   const [kind, setKind] = useState<LiteratureWatchKind>("topic");
   const [identifierInput, setIdentifierInput] = useState<string>("");
@@ -146,8 +104,7 @@ export function LookupTopicWatchBar({
 
   useEffect(() => {
     setSubscriptions(listWatchSubscriptions(projectId));
-    const latest = getLatestProjectWatchDigest(projectId);
-    setDigest(latest ?? initialDigest);
+    setDigest(getLatestProjectWatchDigest(projectId) ?? initialDigest);
   }, [initialDigest, projectId]);
 
   const notify = useCallback(
@@ -159,29 +116,8 @@ export function LookupTopicWatchBar({
   );
 
   const resolvedLookupFn = useCallback(
-    async (req: {
-      query: string;
-      expandedQueries?: string[];
-      limit?: number;
-    }): Promise<{ items: PublicLookupPaperItem[] }> => {
-      if (lookupFn) {
-        return lookupFn(req);
-      }
-      const res = await runPublicPaperLookupClient(
-        {
-          query: req.query,
-          expandedQueries: req.expandedQueries,
-          limit: req.limit ?? 12,
-          includeFullTextSnippets: false,
-        },
-        {
-          literature,
-          localPapers,
-          literatureRecords,
-        },
-      );
-      return { items: res.items };
-    },
+    (req: { query: string; expandedQueries?: string[]; limit?: number }) =>
+      executeWatchLookupRequest(req, { lookupFn, literature, localPapers, literatureRecords }),
     [literature, literatureRecords, localPapers, lookupFn],
   );
 
@@ -197,16 +133,13 @@ export function LookupTopicWatchBar({
       label?: string;
       seedKnownItems?: readonly PublicLookupPaperItem[];
     }) => {
-      const targetQuery = (
-        override?.queryOrIdentifier ?? identifierInput
-      ).trim();
+      const targetQuery = (override?.queryOrIdentifier ?? identifierInput).trim();
       if (!targetQuery) {
         notify("请输入课题关键词、作者 ORCID 或期刊 ISSN 后再添加追踪订阅。");
         return undefined;
       }
       const targetKind = override?.kind ?? kind;
-      const targetLabel =
-        (override?.label ?? labelInput).trim() || targetQuery;
+      const targetLabel = (override?.label ?? labelInput).trim() || targetQuery;
       const created = upsertWatchSubscription({
         projectId,
         kind: targetKind,
@@ -221,9 +154,7 @@ export function LookupTopicWatchBar({
         setIdentifierInput("");
         setLabelInput("");
       }
-      notify(
-        `已开启${WATCH_KIND_LABELS[targetKind]}自动追踪：《${scrub(created.label)}》`,
-      );
+      notify(`已开启${WATCH_KIND_LABELS[targetKind]}自动追踪：《${scrub(created.label)}》`);
       return created;
     },
     [identifierInput, intervalHours, kind, labelInput, notify, projectId, scrub],
@@ -258,37 +189,26 @@ export function LookupTopicWatchBar({
   );
 
   const handleRunWatchDigestNow = useCallback(async () => {
-    let activeSubs = listWatchSubscriptions(projectId);
-    if (activeSubs.length === 0) {
-      const fallbackTarget = identifierInput.trim() || currentQuery.trim();
-      if (!fallbackTarget) {
-        notify("请先添加至少 1 条课题关键词、作者 ORCID 或期刊 ISSN 追踪订阅。");
-        return;
-      }
-      upsertWatchSubscription({
-        projectId,
-        kind: identifierInput.trim() ? kind : "topic",
-        label: labelInput.trim() || fallbackTarget,
-        queryOrIdentifier: fallbackTarget,
-        enabled: true,
-        intervalHours,
-      });
-      activeSubs = listWatchSubscriptions(projectId);
-      setSubscriptions(activeSubs);
-    }
-
     setRunningCheck(true);
     try {
-      const generated = await runProjectWatchDigestCheck({
+      const outcome = await ensureAndRunWatchDigest({
         projectId,
-        forceAll: true,
+        identifierInput,
+        currentQuery,
+        kind,
+        labelInput,
+        intervalHours,
         lookupFn: resolvedLookupFn,
       });
-      setSubscriptions(listWatchSubscriptions(projectId));
-      setDigest(generated);
+      if (!outcome.ok) {
+        notify(outcome.message);
+        return;
+      }
+      setSubscriptions(outcome.subscriptions);
+      setDigest(outcome.digest);
       setDigestExpanded(true);
       notify(
-        `已完成 ${generated.totalSubscriptionsChecked} 项课题追踪巡检，新发现 ${generated.totalNewCount} 篇文献并生成《项目课题追踪新文献简报》。`,
+        `已完成 ${outcome.digest.totalSubscriptionsChecked} 项课题追踪巡检，新发现 ${outcome.digest.totalNewCount} 篇文献并生成《项目课题追踪新文献简报》。`,
       );
     } catch (cause) {
       notify(
@@ -299,70 +219,42 @@ export function LookupTopicWatchBar({
     } finally {
       setRunningCheck(false);
     }
-  }, [
-    currentQuery,
-    identifierInput,
-    intervalHours,
-    kind,
-    labelInput,
-    notify,
-    projectId,
-    resolvedLookupFn,
-  ]);
+  }, [currentQuery, identifierInput, intervalHours, kind, labelInput, notify, projectId, resolvedLookupFn]);
 
-  const allDigestItems = useMemo<PublicLookupPaperItem[]>(() => {
-    const items: PublicLookupPaperItem[] = [];
-    const seen = new Set<string>();
-    const sourceLists = digest
-      ? digest.entries.map((entry) => entry.newItems)
-      : subscriptions.map((sub) => sub.latestNewItems);
-    for (const list of sourceLists) {
-      for (const item of list) {
-        const key = (item.doi || item.id || item.title).toLowerCase();
-        if (!seen.has(key)) {
-          seen.add(key);
-          items.push(item);
-        }
-      }
-    }
-    return items;
-  }, [digest, subscriptions]);
+  const allDigestItems = useMemo(
+    () => collectUniqueWatchDigestItems(digest, subscriptions),
+    [digest, subscriptions],
+  );
 
   const handleMergeAllDigestItems = useCallback(() => {
     if (allDigestItems.length === 0) {
       notify("当前简报暂无待并入的新文献。");
       return;
     }
-    onMergeItems?.(allDigestItems);
-    if (onMergeSingleItem) {
-      for (const item of allDigestItems) {
-        onMergeSingleItem(item);
-      }
-    }
-    for (const sub of subscriptions) {
-      if (sub.unreadNewCount > 0) {
-        markWatchSubscriptionRead(projectId, sub.id);
-      }
-    }
-    setSubscriptions(listWatchSubscriptions(projectId));
+    const unreadIds = subscriptions.filter((s) => s.unreadNewCount > 0).map((s) => s.id);
+    setSubscriptions(
+      mergeWatchItemsAndRefresh({
+        projectId,
+        items: allDigestItems,
+        subscriptionIdsToMarkRead: unreadIds,
+        onMergeItems,
+        onMergeSingleItem,
+      }),
+    );
     notify(`已将简报中的 ${allDigestItems.length} 篇新文献并入当前查阅结果。`);
-  }, [
-    allDigestItems,
-    notify,
-    onMergeItems,
-    onMergeSingleItem,
-    projectId,
-    subscriptions,
-  ]);
+  }, [allDigestItems, notify, onMergeItems, onMergeSingleItem, projectId, subscriptions]);
 
   const handleMergeOneItem = useCallback(
     (item: PublicLookupPaperItem, subscriptionId?: string) => {
-      onMergeItems?.([item]);
-      onMergeSingleItem?.(item);
-      if (subscriptionId) {
-        markWatchSubscriptionRead(projectId, subscriptionId);
-        setSubscriptions(listWatchSubscriptions(projectId));
-      }
+      setSubscriptions(
+        mergeWatchItemsAndRefresh({
+          projectId,
+          items: [item],
+          subscriptionIdsToMarkRead: subscriptionId ? [subscriptionId] : [],
+          onMergeItems,
+          onMergeSingleItem,
+        }),
+      );
       notify(`已将《${scrub(item.title)}》并入当前查阅结果。`);
     },
     [notify, onMergeItems, onMergeSingleItem, projectId, scrub],
@@ -380,9 +272,8 @@ export function LookupTopicWatchBar({
 
   const isCurrentQuerySubscribed = useMemo(() => {
     const trimmed = currentQuery.trim().toLowerCase();
-    if (!trimmed) return false;
-    return subscriptions.some(
-      (s) => s.queryOrIdentifier.trim().toLowerCase() === trimmed,
+    return Boolean(
+      trimmed && subscriptions.some((s) => s.queryOrIdentifier.trim().toLowerCase() === trimmed),
     );
   }, [currentQuery, subscriptions]);
 
@@ -445,9 +336,7 @@ export function LookupTopicWatchBar({
             onClick={() => void handleRunWatchDigestNow()}
           >
             <Icon name="refresh" size={13} />
-            <span>
-              {runningCheck ? "正在巡检生成简报…" : "立即巡检生成简报"}
-            </span>
+            <span>{runningCheck ? "正在巡检生成简报…" : "立即巡检生成简报"}</span>
           </button>
         </div>
       </div>
@@ -520,10 +409,7 @@ export function LookupTopicWatchBar({
       </form>
 
       {subscriptions.length > 0 && (
-        <div
-          className="paper-lookup-snapshot-list"
-          aria-label="当前活跃文献追踪订阅列表"
-        >
+        <div className="paper-lookup-snapshot-list" aria-label="当前活跃文献追踪订阅列表">
           {subscriptions.map((sub) => (
             <span
               key={sub.id}
@@ -542,17 +428,11 @@ export function LookupTopicWatchBar({
                 className="paper-lookup-snapshot-restore"
                 title={`${WATCH_KIND_LABELS[sub.kind]}：${scrub(sub.queryOrIdentifier)}`}
                 onClick={() => {
-                  if (sub.unreadNewCount > 0) {
-                    handleMarkRead(sub.id);
-                  }
-                  if (digest) {
-                    setDigestExpanded(true);
-                  }
+                  if (sub.unreadNewCount > 0) handleMarkRead(sub.id);
+                  if (digest) setDigestExpanded(true);
                 }}
               >
-                <span className="paper-lookup-snapshot-restore-text">
-                  {scrub(sub.label)}
-                </span>
+                <span className="paper-lookup-snapshot-restore-text">{scrub(sub.label)}</span>
               </button>
               {sub.unreadNewCount > 0 && (
                 <span
@@ -579,11 +459,7 @@ export function LookupTopicWatchBar({
 
       {statusMessage && (
         <div
-          style={{
-            fontSize: 12,
-            color: "var(--system-blue-strong)",
-            fontWeight: 560,
-          }}
+          style={{ fontSize: 12, color: "var(--system-blue-strong)", fontWeight: 560 }}
           role="status"
         >
           {statusMessage}
@@ -632,10 +508,7 @@ export function LookupTopicWatchBar({
           </div>
 
           {digest.entries.some((entry) => entry.newItems.length > 0) && (
-            <div
-              className="paper-lookup-hit-list"
-              style={{ marginBottom: 10 }}
-            >
+            <div className="paper-lookup-hit-list" style={{ marginBottom: 10 }}>
               {digest.entries.map((entry) =>
                 entry.newItems.map((item) => (
                   <div
@@ -644,9 +517,7 @@ export function LookupTopicWatchBar({
                   >
                     <div className="paper-lookup-hit-top">
                       <div className="paper-lookup-hit-title-group">
-                        <span className="paper-lookup-badge paper-lookup-badge--new">
-                          NEW
-                        </span>
+                        <span className="paper-lookup-badge paper-lookup-badge--new">NEW</span>
                         <span className="paper-lookup-badge paper-lookup-badge--source">
                           {WATCH_KIND_LABELS[entry.kind]} · {scrub(entry.label)}
                         </span>
@@ -671,18 +542,14 @@ export function LookupTopicWatchBar({
                       <button
                         type="button"
                         className="paper-lookup-action-btn"
-                        onClick={() =>
-                          handleMergeOneItem(item, entry.subscriptionId)
-                        }
+                        onClick={() => handleMergeOneItem(item, entry.subscriptionId)}
                       >
                         <Icon name="grid" size={12} />
                         <span>并入当前查阅结果</span>
                       </button>
                     </div>
                     <div className="paper-lookup-web-meta-line">
-                      <span>
-                        {item.authors.slice(0, 4).join(", ") || "作者待核"}
-                      </span>
+                      <span>{item.authors.slice(0, 4).join(", ") || "作者待核"}</span>
                       {item.journal && <span>· {scrub(item.journal)}</span>}
                       {item.year && <span>· {item.year}</span>}
                     </div>
@@ -702,257 +569,6 @@ export function LookupTopicWatchBar({
 // ============================================================================
 // Direction 5: Measured Results vs Literature SOTA Benchmark Overlay Card
 // ============================================================================
-
-export interface SotaChartPointGeometry {
-  readonly key: string;
-  readonly kind: "literature" | "measured";
-  readonly cx: number;
-  readonly cy: number;
-  readonly label: string;
-  readonly tooltip: string;
-  readonly yieldPercent: number;
-  readonly xValueLabel: string;
-  readonly surpassesSota?: boolean;
-}
-
-export interface SotaScatterChartGeometry {
-  readonly width: number;
-  readonly height: number;
-  readonly plotLeft: number;
-  readonly plotTop: number;
-  readonly plotWidth: number;
-  readonly plotHeight: number;
-  readonly xAxisLabel: string;
-  readonly xTicks: ReadonlyArray<{ readonly x: number; readonly label: string }>;
-  readonly yTicks: ReadonlyArray<{ readonly y: number; readonly label: string }>;
-  readonly sotaBestY?: number;
-  readonly literatureMarkers: readonly SotaChartPointGeometry[];
-  readonly measuredMarkers: readonly SotaChartPointGeometry[];
-}
-
-function clampYield(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(100, value));
-}
-
-export function buildSotaScatterGeometry(options: {
-  readonly literaturePoints: readonly LiteratureSotaPoint[];
-  readonly measuredPoints: readonly MeasuredExperimentPoint[];
-  readonly literatureBestYield?: number;
-}): SotaScatterChartGeometry {
-  const width = 640;
-  const height = 236;
-  const plotLeft = 52;
-  const plotRight = 24;
-  const plotTop = 24;
-  const plotBottom = 38;
-  const plotWidth = width - plotLeft - plotRight;
-  const plotHeight = height - plotTop - plotBottom;
-
-  const toY = (yieldPercent: number) =>
-    Number(
-      (plotTop + plotHeight * (1 - clampYield(yieldPercent) / 100)).toFixed(2),
-    );
-
-  const yTicks = [0, 25, 50, 75, 100].map((val) => ({
-    y: toY(val),
-    label: `${val}%`,
-  }));
-
-  const allTemps = [
-    ...options.literaturePoints.map((p) => p.temperatureC),
-    ...options.measuredPoints.map((p) => p.temperatureC),
-  ].filter((t): t is number => typeof t === "number" && Number.isFinite(t));
-
-  const useTempAxis = allTemps.length >= 2;
-  let minTemp = 20;
-  let maxTemp = 120;
-  if (useTempAxis) {
-    const rawMin = Math.min(...allTemps);
-    const rawMax = Math.max(...allTemps);
-    const pad = Math.max(10, (rawMax - rawMin) * 0.16);
-    minTemp = Math.floor((rawMin - pad) / 5) * 5;
-    maxTemp = Math.ceil((rawMax + pad) / 5) * 5;
-    if (maxTemp <= minTemp) {
-      minTemp -= 15;
-      maxTemp += 15;
-    }
-  }
-
-  const totalCount = Math.max(
-    1,
-    options.literaturePoints.length + options.measuredPoints.length,
-  );
-  const toXByIndex = (idx: number) => {
-    if (totalCount === 1) return Number((plotLeft + plotWidth / 2).toFixed(2));
-    return Number(
-      (plotLeft + ((idx + 0.5) / totalCount) * plotWidth).toFixed(2),
-    );
-  };
-  const toXByTemp = (tempC: number | undefined, fallbackIdx: number) => {
-    if (typeof tempC !== "number" || !Number.isFinite(tempC)) {
-      return toXByIndex(fallbackIdx);
-    }
-    const ratio = (tempC - minTemp) / (maxTemp - minTemp);
-    return Number(
-      (plotLeft + Math.max(0.03, Math.min(0.97, ratio)) * plotWidth).toFixed(2),
-    );
-  };
-
-  const xTicks = useTempAxis
-    ? [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
-        const tempVal = Math.round(minTemp + ratio * (maxTemp - minTemp));
-        return {
-          x: Number((plotLeft + ratio * plotWidth).toFixed(2)),
-          label: `${tempVal} °C`,
-        };
-      })
-    : Array.from(
-        {
-          length: Math.min(
-            6,
-            options.literaturePoints.length + options.measuredPoints.length,
-          ),
-        },
-        (_, idx) => ({
-          x: toXByIndex(idx),
-          label: `#${idx + 1}`,
-        }),
-      );
-
-  const bestSota =
-    options.literatureBestYield ??
-    (options.literaturePoints.length > 0
-      ? Math.max(...options.literaturePoints.map((p) => p.yieldPercent))
-      : undefined);
-
-  const literatureMarkers: SotaChartPointGeometry[] =
-    options.literaturePoints.map((pt, idx) => {
-      const cx = useTempAxis
-        ? toXByTemp(pt.temperatureC, idx)
-        : toXByIndex(idx);
-      const cy = toY(pt.yieldPercent);
-      const xValueLabel =
-        typeof pt.temperatureC === "number"
-          ? `${pt.temperatureC} °C`
-          : `文献样本 #${idx + 1}`;
-      const detailParts = [
-        pt.sourceRef,
-        `收率 ${pt.yieldPercent.toFixed(1)}%`,
-        pt.catalyst ? `催化剂 ${pt.catalyst}` : "",
-        pt.solvent ? `溶剂 ${pt.solvent}` : "",
-        typeof pt.temperatureC === "number" ? `${pt.temperatureC} °C` : "",
-        typeof pt.timeHours === "number" ? `${pt.timeHours} h` : "",
-      ].filter(Boolean);
-      return {
-        key: `lit-${pt.id || idx}`,
-        kind: "literature",
-        cx,
-        cy,
-        label: `${pt.sourceRef} ${pt.yieldPercent.toFixed(0)}%`,
-        tooltip: detailParts.join(" · "),
-        yieldPercent: pt.yieldPercent,
-        xValueLabel,
-      };
-    });
-
-  const measuredMarkers: SotaChartPointGeometry[] = options.measuredPoints.map(
-    (pt, mIdx) => {
-      const globalIdx = options.literaturePoints.length + mIdx;
-      const cx = useTempAxis
-        ? toXByTemp(pt.temperatureC, globalIdx)
-        : toXByIndex(globalIdx);
-      const cy = toY(pt.yieldPercent);
-      const xValueLabel =
-        typeof pt.temperatureC === "number"
-          ? `${pt.temperatureC} °C`
-          : `实测 #${mIdx + 1}`;
-      const detailParts = [
-        `${pt.label} (${pt.runId})`,
-        `实测收率 ${pt.yieldPercent.toFixed(1)}%`,
-        pt.catalyst ? `催化剂 ${pt.catalyst}` : "",
-        pt.solvent ? `溶剂 ${pt.solvent}` : "",
-        typeof pt.temperatureC === "number" ? `${pt.temperatureC} °C` : "",
-        typeof pt.timeHours === "number" ? `${pt.timeHours} h` : "",
-      ].filter(Boolean);
-      return {
-        key: `meas-${pt.runId || mIdx}`,
-        kind: "measured",
-        cx,
-        cy,
-        label: `${pt.label} ${pt.yieldPercent.toFixed(0)}%`,
-        tooltip: detailParts.join(" · "),
-        yieldPercent: pt.yieldPercent,
-        xValueLabel,
-        surpassesSota:
-          typeof bestSota === "number" && pt.yieldPercent >= bestSota,
-      };
-    },
-  );
-
-  return {
-    width,
-    height,
-    plotLeft,
-    plotTop,
-    plotWidth,
-    plotHeight,
-    xAxisLabel: useTempAxis
-      ? "反应温度 Temperature (°C)"
-      : "文献基准与本项目实测样本序号",
-    xTicks,
-    yTicks,
-    sotaBestY:
-      typeof bestSota === "number" && options.literaturePoints.length > 0
-        ? toY(bestSota)
-        : undefined,
-    literatureMarkers,
-    measuredMarkers,
-  };
-}
-
-export async function loadProjectMeasuredPoints(options: {
-  readonly projectId: string;
-  readonly unifiedSkills?: {
-    readonly loadProjectSnapshot?: (projectId: string) => Promise<unknown>;
-  };
-}): Promise<MeasuredExperimentPoint[]> {
-  const loader =
-    options.unifiedSkills?.loadProjectSnapshot ??
-    (typeof window !== "undefined"
-      ? window.illuminate?.unifiedSkills?.loadProjectSnapshot
-      : undefined);
-  if (typeof loader !== "function") {
-    return [];
-  }
-  const snapshot = await loader(options.projectId);
-  return extractMeasuredPointsFromUnifiedSnapshot(snapshot);
-}
-
-export function triggerSotaOptimizationHandoff(options: {
-  readonly projectId: string;
-  readonly topicQuery: string;
-  readonly sotaPoints: readonly LiteratureSotaPoint[];
-  readonly onNavigateWorkspace?: (ws: string, sub?: string) => void;
-}): void {
-  const effectiveTopic =
-    options.topicQuery.trim() || "文献反应体系 SOTA 基准";
-  requestLiteratureBenchmarkHandoff({
-    projectId: options.projectId,
-    topicQuery: effectiveTopic,
-    sotaPoints: options.sotaPoints,
-    createdAt: Date.now(),
-  });
-  if (options.onNavigateWorkspace) {
-    options.onNavigateWorkspace("experiment", "optimization");
-  } else if (typeof window !== "undefined") {
-    window.dispatchEvent(
-      new CustomEvent("illuminate:skill-route-navigate", {
-        detail: { skillId: "experiment", subpageId: "optimization" },
-      }),
-    );
-  }
-}
 
 export interface LookupSotaBenchmarkCardProps {
   readonly projectId: string;
@@ -975,34 +591,17 @@ export function LookupSotaBenchmarkCard({
   initialMeasuredPoints,
   onFeedback,
 }: LookupSotaBenchmarkCardProps) {
-  const blindReview = useSyncExternalStore(
-    subscribeBlindReviewState,
-    getBlindReviewState,
-    getBlindReviewState,
-  );
-  const scrub = useCallback(
-    (value: string) => (blindReview.enabled ? anonymizeText(value) : value),
-    [blindReview.enabled],
-  );
+  const scrub = useBlindReviewScrub();
 
-  const [measuredPoints, setMeasuredPoints] = useState<
-    readonly MeasuredExperimentPoint[]
-  >(() => initialMeasuredPoints ?? []);
+  const [measuredPoints, setMeasuredPoints] = useState<readonly MeasuredExperimentPoint[]>(
+    () => initialMeasuredPoints ?? [],
+  );
   const [loadingSnapshot, setLoadingSnapshot] = useState<boolean>(false);
   const [copiedDiscussion, setCopiedDiscussion] = useState<boolean>(false);
 
   useEffect(() => {
-    const hasLoader =
-      typeof (
-        unifiedSkills?.loadProjectSnapshot ??
-        (typeof window !== "undefined"
-          ? window.illuminate?.unifiedSkills?.loadProjectSnapshot
-          : undefined)
-      ) === "function";
-    if (!hasLoader) {
-      if (initialMeasuredPoints) {
-        setMeasuredPoints(initialMeasuredPoints);
-      }
+    if (!resolveProjectSnapshotLoader(unifiedSkills)) {
+      if (initialMeasuredPoints) setMeasuredPoints(initialMeasuredPoints);
       return;
     }
 
@@ -1010,20 +609,15 @@ export function LookupSotaBenchmarkCard({
     setLoadingSnapshot(true);
     void loadProjectMeasuredPoints({ projectId, unifiedSkills })
       .then((pts) => {
-        if (!active) return;
-        setMeasuredPoints(
-          pts.length > 0 || !initialMeasuredPoints ? pts : initialMeasuredPoints,
-        );
+        if (active) {
+          setMeasuredPoints(pts.length > 0 || !initialMeasuredPoints ? pts : initialMeasuredPoints);
+        }
       })
       .catch(() => {
-        if (active && initialMeasuredPoints) {
-          setMeasuredPoints(initialMeasuredPoints);
-        }
+        if (active && initialMeasuredPoints) setMeasuredPoints(initialMeasuredPoints);
       })
       .finally(() => {
-        if (active) {
-          setLoadingSnapshot(false);
-        }
+        if (active) setLoadingSnapshot(false);
       });
 
     return () => {
@@ -1035,7 +629,6 @@ export function LookupSotaBenchmarkCard({
     () => extractLiteratureSotaPoints(extractedConditions),
     [extractedConditions],
   );
-
   const effectiveTopic = topicQuery.trim() || "文献反应体系 SOTA 基准";
 
   const diagnosis = useMemo(
@@ -1063,19 +656,14 @@ export function LookupSotaBenchmarkCard({
   const handleCopyDiscussion = useCallback(async () => {
     const paragraph = scrub(diagnosis.discussionDraftParagraph);
     if (!paragraph) return;
-    try {
-      if (
-        typeof navigator !== "undefined" &&
-        navigator.clipboard?.writeText
-      ) {
-        await navigator.clipboard.writeText(paragraph);
-      }
+    const copied = await writeTextToClipboardSafe(paragraph);
+    if (copied) {
       setCopiedDiscussion(true);
       onFeedback?.("已复制论文 Discussion 文献 SOTA 对比段落至剪贴板。");
       if (typeof window !== "undefined") {
         window.setTimeout(() => setCopiedDiscussion(false), 2600);
       }
-    } catch {
+    } else {
       onFeedback?.("复制失败，请手动选中下方 Discussion 对比段落复制。");
     }
   }, [diagnosis.discussionDraftParagraph, onFeedback, scrub]);
@@ -1087,16 +675,8 @@ export function LookupSotaBenchmarkCard({
       sotaPoints: literaturePoints,
       onNavigateWorkspace,
     });
-    onFeedback?.(
-      `已将 ${literaturePoints.length} 组文献 SOTA 基准推送至条件优化 (/optimization)。`,
-    );
-  }, [
-    effectiveTopic,
-    literaturePoints,
-    onFeedback,
-    onNavigateWorkspace,
-    projectId,
-  ]);
+    onFeedback?.(`已将 ${literaturePoints.length} 组文献 SOTA 基准推送至条件优化 (/optimization)。`);
+  }, [effectiveTopic, literaturePoints, onFeedback, onNavigateWorkspace, projectId]);
 
   return (
     <section
@@ -1111,8 +691,7 @@ export function LookupSotaBenchmarkCard({
           <span className={statusMeta.badgeClass}>{statusMeta.label}</span>
           {literaturePoints.length > 0 && (
             <span className="paper-lookup-badge paper-lookup-badge--page">
-              文献最高 {diagnosis.literatureBestYield.toFixed(1)}%{" "}
-              {diagnosis.literatureBestRef}
+              文献最高 {diagnosis.literatureBestYield.toFixed(1)}% {diagnosis.literatureBestRef}
             </span>
           )}
           {typeof diagnosis.measuredBestYield === "number" && (
@@ -1123,9 +702,7 @@ export function LookupSotaBenchmarkCard({
                 : ""}
             </span>
           )}
-          {loadingSnapshot && (
-            <span className="paper-lookup-badge">正在读取项目实测快照…</span>
-          )}
+          {loadingSnapshot && <span className="paper-lookup-badge">正在读取项目实测快照…</span>}
         </div>
 
         <div className="paper-lookup-matrix-actions">
@@ -1138,9 +715,7 @@ export function LookupSotaBenchmarkCard({
           >
             <Icon name={copiedDiscussion ? "check" : "copy"} size={12} />
             <span>
-              {copiedDiscussion
-                ? "已复制 Discussion 段落 ✓"
-                : "复制 Discussion 对比段落"}
+              {copiedDiscussion ? "已复制 Discussion 段落 ✓" : "复制 Discussion 对比段落"}
             </span>
           </button>
 
@@ -1172,19 +747,15 @@ export function LookupSotaBenchmarkCard({
         </div>
       ) : (
         <>
-          <div
-            className="paper-lookup-table-wrap"
-            style={{ padding: "10px 12px" }}
-          >
+          <div className="paper-lookup-table-wrap" style={{ padding: "10px 12px" }}>
             <div
               className="paper-lookup-web-meta-line"
               style={{ justifyContent: "space-between", marginBottom: 6 }}
             >
               <span>
-                <strong style={{ color: "#b45309" }}>◆</strong> 文献 SOTA
-                基准菱形点 ({literaturePoints.length}) ·{" "}
-                <strong style={{ color: "#2563eb" }}>●</strong> 本项目实测圆点 (
-                {measuredPoints.length}) ·{" "}
+                <strong style={{ color: "#b45309" }}>◆</strong> 文献 SOTA 基准菱形点 (
+                {literaturePoints.length}) · <strong style={{ color: "#2563eb" }}>●</strong>{" "}
+                本项目实测圆点 ({measuredPoints.length}) ·{" "}
                 <span style={{ color: "#b45309" }}>--- SOTA 最优虚线</span>
               </span>
               <span>横轴：{chart.xAxisLabel} · 纵轴：收率 Yield (%)</span>
@@ -1198,31 +769,15 @@ export function LookupSotaBenchmarkCard({
               aria-label="文献 SOTA 基准菱形点与本项目实测圆点双序列对比散点图"
               data-testid="paper-lookup-sota-svg"
             >
-              {/* Horizontal Yield Gridlines */}
               {chart.yTicks.map((tick) => (
                 <g key={`y-${tick.label}`}>
-                  <line
-                    x1={chart.plotLeft}
-                    y1={tick.y}
-                    x2={chart.plotLeft + chart.plotWidth}
-                    y2={tick.y}
-                    stroke="rgba(148, 163, 184, 0.25)"
-                    strokeWidth={1}
-                  />
-                  <text
-                    x={chart.plotLeft - 8}
-                    y={tick.y + 4}
-                    textAnchor="end"
-                    fontSize={10.5}
-                    fill="currentColor"
-                    opacity={0.72}
-                  >
+                  <line x1={chart.plotLeft} y1={tick.y} x2={chart.plotLeft + chart.plotWidth} y2={tick.y} stroke="rgba(148, 163, 184, 0.25)" strokeWidth={1} />
+                  <text x={chart.plotLeft - 8} y={tick.y + 4} textAnchor="end" fontSize={10.5} fill="currentColor" opacity={0.72}>
                     {tick.label}
                   </text>
                 </g>
               ))}
 
-              {/* X-Axis Baseline & Ticks */}
               <line
                 x1={chart.plotLeft}
                 y1={chart.plotTop + chart.plotHeight}
@@ -1232,97 +787,35 @@ export function LookupSotaBenchmarkCard({
                 strokeWidth={1.2}
               />
               {chart.xTicks.map((tick, idx) => (
-                <text
-                  key={`x-${idx}-${tick.label}`}
-                  x={tick.x}
-                  y={chart.plotTop + chart.plotHeight + 18}
-                  textAnchor="middle"
-                  fontSize={10.5}
-                  fill="currentColor"
-                  opacity={0.76}
-                >
+                <text key={`x-${idx}-${tick.label}`} x={tick.x} y={chart.plotTop + chart.plotHeight + 18} textAnchor="middle" fontSize={10.5} fill="currentColor" opacity={0.76}>
                   {tick.label}
                 </text>
               ))}
 
-              {/* SOTA Best Horizontal Dashed Reference Line */}
               {typeof chart.sotaBestY === "number" && (
                 <g data-testid="paper-lookup-sota-best-line">
-                  <line
-                    x1={chart.plotLeft}
-                    y1={chart.sotaBestY}
-                    x2={chart.plotLeft + chart.plotWidth}
-                    y2={chart.sotaBestY}
-                    stroke="#d97706"
-                    strokeWidth={1.8}
-                    strokeDasharray="6 4"
-                  />
-                  <text
-                    x={chart.plotLeft + chart.plotWidth - 4}
-                    y={Math.max(14, chart.sotaBestY - 5)}
-                    textAnchor="end"
-                    fontSize={10.5}
-                    fontWeight={650}
-                    fill="#b45309"
-                  >
-                    SOTA 最优 {diagnosis.literatureBestYield.toFixed(1)}%{" "}
-                    {diagnosis.literatureBestRef}
+                  <line x1={chart.plotLeft} y1={chart.sotaBestY} x2={chart.plotLeft + chart.plotWidth} y2={chart.sotaBestY} stroke="#d97706" strokeWidth={1.8} strokeDasharray="6 4" />
+                  <text x={chart.plotLeft + chart.plotWidth - 4} y={Math.max(14, chart.sotaBestY - 5)} textAnchor="end" fontSize={10.5} fontWeight={650} fill="#b45309">
+                    SOTA 最优 {diagnosis.literatureBestYield.toFixed(1)}% {diagnosis.literatureBestRef}
                   </text>
                 </g>
               )}
 
-              {/* Series 1: Literature SOTA Diamond Markers */}
               {chart.literatureMarkers.map((pt) => (
-                <g
-                  key={pt.key}
-                  data-testid="paper-lookup-sota-diamond"
-                >
+                <g key={pt.key} data-testid="paper-lookup-sota-diamond">
                   <title>{scrub(pt.tooltip)}</title>
-                  <polygon
-                    points={`${pt.cx},${pt.cy - 7} ${pt.cx + 7},${pt.cy} ${pt.cx},${pt.cy + 7} ${pt.cx - 7},${pt.cy}`}
-                    fill="#f59e0b"
-                    stroke="#b45309"
-                    strokeWidth={1.6}
-                  />
-                  <text
-                    x={pt.cx}
-                    y={Math.max(13, pt.cy - 10)}
-                    textAnchor="middle"
-                    fontSize={10}
-                    fontWeight={600}
-                    fill="#b45309"
-                  >
+                  <polygon points={`${pt.cx},${pt.cy - 7} ${pt.cx + 7},${pt.cy} ${pt.cx},${pt.cy + 7} ${pt.cx - 7},${pt.cy}`} fill="#f59e0b" stroke="#b45309" strokeWidth={1.6} />
+                  <text x={pt.cx} y={Math.max(13, pt.cy - 10)} textAnchor="middle" fontSize={10} fontWeight={600} fill="#b45309">
                     {pt.label}
                   </text>
                 </g>
               ))}
 
-              {/* Series 2: Current Project Measured Circle Markers */}
               {chart.measuredMarkers.map((pt) => (
-                <g
-                  key={pt.key}
-                  data-testid="paper-lookup-measured-circle"
-                >
+                <g key={pt.key} data-testid="paper-lookup-measured-circle">
                   <title>{scrub(pt.tooltip)}</title>
-                  <circle
-                    cx={pt.cx}
-                    cy={pt.cy}
-                    r={6.2}
-                    fill={pt.surpassesSota ? "#10b981" : "#2563eb"}
-                    stroke="#ffffff"
-                    strokeWidth={1.8}
-                  />
-                  <text
-                    x={pt.cx}
-                    y={Math.min(
-                      chart.plotTop + chart.plotHeight - 4,
-                      pt.cy + 16,
-                    )}
-                    textAnchor="middle"
-                    fontSize={10}
-                    fontWeight={650}
-                    fill={pt.surpassesSota ? "#047857" : "#1d4ed8"}
-                  >
+                  <circle cx={pt.cx} cy={pt.cy} r={6.2} fill={pt.surpassesSota ? "#10b981" : "#2563eb"} stroke="#ffffff" strokeWidth={1.8} />
+                  <text x={pt.cx} y={Math.min(chart.plotTop + chart.plotHeight - 4, pt.cy + 16)} textAnchor="middle" fontSize={10} fontWeight={650} fill={pt.surpassesSota ? "#047857" : "#1d4ed8"}>
                     {scrub(pt.label)}
                   </text>
                 </g>
@@ -1337,13 +830,8 @@ export function LookupSotaBenchmarkCard({
               gap: 10,
             }}
           >
-            <div
-              className="paper-lookup-trace-step"
-              aria-label="条件温和度与差距诊断结论"
-            >
-              <span className="paper-lookup-trace-step-num">
-                差距与反应条件温和度诊断
-              </span>
+            <div className="paper-lookup-trace-step" aria-label="条件温和度与差距诊断结论">
+              <span className="paper-lookup-trace-step-num">差距与反应条件温和度诊断</span>
               {diagnosis.literatureBestConditionSummary && (
                 <div style={{ fontSize: 12 }}>
                   <strong>文献最优条件：</strong>
@@ -1373,17 +861,11 @@ export function LookupSotaBenchmarkCard({
             </div>
 
             {diagnosis.discussionDraftParagraph && (
-              <div
-                className="paper-lookup-trace-step"
-                aria-label="论文 Discussion 对比段落草稿"
-              >
+              <div className="paper-lookup-trace-step" aria-label="论文 Discussion 对比段落草稿">
                 <span className="paper-lookup-trace-step-num">
                   论文 Discussion 文献基准对比草稿（带引文标号）
                 </span>
-                <p
-                  className="paper-lookup-passage"
-                  style={{ fontSize: 12, margin: 0 }}
-                >
+                <p className="paper-lookup-passage" style={{ fontSize: 12, margin: 0 }}>
                   {scrub(diagnosis.discussionDraftParagraph)}
                 </p>
               </div>

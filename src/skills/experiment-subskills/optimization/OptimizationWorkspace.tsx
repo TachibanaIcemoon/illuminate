@@ -42,7 +42,6 @@ import {
   LiteratureSotaOverlayCard,
   mapCampaignObservationsToMeasuredPoints,
 } from "./LiteratureSotaOverlayCard";
-import { SimplexLifetimeAndTeaPanel } from "./SimplexLifetimeAndTeaPanel";
 import "./optimization.css";
 
 export interface OptimizationWorkspaceProps {
@@ -2256,11 +2255,6 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
           </div>
         </section>
       </div>
-
-      <SimplexLifetimeAndTeaPanel
-        defaultExpanded={false}
-        topicTitle={campaign.title}
-      />
     </div>
   );
 };

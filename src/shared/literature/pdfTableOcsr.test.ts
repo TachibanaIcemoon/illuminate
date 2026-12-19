@@ -4,6 +4,7 @@ import {
   type LiteratureDrawHandoffPayload,
   type PdfPositionedTextAtom,
 } from "./advancedLookupContracts.js";
+import { validateCasNumber } from "./intel/casRegistryValidator.js";
 import {
   consumeLiteratureDrawHandoff,
   recognizeChemicalEntitiesInText,
@@ -1013,6 +1014,172 @@ describe("Direction 1: PDF / SI Native Table Grid Reconstruction & Chemical OCSR
         JSON.stringify(expiredPayload),
       );
       expect(consumeLiteratureDrawHandoff()).toBeUndefined();
+    });
+  });
+
+  describe("Footnote-annotated table numeric parsing & Mod-10 verified CAS enrichment", () => {
+    it("parses superscript footnotes (94.2ᵃ, 96ᵇ), bracketed notes (88.5% [c]), parenthetical isolated yields (92% (89%)), >99, explicit 0, and unquantified n.d./trace cleanly", () => {
+      const footnotePipeTables = reconstructTablesFromPlainText({
+        paperId: "p-footnotes",
+        paperTitle: "Footnote Screening Benchmark",
+        pageNumber: 3,
+        text: [
+          "Table 1. Aerobic oxidation of HMF to DFF with footnote-annotated screening cells",
+          "| Entryᵃ | Catalystᵇ | Solvent | Temp (°C)ᵃ | Time (h)ᵇ | Yield (%)ᶜ | Sel. (%)ᵈ |",
+          "| --- | --- | --- | --- | --- | --- | --- |",
+          "| 1 | Au-Pd/TiO2 | MeCN | 80ᵃ | 6ᵇ | 94.2ᵃ | 96ᵇ |",
+          "| 2 | Pd(OAc)2 | DMF | 90 [a] | 4 [b] | 88.5% [c] | >99 |",
+          "| 3 | TEMPO | Toluene | 75 | 8 | 92% (89%) | 95 (91) |",
+          "| 4 | CuBr2 | DMSO | 60 | 12 | n.d. (0%) | trace (0) |",
+          "| 5 | MnO2 | H2O | r.t.ᵃ | 2 | n.d.ᵃ | trace [c] |",
+        ].join("\n"),
+      });
+
+      expect(footnotePipeTables).toHaveLength(1);
+      const entries = footnotePipeTables[0].reactionEntries;
+      expect(entries).toHaveLength(5);
+
+      expect(entries[0]).toMatchObject({
+        entryLabel: "1",
+        catalyst: "Au-Pd/TiO2",
+        solvent: "MeCN",
+        temperatureRaw: "80 °C",
+        temperatureC: 80,
+        timeRaw: "6 h",
+        timeHours: 6,
+        yieldPercent: 94.2,
+        selectivityPercent: 96,
+      });
+      expect(entries[1]).toMatchObject({
+        entryLabel: "2",
+        catalyst: "Pd(OAc)2",
+        solvent: "DMF",
+        temperatureRaw: "90 °C",
+        temperatureC: 90,
+        timeRaw: "4 h",
+        timeHours: 4,
+        yieldPercent: 88.5,
+        selectivityPercent: 99,
+      });
+      expect(entries[2]).toMatchObject({
+        entryLabel: "3",
+        yieldPercent: 92,
+        selectivityPercent: 95,
+      });
+      expect(entries[3]).toMatchObject({
+        entryLabel: "4",
+        yieldPercent: 0,
+        selectivityPercent: 0,
+      });
+      expect(entries[4].temperatureC).toBe(25);
+      expect(entries[4].yieldPercent).toBeUndefined();
+      expect(entries[4].selectivityPercent).toBeUndefined();
+
+      // Also verify positioned PDF atoms where superscript footnotes or parenthetical yields are split atoms
+      const splitFootnoteAtoms: PdfPositionedTextAtom[] = [
+        { str: "Table 2. Oxidation of benzaldehyde to benzoic acid", x: 50, y: 700 },
+        { str: "Entry", x: 50, y: 676 },
+        { str: "Catalyst", x: 120, y: 676 },
+        { str: "Solvent", x: 220, y: 676 },
+        { str: "Conv. (%)", x: 320, y: 676 },
+        { str: "Sel. (%)", x: 420, y: 676 },
+
+        { str: "1", x: 50, y: 652 },
+        { str: "Pd(OAc)2", x: 120, y: 652 },
+        { str: "MeCN", x: 220, y: 652 },
+        { str: "94.2", x: 320, y: 652 },
+        { str: "ᵃ", x: 342, y: 653 },
+        { str: "92%", x: 420, y: 652 },
+        { str: "(89%)", x: 444, y: 652 },
+
+        { str: "2", x: 50, y: 628 },
+        { str: "TEMPO", x: 120, y: 628 },
+        { str: "DCM", x: 220, y: 628 },
+        { str: "88.5%", x: 320, y: 628 },
+        { str: "[c]", x: 346, y: 628 },
+        { str: ">99", x: 420, y: 628 },
+      ];
+
+      const positioned = reconstructTablesFromPositionedItems({
+        paperTitle: "Split Atom Footnotes",
+        pageNumber: 4,
+        items: splitFootnoteAtoms,
+      });
+      expect(positioned).toHaveLength(1);
+      expect(positioned[0].headers).toHaveLength(5);
+      expect(positioned[0].rows[0]).toEqual([
+        "1",
+        "Pd(OAc)2",
+        "MeCN",
+        "94.2ᵃ",
+        "92% (89%)",
+      ]);
+      expect(positioned[0].reactionEntries[0]).toMatchObject({
+        yieldPercent: 94.2,
+        selectivityPercent: 92,
+      });
+      expect(positioned[0].reactionEntries[1]).toMatchObject({
+        yieldPercent: 88.5,
+        selectivityPercent: 99,
+      });
+    });
+
+    it("attaches 100% Mod-10 verified CAS numbers from curated dictionary & ±48-char context while rejecting invalid checksum lookalikes", () => {
+      const sample = [
+        "5-hydroxymethylfurfural (CAS: 67-47-0), FDCA, DFF, furfural, benzophenone, benzaldehyde, benzyl alcohol,",
+        "MeCN, THF, DMSO, DMF, DCM, EtOAc, toluene, MeOH, EtOH, H2O2, K2CO3, Pd(OAc)2,",
+        "4-methylbenzaldehyde (CAS: 104-87-0), 4-fluoroaniline, substrate 1a (371-40-4),",
+        "and 4-chloroacetophenone (CAS: 99-91-9) with 4-nitrobromobenzene.",
+      ].join(" ");
+
+      const entities = recognizeChemicalEntitiesInText(sample, 2);
+      const byName = new Map(entities.map((e) => [e.canonicalName, e]));
+
+      expect(byName.get("5-Hydroxymethylfurfural (HMF)")?.casNumber).toBe("67-47-0");
+      expect(byName.get("2,5-Furandicarboxylic acid (FDCA)")?.casNumber).toBe("3238-40-2");
+      expect(byName.get("2,5-Diformylfuran (DFF)")?.casNumber).toBe("823-82-5");
+      expect(byName.get("Furfural")?.casNumber).toBe("98-01-1");
+      expect(byName.get("Benzophenone")?.casNumber).toBe("119-61-9");
+      expect(byName.get("Benzaldehyde")?.casNumber).toBe("100-52-7");
+      expect(byName.get("Benzyl alcohol")?.casNumber).toBe("100-51-6");
+      expect(byName.get("MeCN")?.casNumber).toBe("75-05-8");
+      expect(byName.get("THF")?.casNumber).toBe("109-99-9");
+      expect(byName.get("DMSO")?.casNumber).toBe("67-68-5");
+      expect(byName.get("DMF")?.casNumber).toBe("68-12-2");
+      expect(byName.get("DCM")?.casNumber).toBe("75-09-2");
+      expect(byName.get("EtOAc")?.casNumber).toBe("141-78-6");
+      expect(byName.get("Toluene")?.casNumber).toBe("108-88-3");
+      expect(byName.get("MeOH")?.casNumber).toBe("67-56-1");
+      expect(byName.get("EtOH")?.casNumber).toBe("64-17-5");
+      expect(byName.get("H2O2")?.casNumber).toBe("7722-84-1");
+      expect(byName.get("K2CO3")?.casNumber).toBe("584-08-7");
+      expect(byName.get("Pd(OAc)2")?.casNumber).toBe("3375-31-3");
+
+      // Nearby ±48-char context enrichment on IUPAC-parsed derivatives
+      expect(byName.get("4-Methylbenzaldehyde")?.casNumber).toBe("104-87-0");
+      expect(byName.get("4-Fluoroaniline")?.casNumber).toBe("371-40-4");
+
+      // Invalid Mod-10 checksum (99-91-9 fails Mod-10; true CAS is 99-91-2) MUST never attach!
+      expect(validateCasNumber("99-91-9").valid).toBe(false);
+      expect(byName.get("4-Chloroacetophenone")?.casNumber).toBeUndefined();
+      expect(byName.get("4-Nitrobromobenzene")?.casNumber).toBeUndefined();
+
+      // Every attached casNumber across all recognized entities must pass Mod-10 checksum
+      const withCas = entities.filter((e) => e.casNumber !== undefined);
+      expect(withCas.length).toBeGreaterThanOrEqual(21);
+      for (const chem of withCas) {
+        expect(validateCasNumber(chem.casNumber!).valid).toBe(true);
+      }
+
+      // Ensure neighboring compounds do not steal another compound's parenthetical CAS
+      const neighborCheck = recognizeChemicalEntitiesInText(
+        "HMF (67-47-0), 4-methylbenzaldehyde; 3-methoxybenzoic acid, furfural (98-01-1).",
+      );
+      const neighborByName = new Map(
+        neighborCheck.map((e) => [e.canonicalName, e]),
+      );
+      expect(neighborByName.get("4-Methylbenzaldehyde")?.casNumber).toBeUndefined();
+      expect(neighborByName.get("3-Methoxybenzoic acid")?.casNumber).toBeUndefined();
     });
   });
 });

@@ -1,4 +1,6 @@
-import { createElement } from "react";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -8,13 +10,49 @@ import {
   setBlindReviewState,
 } from "../../shared/anonymize";
 import type { PdfPositionedTextAtom } from "../../shared/literature/advancedLookupContracts";
+import { consumeLiteratureDesignHandoff } from "../../shared/literature/designHandoff";
 import type { Paper } from "../../shared/models";
 import {
   BILINGUAL_ALIGN_SPLIT_ID,
   PdfBilingualAndTablePane,
+  type PdfBilingualAndTablePaneProps,
   TABLE_OCSR_SPLIT_ID,
 } from "./PdfBilingualAndTablePane";
-import { clearBilingualTranslationCache } from "./pdfBilingualAlign";
+import {
+  clearBilingualTranslationCache,
+  segmentPlainPageTextIntoParagraphBlocks,
+} from "./pdfBilingualAlign";
+
+function findElementByTestId(node: ReactNode, testId: string): ReactElement<Record<string, unknown>> | null {
+  if (!isValidElement(node)) return null;
+  const props = node.props as Record<string, unknown>;
+  if (props["data-testid"] === testId) {
+    return node as ReactElement<Record<string, unknown>>;
+  }
+  const children = props.children;
+  if (Array.isArray(children)) {
+    for (const child of children) {
+      const found = findElementByTestId(child, testId);
+      if (found) return found;
+    }
+  } else if (children) {
+    return findElementByTestId(children as ReactNode, testId);
+  }
+  return null;
+}
+
+function renderAndCaptureVNode(props: PdfBilingualAndTablePaneProps): {
+  html: string;
+  vnode: ReactElement;
+} {
+  let captured!: ReactElement;
+  function CaptureHarness() {
+    captured = PdfBilingualAndTablePane(props);
+    return captured;
+  }
+  const html = renderToStaticMarkup(createElement(CaptureHarness));
+  return { html, vnode: captured };
+}
 
 function makeMockPaper(overrides: Partial<Paper> = {}): Paper {
   return {
@@ -418,5 +456,181 @@ describe("PdfBilingualAndTablePane", () => {
 
     expect(emptyHtml).toContain("第 6 页未检出多列对齐表格");
     expect(emptyHtml).toContain("第 6 页暂未识别到已知化学物名称或缩写");
+  });
+
+  it("7. supports bilingual active block anchoring (click + Enter/Space + data-active) and inline '复制译文' clipboard copy with stopPropagation and '已复制 ✓' feedback", () => {
+    const pageText = [
+      "Abstract: Herein, we report selective aerobic oxidation of HMF to DFF over Au-Pd/TiO2 in MeCN.",
+      "",
+      "The reaction afforded DFF in 94.2% yield with 98.5% selectivity at 80 °C.",
+    ].join("\n");
+
+    const expectedBlocks = segmentPlainPageTextIntoParagraphBlocks({
+      pageNumber: 1,
+      pageText,
+    });
+    expect(expectedBlocks).toHaveLength(2);
+
+    const onHighlightAnchor = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+
+    const { html, vnode } = renderAndCaptureVNode({
+      mode: "bilingual",
+      pageNumber: 1,
+      paper: makeMockPaper(),
+      positionedAtoms: [],
+      plainPageText: pageText,
+      onHighlightAnchor,
+    });
+
+    expect(html).toContain('data-testid="pdf-bilingual-copy-0"');
+    expect(html).toContain('data-testid="pdf-bilingual-copy-1"');
+    expect(html).toContain("复制译文");
+    expect(html).not.toContain('data-active="true"');
+
+    // 1. Clicking "复制译文" calls stopPropagation(), writes "${zh}\n(${en})", and does NOT trigger onHighlightAnchor
+    const copyBtn0 = findElementByTestId(vnode, "pdf-bilingual-copy-0");
+    expect(copyBtn0).not.toBeNull();
+    const stopPropagation = vi.fn();
+    (copyBtn0!.props.onClick as (e: { stopPropagation: () => void }) => void)({
+      stopPropagation,
+    });
+    expect(stopPropagation).toHaveBeenCalledTimes(1);
+    expect(onHighlightAnchor).not.toHaveBeenCalled();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith(
+      `${expectedBlocks[0].translatedZhText}\n(${expectedBlocks[0].sourceText})`,
+    );
+
+    // 2. Clicking or pressing Enter / Space on paragraph block invokes onHighlightAnchor with searchAnchorSnippet || sourceText.slice(0, 64)
+    const block0 = findElementByTestId(vnode, "pdf-bilingual-block-0");
+    const block1 = findElementByTestId(vnode, "pdf-bilingual-block-1");
+    expect(block0).not.toBeNull();
+    expect(block1).not.toBeNull();
+
+    const expectedAnchor0 = (
+      expectedBlocks[0].searchAnchorSnippet ||
+      expectedBlocks[0].sourceText.slice(0, 64)
+    ).trim();
+    const expectedAnchor1 = (
+      expectedBlocks[1].searchAnchorSnippet ||
+      expectedBlocks[1].sourceText.slice(0, 64)
+    ).trim();
+
+    (block0!.props.onClick as () => void)();
+    expect(onHighlightAnchor).toHaveBeenLastCalledWith(expectedAnchor0);
+
+    const preventEnter = vi.fn();
+    const selfTarget = {};
+    (
+      block1!.props.onKeyDown as (e: {
+        key: string;
+        preventDefault: () => void;
+        target: object;
+        currentTarget: object;
+      }) => void
+    )({
+      key: "Enter",
+      preventDefault: preventEnter,
+      target: selfTarget,
+      currentTarget: selfTarget,
+    });
+    expect(preventEnter).toHaveBeenCalledTimes(1);
+    expect(onHighlightAnchor).toHaveBeenLastCalledWith(expectedAnchor1);
+
+    const preventSpace = vi.fn();
+    (
+      block0!.props.onKeyDown as (e: {
+        key: string;
+        preventDefault: () => void;
+        target: object;
+        currentTarget: object;
+      }) => void
+    )({
+      key: " ",
+      preventDefault: preventSpace,
+      target: selfTarget,
+      currentTarget: selfTarget,
+    });
+    expect(preventSpace).toHaveBeenCalledTimes(1);
+    expect(onHighlightAnchor).toHaveBeenLastCalledWith(expectedAnchor0);
+
+    // 3. Verify active block data-active="true" & copied feedback "已复制 ✓" render cleanly
+    const activeCopiedHtml = renderToStaticMarkup(
+      createElement(PdfBilingualAndTablePane, {
+        mode: "bilingual",
+        pageNumber: 1,
+        paper: makeMockPaper(),
+        positionedAtoms: [],
+        plainPageText: pageText,
+        onHighlightAnchor,
+        initialActiveBlockId: expectedBlocks[0].id,
+        initialCopiedBlockId: expectedBlocks[0].id,
+      }),
+    );
+    expect(activeCopiedHtml).toContain('data-active="true"');
+    expect(activeCopiedHtml).toContain("已同步高亮左栏原文");
+    expect(activeCopiedHtml).toContain("已复制 ✓");
+  });
+
+  it("8. renders inline Mod-10 verified CAS pills ('pdf-ocsr-verified-cas'), hands off footnote-annotated table cells to /design cleanly, and enforces zero <kbd> tags & < 980 lines", () => {
+    consumeLiteratureDesignHandoff();
+
+    const tableWithFootnotesAndCas = [
+      "Table 1. Catalytic oxidation of HMF (CAS: 67-47-0) and 4-methylbenzaldehyde (CAS: 104-87-0) to DFF; control 4-chloroacetophenone (CAS: 99-91-9)",
+      "| Entry | Catalyst | Solvent | Temp (°C) | Time (h) | Yield (%) | Sel. (%) |",
+      "| 1 | Pd(OAc)2 | MeCN | 80ᵃ | 4ᵇ | 94.2ᵃ | 96ᵇ |",
+      "| 2 | Au-Pd/TiO2 | DMF | 100 | 6 | 92% (89%) | >99 |",
+      "| 3 | TEMPO | Toluene | 70 | 8 | 88.5% [c] | 95 |",
+    ].join("\n");
+
+    const { html, vnode } = renderAndCaptureVNode({
+      mode: "table-ocsr",
+      pageNumber: 4,
+      paper: makeMockPaper(),
+      positionedAtoms: [],
+      plainPageText: tableWithFootnotesAndCas,
+      onHighlightAnchor: vi.fn(),
+      projectId: "proj-cas-qa",
+    });
+
+    // Verified Mod-10 CAS badges rendered inline on dictionary & ±48-char context compounds
+    expect(html).toContain('data-testid="pdf-ocsr-verified-cas"');
+    expect(html).toContain('title="CAS Registry Mod-10 校验通过"');
+    expect(html).toContain("CAS 67-47-0 ✓");
+    expect(html).toContain("CAS 104-87-0 ✓");
+    expect(html).toContain("CAS 823-82-5 ✓");
+    expect(html).toContain("CAS 3375-31-3 ✓");
+    expect(html).toContain("CAS 75-05-8 ✓");
+
+    // Invalid Mod-10 checksum lookalike 99-91-9 MUST NEVER render as a verified CAS pill
+    expect(html).not.toContain("CAS 99-91-9 ✓");
+    const chemGridHtml = html.slice(html.indexOf("pdf-chem-grid"));
+    expect(chemGridHtml).toContain("4-Chloroacetophenone");
+    expect(chemGridHtml).not.toContain("99-91-9");
+
+    // Trigger /design handoff on footnote-annotated table cells and verify clean yield extraction
+    const designBtn = findElementByTestId(vnode, "pdf-table-handoff-design-0");
+    expect(designBtn).not.toBeNull();
+    (designBtn!.props.onClick as () => void)();
+
+    const handoff = consumeLiteratureDesignHandoff();
+    expect(handoff).toBeDefined();
+    const yields = handoff!.extractedConditions
+      .map((c) => c.yieldOrSelectivity)
+      .filter(Boolean);
+    expect(yields).toContain("94.2% yield");
+    expect(yields).toContain("92% yield");
+    expect(yields).toContain("88.5% yield");
+
+    // Zero <kbd> tags in rendered output and source file, plus strict < 980 line budget
+    expect(html.toLowerCase()).not.toContain("<kbd");
+    const paneSourcePath = fileURLToPath(
+      new URL("./PdfBilingualAndTablePane.tsx", import.meta.url),
+    );
+    const paneSource = readFileSync(paneSourcePath, "utf8");
+    expect(paneSource.toLowerCase()).not.toContain("<kbd");
+    expect(paneSource.split(/\r?\n/).length).toBeLessThan(980);
   });
 });
