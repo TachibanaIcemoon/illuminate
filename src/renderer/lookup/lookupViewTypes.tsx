@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { tokenizeScientificRichText } from "../../shared/literature/chemicalFormulaTypography";
 import {
   CITATION_STYLE_LABELS,
   type CitationStyle,
@@ -185,12 +186,40 @@ export function renderKeywordHighlightedText(
   return parts.map((part, idx) =>
     lowerSet.has(part.toLowerCase()) ? (
       <mark key={idx} className="paper-lookup-hit-mark">
-        {part}
+        {renderScientificTokens(part, `m-${idx}`)}
       </mark>
     ) : (
-      <span key={idx}>{part}</span>
+      <span key={idx}>{renderScientificTokens(part, `t-${idx}`)}</span>
     ),
   );
+}
+
+function renderScientificTokens(text: string, keyPrefix: string): ReactNode {
+  if (!text) return text;
+  const tokens = tokenizeScientificRichText(text);
+  if (tokens.length === 1 && tokens[0]?.kind === "text") {
+    return tokens[0].value;
+  }
+  return tokens.map((tok, i) =>
+    tok.kind === "sub" ? (
+      <sub key={`${keyPrefix}-sub-${i}`}>{tok.value}</sub>
+    ) : tok.kind === "sup" ? (
+      <sup key={`${keyPrefix}-sup-${i}`}>{tok.value}</sup>
+    ) : (
+      <span key={`${keyPrefix}-txt-${i}`}>{tok.value}</span>
+    ),
+  );
+}
+
+export function renderScientificText(
+  text: string,
+  keywords?: readonly string[],
+): ReactNode {
+  if (!text) return text;
+  if (keywords && keywords.length > 0) {
+    return renderKeywordHighlightedText(text, keywords);
+  }
+  return renderScientificTokens(text, "sci");
 }
 
 export function EditorialAlertBadge({

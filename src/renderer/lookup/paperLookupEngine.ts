@@ -2535,10 +2535,7 @@ export function buildDeterministicPublicLookupBrief(
         : "已核验公开题录元数据。";
 
     lines.push(
-      `${refNum}. **[${refNum}] ${item.title}**（${metaBadges}）`,
-    );
-    lines.push(
-      `   - **核心摘要**：${synopsis}${
+      `- **[${refNum}] ${item.title}**（${metaBadges}） — **核心摘要**：${synopsis}${
         metrics.length > 0
           ? ` ｜ **检出定量证据**：\`${metrics.map((m) => m.expression).join("`, `")}\``
           : ""

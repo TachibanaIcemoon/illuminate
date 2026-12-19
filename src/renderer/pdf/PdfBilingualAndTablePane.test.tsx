@@ -11,9 +11,11 @@ import {
 } from "../../shared/anonymize";
 import type { PdfPositionedTextAtom } from "../../shared/literature/advancedLookupContracts";
 import { consumeLiteratureDesignHandoff } from "../../shared/literature/designHandoff";
+import { consumeLiteratureSpectrumHandoff } from "../../shared/literature/siSpectrumFingerprints";
 import type { Paper } from "../../shared/models";
 import {
   BILINGUAL_ALIGN_SPLIT_ID,
+  matchSyncedSelectionToParagraphBlock,
   PdfBilingualAndTablePane,
   type PdfBilingualAndTablePaneProps,
   TABLE_OCSR_SPLIT_ID,
@@ -380,9 +382,9 @@ describe("PdfBilingualAndTablePane", () => {
     expect(html).toContain("<th>Solvent</th>");
     expect(html).toContain("<th>Temp (°C)</th>");
     expect(html).toContain("<th>Yield (%)</th>");
-    expect(html).toContain("<td>Pd(OAc)2</td>");
-    expect(html).toContain("<td>Au-Pd/TiO2</td>");
-    expect(html).toContain("<td>CuBr2</td>");
+    expect(html).toContain("<td><span>Pd(OAc)</span><sub>2</sub></td>");
+    expect(html).toContain("<td><span>Au-Pd/TiO</span><sub>2</sub></td>");
+    expect(html).toContain("<td><span>CuBr</span><sub>2</sub></td>");
     expect(html).toContain("<td></td>");
     expect(html).toContain("<td>94%</td>");
     expect(html).toContain("<td>97%</td>");
@@ -395,13 +397,13 @@ describe("PdfBilingualAndTablePane", () => {
     expect(html).toContain('data-testid="pdf-ocsr-chemical-card-0"');
     expect(html).toContain("5-Hydroxymethylfurfural (HMF)");
     expect(html).toContain("OCC1=CC=C(C=O)O1");
-    expect(html).toContain("C6H6O3");
+    expect(html).toContain("<span>C</span><sub>6</sub><span>H</span><sub>6</sub><span>O</span><sub>3</sub>");
     expect(html).toContain("2,5-Diformylfuran (DFF)");
     expect(html).toContain("O=CC1=CC=C(C=O)O1");
-    expect(html).toContain("C6H4O3");
+    expect(html).toContain("<span>C</span><sub>6</sub><span>H</span><sub>4</sub><span>O</span><sub>3</sub>");
     expect(html).toContain("Pd(OAc)2");
     expect(html).toContain("CC(=O)O[Pd]OC(C)=O");
-    expect(html).toContain("C4H6O4Pd");
+    expect(html).toContain("<span>C</span><sub>4</sub><span>H</span><sub>6</sub><span>O</span><sub>4</sub><span>Pd</span>");
     expect(html).toContain("MeCN");
     expect(html).toContain("CC#N");
 
@@ -519,7 +521,9 @@ describe("PdfBilingualAndTablePane", () => {
     ).trim();
 
     (block0!.props.onClick as () => void)();
-    expect(onHighlightAnchor).toHaveBeenLastCalledWith(expectedAnchor0);
+    expect(onHighlightAnchor).toHaveBeenLastCalledWith(expectedAnchor0, {
+      pdfYTopRatio: expectedBlocks[0].pdfYTopRatio,
+    });
 
     const preventEnter = vi.fn();
     const selfTarget = {};
@@ -537,7 +541,9 @@ describe("PdfBilingualAndTablePane", () => {
       currentTarget: selfTarget,
     });
     expect(preventEnter).toHaveBeenCalledTimes(1);
-    expect(onHighlightAnchor).toHaveBeenLastCalledWith(expectedAnchor1);
+    expect(onHighlightAnchor).toHaveBeenLastCalledWith(expectedAnchor1, {
+      pdfYTopRatio: expectedBlocks[1].pdfYTopRatio,
+    });
 
     const preventSpace = vi.fn();
     (
@@ -554,7 +560,9 @@ describe("PdfBilingualAndTablePane", () => {
       currentTarget: selfTarget,
     });
     expect(preventSpace).toHaveBeenCalledTimes(1);
-    expect(onHighlightAnchor).toHaveBeenLastCalledWith(expectedAnchor0);
+    expect(onHighlightAnchor).toHaveBeenLastCalledWith(expectedAnchor0, {
+      pdfYTopRatio: expectedBlocks[0].pdfYTopRatio,
+    });
 
     // 3. Verify active block data-active="true" & copied feedback "已复制 ✓" render cleanly
     const activeCopiedHtml = renderToStaticMarkup(
@@ -632,5 +640,191 @@ describe("PdfBilingualAndTablePane", () => {
     const paneSource = readFileSync(paneSourcePath, "utf8");
     expect(paneSource.toLowerCase()).not.toContain("<kbd");
     expect(paneSource.split(/\r?\n/).length).toBeLessThan(980);
+  });
+
+  it("9. synchronizes left-pane PDF selections (syncedPdfSelection) to the best matching right-hand bilingual block with data-synced-from-pdf='true', data-active='true', and yRatio tie-breaking", () => {
+    const positionedAtoms: PdfPositionedTextAtom[] = [
+      {
+        str: "Selective Oxidation over Au-Pd/TiO2 Bimetallic Catalysts",
+        x: 54,
+        y: 730,
+        width: 460,
+        height: 15,
+      },
+      {
+        str: "Abstract: Herein, we report selective aerobic oxidation of HMF with H2O2 in MeCN.",
+        x: 54,
+        y: 670,
+        width: 460,
+        height: 11,
+      },
+      {
+        str: "In control runs, magnetic Fe3O4 and Au-Pd/TiO2 delivered 96.4% isolated yield at 80 °C.",
+        x: 54,
+        y: 260,
+        width: 460,
+        height: 11,
+      },
+    ];
+
+    // 1. Substring + token match on paragraph 2 (bottom block, y = 260 on 792pt page => yTopRatio ~ 0.66)
+    const { vnode } = renderAndCaptureVNode({
+      mode: "bilingual",
+      pageNumber: 2,
+      paper: makeMockPaper(),
+      positionedAtoms,
+      plainPageText: "",
+      pageHeightPt: 792,
+      onHighlightAnchor: vi.fn(),
+      syncedPdfSelection: {
+        text: "Au-Pd/TiO2",
+        yRatio: 0.67,
+        revision: 1,
+      },
+    });
+
+    const block0 = findElementByTestId(vnode, "pdf-bilingual-block-0");
+    const block1 = findElementByTestId(vnode, "pdf-bilingual-block-1");
+    const block2 = findElementByTestId(vnode, "pdf-bilingual-block-2");
+    expect(block0).not.toBeNull();
+    expect(block1).not.toBeNull();
+    expect(block2).not.toBeNull();
+
+    // Even though 'Au-Pd/TiO2' appears in BOTH block 0 (top) and block 2 (yRatio ~ 0.67), yRatio selects block 2!
+    expect(block0!.props["data-active"]).toBeUndefined();
+    expect(block0!.props["data-synced-from-pdf"]).toBeUndefined();
+    expect(block1!.props["data-active"]).toBeUndefined();
+    expect(block2!.props["data-active"]).toBe("true");
+    expect(block2!.props["data-synced-from-pdf"]).toBe("true");
+
+    // 2. Selecting 'Au-Pd/TiO2' near top of page (yRatio ~ 0.08) selects block 0 instead
+    const topRender = renderAndCaptureVNode({
+      mode: "bilingual",
+      pageNumber: 2,
+      paper: makeMockPaper(),
+      positionedAtoms,
+      plainPageText: "",
+      pageHeightPt: 792,
+      onHighlightAnchor: vi.fn(),
+      syncedPdfSelection: {
+        text: "Au-Pd/TiO2",
+        yRatio: 0.08,
+        revision: 2,
+      },
+    });
+    const topBlock0 = findElementByTestId(topRender.vnode, "pdf-bilingual-block-0");
+    const topBlock2 = findElementByTestId(topRender.vnode, "pdf-bilingual-block-2");
+    expect(topBlock0!.props["data-active"]).toBe("true");
+    expect(topBlock0!.props["data-synced-from-pdf"]).toBe("true");
+    expect(topBlock2!.props["data-active"]).toBeUndefined();
+
+    // 3. Unrelated selection text returns null without false positive highlight
+    const blocks = segmentPlainPageTextIntoParagraphBlocks({
+      pageNumber: 2,
+      pageText: "Herein, we report selective oxidation of HMF to DFF in MeCN.",
+    });
+    expect(
+      matchSyncedSelectionToParagraphBlock(blocks, {
+        text: "cosmological redshift gravitational lensing supernova",
+        yRatio: 0.15,
+        revision: 3,
+      }),
+    ).toBeNull();
+  });
+
+  it("10. renders chemical formula, isotope, and inverse-unit <sub>/<sup> typography (TiO2, H2O2, Fe3O4, 13C NMR, cm-1) in bilingual paragraphs", () => {
+    const formulaText =
+      "Catalytic decomposition of H2O2 over magnetic Fe3O4 and Au-Pd/TiO2 was monitored by 13C NMR and FT-IR at 1678 cm-1.";
+
+    const html = renderToStaticMarkup(
+      createElement(PdfBilingualAndTablePane, {
+        mode: "bilingual",
+        pageNumber: 3,
+        paper: makeMockPaper(),
+        positionedAtoms: [],
+        plainPageText: formulaText,
+        onHighlightAnchor: vi.fn(),
+        initialShowSourceInline: true,
+      }),
+    );
+
+    expect(html).toContain("TiO</span><sub>2</sub>");
+    expect(html).toContain("<sub>2</sub><span>O</span><sub>2</sub>");
+    expect(html).toContain("Fe</span><sub>3</sub><span>O</span><sub>4</sub>");
+    expect(html).toContain("<sup>13</sup><span>C NMR");
+    expect(html).toMatch(/cm<\/span><sup>[−-]1<\/sup>/);
+  });
+
+  it("11. extracts SI NMR/HRMS/IR/HPLC spectral fingerprints in 'table-ocsr' mode, renders 'pdf-ocsr-si-fingerprints' without empty-page messages, and hands off to /spectrum", () => {
+    consumeLiteratureSpectrumHandoff();
+    const dispatchedEvents: CustomEvent[] = [];
+    vi.stubGlobal("window", {
+      dispatchEvent: (evt: Event) => {
+        dispatchedEvents.push(evt as CustomEvent);
+        return true;
+      },
+    });
+
+    const siCharacterizationPage = [
+      "Product 3a: Pale yellow solid (93% yield).",
+      "1H NMR (400 MHz, CDCl3): δ 9.84 (s, 2H), 7.42 (d, J = 3.6 Hz, 2H).",
+      "13C NMR (101 MHz, CDCl3): δ 179.2, 154.1, 119.3.",
+      "FT-IR (ATR): νmax 3120, 1678, 1516 cm-1.",
+      "HPLC (Chiralpak AD-H, hexane/i-PrOH = 90:10, 254 nm): tR = 8.42 min (98% ee).",
+      "HRMS (ESI-TOF) m/z: [M + Na]+ calcd for C6H4O3Na 147.0053; found 147.0056.",
+    ].join("\n");
+
+    const { html, vnode } = renderAndCaptureVNode({
+      mode: "table-ocsr",
+      pageNumber: 7,
+      paper: makeMockPaper({ id: "paper-si-hmf-07" }),
+      positionedAtoms: [],
+      plainPageText: siCharacterizationPage,
+      onHighlightAnchor: vi.fn(),
+      projectId: "proj-si-spectrum",
+    });
+
+    // Top stat pill shows SI fingerprint count & empty-page messages are suppressed
+    expect(html).toContain("SI 谱图指纹 1");
+    expect(html).not.toContain("未检出多列对齐表格");
+    expect(html).not.toContain("暂未识别到已知化学物名称或缩写");
+
+    // SI spectral fingerprint card & modality summary pills
+    expect(html).toContain('data-testid="pdf-ocsr-si-fingerprints"');
+    expect(html).toContain('data-testid="pdf-ocsr-handoff-spectrum"');
+    expect(html).toContain("送入 /spectrum 逐峰核验");
+    expect(html).toContain("Product 3a");
+    expect(html).toContain("1H NMR");
+    expect(html).toContain("2 峰 · CDCl3");
+    expect(html).toContain("13C NMR");
+    expect(html).toContain("3 峰 · CDCl3");
+    expect(html).toContain("HRMS");
+    expect(html).toContain("found 147.0056");
+    expect(html).toContain("IR");
+    expect(html).toContain("1678");
+    expect(html).toContain("HPLC tR");
+    expect(html).toContain("8.42 min");
+
+    // Trigger 1-click /spectrum handoff
+    const handoffBtn = findElementByTestId(vnode, "pdf-ocsr-handoff-spectrum");
+    expect(handoffBtn).not.toBeNull();
+    (handoffBtn!.props.onClick as () => void)();
+
+    const handoffPayload = consumeLiteratureSpectrumHandoff();
+    expect(handoffPayload).toBeDefined();
+    expect(handoffPayload!.projectId).toBe("proj-si-spectrum");
+    expect(handoffPayload!.fingerprints).toHaveLength(1);
+    expect(handoffPayload!.fingerprints[0]!.compoundName).toBe("Product 3a");
+    expect(handoffPayload!.fingerprints[0]!.pageNumber).toBe(7);
+    expect(handoffPayload!.fingerprints[0]!.h1Nmr?.shifts).toHaveLength(2);
+    expect(handoffPayload!.fingerprints[0]!.c13Nmr?.shiftsPpm).toEqual([179.2, 154.1, 119.3]);
+    expect(handoffPayload!.fingerprints[0]!.hrms?.foundMz).toBe(147.0056);
+
+    const routeEvt = dispatchedEvents.find((e) => e.type === "illuminate:skill-route-navigate");
+    expect(routeEvt).toBeDefined();
+    expect(routeEvt!.detail).toEqual({
+      skillId: "spectrum",
+      subpageId: "peak-integration",
+    });
   });
 });

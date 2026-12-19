@@ -14,6 +14,7 @@ import {
   fuseIncrementalLookupItems,
   rankDirectOpenAccessPdfUrl,
   refineBilingualAcademicQuerySet,
+  resolvePublicPaperAccessState,
   runProgressivePublicPaperLookup,
 } from "./progressivePublicLookup";
 
@@ -336,6 +337,199 @@ describe("fuseIncrementalLookupItems", () => {
 
     expect(fused[2]!.matchedSources).toEqual(["dblp", "semanticscholar"]);
     expect(fused[2]!.citationCount).toBe(17);
+  });
+
+  it("does NOT falsely promote non-OA embargoed pmcid records to isOpenAccess: true and classifies them as subscription_restricted", () => {
+    const pubmedEmbargoed = makePaperItem({
+      id: "pmid:39112233",
+      title: "Embargoed Bimetallic Electrocatalyst Clinical Durability Trial",
+      authors: [" Zhao M ", " Sun L "],
+      year: 2025,
+      journal: "New England Journal of Medicine",
+      doi: "10.1056/NEJMoa2501122",
+      pmid: "39112233",
+      pmcid: "PMC11223344",
+      isOpenAccess: false,
+      abstract: "Randomized assessment under 12-month publisher embargo.",
+      matchedSources: ["pubmed"],
+      relevanceScore: 61,
+    });
+    const europePmcEmbargoed = makePaperItem({
+      id: "epmc:39112233",
+      title: "Embargoed Bimetallic Electrocatalyst Clinical Durability Trial",
+      authors: ["Ming Zhao", "Lin Sun"],
+      year: 2025,
+      doi: "10.1056/NEJMoa2501122",
+      pmid: "39112233",
+      pmcid: "PMC11223344",
+      isOpenAccess: false,
+      matchedSources: ["europepmc"],
+      relevanceScore: 64,
+    });
+
+    const fusedEmbargoed = fuseIncrementalLookupItems([pubmedEmbargoed], [europePmcEmbargoed]);
+    expect(fusedEmbargoed).toHaveLength(1);
+    const closedPaper = fusedEmbargoed[0]!;
+    expect(closedPaper.pmcid).toBe("PMC11223344");
+    expect(closedPaper.isOpenAccess).toBe(false);
+    expect(closedPaper.openAccessPdfUrl).toBeUndefined();
+    expect(closedPaper.accessTier).toBe("subscription_restricted");
+    expect(closedPaper.oaChannelLabel).toBe("订阅受限（非 OA）");
+    expect(closedPaper.sourceContributions?.pubmed).toContain("PMID 摘要");
+    expect(closedPaper.sourceContributions?.pubmed).not.toContain("OA 全文链接");
+    expect(closedPaper.sourceContributions?.europepmc).not.toContain("OA 全文链接");
+  });
+
+  it("fuses cross-year 2024 arXiv preprint and 2025 Nature Communications published paper with formal DOI/year/venue and green-OA arXiv PDF", () => {
+    const arxiv2024 = makePaperItem({
+      id: "arxiv:2411.09876",
+      title: "Autonomous Single-Atom Catalyst Discovery via Equivariant Graph Networks",
+      authors: ["Alice Chen", "Bo Li"],
+      year: 2024,
+      journal: "arXiv Preprint",
+      doi: "10.48550/arXiv.2411.09876",
+      arxivId: "2411.09876v2",
+      isPreprint: true,
+      isOpenAccess: true,
+      abstract: "Preprint manuscript introducing equivariant active learning for SAC screening.",
+      matchedSources: ["arxiv"],
+      relevanceScore: 59,
+    });
+    const natComm2025 = makePaperItem({
+      id: "doi:10.1038/s41467-025-54321-0",
+      title: "Autonomous Single-Atom Catalyst Discovery via Equivariant Graph Networks",
+      authors: ["Alice Chen", "Bo Li", "Wei Zhang"],
+      year: 2025,
+      journal: "Nature Communications",
+      doi: "10.1038/s41467-025-54321-0",
+      volume: "16",
+      issue: "1",
+      pages: "1420",
+      isOpenAccess: false,
+      citationCount: 22,
+      matchedSources: ["crossref"],
+      relevanceScore: 74,
+    });
+
+    for (const [firstBatch, secondBatch] of [
+      [[arxiv2024], [natComm2025]],
+      [[natComm2025], [arxiv2024]],
+    ] as const) {
+      const fused = fuseIncrementalLookupItems(firstBatch, secondBatch);
+      expect(fused).toHaveLength(1);
+      const item = fused[0]!;
+      expect(item.doi).toBe("10.1038/s41467-025-54321-0");
+      expect(item.year).toBe(2025);
+      expect(item.journal).toBe("Nature Communications");
+      expect(item.volume).toBe("16");
+      expect(item.issue).toBe("1");
+      expect(item.pages).toBe("1420");
+      expect(item.isPreprint).toBeUndefined();
+      expect(item.arxivId).toBe("2411.09876v2");
+      expect(item.openAccessPdfUrl).toBe("https://arxiv.org/pdf/2411.09876v2.pdf");
+      expect(item.isOpenAccess).toBe(true);
+      expect(item.accessTier).toBe("oa_direct_pdf");
+      expect(item.oaChannelLabel).toBe("arXiv 开放 PDF");
+      expect(item.sourceContributions?.arxiv).toContain("arXiv 预印本 PDF");
+      expect(item.sourceContributions?.crossref).toContain("DOI 权威元数据");
+    }
+  });
+
+  it("folds Unicode chemical subscripts/superscripts (ZnIn₂S₄/CuCo₂O₄ vs ZnIn2S4/CuCo2O4) into 1 record with truthful sourceContributions", () => {
+    const europePmcUnicode = makePaperItem({
+      id: "epmc:39556677",
+      title: "Cascade Electric Field in ZnIn₂S₄/CuCo₂O₄ for Photocatalytic H₂O₂ Evolution",
+      authors: ["Chen A", "Wang S"],
+      year: 2025,
+      pmid: "39556677",
+      isOpenAccess: true,
+      abstract: "Interfacial cascade electric field accelerates two-electron oxygen reduction.",
+      fullTextSnippets: [
+        { section: "Results", text: "H2O2 production rate reached 4.8 mmol g-1 h-1.", source: "europepmc-xml" },
+      ],
+      matchedSources: ["europepmc"],
+      relevanceScore: 66,
+    });
+    const crossrefAscii = makePaperItem({
+      id: "doi:10.1002/anie.202501122",
+      title: "Cascade Electric Field in ZnIn2S4/CuCo2O4 for Photocatalytic H2O2 Evolution",
+      authors: ["Alice Chen", "Shuo Wang"],
+      year: 2025,
+      journal: "Angewandte Chemie International Edition",
+      doi: "10.1002/anie.202501122",
+      volume: "64",
+      pages: "e202501122",
+      isOpenAccess: false,
+      editorialAlerts: [{ kind: "erratum", label: "Crossref Corrigendum", source: "crossref" }],
+      matchedSources: ["crossref"],
+      relevanceScore: 71,
+    });
+    const openAlexAscii = makePaperItem({
+      id: "oa:W4400112233",
+      title: "Cascade Electric Field in ZnIn2S4/CuCo2O4 for Photocatalytic H2O2 Evolution",
+      authors: ["Alice Chen", "Shuo Wang"],
+      year: 2025,
+      doi: "10.1002/anie.202501122",
+      citationCount: 34,
+      venueMetrics: {
+        displayName: "Angewandte Chemie International Edition",
+        twoYearMeanCitedness: 16.1,
+        hIndex: 610,
+        sourceLabel: "OpenAlex 公开统计（非科睿唯安 JIF）",
+      },
+      matchedSources: ["openalex"],
+      relevanceScore: 75,
+    });
+
+    const fused = fuseIncrementalLookupItems([europePmcUnicode], [crossrefAscii, openAlexAscii]);
+    expect(fused).toHaveLength(1);
+    const merged = fused[0]!;
+    expect(merged.title).toContain("ZnIn₂S₄/CuCo₂O₄");
+    expect(merged.doi).toBe("10.1002/anie.202501122");
+    expect(merged.matchedSources).toEqual(["europepmc", "crossref", "openalex"]);
+    expect(merged.accessTier).toBe("oa_landing_or_xml");
+    expect(merged.oaChannelLabel).toBe("Europe PMC 开放正文 XML");
+    expect(merged.sourceContributions?.europepmc).toEqual(
+      expect.arrayContaining(["JATS 开放正文片段", "PMID 摘要", "OA 全文链接"]),
+    );
+    expect(merged.sourceContributions?.crossref).toEqual(
+      expect.arrayContaining(["DOI 权威元数据", "撤稿/勘误核查"]),
+    );
+    expect(merged.sourceContributions?.openalex).toEqual(
+      expect.arrayContaining(["DOI 权威元数据", "被引统计", "期刊公开指标"]),
+    );
+  });
+
+  it("classifies all 4 access tiers accurately in resolvePublicPaperAccessState", () => {
+    expect(
+      resolvePublicPaperAccessState(makePaperItem({ title: "Local PDF Paper", isOpenAccess: false }), true),
+    ).toEqual({ accessTier: "local_ready", oaChannelLabel: "本地已入库 PDF" });
+
+    expect(
+      resolvePublicPaperAccessState(
+        makePaperItem({
+          title: "Publisher Direct OA PDF",
+          isOpenAccess: true,
+          openAccessPdfUrl: "https://www.nature.com/articles/s41467-025-00001-1.pdf",
+        }),
+      ),
+    ).toEqual({ accessTier: "oa_direct_pdf", oaChannelLabel: "开放获取 PDF 直链" });
+
+    expect(
+      resolvePublicPaperAccessState(
+        makePaperItem({ title: "PMC Confirmed OA", isOpenAccess: true, pmcid: "PMC10888777" }),
+      ),
+    ).toEqual({ accessTier: "oa_direct_pdf", oaChannelLabel: "PMC 开放全文 PDF" });
+
+    expect(
+      resolvePublicPaperAccessState(makePaperItem({ title: "OA Landing Only", isOpenAccess: true })),
+    ).toEqual({ accessTier: "oa_landing_or_xml", oaChannelLabel: "开放获取原文页" });
+
+    expect(
+      resolvePublicPaperAccessState(
+        makePaperItem({ title: "Closed Embargoed PMC", isOpenAccess: false, pmcid: "PMC10999999" }),
+      ),
+    ).toEqual({ accessTier: "subscription_restricted", oaChannelLabel: "订阅受限（非 OA）" });
   });
 });
 

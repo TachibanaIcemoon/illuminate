@@ -400,6 +400,7 @@ export function PaperLookupWorkspace(props: PaperLookupWorkspaceProps) {
                   onFetchPublicPdfAndRead={(item) =>
                     void state.handleFetchPublicPdfAndRead(item)
                   }
+                  onOpenInLiterature={onOpenInLiterature}
                 />
               }
               onOpenLocalPaperReader={state.handleOpenLocalPaperReader}
@@ -409,6 +410,8 @@ export function PaperLookupWorkspace(props: PaperLookupWorkspaceProps) {
               onToggleMatrixPaper={state.toggleMatrixPaper}
               onRunSnowball={(seeds) => void state.handleRunSnowball(seeds)}
               onFeedback={setFeedbackBanner}
+              onOpenInLiterature={onOpenInLiterature}
+              formatSingleCitation={state.formatSingleWebItemCitation}
             />
           )}
 
@@ -512,7 +515,17 @@ export function PaperLookupWorkspace(props: PaperLookupWorkspaceProps) {
               matrixRows={state.matrixRows}
               onCopyAllCitations={() => void state.handleCopyAllCitations()}
               onDownloadCitations={state.handleDownloadCitations}
+              onDownloadEndNoteEnw={state.handleDownloadEndNoteEnw}
               onExportPrismaReview={state.handleExportPrismaReview}
+              availableWebItemsCount={
+                state.webResponse?.items.length ??
+                state.allKnownPublicItems.length
+              }
+              availableLocalPapersCount={papers.length}
+              onQuickLoadWebItems={state.handleQuickLoadWebItemsToCitations}
+              onQuickLoadLocalPapers={
+                state.handleQuickLoadLocalPapersToCitations
+              }
               onOpenInLiterature={onOpenInLiterature}
               onFeedback={setFeedbackBanner}
               zoteroSyncItems={state.zoteroSyncItems}

@@ -13,7 +13,11 @@ import {
   type LookupSiSourceInput,
 } from "./LookupSiAndZoteroPanel";
 import { LookupSotaBenchmarkCard } from "./LookupWatchAndSotaPanel";
-import { EditorialAlertBadge, VenueMetricsBadge } from "./lookupViewTypes";
+import {
+  EditorialAlertBadge,
+  VenueMetricsBadge,
+  renderScientificText,
+} from "./lookupViewTypes";
 import {
   exportComparisonMatrixCsv,
   exportComparisonMatrixMarkdown,
@@ -384,7 +388,7 @@ export function LookupComparisonMatrixView({
                       >
                         <div className="paper-lookup-hit-title-group">
                           <strong style={{ fontSize: 13 }}>
-                            {scrub(row.title)}
+                            {renderScientificText(scrub(row.title))}
                           </strong>
                           <EditorialAlertBadge
                             isRetracted={row.isRetracted}

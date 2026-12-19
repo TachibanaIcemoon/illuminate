@@ -2,6 +2,7 @@ import {
   cleanDoiString,
   formatAcademicCitation,
   formatAcademicCitationBatch,
+  formatEndNoteTaggedBatch,
   type CitationSourceInput,
   type CitationStyle,
 } from "../../shared/literature/citationFormatter";
@@ -198,7 +199,7 @@ function isPreprintVenueString(rawVenue: string | undefined): boolean {
   return Boolean(cleaned && PREPRINT_VENUE_PATTERN.test(cleaned));
 }
 
-function detectRowPreprintStatus(input: CitationSourceInput): {
+function detectRowPreprintStatus(input: RawCandidateLike): {
   readonly isPreprint: boolean;
   readonly canonicalPreprintId?: string;
 } {
@@ -207,6 +208,7 @@ function detectRowPreprintStatus(input: CitationSourceInput): {
   const info = detectPreprintInfo(toBibliographyEntryStub(input));
   const canonicalPreprintId = info.canonicalPreprintId ?? info.linkedPreprintId;
   if (
+    Boolean(input.isPreprint) ||
     isPreprintDoiString(cleanDoi) ||
     isPreprintVenueString(journal) ||
     info.classification === "preprint" ||
@@ -482,54 +484,77 @@ function applyCleanBibtexFieldsToEntry(baseBibtexEntry: string, cleanInput: Cita
   return entry;
 }
 
-export function buildEnhancedCitationOutput(params: {
-  readonly rows: readonly PaperComparisonRow[];
-  readonly style: CitationStyle;
-  readonly options: InlineCitationPolishOptions;
-  readonly candidatePool?: readonly PublicLookupPaperItem[];
-}): InlineCitationPolishResult {
-  const { rows, style, options, candidatePool } = params;
-  if (rows.length === 0) {
-    return {
-      formattedText: "",
-      perRowCitations: [],
-      upgradedPreprintsCount: 0,
-      iso4NormalizedCount: 0,
-      latexCleanedCount: 0,
-      summaryBadgeText: "",
-    };
-  }
+interface EnhancementSeedItem {
+  readonly selfSourceId: string;
+  readonly input: CitationSourceInput;
+  readonly preprintProbe: RawCandidateLike;
+}
 
+interface EnhancementPipelineOutput {
+  readonly enhancedInputs: CitationSourceInput[];
+  readonly rowUnicodeCleanedFlags: boolean[];
+  readonly upgradedPreprintsCount: number;
+  readonly iso4NormalizedCount: number;
+}
+
+function publicLookupItemToRawCitationInput(
+  item: PublicLookupPaperItem,
+): CitationSourceInput {
+  return {
+    id: item.id,
+    title: item.title,
+    authors: item.authors,
+    journal: item.journal,
+    year: item.year,
+    doi: item.doi,
+    url: item.url,
+    volume: item.volume,
+    issue: item.issue,
+    pages: item.pages,
+  };
+}
+
+function collectPublishedCandidates(
+  options: InlineCitationPolishOptions,
+  candidatePool: readonly PublicLookupPaperItem[] | undefined,
+  rows?: readonly PaperComparisonRow[],
+): PublishedCandidateRecord[] {
   const publishedCandidates: PublishedCandidateRecord[] = [];
-  if (options.autoUpgradePreprints) {
-    for (const item of candidatePool ?? []) {
-      const verified = toVerifiedPublishedCandidate({ ...item, sourceId: `pool:${item.id}` });
-      if (verified) publishedCandidates.push(verified);
-    }
-    for (const row of rows) {
-      const verified = toVerifiedPublishedCandidate({ ...row, sourceId: `row:${row.paperId}` });
-      if (verified) publishedCandidates.push(verified);
-    }
+  if (!options.autoUpgradePreprints) return publishedCandidates;
+  for (const item of candidatePool ?? []) {
+    const verified = toVerifiedPublishedCandidate({ ...item, sourceId: `pool:${item.id}` });
+    if (verified) publishedCandidates.push(verified);
   }
+  for (const row of rows ?? []) {
+    const verified = toVerifiedPublishedCandidate({ ...row, sourceId: `row:${row.paperId}` });
+    if (verified) publishedCandidates.push(verified);
+  }
+  return publishedCandidates;
+}
 
+function runCitationEnhancementPipeline(
+  seeds: readonly EnhancementSeedItem[],
+  options: InlineCitationPolishOptions,
+  publishedCandidates: readonly PublishedCandidateRecord[],
+): EnhancementPipelineOutput {
   let upgradedPreprintsCount = 0;
   let iso4NormalizedCount = 0;
-  let latexCleanedCount = 0;
 
   const enhancedInputs: CitationSourceInput[] = [];
   const rowUnicodeCleanedFlags: boolean[] = [];
 
-  for (const row of rows) {
-    let current = comparisonRowToCitationInput(row);
+  for (const seed of seeds) {
+    let current = seed.input;
 
     if (options.autoUpgradePreprints) {
-      const preprintStatus = detectRowPreprintStatus(current);
+      const preprintStatus = detectRowPreprintStatus(seed.preprintProbe);
       if (preprintStatus.isPreprint && publishedCandidates.length > 0) {
-        const eligiblePool = publishedCandidates.filter((c) => c.sourceId !== `row:${row.paperId}`);
+        const eligiblePool = publishedCandidates.filter((c) => c.sourceId !== seed.selfSourceId);
         const match = findBestPublishedCounterpart(current, preprintStatus.canonicalPreprintId, eligiblePool);
         if (match) {
           current = {
             ...current,
+            authors: current.authors?.length ? current.authors : match.authors,
             journal: match.journal,
             doi: match.doi,
             year: match.year ?? current.year,
@@ -590,6 +615,49 @@ export function buildEnhancedCitationOutput(params: {
     enhancedInputs.push(current);
   }
 
+  return {
+    enhancedInputs,
+    rowUnicodeCleanedFlags,
+    upgradedPreprintsCount,
+    iso4NormalizedCount,
+  };
+}
+
+export function buildEnhancedCitationOutput(params: {
+  readonly rows: readonly PaperComparisonRow[];
+  readonly style: CitationStyle;
+  readonly options: InlineCitationPolishOptions;
+  readonly candidatePool?: readonly PublicLookupPaperItem[];
+}): InlineCitationPolishResult {
+  const { rows, style, options, candidatePool } = params;
+  if (rows.length === 0) {
+    return {
+      formattedText: "",
+      perRowCitations: [],
+      upgradedPreprintsCount: 0,
+      iso4NormalizedCount: 0,
+      latexCleanedCount: 0,
+      summaryBadgeText: "",
+    };
+  }
+
+  const publishedCandidates = collectPublishedCandidates(options, candidatePool, rows);
+  const seeds: EnhancementSeedItem[] = rows.map((row) => {
+    const input = comparisonRowToCitationInput(row);
+    return {
+      selfSourceId: `row:${row.paperId}`,
+      input,
+      preprintProbe: input,
+    };
+  });
+  const {
+    enhancedInputs,
+    rowUnicodeCleanedFlags,
+    upgradedPreprintsCount,
+    iso4NormalizedCount,
+  } = runCitationEnhancementPipeline(seeds, options, publishedCandidates);
+
+  let latexCleanedCount = 0;
   let perRowCitations: string[];
   let formattedText: string;
 
@@ -623,4 +691,70 @@ export function buildEnhancedCitationOutput(params: {
     latexCleanedCount,
     summaryBadgeText,
   };
+}
+
+export function formatSingleEnhancedLookupCitation(params: {
+  readonly item: PublicLookupPaperItem;
+  readonly style: CitationStyle;
+  readonly index?: number;
+  readonly options: InlineCitationPolishOptions;
+  readonly candidatePool?: readonly PublicLookupPaperItem[];
+}): string {
+  const { item, style, options, candidatePool } = params;
+  const citationIndex =
+    typeof params.index === "number" && Number.isFinite(params.index) && params.index >= 1
+      ? Math.floor(params.index)
+      : 1;
+  const publishedCandidates = collectPublishedCandidates(options, candidatePool);
+  const rawInput = publicLookupItemToRawCitationInput(item);
+  const { enhancedInputs } = runCitationEnhancementPipeline(
+    [
+      {
+        selfSourceId: `pool:${item.id}`,
+        input: rawInput,
+        preprintProbe: {
+          ...rawInput,
+          sourceId: item.id,
+          arxivId: item.arxivId,
+          isPreprint: item.isPreprint,
+          isRetracted: item.isRetracted,
+          citationCount: item.citationCount,
+        },
+      },
+    ],
+    options,
+    publishedCandidates,
+  );
+  const enhanced = enhancedInputs[0]!;
+  if (style === "bibtex" && options.cleanLatexAndFormulas) {
+    return applyCleanBibtexFieldsToEntry(
+      formatAcademicCitation(enhanced, "bibtex", citationIndex),
+      enhanced,
+    );
+  }
+  return formatAcademicCitation(enhanced, style, citationIndex);
+}
+
+export function buildEnhancedEndNoteTaggedOutput(params: {
+  readonly rows: readonly PaperComparisonRow[];
+  readonly options: InlineCitationPolishOptions;
+  readonly candidatePool?: readonly PublicLookupPaperItem[];
+}): string {
+  const { rows, options, candidatePool } = params;
+  if (rows.length === 0) return "";
+  const publishedCandidates = collectPublishedCandidates(options, candidatePool, rows);
+  const seeds: EnhancementSeedItem[] = rows.map((row) => {
+    const input = comparisonRowToCitationInput(row);
+    return {
+      selfSourceId: `row:${row.paperId}`,
+      input,
+      preprintProbe: input,
+    };
+  });
+  const { enhancedInputs } = runCitationEnhancementPipeline(
+    seeds,
+    options,
+    publishedCandidates,
+  );
+  return formatEndNoteTaggedBatch(enhancedInputs);
 }

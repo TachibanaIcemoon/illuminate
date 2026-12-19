@@ -2,7 +2,11 @@ import type { Ref } from "react";
 import type { UnifiedLiteratureRecord } from "../../shared/literature/types";
 import type { Paper, PaperFolder } from "../../shared/models";
 import { Icon } from "../components/Icon";
-import { QUICK_ACADEMIC_CHIPS, SOURCE_KIND_LABELS } from "./lookupViewTypes";
+import {
+  QUICK_ACADEMIC_CHIPS,
+  SOURCE_KIND_LABELS,
+  renderScientificText,
+} from "./lookupViewTypes";
 import type {
   PaperPassageHit,
   PdfPageCacheStats,
@@ -323,7 +327,7 @@ export function LookupLocalSearchView({
                   <div className="paper-lookup-hit-top">
                     <div className="paper-lookup-hit-title-group">
                       <strong className="paper-lookup-hit-title">
-                        {scrub(hit.paperTitle)}
+                        {renderScientificText(scrub(hit.paperTitle))}
                       </strong>
                       <span className="paper-lookup-badge paper-lookup-badge--source">
                         {SOURCE_KIND_LABELS[hit.sourceKind]}

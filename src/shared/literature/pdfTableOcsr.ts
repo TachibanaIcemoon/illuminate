@@ -3052,7 +3052,126 @@ const TABLE_CAPTION_LINE_RE =
   /^(?:Table|Tab\.?)\s*(?:S?\d+|[IVX]+)\b[:.\s–—-]*|^表\s*S?\d+\b[:.\s、.–—-]*/i;
 
 const TABLE_HEADER_KEYWORD_RE =
-  /\b(?:entry|entries|run|substrate|reactant|product|cat\.?|catalyst|ligand|solv\.?|solvent|base|oxidant|additive|temp\.?|temperature|time|yield|conv\.?|conversion|sel\.?|selectivity|ee)\b|条目|序号|底物|反应物|产物|催化剂|配体|溶剂|碱|温度|时间|收率|产率|转化率|选择性/i;
+  /\b(?:entry|entries|run|substrate|reactant|product|cat\.?|catalyst|ligand|solv\.?|solvent|base|oxidant|additive|temp\.?|temperature|time|yield|conv\.?|conversion|sel\.?|selectivity|e\.?e\.?|tof|ton|loading|pressure)\b|条目|序号|底物|反应物|产物|催化剂|配体|溶剂|碱|温度|时间|收率|产率|转化率|选择性/i;
+
+const UNIT_CONTINUATION_CORE_SOURCE =
+  "(?:°\\s*C|℃|deg\\s*C|K|h|hr|hrs|hours?|min|mins|s|%|mol\\s*%|wt\\.?\\s*%|vol\\.?\\s*%|equiv\\.?|eq\\.?|mmol|μmol|umol|mol|mg|g|mL|μL|uL|L|M|mM|MPa|kPa|bar|mbar|atm|psi|ppm|nm|h(?:-1|−1|⁻¹)|s(?:-1|−1|⁻¹)|min(?:-1|−1|⁻¹)|mmol\\s*g(?:-1|−1|⁻¹)\\s*h(?:-1|−1|⁻¹)|(?:mg|g|mmol|mol|mL)\\s*\\/\\s*(?:L|mL|g|min|h)|%\\s*e\\.?e\\.?|e\\.?e\\.?\\s*,?\\s*%|v\\/v|w\\/w)";
+
+const UNIT_CONTINUATION_CELL_RE = new RegExp(
+  `^(?:\\(\\s*${UNIT_CONTINUATION_CORE_SOURCE}\\s*\\)|\\[\\s*${UNIT_CONTINUATION_CORE_SOURCE}\\s*\\]|\\/\\s*${UNIT_CONTINUATION_CORE_SOURCE}|${UNIT_CONTINUATION_CORE_SOURCE})$`,
+  "i",
+);
+
+function isUnitContinuationCell(rawCell: string): boolean {
+  const rawCleaned = cleanCellText(rawCell);
+  if (!rawCleaned) return false;
+  if (UNIT_CONTINUATION_CELL_RE.test(rawCleaned)) {
+    return true;
+  }
+  const normalizedExponents = rawCleaned.replace(
+    /[⁻−]([¹²³])/g,
+    (_m, d: string) => `-${d === "¹" ? "1" : d === "²" ? "2" : "3"}`,
+  );
+  const withoutFootnotes = stripTableFootnoteMarkers(normalizedExponents);
+  if (!withoutFootnotes) return false;
+  return UNIT_CONTINUATION_CELL_RE.test(withoutFootnotes);
+}
+
+function formatMergedHeaderWithUnit(header: string, rawUnitCell: string): string {
+  const compactUnit = cleanCellText(rawUnitCell)
+    .replace(/^\(\s+/, "(")
+    .replace(/\s+\)$/, ")")
+    .replace(/^\[\s+/, "[")
+    .replace(/\s+\]$/, "]");
+  if (!compactUnit) return header;
+  if (!header) return compactUnit;
+  if (
+    compactUnit.startsWith("(") ||
+    compactUnit.startsWith("[") ||
+    compactUnit.startsWith("/")
+  ) {
+    return `${header} ${compactUnit}`;
+  }
+  return `${header} (${compactUnit})`;
+}
+
+function isUnitContinuationHeaderRow(
+  headers: readonly string[],
+  candidateRow: readonly string[],
+): boolean {
+  if (headers.length < 2) return false;
+  const cleanedHeaders = headers.map((h) => cleanCellText(h));
+  if (!cleanedHeaders.some((h) => h.length > 0)) return false;
+  // Header row itself must not look like a numbered data row
+  if (/^\d+[a-z]?$/i.test(cleanedHeaders[0] ?? "")) return false;
+
+  const entryColIdx = cleanedHeaders.findIndex((h) =>
+    /^(?:#|no\.?|run|entry|entries|条目|序号|编号)$/i.test(
+      stripTableFootnoteMarkers(h),
+    ),
+  );
+  if (
+    entryColIdx !== -1 &&
+    cleanCellText(candidateRow[entryColIdx] ?? "") !== ""
+  ) {
+    return false;
+  }
+
+  let nonEmptyUnitCount = 0;
+  let alignedWithNamedHeaderCount = 0;
+  const colCount = Math.max(cleanedHeaders.length, candidateRow.length);
+
+  for (let idx = 0; idx < colCount; idx += 1) {
+    const cell = cleanCellText(candidateRow[idx] ?? "");
+    if (!cell) continue;
+    if (!isUnitContinuationCell(cell)) {
+      return false;
+    }
+    nonEmptyUnitCount += 1;
+    if ((cleanedHeaders[idx] ?? "").length > 0) {
+      alignedWithNamedHeaderCount += 1;
+    }
+  }
+
+  return nonEmptyUnitCount >= 1 && alignedWithNamedHeaderCount >= 1;
+}
+
+function mergeSplitHeaderUnitRows(
+  headers: readonly string[],
+  rows: ReadonlyArray<readonly string[]>,
+): { headers: string[]; rows: string[][] } {
+  const mergedHeaders = headers.map((h) => cleanCellText(h));
+  let startRowIdx = 0;
+  const maxUnitRows = Math.min(2, rows.length);
+
+  while (
+    startRowIdx < maxUnitRows &&
+    isUnitContinuationHeaderRow(mergedHeaders, rows[startRowIdx] ?? [])
+  ) {
+    const unitRow = rows[startRowIdx] ?? [];
+    for (let colIdx = 0; colIdx < mergedHeaders.length; colIdx += 1) {
+      const unitCell = cleanCellText(unitRow[colIdx] ?? "");
+      if (unitCell) {
+        mergedHeaders[colIdx] = formatMergedHeaderWithUnit(
+          mergedHeaders[colIdx] ?? "",
+          unitCell,
+        );
+      }
+    }
+    startRowIdx += 1;
+  }
+
+  return {
+    headers: mergedHeaders,
+    rows: rows
+      .slice(startRowIdx)
+      .map((row) =>
+        Array.from({ length: mergedHeaders.length }, (_, idx) =>
+          cleanCellText(row[idx] ?? ""),
+        ),
+      ),
+  };
+}
 
 function countHeaderKeywords(cells: readonly string[]): number {
   let count = 0;
@@ -3083,8 +3202,29 @@ function parseTemperatureValue(
   const norm = stripTableFootnoteMarkers(cleaned);
   if (isEmptyPlaceholder(norm)) return {};
 
-  if (/^(?:r\.?t\.?|room\s+temp(?:erature)?|ambient)|室温/i.test(norm)) {
-    return { temperatureRaw: norm, temperatureC: 25 };
+  if (
+    /^(?:r\.?t\.?|room\s+temp(?:erature)?\.?|ambient(?:\s+temp(?:erature)?\.?)?|室温)(?:\s*\(\s*(-?\d{1,2}(?:\.\d+)?)\s*(?:°\s*C|℃)\s*\))?$/i.test(
+      norm,
+    )
+  ) {
+    const explicitParenC = /\(\s*(-?\d{1,2}(?:\.\d+)?)\s*(?:°\s*C|℃)\s*\)/i.exec(
+      norm,
+    );
+    const parsedC = explicitParenC?.[1] ? Number(explicitParenC[1]) : 25;
+    return {
+      temperatureRaw: norm,
+      temperatureC: Number.isFinite(parsedC) ? parsedC : 25,
+    };
+  }
+  const inlineRtMatch =
+    /(?:^|[\s,(])(r\.t\.|r\.t\b|rt\b|room\s+temp(?:erature)?\.?|ambient(?:\s+temp(?:erature)?\.?)?|室温)(?=$|[\s,);])/i.exec(
+      norm,
+    );
+  if (inlineRtMatch?.[1]) {
+    return {
+      temperatureRaw: cleanCellText(inlineRtMatch[1]),
+      temperatureC: 25,
+    };
   }
   if (/\breflux\b|回流/i.test(norm)) {
     return { temperatureRaw: norm };
@@ -3123,12 +3263,12 @@ function parseTemperatureValue(
   }
 
   // Bare number inside an explicit Temperature column
-  if (/temp|^T\s*[(/[]|°\s*C|℃|\(K\)|温度/i.test(headerText)) {
+  if (/temp|^T\s*[(/[]|°\s*C|℃|[\(\[]\s*K\s*[\)\]]|温度/i.test(headerText)) {
     const bare = /^-?\d{1,4}(?:\.\d+)?/.exec(norm);
     if (bare) {
       const num = Number(bare[0]);
       if (Number.isFinite(num)) {
-        const isKelvin = /\(\s*K\s*\)|\/\s*K\b/i.test(headerText);
+        const isKelvin = /[\(\[]\s*K\s*[\)\]]|\/\s*K\b/i.test(headerText);
         return {
           temperatureRaw: isKelvin ? `${bare[0]} K` : `${bare[0]} °C`,
           temperatureC: isKelvin ? roundTo(num - 273.15, 1) : num,
@@ -3341,7 +3481,8 @@ function detectColumnRoles(headers: readonly string[]): ColumnRoleMapping {
     }
     if (
       mapping.catalystIdx === -1 &&
-      /\b(?:cat\.?|catalyst|photocatalyst)\b|催化剂/i.test(h)
+      /\b(?:cat\.?|catalyst|photocatalyst)\b|催化剂/i.test(h) &&
+      !/\bloading\b|负载量|用量/i.test(h)
     ) {
       mapping.catalystIdx = idx;
       return;
@@ -3376,7 +3517,7 @@ function detectColumnRoles(headers: readonly string[]): ColumnRoleMapping {
     }
     if (
       mapping.selectivityIdx === -1 &&
-      /\b(?:sel\.?|selectivity|ee)\b|选择性/i.test(h)
+      /\b(?:sel\.?|selectivity|e\.?e\.?)\b|选择性/i.test(h)
     ) {
       mapping.selectivityIdx = idx;
       return;
@@ -3959,7 +4100,15 @@ function segmentRowsIntoCandidateBlocks(
       continue;
     }
 
-    if (isFootnoteOrFigureRow(row) || isLikelyProseRow(row)) {
+    if (
+      isFootnoteOrFigureRow(row) ||
+      (isLikelyProseRow(row) &&
+        !(
+          currentRows.length > 0 &&
+          row.cells.length === 1 &&
+          isUnitContinuationCell(row.cells[0]?.text ?? "")
+        ))
+    ) {
       if (currentRows.length > 0) {
         flushCurrent();
       } else if (
@@ -4050,7 +4199,13 @@ function inferSyntheticHeadersForHeaderlessGrid(
     if (colIdx === 0 && colSamples.every((v) => /^\d+[a-z]?$/i.test(v))) {
       return "Entry";
     }
-    if (colSamples.some((v) => /(?:°\s*C|℃|\br\.?t\.?\b)/i.test(v))) {
+    if (
+      colSamples.some((v) =>
+        /(?:°\s*C|℃|\br\.?t\.?(?=\s|$|[,;)])|\broom\s+temp|\bambient\b)/i.test(
+          v,
+        ),
+      )
+    ) {
       return "Temp";
     }
     if (colSamples.some((v) => /^\d+(?:\.\d+)?\s*(?:h|hr|min)\b/i.test(v))) {
@@ -4170,10 +4325,13 @@ export function reconstructTablesFromPositionedItems(options: {
       Boolean(secondRow) &&
       /^2[a-z]?$/i.test(secondRow[0] ?? "");
 
-    const headers = isHeaderlessNumbered
+    const rawHeaders = isHeaderlessNumbered
       ? inferSyntheticHeadersForHeaderlessGrid(compactGrid)
       : firstRow;
-    const dataRows = isHeaderlessNumbered ? compactGrid : compactGrid.slice(1);
+    const rawDataRows = isHeaderlessNumbered ? compactGrid : compactGrid.slice(1);
+    const { headers, rows: dataRows } = isHeaderlessNumbered
+      ? { headers: rawHeaders, rows: rawDataRows }
+      : mergeSplitHeaderUnitRows(rawHeaders, rawDataRows);
 
     if (dataRows.length === 0) {
       continue;
@@ -4267,22 +4425,27 @@ function extractXmlHtmlTables(options: {
     if (parsedRows.length >= 2) {
       const maxCols = Math.max(...parsedRows.map((r) => r.length));
       if (maxCols >= 2) {
-        const headers = Array.from(
+        const rawHeaders = Array.from(
           { length: maxCols },
           (_, i) => parsedRows[0][i] ?? "",
         );
-        const dataRows = parsedRows.slice(1);
-        tables.push(
-          assembleReconstructedTable({
-            tableIndex: startIndex + tables.length,
-            paperId,
-            paperTitle,
-            pageNumber,
-            caption,
-            headers,
-            rows: dataRows,
-          }),
+        const { headers, rows: dataRows } = mergeSplitHeaderUnitRows(
+          rawHeaders,
+          parsedRows.slice(1),
         );
+        if (dataRows.length > 0) {
+          tables.push(
+            assembleReconstructedTable({
+              tableIndex: startIndex + tables.length,
+              paperId,
+              paperTitle,
+              pageNumber,
+              caption,
+              headers,
+              rows: dataRows,
+            }),
+          );
+        }
       }
     }
     return "\n";
@@ -4350,7 +4513,7 @@ function parseInlineScreeningLine(
 
   const entities = recognizeChemicalEntitiesInText(body);
   const tempMatch =
-    /(-?\d{1,3}(?:\.\d+)?\s*(?:°\s*C|℃)|(?:2[5-9]\d|[3-9]\d{2})\s*K|\br\.?t\.?\b|\broom\s+temperature\b|\breflux\b|室温)/i.exec(
+    /(-?\d{1,3}(?:\.\d+)?\s*(?:°\s*C|℃)|(?:2[5-9]\d|[3-9]\d{2})\s*K|\br\.t\.(?=\s|$|[,;)])|\br\.?t\b|\broom\s+temp(?:erature)?\.?(?=\s|$|[,;)])|\bambient(?:\s+temp(?:erature)?\.?)?(?=\s|$|[,;)])|\breflux\b|室温)/i.exec(
       body,
     );
   const timeMatch =
@@ -4477,23 +4640,29 @@ export function reconstructTablesFromPlainText(options: {
       if (contentRows.length >= 2) {
         const colCount = Math.max(...contentRows.map((r) => r.length));
         if (colCount >= 2) {
-          const headers = Array.from(
+          const rawHeaders = Array.from(
             { length: colCount },
             (_, idx) => contentRows[0][idx] ?? "",
           );
-          results.push(
-            assembleReconstructedTable({
-              tableIndex: results.length,
-              paperId,
-              paperTitle,
-              pageNumber,
-              caption: pendingCaption,
-              headers,
-              rows: contentRows.slice(1),
-            }),
+          const { headers, rows: mergedPipeRows } = mergeSplitHeaderUnitRows(
+            rawHeaders,
+            contentRows.slice(1),
           );
-          pendingCaption = "";
-          continue;
+          if (mergedPipeRows.length > 0) {
+            results.push(
+              assembleReconstructedTable({
+                tableIndex: results.length,
+                paperId,
+                paperTitle,
+                pageNumber,
+                caption: pendingCaption,
+                headers,
+                rows: mergedPipeRows,
+              }),
+            );
+            pendingCaption = "";
+            continue;
+          }
         }
       }
     }
@@ -4512,9 +4681,30 @@ export function reconstructTablesFromPlainText(options: {
           const nextRaw = lines[j];
           const nextTrim = nextRaw.trim();
           if (!nextTrim || TABLE_CAPTION_LINE_RE.test(nextTrim)) break;
-          if (!nextRaw.includes("\t") && !/\S\s{2,}\S/.test(nextRaw)) break;
+          const isSingleIndentedUnitSubRow =
+            j === i + 1 &&
+            !nextRaw.includes("\t") &&
+            /^\s{2,}\S/.test(nextRaw);
+          if (
+            !nextRaw.includes("\t") &&
+            !/\S\s{2,}\S/.test(nextRaw) &&
+            !isSingleIndentedUnitSubRow
+          ) {
+            break;
+          }
           const cells = splitAlignedColumnsWithOffsets(nextRaw);
-          if (cells.length < 2) break;
+          if (cells.length < 2) {
+            if (
+              isSingleIndentedUnitSubRow &&
+              cells.length === 1 &&
+              isUnitContinuationCell(cells[0]?.text ?? "")
+            ) {
+              blockLines.push(cells);
+              j += 1;
+              continue;
+            }
+            break;
+          }
           blockLines.push(cells);
           j += 1;
         }
@@ -4535,10 +4725,17 @@ export function reconstructTablesFromPlainText(options: {
               countHeaderKeywords(rawGrid[0]) === 0 &&
               /^1[a-z]?$/i.test(rawGrid[0][0] ?? "") &&
               /^2[a-z]?$/i.test(rawGrid[1]?.[0] ?? "");
-            headers = isHeaderless
-              ? inferSyntheticHeadersForHeaderlessGrid(rawGrid)
-              : rawGrid[0];
-            dataRows = isHeaderless ? rawGrid : rawGrid.slice(1);
+            if (isHeaderless) {
+              headers = inferSyntheticHeadersForHeaderlessGrid(rawGrid);
+              dataRows = rawGrid;
+            } else {
+              const merged = mergeSplitHeaderUnitRows(
+                rawGrid[0],
+                rawGrid.slice(1),
+              );
+              headers = merged.headers;
+              dataRows = merged.rows;
+            }
           } else {
             // Reconstruct missing blank cells via character-offset X-clustering!
             const syntheticPositioned: PdfPositionedTextAtom[] = [];

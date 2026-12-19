@@ -88,6 +88,12 @@ export interface PublicVenueMetrics {
   readonly sourceLabel: "OpenAlex 公开统计（非科睿唯安 JIF）";
 }
 
+export type PublicPaperAccessTier =
+  | "local_ready"
+  | "oa_direct_pdf"
+  | "oa_landing_or_xml"
+  | "subscription_restricted";
+
 export interface PublicLookupPaperItem {
   readonly id: string;
   readonly title: string;
@@ -106,6 +112,11 @@ export interface PublicLookupPaperItem {
   readonly url?: string;
   readonly openAccessPdfUrl?: string;
   readonly isOpenAccess: boolean;
+  readonly accessTier?: PublicPaperAccessTier;
+  readonly oaChannelLabel?: string;
+  readonly sourceContributions?: Partial<
+    Record<PublicAcademicSourceID, readonly string[]>
+  >;
   readonly isPreprint?: boolean;
   readonly isRetracted?: boolean;
   readonly editorialAlerts?: PublicEditorialAlert[];

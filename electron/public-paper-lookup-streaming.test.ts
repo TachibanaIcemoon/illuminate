@@ -4,8 +4,13 @@ import {
   buildDblpQueryUrl,
   buildEuropePmcQueryString,
   buildPubmedEsearchUrl,
+  classifyPublicPaperAccess,
+  deduplicateAndFusePublicItems,
   extractAsciiScientificTokens,
+  normalizeTitleComparisonKey,
+  parseArxivAtomXml,
   parseCrossrefWorksPayload,
+  parseEuropePmcSearchPayload,
   parseOpenAlexWorksPayload,
   runPublicPaperLookup,
 } from "./public-paper-lookup.js";
@@ -35,10 +40,7 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
     });
 
     const arxivRes = await runPublicPaperLookup(
-      {
-        query: "HMF oxidation DFF Au-Pd/TiO2",
-        sources: ["arxiv"],
-      },
+      { query: "HMF oxidation DFF Au-Pd/TiO2", sources: ["arxiv"] },
       { fetchImpl: arxivFetch },
     );
 
@@ -46,11 +48,7 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
     expect(arxivUrlsCalled[0]).toContain("https://export.arxiv.org/api/query");
     expect(arxivRes.sourcesQueried).toEqual(["arxiv"]);
     expect(arxivRes.traces).toHaveLength(1);
-    expect(arxivRes.traces[0]).toMatchObject({
-      source: "arxiv",
-      status: "ok",
-      count: 1,
-    });
+    expect(arxivRes.traces[0]).toMatchObject({ source: "arxiv", status: "ok", count: 1 });
     expect(arxivRes.items).toHaveLength(1);
     expect(arxivRes.items[0]).toMatchObject({
       arxivId: "2501.08888v1",
@@ -99,10 +97,7 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
     });
 
     const oaRes = await runPublicPaperLookup(
-      {
-        query: "HMF DFF Au-Pd/TiO2",
-        sources: ["openalex"],
-      },
+      { query: "HMF DFF Au-Pd/TiO2", sources: ["openalex"] },
       { fetchImpl: openAlexFetch },
     );
 
@@ -128,15 +123,13 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
       if (url.startsWith("https://api.crossref.org/works")) {
         return Response.json({
           message: {
-            items: [
-              {
-                DOI: "10.1021/acscatal.5c00999",
-                title: ["Interfacial Charge Transfer in Au-Pd/TiO2 for HMF Oxidation"],
-                "container-title": ["ACS Catalysis"],
-                ISSN: ["2155-5435"],
-                issued: { "date-parts": [[2025]] },
-              },
-            ],
+            items: [{
+              DOI: "10.1021/acscatal.5c00999",
+              title: ["Interfacial Charge Transfer in Au-Pd/TiO2 for HMF Oxidation"],
+              "container-title": ["ACS Catalysis"],
+              ISSN: ["2155-5435"],
+              issued: { "date-parts": [[2025]] },
+            }],
           },
         });
       }
@@ -144,10 +137,7 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
     });
 
     const crRes = await runPublicPaperLookup(
-      {
-        query: "Au-Pd/TiO2 HMF oxidation",
-        sources: ["crossref"],
-      },
+      { query: "Au-Pd/TiO2 HMF oxidation", sources: ["crossref"] },
       { fetchImpl: crossrefFetch },
     );
 
@@ -167,40 +157,32 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
       if (url.startsWith("https://api.crossref.org/works")) {
         return Response.json({
           message: {
-            items: [
-              {
-                DOI: "10.1016/j.apcatb.2025.124001",
-                title: ["Photothermal CO2RR over Single-Atom Catalysts"],
-                "container-title": ["Applied Catalysis B: Environment and Energy"],
-                ISSN: ["0926-3373"],
-                issued: { "date-parts": [[2025]] },
-              },
-            ],
+            items: [{
+              DOI: "10.1016/j.apcatb.2025.124001",
+              title: ["Photothermal CO2RR over Single-Atom Catalysts"],
+              "container-title": ["Applied Catalysis B: Environment and Energy"],
+              ISSN: ["0926-3373"],
+              issued: { "date-parts": [[2025]] },
+            }],
           },
         });
       }
       if (url.startsWith("https://api.openalex.org/sources")) {
         return Response.json({
-          results: [
-            {
-              id: "https://openalex.org/S11223344",
-              issn_l: "0926-3373",
-              issn: ["0926-3373"],
-              display_name: "Applied Catalysis B: Environment and Energy",
-              summary_stats: { "2yr_mean_citedness": 20.3, h_index: 340 },
-            },
-          ],
+          results: [{
+            id: "https://openalex.org/S11223344",
+            issn_l: "0926-3373",
+            issn: ["0926-3373"],
+            display_name: "Applied Catalysis B: Environment and Energy",
+            summary_stats: { "2yr_mean_citedness": 20.3, h_index: 340 },
+          }],
         });
       }
       return Response.json({});
     });
 
     const explicitVenueRes = await runPublicPaperLookup(
-      {
-        query: "Photothermal CO2RR",
-        sources: ["crossref"],
-        includeVenueMetrics: true,
-      },
+      { query: "Photothermal CO2RR", sources: ["crossref"], includeVenueMetrics: true },
       { fetchImpl: explicitVenueFetch },
     );
     expect(explicitVenueUrls).toHaveLength(2);
@@ -215,18 +197,16 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
         return Response.json({
           result: {
             hits: {
-              hit: [
-                {
-                  info: {
-                    title: "Graph Neural Networks for CO2RR Adsorption Energy Prediction.",
-                    authors: { author: ["Kaiwen Chen"] },
-                    venue: "ICLR",
-                    year: "2025",
-                    access: "open",
-                    ee: "https://arxiv.org/pdf/2501.09999",
-                  },
+              hit: [{
+                info: {
+                  title: "Graph Neural Networks for CO2RR Adsorption Energy Prediction.",
+                  authors: { author: ["Kaiwen Chen"] },
+                  venue: "ICLR",
+                  year: "2025",
+                  access: "open",
+                  ee: "https://arxiv.org/pdf/2501.09999",
                 },
-              ],
+              }],
             },
           },
         });
@@ -235,10 +215,7 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
     });
 
     const dblpRes = await runPublicPaperLookup(
-      {
-        query: "CO2RR graph neural network",
-        sources: ["dblp"],
-      },
+      { query: "CO2RR graph neural network", sources: ["dblp"] },
       { fetchImpl: dblpFetch },
     );
     expect(dblpUrls).toHaveLength(1);
@@ -248,39 +225,24 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
   it("ranks direct https OA PDF URLs in OpenAlex and Crossref and derives arXiv PDF URLs without false closed-OA flags", () => {
     const oaItems = parseOpenAlexWorksPayload({
       results: [
-        // 1. best_oa_location.pdf_url preferred directly
         {
           id: "https://openalex.org/W101",
           doi: "https://doi.org/10.1038/s41467-025-00101-x",
           display_name: "Direct Best OA Location PDF Extraction",
           publication_year: 2025,
-          best_oa_location: {
-            is_oa: true,
-            pdf_url: "https://www.nature.com/articles/s41467-025-00101-x.pdf",
-          },
+          best_oa_location: { is_oa: true, pdf_url: "https://www.nature.com/articles/s41467-025-00101-x.pdf" },
         },
-        // 2. primary_location has insecure http:// URL, locations[] carries valid https:// PDF URL
         {
           id: "https://openalex.org/W102",
           doi: "https://doi.org/10.3390/catal15010022",
           display_name: "Locations Array HTTPS PDF Fallback",
           publication_year: 2025,
-          primary_location: {
-            is_oa: true,
-            pdf_url: "http://insecure.publisher.example/catal15010022.pdf",
-          },
+          primary_location: { is_oa: true, pdf_url: "http://insecure.publisher.example/catal15010022.pdf" },
           locations: [
-            {
-              is_oa: false,
-              pdf_url: null,
-            },
-            {
-              is_oa: true,
-              pdf_url: "https://www.mdpi.com/2073-4344/15/1/22/pdf",
-            },
+            { is_oa: false, pdf_url: null },
+            { is_oa: true, pdf_url: "https://www.mdpi.com/2073-4344/15/1/22/pdf" },
           ],
         },
-        // 3. arXiv canonical DOI without direct pdf_url -> derives https://arxiv.org/pdf/<id>.pdf and marks OA
         {
           id: "https://openalex.org/W103",
           doi: "https://doi.org/10.48550/arXiv.2411.05432",
@@ -288,19 +250,13 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
           publication_year: 2024,
           open_access: { is_oa: false },
         },
-        // 4. Published journal DOI whose locations[] references an arXiv landing page without pdf_url
         {
           id: "https://openalex.org/W104",
           doi: "https://doi.org/10.1021/jacs.4c10000",
           display_name: "Journal Paper With Green OA ArXiv Preprint Location",
           publication_year: 2024,
           open_access: { is_oa: false },
-          locations: [
-            {
-              is_oa: true,
-              landing_page_url: "https://arxiv.org/abs/2408.01234v2",
-            },
-          ],
+          locations: [{ is_oa: true, landing_page_url: "https://arxiv.org/abs/2408.01234v2" }],
         },
       ],
     });
@@ -396,74 +352,47 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
     const mixedSpaced = "查阅 HMF 选择性氧化制备 DFF 的 Au-Pd/TiO2 催化剂";
     expect(extractAsciiScientificTokens(mixedSpaced)).toEqual(["HMF", "DFF", "Au-Pd/TiO2"]);
 
-    // Works identically when CJK characters are glued directly to formulas & Unicode subscripts without spaces
     const mixedGlued = "电催化CO₂RR在Cu-N4与ZnIn₂S₄/CuCo₂O₄催化剂上制备C2+产物";
-    expect(extractAsciiScientificTokens(mixedGlued)).toEqual([
-      "CO2RR",
-      "Cu-N4",
-      "ZnIn2S4/CuCo2O4",
-      "C2+",
-    ]);
-
-    // Pure CJK + year numbers without scientific ASCII letters still return empty -> skipped cleanly
+    expect(extractAsciiScientificTokens(mixedGlued)).toEqual(["CO2RR", "Cu-N4", "ZnIn2S4/CuCo2O4", "C2+"]);
     expect(extractAsciiScientificTokens("查阅 2025 年钙钛矿太阳能电池界面钝化进展")).toEqual([]);
 
-    const arxivUrl = buildArxivQueryUrl(mixedSpaced, undefined, 8, {
-      hasEnglishSibling: false,
-    });
+    const arxivUrl = buildArxivQueryUrl(mixedSpaced, undefined, 8, { hasEnglishSibling: false });
     expect(arxivUrl).toBeDefined();
     const decodedArxiv = decodeURIComponent(arxivUrl!);
     expect(decodedArxiv).toContain('all:HMF AND all:DFF AND all:"Au-Pd/TiO2"');
     expect(decodedArxiv).not.toMatch(/[\u4e00-\u9fff]/u);
 
-    const dblpUrl = buildDblpQueryUrl(mixedSpaced, undefined, 8, {
-      hasEnglishSibling: false,
-    });
+    const dblpUrl = buildDblpQueryUrl(mixedSpaced, undefined, 8, { hasEnglishSibling: false });
     expect(dblpUrl).toBeDefined();
     const decodedDblp = decodeURIComponent(dblpUrl!);
     expect(decodedDblp).toContain("q=HMF DFF Au-Pd/TiO2");
     expect(decodedDblp).not.toMatch(/[\u4e00-\u9fff]/u);
 
-    const pubmedUrl = buildPubmedEsearchUrl(mixedSpaced, {
-      perQueryLimit: 8,
-      hasEnglishSibling: false,
-    });
+    const pubmedUrl = buildPubmedEsearchUrl(mixedSpaced, { perQueryLimit: 8, hasEnglishSibling: false });
     expect(pubmedUrl).toBeDefined();
-    const pubmedParams = new URL(pubmedUrl!).searchParams;
-    expect(pubmedParams.get("term")).toBe("HMF DFF Au-Pd/TiO2");
+    expect(new URL(pubmedUrl!).searchParams.get("term")).toBe("HMF DFF Au-Pd/TiO2");
+    expect(buildEuropePmcQueryString(mixedSpaced, undefined, false)).toBe("HMF DFF Au-Pd/TiO2");
 
-    const epmcQuery = buildEuropePmcQueryString(mixedSpaced, undefined, false);
-    expect(epmcQuery).toBe("HMF DFF Au-Pd/TiO2");
-
-    // CO2RR mixed query check
     const co2rrArxiv = buildArxivQueryUrl("综述 CO2RR 电催化 Cu-N4 单原子", undefined, 6);
     expect(decodeURIComponent(co2rrArxiv!)).toContain("all:CO2RR AND all:Cu-N4");
 
-    // End-to-end single-query mixed CJK + formula lookup across English-centric sources
     const seenRequests: string[] = [];
     const mixedFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       seenRequests.push(url);
       if (url.startsWith("https://export.arxiv.org/api/query")) {
         return new Response(
-          `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
-            <entry>
-              <id>http://arxiv.org/abs/2502.01111v1</id>
-              <published>2025-02-01T00:00:00Z</published>
-              <title>Selective Oxidation of HMF to DFF over Au-Pd/TiO2 Nanocatalysts</title>
-              <summary>High DFF selectivity achieved via bimetallic Au-Pd/TiO2 synergy.</summary>
-              <author><name>H. Wang</name></author>
-            </entry>
-          </feed>`,
+          `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry>
+            <id>http://arxiv.org/abs/2502.01111v1</id><published>2025-02-01T00:00:00Z</published>
+            <title>Selective Oxidation of HMF to DFF over Au-Pd/TiO2 Nanocatalysts</title>
+            <summary>High DFF selectivity achieved via bimetallic Au-Pd/TiO2 synergy.</summary>
+            <author><name>H. Wang</name></author>
+          </entry></feed>`,
           { status: 200 },
         );
       }
-      if (url.startsWith("https://dblp.org/search/publ/api")) {
-        return Response.json({ result: { hits: { hit: [] } } });
-      }
-      if (url.includes("/esearch.fcgi")) {
-        return Response.json({ esearchresult: { idlist: [] } });
-      }
+      if (url.startsWith("https://dblp.org/search/publ/api")) return Response.json({ result: { hits: { hit: [] } } });
+      if (url.includes("/esearch.fcgi")) return Response.json({ esearchresult: { idlist: [] } });
       return Response.json({});
     });
 
@@ -505,12 +434,8 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
       return new Response("Internal Server Error", { status: 500 });
     });
 
-    // Single-source timeout resolves cleanly with status === "timeout"
     const singleTimeout = await runPublicPaperLookup(
-      {
-        query: "CO2RR electrocatalysis Cu",
-        sources: ["arxiv"],
-      },
+      { query: "CO2RR electrocatalysis Cu", sources: ["arxiv"] },
       { fetchImpl: faultFetch },
     );
     expect(singleTimeout.items).toEqual([]);
@@ -522,12 +447,8 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
       message: "请求超时",
     });
 
-    // Single-source HTTP 429 resolves cleanly with status === "rate_limited"
     const singleRateLimit = await runPublicPaperLookup(
-      {
-        query: "CO2RR electrocatalysis Cu",
-        sources: ["crossref"],
-      },
+      { query: "CO2RR electrocatalysis Cu", sources: ["crossref"] },
       { fetchImpl: faultFetch },
     );
     expect(singleRateLimit.items).toEqual([]);
@@ -555,5 +476,228 @@ describe("public-paper-lookup single-source streaming, OA PDF ranking & CJK+form
     expect(statusBySource.get("pubmed")).toBe("rate_limited");
     expect(statusBySource.get("dblp")).toBe("rate_limited");
     expect(statusBySource.get("openalex")).toBe("error");
+  });
+
+  it("folds Unicode chemical subscripts/superscripts (TiO₂ vs TiO2) and inline LaTeX scripts cleanly for cross-source deduplication", () => {
+    const asciiKey = normalizeTitleComparisonKey(
+      "Au-Pd/TiO2 Photocatalyst for 13C-Labeled CO2 Reduction over Cu2+ Sites",
+    );
+    expect(
+      normalizeTitleComparisonKey("Au-Pd/TiO₂ Photocatalyst for ¹³C-Labeled CO₂ Reduction over Cu²⁺ Sites"),
+    ).toBe(asciiKey);
+    expect(
+      normalizeTitleComparisonKey("Au-Pd/TiO$_2$ Photocatalyst for $^{13}$C-Labeled CO$_{2}$ Reduction over Cu$^{2+}$ Sites"),
+    ).toBe(asciiKey);
+
+    const epmcItems = parseEuropePmcSearchPayload({
+      resultList: {
+        result: [{
+          id: "epmc-tio2-1",
+          title: "Au-Pd/TiO₂ Photocatalyst for Selective HMF Oxidation to DFF.",
+          authorString: "Zhao LL, Wang H",
+          pubYear: "2025",
+          journalTitle: "ACS Catalysis",
+          isOpenAccess: "N",
+        }],
+      },
+    });
+    const crossrefItems = parseCrossrefWorksPayload({
+      message: {
+        items: [{
+          DOI: "10.1021/acscatal.5c00777",
+          title: ["Au-Pd/TiO2 Photocatalyst for Selective HMF Oxidation to DFF"],
+          author: [{ given: "Linlin", family: "Zhao" }, { given: "Hao", family: "Wang" }],
+          "container-title": ["ACS Catalysis"],
+          issued: { "date-parts": [[2025]] },
+          volume: "15",
+          page: "3300-3312",
+        }],
+      },
+    });
+
+    const fused = deduplicateAndFusePublicItems([...epmcItems, ...crossrefItems]);
+    expect(fused).toHaveLength(1);
+    expect(fused[0]).toMatchObject({
+      doi: "10.1021/acscatal.5c00777",
+      title: "Au-Pd/TiO₂ Photocatalyst for Selective HMF Oxidation to DFF",
+      matchedSources: ["europepmc", "crossref"],
+      isOpenAccess: false,
+      accessTier: "subscription_restricted",
+    });
+    expect(fused[0].sourceContributions?.crossref).toContain("DOI 权威题录");
+  });
+
+  it("fuses cross-year 2024 arXiv preprint and 2025 ACS Catalysis publication into one item while preserving green-OA arXiv PDF", () => {
+    const rawArxiv = parseArxivAtomXml(
+      `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry>
+        <id>http://arxiv.org/abs/2411.08888v2</id><published>2024-11-18T10:00:00Z</published>
+        <title>Bimetallic Au-Pd/TiO2 Photocatalyst for Selective HMF Oxidation to DFF</title>
+        <summary>Preprint demonstrating bimetallic Au-Pd/TiO2 photocatalysis for HMF oxidation.</summary>
+        <author><name>Linlin Zhao</name></author><author><name>Hao Wang</name></author>
+      </entry></feed>`,
+      "Au-Pd/TiO2 HMF",
+    );
+    const rawCrossref = parseCrossrefWorksPayload(
+      {
+        message: {
+          items: [
+            {
+              DOI: "10.1021/acscatal.5c00123",
+              title: ["Bimetallic Au-Pd/TiO₂ Photocatalyst for Selective HMF Oxidation to DFF"],
+              author: [
+                { given: "Linlin", family: "Zhao" },
+                { given: "Hao", family: "Wang" },
+                { given: "Mei", family: "Wu" },
+              ],
+              "container-title": ["ACS Catalysis"],
+              ISSN: ["2155-5435"],
+              issued: { "date-parts": [[2025, 2, 10]] },
+              volume: "15",
+              issue: "4",
+              page: "2100-2112",
+              "is-referenced-by-count": 29,
+            },
+          ],
+        },
+      },
+      "Au-Pd/TiO2 HMF",
+    );
+
+    for (const orderedPair of [[...rawArxiv, ...rawCrossref], [...rawCrossref, ...rawArxiv]]) {
+      const fused = deduplicateAndFusePublicItems(orderedPair);
+      expect(fused).toHaveLength(1);
+      expect(fused[0]).toMatchObject({
+        doi: "10.1021/acscatal.5c00123",
+        journal: "ACS Catalysis",
+        year: 2025,
+        volume: "15",
+        issue: "4",
+        pages: "2100-2112",
+        arxivId: "2411.08888v2",
+        openAccessPdfUrl: "https://arxiv.org/pdf/2411.08888v2",
+        isOpenAccess: true,
+        accessTier: "oa_direct_pdf",
+        oaChannelLabel: "arXiv 绿色 OA PDF",
+      });
+      expect(fused[0].isPreprint).toBeUndefined();
+      expect(fused[0].matchedSources).toEqual(expect.arrayContaining(["arxiv", "crossref"]));
+      expect(fused[0].sourceContributions?.arxiv).toContain("arXiv 开放 PDF");
+      expect(fused[0].sourceContributions?.crossref).toContain("卷期页码");
+    }
+
+    // ChemRxiv preprint (10.26434/chemrxiv-*) also upgrades cleanly to formal ACS Catalysis DOI
+    const rawChemRxiv = parseCrossrefWorksPayload({
+      message: {
+        items: [{
+          DOI: "10.26434/chemrxiv-2024-hmfdff",
+          type: "posted-content",
+          title: ["Bimetallic Au-Pd/TiO2 Photocatalyst for Selective HMF Oxidation to DFF"],
+          author: [{ given: "Linlin", family: "Zhao" }],
+          "container-title": ["ChemRxiv"],
+          issued: { "date-parts": [[2024]] },
+        }],
+      },
+    });
+    expect(deduplicateAndFusePublicItems([...rawChemRxiv, ...rawCrossref])[0]?.doi).toBe(
+      "10.1021/acscatal.5c00123",
+    );
+
+    // Negative guards: incompatible first-author surname or |Δyear| > 2 must NOT falsely merge
+    const makeJournalVariant = (doi: string, family: string, year: number) =>
+      parseCrossrefWorksPayload({
+        message: {
+          items: [
+            {
+              DOI: doi,
+              title: ["Bimetallic Au-Pd/TiO2 Photocatalyst for Selective HMF Oxidation to DFF"],
+              author: [{ given: "Alex", family }],
+              "container-title": ["ACS Catalysis"],
+              issued: { "date-parts": [[year]] },
+            },
+          ],
+        },
+      });
+    expect(
+      deduplicateAndFusePublicItems([...rawArxiv, ...makeJournalVariant("10.1021/acscatal.5c00998", "Miller", 2025)]),
+    ).toHaveLength(2);
+    expect(
+      deduplicateAndFusePublicItems([...rawArxiv, ...makeJournalVariant("10.1021/acscatal.1c00111", "Zhao", 2020)]),
+    ).toHaveLength(2);
+  });
+
+  it("classifies embargoed non-OA Europe PMC pmcid hits and paywalled papers as subscription_restricted truthfully", async () => {
+    const embargoedFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/europepmc/webservices/rest/search")) {
+        return Response.json({
+          resultList: {
+            result: [{
+              id: "40011223",
+              pmid: "40011223",
+              pmcid: "PMC11998877",
+              doi: "10.1016/j.jcat.2025.116001",
+              title: "Embargoed Bimetallic Catalyst Mechanism in Journal of Catalysis",
+              authorString: "Chen K, Rossi E",
+              journalTitle: "Journal of Catalysis",
+              pubYear: "2025",
+              isOpenAccess: "N",
+              fullTextUrlList: {
+                fullTextUrl: [{
+                  availability: "Subscription required",
+                  availabilityCode: "S",
+                  documentStyle: "pdf",
+                  url: "https://www.sciencedirect.com/science/article/pii/S002195172500111X/pdfft",
+                }],
+              },
+            }],
+          },
+        });
+      }
+      if (url.startsWith("https://api.crossref.org/works")) {
+        return Response.json({
+          message: {
+            items: [{
+              DOI: "10.1016/j.jcat.2025.116001",
+              title: ["Embargoed Bimetallic Catalyst Mechanism in Journal of Catalysis"],
+              author: [{ given: "Kaiwen", family: "Chen" }],
+              "container-title": ["Journal of Catalysis"],
+              issued: { "date-parts": [[2025]] },
+              volume: "442",
+              page: "116001",
+            }],
+          },
+        });
+      }
+      return Response.json({});
+    });
+
+    const lookupRes = await runPublicPaperLookup(
+      {
+        query: "Embargoed Bimetallic Catalyst Mechanism",
+        sources: ["europepmc", "crossref"],
+        includeFullTextSnippets: false,
+        includeVenueMetrics: false,
+      },
+      { fetchImpl: embargoedFetch },
+    );
+
+    expect(lookupRes.items).toHaveLength(1);
+    expect(lookupRes.openAccessCount).toBe(0);
+    expect(lookupRes.items[0]).toMatchObject({
+      doi: "10.1016/j.jcat.2025.116001",
+      pmcid: "PMC11998877",
+      isOpenAccess: false,
+      accessTier: "subscription_restricted",
+    });
+    expect(lookupRes.items[0].openAccessPdfUrl).toBeUndefined();
+    expect(lookupRes.items[0].oaChannelLabel).toBeUndefined();
+    expect(classifyPublicPaperAccess({ ...lookupRes.items[0], localPreviewPaperId: "local-1" })).toEqual({
+      accessTier: "local_ready",
+      oaChannelLabel: "本地已入库 PDF",
+    });
+    expect(classifyPublicPaperAccess({ ...lookupRes.items[0], isOpenAccess: true })).toEqual({
+      accessTier: "oa_landing_or_xml",
+      oaChannelLabel: "公开开放获取",
+    });
   });
 });

@@ -5,7 +5,11 @@ import {
 } from "../../shared/literature/citationFormatter";
 import { parseBibtex } from "../../shared/literature/intel/bibliographyPreprintUpgrader";
 import type { PublicLookupPaperItem } from "../../shared/literature/publicLookupTypes";
-import { buildEnhancedCitationOutput } from "./invisibleCitationEnhancer";
+import {
+  buildEnhancedCitationOutput,
+  buildEnhancedEndNoteTaggedOutput,
+  formatSingleEnhancedLookupCitation,
+} from "./invisibleCitationEnhancer";
 import type { InlineCitationPolishOptions } from "./lookupViewTypes";
 import type { PaperComparisonRow } from "./paperLookupEngine";
 
@@ -568,6 +572,148 @@ describe("buildEnhancedCitationOutput — Invisible Citation Enhancer", () => {
       expect(rawRes.latexCleanedCount).toBe(0);
       expect(rawRes.formattedText).toContain("ChemRxiv");
       expect(rawRes.formattedText).toContain("10.26434/chemrxiv-2024-combo1");
+    });
+  });
+
+  describe("formatSingleEnhancedLookupCitation — Unified Stage ① 1-Click Copy", () => {
+    it("upgrades an arXiv card to its peer-reviewed journal citation with ISO-4, LaTeX cleanup, and BibTeX -- pages", () => {
+      const arxivCard = makePoolItem({
+        id: "arxiv-2311.04567",
+        title:
+          "Machine Learning Interatomic Potentials for \\ce{Li6PS5Cl} Solid-State Electrolytes",
+        authors: ["Johannes M{\\\"u}ller", "Wei Zhang"],
+        year: 2023,
+        journal: undefined,
+        doi: undefined,
+        arxivId: "2311.04567v2",
+        url: "https://arxiv.org/abs/2311.04567v2",
+        isPreprint: true,
+      });
+
+      const publishedCounterpart = makePoolItem({
+        id: "oa-acs-energy",
+        title:
+          "Machine learning interatomic potentials for Li6PS5Cl solid-state electrolytes",
+        authors: ["Müller, Johannes", "Zhang, Wei"],
+        year: 2024,
+        journal: "ACS Energy Letters",
+        volume: "9",
+        issue: "4",
+        pages: "1234-1242",
+        doi: "10.1021/acsenergylett.4c00321",
+        arxivId: "2311.04567",
+      });
+
+      const candidatePool = [arxivCard, publishedCounterpart];
+
+      const gbtCopy = formatSingleEnhancedLookupCitation({
+        item: arxivCard,
+        style: "gbt7714",
+        index: 3,
+        options: ALL_ON,
+        candidatePool,
+      });
+      expect(gbtCopy).toContain("[3] MÜLLER J, ZHANG W.");
+      expect(gbtCopy).toContain("Li₆PS₅Cl");
+      expect(gbtCopy).toContain("ACS Energy Lett., 2024, 9(4): 1234-1242.");
+      expect(gbtCopy).toContain("DOI:10.1021/acsenergylett.4c00321.");
+      expect(gbtCopy).not.toContain("arxiv.org");
+
+      const bibCopy = formatSingleEnhancedLookupCitation({
+        item: arxivCard,
+        style: "bibtex",
+        options: ALL_ON,
+        candidatePool,
+      });
+      expect(bibCopy).toContain("{Li6PS5Cl}");
+      expect(bibCopy).toContain('M{\\"u}ller, Johannes');
+      expect(bibCopy).toContain("journal = {ACS Energy Lett.}");
+      expect(bibCopy).toContain("pages = {1234--1242}");
+      expect(bibCopy).toContain("doi = {10.1021/acsenergylett.4c00321}");
+
+      const rawCopy = formatSingleEnhancedLookupCitation({
+        item: arxivCard,
+        style: "apa",
+        options: ALL_OFF,
+        candidatePool,
+      });
+      expect(rawCopy).toContain("https://arxiv.org/abs/2311.04567v2");
+      expect(rawCopy).not.toContain("10.1021/acsenergylett.4c00321");
+    });
+  });
+
+  describe("buildEnhancedEndNoteTaggedOutput — Stage ④ EndNote (.enw) Export", () => {
+    it("exports enhanced EndNote .enw batch with preprint upgrade, ISO-4 journals, clean Unicode, and zero fabricated fields", () => {
+      expect(
+        buildEnhancedEndNoteTaggedOutput({ rows: [], options: ALL_ON }),
+      ).toBe("");
+
+      const arxivRow = makeRow({
+        paperId: "enw-arxiv-1",
+        title: "Selective \\ce{CO2} Hydrogenation over <i>in situ</i> Pt/CeO<sub>2</sub>",
+        authors: ["Johannes M{\\\"u}ller", "Åse S{\\o}rensen"],
+        year: 2023,
+        journal: "arXiv",
+        doi: "10.48550/arXiv.2310.09999",
+      });
+
+      const sparseRow = makeRow({
+        paperId: "enw-sparse-2",
+        title: "Unpublished Catalyst Screening Note",
+        authors: ["王明"],
+        year: 2025,
+        journal: undefined,
+        doi: undefined,
+        url: undefined,
+      });
+
+      const candidatePool: PublicLookupPaperItem[] = [
+        makePoolItem({
+          id: "pub-jacs-enw",
+          title: "Selective CO2 Hydrogenation over in situ Pt/CeO2",
+          authors: ["Müller, Johannes", "Sørensen, Åse"],
+          year: 2024,
+          journal: "Journal of the American Chemical Society",
+          volume: "146",
+          issue: "18",
+          pages: "12340-12349",
+          doi: "10.1021/jacs.4c08888",
+          arxivId: "2310.09999",
+        }),
+      ];
+
+      const enw = buildEnhancedEndNoteTaggedOutput({
+        rows: [arxivRow, sparseRow],
+        options: ALL_ON,
+        candidatePool,
+      });
+
+      const blocks = enw.split("\n\n");
+      expect(blocks).toHaveLength(2);
+      expect(blocks[0]).toBe(
+        [
+          "%0 Journal Article",
+          "%T Selective CO₂ Hydrogenation over in situ Pt/CeO₂",
+          "%A Müller, Johannes",
+          "%A Sørensen, Åse",
+          "%J J. Am. Chem. Soc.",
+          "%D 2024",
+          "%V 146",
+          "%N 18",
+          "%P 12340-12349",
+          "%R 10.1021/jacs.4c08888",
+          "%U https://doi.org/10.1021/jacs.4c08888",
+        ].join("\n"),
+      );
+      expect(blocks[1]).toBe(
+        [
+          "%0 Generic",
+          "%T Unpublished Catalyst Screening Note",
+          "%A 王明",
+          "%D 2025",
+        ].join("\n"),
+      );
+      expect(blocks[1]).not.toMatch(/^%(?:J|V|N|P|R|U)\b/m);
     });
   });
 });

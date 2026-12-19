@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { articleProvider } from "../src/shared/literature/articleProvider.js";
+import { foldChemicalSubSupToAscii } from "../src/shared/literature/chemicalFormulaTypography.js";
 import { parseRawBibliographyInput } from "../src/shared/literature/citationFormatter.js";
 import {
   cleanDisplayDoi,
@@ -31,6 +32,7 @@ import {
   type PublicEditorialAlert,
   type PublicFullTextSnippet,
   type PublicLookupPaperItem,
+  type PublicPaperAccessTier,
   type PublicPaperFetchPdfRequest,
   type PublicPaperFetchPdfResult,
   type PublicPaperLookupRequest,
@@ -469,8 +471,23 @@ export function stripJatsAndHtmlMarkup(raw: unknown): string {
   return decodeXmlAndHtmlEntities(stripped).replace(/\s+/g, " ").trim();
 }
 
+function foldInlineLatexChemicalScripts(text: string): string {
+  if (!text.includes("$") && !text.includes("\\") && !text.includes("_") && !text.includes("^")) {
+    return text;
+  }
+  return text
+    .replace(/\\(?:mathrm|mathit|mathbf|mathsf|text|rm|bf|it)\s*\{([^{}]*)\}/g, "$1")
+    .replace(/\$(?:[_^])\{?([0-9A-Za-z+-]+)\}?\$/g, "$1")
+    .replace(/\$([A-Za-z0-9()[\]+\-/_^{}\s]+)\$/g, (_m, inner: string) =>
+      inner.replace(/[_^]\{?([0-9A-Za-z+-]+)\}?/g, "$1"),
+    )
+    .replace(/([A-Za-z0-9)\]])[_^]\{([0-9A-Za-z+-]+)\}/g, "$1$2");
+}
+
 export function normalizeTitleComparisonKey(title: string): string {
-  return stripJatsAndHtmlMarkup(title)
+  const stripped = stripJatsAndHtmlMarkup(title);
+  const folded = foldInlineLatexChemicalScripts(foldChemicalSubSupToAscii(stripped));
+  return folded
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
@@ -1006,7 +1023,6 @@ function parseSingleOpenAlexWork(
       primaryLoc?.is_oa ||
       oaLocRecords.length > 0 ||
       openAccessPdfUrl ||
-      pmcid ||
       arxivId,
   );
   const isPreprint =
@@ -1942,7 +1958,7 @@ export function parseSemanticScholarSearchPayload(
     const openAccessPdfUrl =
       cleanHttpsUrl(oaPdfObj?.url) ??
       (arxivId ? `https://arxiv.org/pdf/${arxivId}` : undefined);
-    const isOpenAccess = Boolean(entry.isOpenAccess || openAccessPdfUrl || pmcid || arxivId);
+    const isOpenAccess = Boolean(entry.isOpenAccess || openAccessPdfUrl || arxivId);
     const isPreprint =
       Boolean(arxivId && !doi) ||
       Boolean(journal && /^(?:arxiv|biorxiv|medrxiv|chemrxiv)\b/i.test(journal));
@@ -3082,13 +3098,144 @@ function chooseRicherAuthorList(a: readonly string[], b: readonly string[]): str
   return b.join("").length > a.join("").length ? [...b] : [...a];
 }
 
+const PREPRINT_VENUE_NAME_RE =
+  /^(?:arxiv|chemrxiv|biorxiv|medrxiv|corr|research\s*square|preprints(?:\.org)?|ssrn|authorea|hal|osf\s*preprints?)\b/i;
+
+function isPreprintVenueName(journal?: string): boolean {
+  if (!journal || !journal.trim()) return false;
+  return PREPRINT_VENUE_NAME_RE.test(journal.trim());
+}
+
+function isPreprintCanonicalDoi(doi?: string): boolean {
+  if (!doi) return false;
+  const clean = cleanDisplayDoi(doi);
+  if (!clean) return false;
+  return (
+    isArxivCanonicalDoi(clean) ||
+    /^10\.26434\/chemrxiv/i.test(clean) ||
+    /^10\.1101\/(?:\d{4}\.\d{2}\.\d{2}\.\d+|\d{5,8})(?:v\d+)?$/i.test(clean) ||
+    /^10\.21203\/rs\./i.test(clean) ||
+    /^10\.20944\/preprints/i.test(clean) ||
+    /^10\.2139\/ssrn\./i.test(clean)
+  );
+}
+
+function hasFormalPublishedJournalMetadata(item: {
+  readonly doi?: string;
+  readonly journal?: string;
+}): boolean {
+  return (
+    Boolean(item.doi && !isPreprintCanonicalDoi(item.doi)) &&
+    Boolean(item.journal && !isPreprintVenueName(item.journal))
+  );
+}
+
+function isPreprintCandidateItem(item: PublicLookupPaperItem): boolean {
+  if (hasFormalPublishedJournalMetadata(item) && !item.isPreprint) {
+    return false;
+  }
+  return Boolean(
+    item.isPreprint ||
+      isPreprintCanonicalDoi(item.doi) ||
+      isPreprintVenueName(item.journal) ||
+      (item.arxivId && !hasFormalPublishedJournalMetadata(item)),
+  );
+}
+
+function normalizeAuthorTokenFold(raw: string): string {
+  return raw
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ø/gi, "o")
+    .replace(/ß/g, "ss")
+    .toLowerCase();
+}
+
+function extractAuthorSurnameInfo(rawAuthor: string): {
+  surnames: Set<string>;
+  orderedTokens: string[];
+} {
+  const cleaned = stripJatsAndHtmlMarkup(rawAuthor)
+    .replace(/\s+\d{3,4}$/, "")
+    .replace(/,?\s*\b(?:jr\.?|sr\.?|ii|iii|iv)\b\.?$/i, "")
+    .trim();
+  const surnames = new Set<string>();
+  if (!cleaned) return { surnames, orderedTokens: [] };
+
+  const addCandidate = (token: string) => {
+    const folded = normalizeAuthorTokenFold(token).replace(/^[^a-z\u4e00-\u9fff]+|[^a-z\u4e00-\u9fff-]+$/g, "");
+    if (!folded) return;
+    if (folded.length >= 2 || /[\u4e00-\u9fff]/u.test(folded)) {
+      surnames.add(folded);
+      if (folded.includes("-")) {
+        const tail = folded.split("-").filter(Boolean).pop();
+        if (tail && tail.length >= 2) surnames.add(tail);
+      }
+    }
+  };
+
+  if (cleaned.includes(",")) {
+    const beforeComma = cleaned.split(",")[0]?.trim() ?? "";
+    const familyTokens = beforeComma.match(/[\p{L}-]+/gu) ?? [];
+    if (familyTokens.length > 0) {
+      addCandidate(familyTokens.join("-"));
+      addCandidate(familyTokens[familyTokens.length - 1]!);
+    }
+    const allTokens = (cleaned.match(/[\p{L}-]+/gu) ?? []).map(normalizeAuthorTokenFold).filter(Boolean);
+    return { surnames, orderedTokens: allTokens };
+  }
+
+  const rawTokens = cleaned.split(/\s+/).filter(Boolean);
+  const wordTokens = cleaned.match(/[\p{L}-]+/gu) ?? [];
+  const orderedTokens = wordTokens.map(normalizeAuthorTokenFold).filter(Boolean);
+  if (wordTokens.length === 0) return { surnames, orderedTokens };
+
+  const lastWord = wordTokens[wordTokens.length - 1]!;
+  const lastRaw = rawTokens[rawTokens.length - 1]?.replace(/\./g, "") ?? "";
+  const firstRaw = rawTokens[0]?.replace(/\./g, "") ?? "";
+  const lastLooksLikeInitials =
+    wordTokens.length >= 2 &&
+    /^[A-Z]{1,3}$/.test(lastRaw) &&
+    /^[A-Z][a-z]{1,}$/.test(firstRaw);
+
+  if (lastLooksLikeInitials) {
+    addCandidate(wordTokens[0]!);
+  } else {
+    addCandidate(lastWord);
+  }
+
+  return { surnames, orderedTokens };
+}
+
+function areFirstAuthorsCompatible(
+  authorsA: readonly string[],
+  authorsB: readonly string[],
+): boolean {
+  if (authorsA.length === 0 || authorsB.length === 0) return true;
+  const infoA = extractAuthorSurnameInfo(authorsA[0]!);
+  const infoB = extractAuthorSurnameInfo(authorsB[0]!);
+  if (infoA.surnames.size === 0 || infoB.surnames.size === 0) return true;
+  for (const s of infoA.surnames) {
+    if (infoB.surnames.has(s)) return true;
+  }
+  if (
+    infoA.orderedTokens.length === 2 &&
+    infoB.orderedTokens.length === 2 &&
+    infoA.orderedTokens[0] === infoB.orderedTokens[1] &&
+    infoA.orderedTokens[1] === infoB.orderedTokens[0]
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function choosePreferredDoi(a?: string, b?: string): string | undefined {
   const cleanA = cleanDisplayDoi(a) || undefined;
   const cleanB = cleanDisplayDoi(b) || undefined;
   if (!cleanA) return cleanB;
   if (!cleanB) return cleanA;
-  if (isArxivCanonicalDoi(cleanA) && !isArxivCanonicalDoi(cleanB)) return cleanB;
-  if (!isArxivCanonicalDoi(cleanA) && isArxivCanonicalDoi(cleanB)) return cleanA;
+  if (isPreprintCanonicalDoi(cleanA) && !isPreprintCanonicalDoi(cleanB)) return cleanB;
+  if (!isPreprintCanonicalDoi(cleanA) && isPreprintCanonicalDoi(cleanB)) return cleanA;
   return cleanA;
 }
 
@@ -3097,10 +3244,213 @@ function choosePreferredJournal(a?: string, b?: string): string | undefined {
   const jb = b?.trim() ?? "";
   if (!ja) return jb || undefined;
   if (!jb) return ja || undefined;
-  const isPreprintVenue = (v: string) => /^(?:arxiv|biorxiv|medrxiv|chemrxiv|preprints?)\b/i.test(v);
-  if (isPreprintVenue(ja) && !isPreprintVenue(jb)) return jb;
-  if (!isPreprintVenue(ja) && isPreprintVenue(jb)) return ja;
+  if (isPreprintVenueName(ja) && !isPreprintVenueName(jb)) return jb;
+  if (!isPreprintVenueName(ja) && isPreprintVenueName(jb)) return ja;
+  const looksLikeRawJournalRef = (v: string) =>
+    /\b(?:19|20)\d{2}\b.*\d/.test(v) && /[,;()]/.test(v);
+  if (looksLikeRawJournalRef(ja) && !looksLikeRawJournalRef(jb)) return jb;
+  if (!looksLikeRawJournalRef(ja) && looksLikeRawJournalRef(jb)) return ja;
   return jb.length > ja.length ? jb : ja;
+}
+
+function choosePreferredArxivId(a?: string, b?: string): string | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  if (baseArxivId(a) === baseArxivId(b)) {
+    const verA = /v(\d+)$/i.exec(a)?.[1];
+    const verB = /v(\d+)$/i.exec(b)?.[1];
+    if (!verA && verB) return b;
+    if (verA && !verB) return a;
+    if (verA && verB) return Number(verB) > Number(verA) ? b : a;
+  }
+  return a;
+}
+
+function choosePreferredOpenAccessPdfUrl(
+  existingUrl: string | undefined,
+  incomingUrl: string | undefined,
+  hasPublishedJournal: boolean,
+): string | undefined {
+  if (!existingUrl) return incomingUrl;
+  if (!incomingUrl) return existingUrl;
+  if (hasPublishedJournal) {
+    const existingIsArxiv = Boolean(extractArxivIdFromUrl(existingUrl));
+    const incomingIsArxiv = Boolean(extractArxivIdFromUrl(incomingUrl));
+    if (existingIsArxiv && !incomingIsArxiv) return incomingUrl;
+    if (!existingIsArxiv && incomingIsArxiv) return existingUrl;
+  }
+  return existingUrl;
+}
+
+function deriveSingleSourceContributions(
+  item: PublicLookupPaperItem,
+  source: PublicAcademicSourceID,
+): string[] {
+  const contribs: string[] = [];
+  const hasFormalDoi = Boolean(item.doi && !isPreprintCanonicalDoi(item.doi));
+  if (hasFormalDoi) {
+    contribs.push("DOI 权威题录");
+  } else if (item.isPreprint || isPreprintCanonicalDoi(item.doi) || source === "arxiv") {
+    contribs.push("预印本题录");
+  } else {
+    contribs.push("题录元数据");
+  }
+
+  if (item.volume || item.issue || item.pages) {
+    contribs.push("卷期页码");
+  }
+  if (item.pmcid || item.pmid) {
+    contribs.push("PMCID/PMID 索引");
+  }
+  if (item.openAccessPdfUrl || item.arxivId) {
+    const isArxivPdf =
+      source === "arxiv" ||
+      Boolean(item.openAccessPdfUrl && extractArxivIdFromUrl(item.openAccessPdfUrl)) ||
+      (!item.openAccessPdfUrl && Boolean(item.arxivId));
+    contribs.push(isArxivPdf ? "arXiv 开放 PDF" : "开放 PDF 直链");
+  }
+  if (item.fullTextSnippets.some((s) => s.source === "europepmc-xml")) {
+    contribs.push("全文 XML 片段");
+  } else if (item.fullTextSnippets.some((s) => s.source === "pubmed-abstract")) {
+    contribs.push("结构化摘要");
+  } else if (item.abstract) {
+    contribs.push("摘要");
+  }
+  if (item.citationCount !== undefined) {
+    contribs.push("被引频次");
+  }
+  if (item.referencedOpenAlexIds && item.referencedOpenAlexIds.length > 0) {
+    contribs.push("参考文献图谱");
+  }
+  if (item.venueMetrics) {
+    contribs.push("期刊统计指标");
+  }
+  if (item.isRetracted || (item.editorialAlerts && item.editorialAlerts.length > 0)) {
+    contribs.push("撤稿/勘误预警");
+  }
+  return contribs;
+}
+
+function buildOrMergeSourceContributions(
+  existing: PublicLookupPaperItem,
+  incoming?: PublicLookupPaperItem,
+): Partial<Record<PublicAcademicSourceID, readonly string[]>> {
+  const merged: Partial<Record<PublicAcademicSourceID, string[]>> = {};
+
+  const absorb = (item: PublicLookupPaperItem) => {
+    if (item.sourceContributions) {
+      for (const src of item.matchedSources) {
+        const list = item.sourceContributions[src] ?? deriveSingleSourceContributions(item, src);
+        const bucket = merged[src] ?? [];
+        for (const entry of list) {
+          if (!bucket.includes(entry)) bucket.push(entry);
+        }
+        merged[src] = bucket;
+      }
+    } else {
+      for (const src of item.matchedSources) {
+        const list = deriveSingleSourceContributions(item, src);
+        const bucket = merged[src] ?? [];
+        for (const entry of list) {
+          if (!bucket.includes(entry)) bucket.push(entry);
+        }
+        merged[src] = bucket;
+      }
+    }
+  };
+
+  absorb(existing);
+  if (incoming) absorb(incoming);
+  return merged;
+}
+
+export function classifyPublicPaperAccess(item: PublicLookupPaperItem): {
+  accessTier: PublicPaperAccessTier;
+  oaChannelLabel?: string;
+} {
+  const hasLocalPdf = Boolean(item.localPreviewPaperId || item.localPdfPath);
+  const pdfUrl = item.openAccessPdfUrl?.trim() ?? "";
+  const hasArxivPdf =
+    Boolean(item.arxivId) || Boolean(pdfUrl && extractArxivIdFromUrl(pdfUrl));
+  const hasPmcPdf =
+    Boolean(pdfUrl) &&
+    /(?:europepmc\.org|ncbi\.nlm\.nih\.gov\/pmc|ebi\.ac\.uk)/i.test(pdfUrl);
+  const hasPreprintServerPdf =
+    Boolean(pdfUrl) && /(?:chemrxiv\.org|biorxiv\.org|medrxiv\.org)/i.test(pdfUrl);
+  const hasFormalJournal = hasFormalPublishedJournalMetadata(item) && !item.isPreprint;
+  const hasXmlSnippets = item.fullTextSnippets.some((s) => s.source === "europepmc-xml");
+
+  let underlyingOaLabel: string | undefined;
+  if (pdfUrl || item.arxivId) {
+    if (hasArxivPdf && (!pdfUrl || Boolean(extractArxivIdFromUrl(pdfUrl)))) {
+      underlyingOaLabel = hasFormalJournal ? "arXiv 绿色 OA PDF" : "arXiv 预印本 PDF";
+    } else if (hasPmcPdf) {
+      underlyingOaLabel = "PMC 开放全文 PDF";
+    } else if (hasPreprintServerPdf || item.isPreprint) {
+      underlyingOaLabel = "预印本开放 PDF";
+    } else {
+      underlyingOaLabel = "出版社开放 PDF";
+    }
+  } else if (item.isOpenAccess || hasXmlSnippets) {
+    underlyingOaLabel = hasXmlSnippets ? "Europe PMC 全文 XML" : "公开开放获取";
+  }
+
+  if (hasLocalPdf) {
+    return {
+      accessTier: "local_ready",
+      oaChannelLabel: underlyingOaLabel ?? "本地已入库 PDF",
+    };
+  }
+  if (pdfUrl || item.arxivId) {
+    return {
+      accessTier: "oa_direct_pdf",
+      oaChannelLabel: underlyingOaLabel ?? "公开全文 OA",
+    };
+  }
+  if (item.isOpenAccess || hasXmlSnippets) {
+    return {
+      accessTier: "oa_landing_or_xml",
+      oaChannelLabel: underlyingOaLabel ?? "公开开放获取",
+    };
+  }
+  return {
+    accessTier: "subscription_restricted",
+  };
+}
+
+function finalizePublicItemProvenanceAndAccess(
+  item: PublicLookupPaperItem,
+): PublicLookupPaperItem {
+  const baseContribs = buildOrMergeSourceContributions(item);
+  const updatedContribs: Partial<Record<PublicAcademicSourceID, readonly string[]>> = {
+    ...baseContribs,
+  };
+  if (
+    item.fullTextSnippets.some((s) => s.source === "europepmc-xml") &&
+    item.matchedSources.includes("europepmc")
+  ) {
+    const prev = [...(updatedContribs.europepmc ?? [])];
+    if (!prev.includes("全文 XML 片段")) prev.push("全文 XML 片段");
+    updatedContribs.europepmc = prev;
+  }
+  if (item.venueMetrics && item.matchedSources.includes("openalex")) {
+    const prev = [...(updatedContribs.openalex ?? [])];
+    if (!prev.includes("期刊统计指标")) prev.push("期刊统计指标");
+    updatedContribs.openalex = prev;
+  }
+
+  const { accessTier, oaChannelLabel } = classifyPublicPaperAccess(item);
+  const next: PublicLookupPaperItem = {
+    ...item,
+    accessTier,
+    ...(Object.keys(updatedContribs).length > 0 ? { sourceContributions: updatedContribs } : {}),
+    ...(oaChannelLabel ? { oaChannelLabel } : {}),
+  };
+  if (!oaChannelLabel && "oaChannelLabel" in next) {
+    const { oaChannelLabel: _removed, ...withoutLabel } = next;
+    return withoutLabel;
+  }
+  return next;
 }
 
 const UNICODE_SCRIPT_CHAR_RE = /[\u00b2\u00b3\u00b9\u02e3\u1d62\u2070-\u2099]/u;
@@ -3148,20 +3498,31 @@ function fuseTwoPaperItems(
   existing: PublicLookupPaperItem,
   incoming: PublicLookupPaperItem,
 ): PublicLookupPaperItem {
+  const existingIsFormal =
+    hasFormalPublishedJournalMetadata(existing) && !existing.isPreprint;
+  const incomingIsFormal =
+    hasFormalPublishedJournalMetadata(incoming) && !incoming.isPreprint;
+  const preferIncomingBiblio = incomingIsFormal && !existingIsFormal;
+  const primaryBiblio = preferIncomingBiblio ? incoming : existing;
+  const secondaryBiblio = preferIncomingBiblio ? existing : incoming;
+
   const doi = choosePreferredDoi(existing.doi, incoming.doi);
   const title = choosePreferredTitle(existing.title, incoming.title);
   const authors = chooseRicherAuthorList(existing.authors, incoming.authors);
-  const year = existing.year ?? incoming.year;
-  const journal = choosePreferredJournal(existing.journal, incoming.journal);
-  const issn = existing.issn ?? incoming.issn;
-  const volume = existing.volume ?? incoming.volume;
-  const issue = existing.issue ?? incoming.issue;
-  const pages = existing.pages ?? incoming.pages;
+  const year = primaryBiblio.year ?? secondaryBiblio.year;
+  const journal =
+    preferIncomingBiblio && incoming.journal && !isPreprintVenueName(incoming.journal)
+      ? choosePreferredJournal(incoming.journal, existing.journal)
+      : choosePreferredJournal(existing.journal, incoming.journal);
+  const issn = primaryBiblio.issn ?? secondaryBiblio.issn;
+  const volume = primaryBiblio.volume ?? secondaryBiblio.volume;
+  const issue = primaryBiblio.issue ?? secondaryBiblio.issue;
+  const pages = primaryBiblio.pages ?? secondaryBiblio.pages;
   const pmcid = existing.pmcid ?? incoming.pmcid;
   const pmid = existing.pmid ?? incoming.pmid;
-  const arxivId = existing.arxivId ?? incoming.arxivId;
+  const arxivId = choosePreferredArxivId(existing.arxivId, incoming.arxivId);
   const openAlexId = existing.openAlexId ?? incoming.openAlexId;
-  const venueMetrics = existing.venueMetrics ?? incoming.venueMetrics;
+  const venueMetrics = primaryBiblio.venueMetrics ?? secondaryBiblio.venueMetrics;
 
   const isRetracted = existing.isRetracted || incoming.isRetracted ? true : undefined;
   const editorialAlerts = mergeEditorialAlerts(existing.editorialAlerts, incoming.editorialAlerts);
@@ -3178,14 +3539,17 @@ function fuseTwoPaperItems(
     }
   }
 
-  const openAccessPdfUrl = existing.openAccessPdfUrl ?? incoming.openAccessPdfUrl;
+  const hasPublishedJournal = hasFormalPublishedJournalMetadata({ doi, journal });
+  const openAccessPdfUrl =
+    choosePreferredOpenAccessPdfUrl(
+      existing.openAccessPdfUrl,
+      incoming.openAccessPdfUrl,
+      hasPublishedJournal,
+    ) ?? (arxivId ? `https://arxiv.org/pdf/${arxivId}` : undefined);
   const isOpenAccess = Boolean(
-    existing.isOpenAccess || incoming.isOpenAccess || openAccessPdfUrl || pmcid || arxivId,
+    existing.isOpenAccess || incoming.isOpenAccess || openAccessPdfUrl || arxivId,
   );
 
-  const hasPublishedJournal =
-    Boolean(doi && !isArxivCanonicalDoi(doi)) &&
-    Boolean(journal && !/^(?:arxiv|biorxiv|medrxiv|chemrxiv)\b/i.test(journal));
   const isPreprint = hasPublishedJournal
     ? undefined
     : existing.isPreprint || incoming.isPreprint
@@ -3213,7 +3577,9 @@ function fuseTwoPaperItems(
     if (!matchedQueries.includes(q)) matchedQueries.push(q);
   }
 
-  const url = doi ? `https://doi.org/${doi}` : (existing.url ?? incoming.url);
+  const sourceContributions = buildOrMergeSourceContributions(existing, incoming);
+
+  const url = doi ? `https://doi.org/${doi}` : (primaryBiblio.url ?? secondaryBiblio.url);
   const id = doi
     ? `doi:${normalizeDoi(doi)}`
     : pmcid
@@ -3222,7 +3588,7 @@ function fuseTwoPaperItems(
         ? `arxiv:${arxivId.replace(/v\d+$/i, "").toLowerCase()}`
         : existing.id;
 
-  return {
+  return finalizePublicItemProvenanceAndAccess({
     id,
     title,
     authors,
@@ -3240,6 +3606,7 @@ function fuseTwoPaperItems(
     ...(url ? { url } : {}),
     ...(openAccessPdfUrl ? { openAccessPdfUrl } : {}),
     isOpenAccess,
+    ...(Object.keys(sourceContributions).length > 0 ? { sourceContributions } : {}),
     ...(isPreprint ? { isPreprint: true } : {}),
     ...(isRetracted ? { isRetracted: true } : {}),
     ...(editorialAlerts.length > 0 ? { editorialAlerts } : {}),
@@ -3257,13 +3624,46 @@ function fuseTwoPaperItems(
     ...(existing.localPdfPath || incoming.localPdfPath
       ? { localPdfPath: existing.localPdfPath ?? incoming.localPdfPath }
       : {}),
-  };
+  });
+}
+
+function canFuseByNormalizedTitle(
+  existing: PublicLookupPaperItem,
+  incoming: PublicLookupPaperItem,
+  normTitle: string,
+): boolean {
+  const existingDoi = normalizeDoi(existing.doi);
+  const incomingDoi = normalizeDoi(incoming.doi);
+
+  if (
+    existing.year !== undefined &&
+    incoming.year !== undefined &&
+    Math.abs(existing.year - incoming.year) > 2
+  ) {
+    return false;
+  }
+
+  if (!areFirstAuthorsCompatible(existing.authors, incoming.authors)) {
+    return false;
+  }
+
+  if (!existingDoi || !incomingDoi || existingDoi === incomingDoi) {
+    return normTitle.length >= 4;
+  }
+
+  const bridgesPreprint =
+    isPreprintCandidateItem(existing) ||
+    isPreprintCandidateItem(incoming) ||
+    isPreprintCanonicalDoi(existingDoi) ||
+    isPreprintCanonicalDoi(incomingDoi);
+
+  return bridgesPreprint && normTitle.length >= 20;
 }
 
 /**
  * Deduplicates and fuses items across all public sources and queries by normalized DOI (primary key),
- * base arXiv ID, and normalized NFKC alphanumeric title (secondary key when DOI is absent on one side
- * or matches / upgrades an arXiv canonical DOI).
+ * base arXiv ID, PMCID/PMID, and normalized chemical-script-folded NFKC alphanumeric title
+ * (including cross-year preprint <-> formal peer-reviewed journal fusion within |Δyear| <= 2).
  */
 export function deduplicateAndFusePublicItems(
   rawItems: readonly PublicLookupPaperItem[],
@@ -3271,7 +3671,9 @@ export function deduplicateAndFusePublicItems(
   const clusters: PublicLookupPaperItem[] = [];
   const byDoi = new Map<string, number>();
   const byArxiv = new Map<string, number>();
-  const byTitle = new Map<string, number>();
+  const byPmcid = new Map<string, number>();
+  const byPmid = new Map<string, number>();
+  const byTitle = new Map<string, number[]>();
 
   const registerClusterKeys = (item: PublicLookupPaperItem, index: number) => {
     const normDoi = normalizeDoi(item.doi);
@@ -3282,39 +3684,68 @@ export function deduplicateAndFusePublicItems(
     if (bArxiv && !byArxiv.has(bArxiv)) {
       byArxiv.set(bArxiv, index);
     }
+    const pmcid = normalizePmcidValue(item.pmcid);
+    if (pmcid && !byPmcid.has(pmcid)) {
+      byPmcid.set(pmcid, index);
+    }
+    const pmid = normalizePmidValue(item.pmid);
+    if (pmid && !byPmid.has(pmid)) {
+      byPmid.set(pmid, index);
+    }
     const normTitle = normalizeTitleComparisonKey(item.title);
-    if (normTitle.length >= 4 && !byTitle.has(normTitle)) {
-      byTitle.set(normTitle, index);
+    if (normTitle.length >= 4) {
+      const list = byTitle.get(normTitle);
+      if (!list) {
+        byTitle.set(normTitle, [index]);
+      } else if (!list.includes(index)) {
+        list.push(index);
+      }
     }
   };
 
-  for (const incoming of rawItems) {
+  for (const rawIncoming of rawItems) {
+    const incoming = finalizePublicItemProvenanceAndAccess(rawIncoming);
     const normDoi = normalizeDoi(incoming.doi);
     const bArxiv = baseArxivId(incoming.arxivId ?? arxivIdFromDoi(incoming.doi));
+    const pmcid = normalizePmcidValue(incoming.pmcid);
+    const pmid = normalizePmidValue(incoming.pmid);
     const normTitle = normalizeTitleComparisonKey(incoming.title);
+
+    const canShareSecondaryId = (candidateIdx: number): boolean => {
+      const existing = clusters[candidateIdx]!;
+      const existingDoi = normalizeDoi(existing.doi);
+      return (
+        !existingDoi ||
+        !normDoi ||
+        existingDoi === normDoi ||
+        isPreprintCanonicalDoi(existingDoi) ||
+        isPreprintCanonicalDoi(normDoi) ||
+        isPreprintCandidateItem(existing) ||
+        isPreprintCandidateItem(incoming)
+      );
+    };
 
     let matchIdx: number | undefined;
     if (normDoi && byDoi.has(normDoi)) {
       matchIdx = byDoi.get(normDoi);
     } else if (bArxiv && byArxiv.has(bArxiv)) {
       matchIdx = byArxiv.get(bArxiv);
+    } else if (pmcid && byPmcid.has(pmcid) && canShareSecondaryId(byPmcid.get(pmcid)!)) {
+      matchIdx = byPmcid.get(pmcid);
+    } else if (pmid && byPmid.has(pmid) && canShareSecondaryId(byPmid.get(pmid)!)) {
+      matchIdx = byPmid.get(pmid);
     } else if (normTitle.length >= 4 && byTitle.has(normTitle)) {
-      const candidateIdx = byTitle.get(normTitle)!;
-      const existing = clusters[candidateIdx];
-      const existingDoi = normalizeDoi(existing.doi);
-      if (
-        !existingDoi ||
-        !normDoi ||
-        existingDoi === normDoi ||
-        isArxivCanonicalDoi(existingDoi) ||
-        isArxivCanonicalDoi(normDoi)
-      ) {
-        matchIdx = candidateIdx;
+      for (const candidateIdx of byTitle.get(normTitle)!) {
+        const existing = clusters[candidateIdx]!;
+        if (canFuseByNormalizedTitle(existing, incoming, normTitle)) {
+          matchIdx = candidateIdx;
+          break;
+        }
       }
     }
 
     if (matchIdx !== undefined) {
-      const merged = fuseTwoPaperItems(clusters[matchIdx], incoming);
+      const merged = fuseTwoPaperItems(clusters[matchIdx]!, incoming);
       clusters[matchIdx] = merged;
       registerClusterKeys(merged, matchIdx);
     } else {
@@ -3324,7 +3755,7 @@ export function deduplicateAndFusePublicItems(
     }
   }
 
-  return clusters;
+  return clusters.map(finalizePublicItemProvenanceAndAccess);
 }
 
 export function scorePublicLookupPaper(
@@ -3404,7 +3835,7 @@ function attachLocalLibraryLinks(
   const localRecords = context.localRecords ?? [];
   const libraryPapers = (context.library?.papers ?? []) as PreviewPaperWithMeta[];
   if (localRecords.length === 0 && libraryPapers.length === 0) {
-    return [...items];
+    return items.map(finalizePublicItemProvenanceAndAccess);
   }
 
   const libraryIdSet = new Set(libraryPapers.map((p) => p.id));
@@ -3461,12 +3892,14 @@ function attachLocalLibraryLinks(
       }
     }
 
-    if (!localPreviewPaperId && !localPdfPath) return item;
-    return {
+    if (!localPreviewPaperId && !localPdfPath) {
+      return finalizePublicItemProvenanceAndAccess(item);
+    }
+    return finalizePublicItemProvenanceAndAccess({
       ...item,
       ...(localPreviewPaperId ? { localPreviewPaperId } : {}),
       ...(localPdfPath ? { localPdfPath } : {}),
-    };
+    });
   });
 }
 

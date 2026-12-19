@@ -1182,4 +1182,238 @@ describe("Direction 1: PDF / SI Native Table Grid Reconstruction & Chemical OCSR
       expect(neighborByName.get("3-Methoxybenzoic acid")?.casNumber).toBeUndefined();
     });
   });
+
+  describe("Multi-row split unit headers (Temp. / (°C)) & room-temperature / catalysis metrics", () => {
+    it("merges 2-line split unit continuation sub-rows cleanly into headers in positioned PDF tables without emitting a bogus Row 1, and parses r.t. / rt / room temp. / ambient", () => {
+      const items: PdfPositionedTextAtom[] = [
+        {
+          str: "Table 1. Catalytic aerobic oxidation of HMF to DFF",
+          x: 44,
+          y: 720,
+        },
+        // Main header row (Row 0)
+        { str: "Entry", x: 44, y: 694 },
+        { str: "Catalyst", x: 96, y: 694 },
+        { str: "Loading", x: 176, y: 694 },
+        { str: "Solvent", x: 246, y: 694 },
+        { str: "Temp.", x: 316, y: 694 },
+        { str: "Time", x: 380, y: 694 },
+        { str: "Conv.", x: 440, y: 694 },
+        { str: "Yield", x: 500, y: 694 },
+        { str: "TOF", x: 560, y: 694 },
+
+        // Split unit sub-row (Row 1) — empty in Entry/Catalyst/Solvent, unit-only in numeric columns
+        { str: "(mol %)", x: 176, y: 680 },
+        { str: "(°C)", x: 318, y: 680 },
+        { str: "(h)", x: 382, y: 680 },
+        { str: "(%)", x: 442, y: 680 },
+        { str: "(%)", x: 502, y: 680 },
+        { str: "(h⁻¹)", x: 562, y: 680 },
+
+        // Data rows covering r.t., rt, room temp., ambient, and numeric temperature
+        { str: "1", x: 44, y: 658 },
+        { str: "Au-Pd/TiO2", x: 96, y: 658 },
+        { str: "1.5", x: 178, y: 658 },
+        { str: "MeCN", x: 246, y: 658 },
+        { str: "r.t.", x: 318, y: 658 },
+        { str: "6", x: 382, y: 658 },
+        { str: "68", x: 442, y: 658 },
+        { str: "64", x: 502, y: 658 },
+        { str: "42", x: 562, y: 658 },
+
+        { str: "2", x: 44, y: 636 },
+        { str: "CuBr2", x: 96, y: 636 },
+        { str: "5.0", x: 178, y: 636 },
+        { str: "DMF", x: 246, y: 636 },
+        { str: "rt", x: 318, y: 636 },
+        { str: "12", x: 382, y: 636 },
+        { str: "54", x: 442, y: 636 },
+        { str: "49", x: 502, y: 636 },
+        { str: "8.2", x: 562, y: 636 },
+
+        { str: "3", x: 44, y: 614 },
+        { str: "TEMPO", x: 96, y: 614 },
+        { str: "2.0", x: 178, y: 614 },
+        { str: "H2O", x: 246, y: 614 },
+        { str: "room temp.", x: 316, y: 614 },
+        { str: "8", x: 382, y: 614 },
+        { str: "82", x: 442, y: 614 },
+        { str: "79", x: 502, y: 614 },
+        { str: "19.8", x: 562, y: 614 },
+
+        { str: "4", x: 44, y: 592 },
+        { str: "MnO2", x: 96, y: 592 },
+        { str: "10", x: 178, y: 592 },
+        { str: "Toluene", x: 246, y: 592 },
+        { str: "ambient", x: 316, y: 592 },
+        { str: "10", x: 382, y: 592 },
+        { str: "75", x: 442, y: 592 },
+        { str: "71", x: 502, y: 592 },
+        { str: "7.1", x: 562, y: 592 },
+
+        { str: "5", x: 44, y: 570 },
+        { str: "Au-Pd/TiO2", x: 96, y: 570 },
+        { str: "1.5", x: 178, y: 570 },
+        { str: "MeCN", x: 246, y: 570 },
+        { str: "80", x: 318, y: 570 },
+        { str: "4", x: 382, y: 570 },
+        { str: "99", x: 442, y: 570 },
+        { str: "96.5", x: 502, y: 570 },
+        { str: "161", x: 562, y: 570 },
+      ];
+
+      const tables = reconstructTablesFromPositionedItems({
+        paperId: "split-unit-header-pdf",
+        paperTitle: "Split Unit Header Catalysis Study",
+        pageNumber: 3,
+        items,
+      });
+
+      expect(tables).toHaveLength(1);
+      const table = tables[0]!;
+      expect(table.headers).toEqual([
+        "Entry",
+        "Catalyst",
+        "Loading (mol %)",
+        "Solvent",
+        "Temp. (°C)",
+        "Time (h)",
+        "Conv. (%)",
+        "Yield (%)",
+        "TOF (h⁻¹)",
+      ]);
+
+      // Unit row is merged into headers — NEVER emitted as a spurious Row 1 in rows or csvText
+      expect(table.rows).toHaveLength(5);
+      expect(table.rows[0]?.[0]).toBe("1");
+      const csvLines = table.csvText.split("\n");
+      expect(csvLines).toHaveLength(6);
+      expect(csvLines[0]).toBe(
+        "Entry,Catalyst,Loading (mol %),Solvent,Temp. (°C),Time (h),Conv. (%),Yield (%),TOF (h⁻¹)",
+      );
+      expect(csvLines[1]).toBe("1,Au-Pd/TiO2,1.5,MeCN,r.t.,6,68,64,42");
+
+      // Reaction entries map Yield (%) rather than Conv. (%), and populate temperatureRaw + temperatureC: 25 for r.t./rt/room temp./ambient
+      expect(table.reactionEntries).toHaveLength(5);
+      expect(table.reactionEntries[0]).toMatchObject({
+        entryLabel: "1",
+        catalyst: "Au-Pd/TiO2",
+        solvent: "MeCN",
+        temperatureRaw: "r.t.",
+        temperatureC: 25,
+        timeRaw: "6 h",
+        timeHours: 6,
+        yieldPercent: 64,
+      });
+      expect(table.reactionEntries[1]).toMatchObject({
+        entryLabel: "2",
+        temperatureRaw: "rt",
+        temperatureC: 25,
+        yieldPercent: 49,
+      });
+      expect(table.reactionEntries[2]).toMatchObject({
+        entryLabel: "3",
+        temperatureRaw: "room temp.",
+        temperatureC: 25,
+        yieldPercent: 79,
+      });
+      expect(table.reactionEntries[3]).toMatchObject({
+        entryLabel: "4",
+        temperatureRaw: "ambient",
+        temperatureC: 25,
+        yieldPercent: 71,
+      });
+      expect(table.reactionEntries[4]).toMatchObject({
+        entryLabel: "5",
+        temperatureRaw: "80 °C",
+        temperatureC: 80,
+        timeRaw: "4 h",
+        timeHours: 4,
+        yieldPercent: 96.5,
+      });
+    });
+
+    it("merges 2-line split unit headers in plain-text multi-space, pipe, and JATS/HTML tables (including single-unit sub-rows and Kelvin/minute units)", () => {
+      // 1. Multi-space aligned plain text with split unit sub-row
+      const alignedSplit = reconstructTablesFromPlainText({
+        paperTitle: "Multi-Space Split Unit Header",
+        pageNumber: 2,
+        text: [
+          "Table 2. Hydrogenation of furfural to furfuryl alcohol",
+          "Entry   Catalyst   Solvent   Temp.   Time    Conv.   Yield",
+          "                             (K)     (min)   (%)     (%)",
+          "1       Pd/C       EtOH      353.15  30      98      95",
+          "2       Pt/C       iPrOH     rt      45      94      91",
+        ].join("\n"),
+      });
+
+      expect(alignedSplit).toHaveLength(1);
+      expect(alignedSplit[0]!.headers).toEqual([
+        "Entry",
+        "Catalyst",
+        "Solvent",
+        "Temp. (K)",
+        "Time (min)",
+        "Conv. (%)",
+        "Yield (%)",
+      ]);
+      expect(alignedSplit[0]!.rows).toHaveLength(2);
+      expect(alignedSplit[0]!.reactionEntries[0]).toMatchObject({
+        entryLabel: "1",
+        catalyst: "Pd/C",
+        solvent: "EtOH",
+        temperatureRaw: "353.15 K",
+        temperatureC: 80,
+        timeRaw: "30 min",
+        timeHours: 0.5,
+        yieldPercent: 95,
+      });
+      expect(alignedSplit[0]!.reactionEntries[1]).toMatchObject({
+        entryLabel: "2",
+        temperatureRaw: "rt",
+        temperatureC: 25,
+        timeHours: 0.75,
+        yieldPercent: 91,
+      });
+
+      // 2. Pipe table with split unit sub-row + composite Conditions room-temp fallback
+      const pipeSplit = reconstructTablesFromPlainText({
+        paperTitle: "Pipe Split Unit Header",
+        text: [
+          "Table S3. Oxidation of benzyl alcohol to benzaldehyde",
+          "| Entry | Catalyst | Conditions | Temp. | Yield |",
+          "|       |          |            | (°C)  | (%)   |",
+          "| --- | --- | --- | --- | --- |",
+          "| 1 | TEMPO | MeCN, r.t., 3 h |  | 93 |",
+          "| 2 | CuCl2 | DMF, 2 h | ambient | 87 |",
+        ].join("\n"),
+      });
+
+      expect(pipeSplit).toHaveLength(1);
+      expect(pipeSplit[0]!.headers).toEqual([
+        "Entry",
+        "Catalyst",
+        "Conditions",
+        "Temp. (°C)",
+        "Yield (%)",
+      ]);
+      expect(pipeSplit[0]!.rows).toHaveLength(2);
+      expect(pipeSplit[0]!.reactionEntries[0]).toMatchObject({
+        entryLabel: "1",
+        solvent: "MeCN",
+        temperatureRaw: "r.t.",
+        temperatureC: 25,
+        timeHours: 3,
+        yieldPercent: 93,
+      });
+      expect(pipeSplit[0]!.reactionEntries[1]).toMatchObject({
+        entryLabel: "2",
+        solvent: "DMF",
+        temperatureRaw: "ambient",
+        temperatureC: 25,
+        timeHours: 2,
+        yieldPercent: 87,
+      });
+    });
+  });
 });

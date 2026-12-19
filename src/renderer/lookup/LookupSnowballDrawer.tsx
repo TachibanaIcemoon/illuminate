@@ -9,7 +9,9 @@ import {
   EditorialAlertBadge,
   VenueMetricsBadge,
   buildSafeExternalPaperUrl,
+  renderScientificText,
 } from "./lookupViewTypes";
+import { PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS } from "./paperLookupEngine";
 
 export interface LookupSnowballDrawerProps {
   readonly scrub: (text: string) => string;
@@ -25,29 +27,56 @@ export interface LookupSnowballDrawerProps {
   readonly onSendToKnowledgeNetwork: () => void;
   readonly onMergeDiscoveredPaper: (item: PublicLookupPaperItem) => void;
   readonly onFetchPublicPdfAndRead: (item: PublicLookupPaperItem) => void;
+  readonly onOpenInLiterature?: (doiOrTitle: string) => void;
+}
+
+function triggerOpenInLiterature(
+  doiOrTitle: string,
+  onOpenInLiterature?: (doiOrTitle: string) => void,
+): void {
+  if (onOpenInLiterature) {
+    onOpenInLiterature(doiOrTitle);
+    return;
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("illuminate:literature-navigate", {
+        detail: { tab: "search", query: doiOrTitle, autoSearch: true },
+      }),
+    );
+    window.dispatchEvent(
+      new CustomEvent("illuminate:skill-route-navigate", {
+        detail: { skillId: "literature" },
+      }),
+    );
+  }
 }
 
 interface SnowballNodeCardProps {
   readonly node: PublicSnowballNode;
   readonly scrub: (text: string) => string;
   readonly connectionBadgeText?: string;
-  readonly showOpenAccessBadge?: boolean;
   readonly isFetchingPdf: boolean;
   readonly onMergeDiscoveredPaper: (item: PublicLookupPaperItem) => void;
   readonly onFetchPublicPdfAndRead: (item: PublicLookupPaperItem) => void;
+  readonly onOpenInLiterature?: (doiOrTitle: string) => void;
 }
 
 function SnowballNodeCard({
   node,
   scrub,
   connectionBadgeText,
-  showOpenAccessBadge = false,
   isFetchingPdf,
   onMergeDiscoveredPaper,
   onFetchPublicPdfAndRead,
+  onOpenInLiterature,
 }: SnowballNodeCardProps) {
   const { item } = node;
   const safeExternalUrl = buildSafeExternalPaperUrl(item);
+  const resolvedLocalId = item.localPreviewPaperId;
+  const isGenuineOa = Boolean(
+    item.isOpenAccess || item.openAccessPdfUrl || item.arxivId,
+  );
   const authorSummary =
     item.authors.length > 0
       ? scrub(item.authors.slice(0, 3).join(", "))
@@ -55,21 +84,57 @@ function SnowballNodeCard({
 
   return (
     <div className="paper-lookup-snowball-item">
-      <div className="paper-lookup-hit-title-group">
-        <strong>{scrub(item.title)}</strong>
-        {connectionBadgeText && (
-          <span className="paper-lookup-badge paper-lookup-badge--page">
-            {connectionBadgeText}
-          </span>
-        )}
-        {showOpenAccessBadge && item.isOpenAccess && (
-          <span className="paper-lookup-badge paper-lookup-badge--oa">OA</span>
-        )}
-        <EditorialAlertBadge
-          isRetracted={item.isRetracted}
-          editorialAlerts={item.editorialAlerts}
-        />
-        <VenueMetricsBadge venueMetrics={item.venueMetrics} />
+      <div className="paper-lookup-hit-top">
+        <div className="paper-lookup-hit-title-group">
+          <strong>{renderScientificText(scrub(item.title))}</strong>
+          {connectionBadgeText && (
+            <span className="paper-lookup-badge paper-lookup-badge--page">
+              {connectionBadgeText}
+            </span>
+          )}
+          {resolvedLocalId && (
+            <span className="paper-lookup-badge paper-lookup-badge--doi">
+              已在本地资料库
+            </span>
+          )}
+          {isGenuineOa && (
+            <span className="paper-lookup-badge paper-lookup-badge--oa">
+              {item.oaChannelLabel && item.oaChannelLabel !== "本地已入库 PDF"
+                ? scrub(item.oaChannelLabel)
+                : "公开全文 OA"}
+            </span>
+          )}
+          {!resolvedLocalId && !isGenuineOa && (
+            <span
+              className="paper-lookup-badge"
+              data-testid="paper-access-restricted"
+              title="公开学术库标记该论文为非开放获取（闭源/订阅期），可通过高校订阅权限或官方 DOI 页访问"
+            >
+              订阅受限（非 OA）
+            </span>
+          )}
+          <EditorialAlertBadge
+            isRetracted={item.isRetracted}
+            editorialAlerts={item.editorialAlerts}
+          />
+          <VenueMetricsBadge venueMetrics={item.venueMetrics} />
+          {item.matchedSources.map((src) => {
+            const label = PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS[src] ?? src;
+            const contribs = item.sourceContributions?.[src];
+            const tip = contribs?.length
+              ? `${label} 贡献：${contribs.join("、")}`
+              : `命中数据源：${label}`;
+            return (
+              <span
+                key={src}
+                className="paper-lookup-badge paper-lookup-badge--source"
+                title={scrub(tip)}
+              >
+                {label}
+              </span>
+            );
+          })}
+        </div>
       </div>
 
       <div className="paper-lookup-web-meta-line">
@@ -90,6 +155,22 @@ function SnowballNodeCard({
           <Icon name="grid" size={12} />
           <span>并入当前结果与对比集</span>
         </button>
+        {!isGenuineOa && (
+          <button
+            type="button"
+            data-testid="paper-lookup-open-literature"
+            className="paper-lookup-action-btn"
+            onClick={() =>
+              triggerOpenInLiterature(
+                item.doi || item.title,
+                onOpenInLiterature,
+              )
+            }
+          >
+            <Icon name="library" size={12} />
+            <span>订阅获取 (/literature)</span>
+          </button>
+        )}
         <button
           type="button"
           className="paper-lookup-action-btn"
@@ -123,10 +204,10 @@ interface SnowballColumnProps {
   readonly nodes: readonly PublicSnowballNode[];
   readonly scrub: (text: string) => string;
   readonly fetchingPdfIds: Readonly<Record<string, boolean>>;
-  readonly showOpenAccessBadge?: boolean;
   readonly formatConnectionBadge?: (node: PublicSnowballNode) => string;
   readonly onMergeDiscoveredPaper: (item: PublicLookupPaperItem) => void;
   readonly onFetchPublicPdfAndRead: (item: PublicLookupPaperItem) => void;
+  readonly onOpenInLiterature?: (doiOrTitle: string) => void;
 }
 
 function SnowballColumn({
@@ -137,10 +218,10 @@ function SnowballColumn({
   nodes,
   scrub,
   fetchingPdfIds,
-  showOpenAccessBadge = false,
   formatConnectionBadge,
   onMergeDiscoveredPaper,
   onFetchPublicPdfAndRead,
+  onOpenInLiterature,
 }: SnowballColumnProps) {
   return (
     <div className="paper-lookup-snowball-col">
@@ -161,10 +242,10 @@ function SnowballColumn({
             node={node}
             scrub={scrub}
             connectionBadgeText={formatConnectionBadge?.(node)}
-            showOpenAccessBadge={showOpenAccessBadge}
             isFetchingPdf={Boolean(fetchingPdfIds[node.item.id])}
             onMergeDiscoveredPaper={onMergeDiscoveredPaper}
             onFetchPublicPdfAndRead={onFetchPublicPdfAndRead}
+            onOpenInLiterature={onOpenInLiterature}
           />
         ))
       )}
@@ -186,6 +267,7 @@ export function LookupSnowballDrawer({
   onSendToKnowledgeNetwork,
   onMergeDiscoveredPaper,
   onFetchPublicPdfAndRead,
+  onOpenInLiterature,
 }: LookupSnowballDrawerProps) {
   const seedTitleTooltip =
     snowballSeedTitles.length > 0
@@ -286,11 +368,10 @@ export function LookupSnowballDrawer({
                     nodes={snowballResponse.coCitedFoundations}
                     scrub={scrub}
                     fetchingPdfIds={fetchingPdfIds}
-                    formatConnectionBadge={(n) =>
-                      `关联 ${n.connectionCount} 篇种子`
-                    }
+                    formatConnectionBadge={(n) => `关联 ${n.connectionCount} 篇种子`}
                     onMergeDiscoveredPaper={onMergeDiscoveredPaper}
                     onFetchPublicPdfAndRead={onFetchPublicPdfAndRead}
+                    onOpenInLiterature={onOpenInLiterature}
                   />
                   <SnowballColumn
                     keyPrefix="cociting"
@@ -300,11 +381,10 @@ export function LookupSnowballDrawer({
                     nodes={snowballResponse.coCitingFrontiers}
                     scrub={scrub}
                     fetchingPdfIds={fetchingPdfIds}
-                    formatConnectionBadge={(n) =>
-                      `共引 ${n.connectionCount} 篇种子`
-                    }
+                    formatConnectionBadge={(n) => `共引 ${n.connectionCount} 篇种子`}
                     onMergeDiscoveredPaper={onMergeDiscoveredPaper}
                     onFetchPublicPdfAndRead={onFetchPublicPdfAndRead}
+                    onOpenInLiterature={onOpenInLiterature}
                   />
                 </>
               )}
@@ -317,9 +397,9 @@ export function LookupSnowballDrawer({
                 nodes={snowballResponse.references}
                 scrub={scrub}
                 fetchingPdfIds={fetchingPdfIds}
-                showOpenAccessBadge
                 onMergeDiscoveredPaper={onMergeDiscoveredPaper}
                 onFetchPublicPdfAndRead={onFetchPublicPdfAndRead}
+                onOpenInLiterature={onOpenInLiterature}
               />
 
               <SnowballColumn
@@ -330,9 +410,9 @@ export function LookupSnowballDrawer({
                 nodes={snowballResponse.citations}
                 scrub={scrub}
                 fetchingPdfIds={fetchingPdfIds}
-                showOpenAccessBadge
                 onMergeDiscoveredPaper={onMergeDiscoveredPaper}
                 onFetchPublicPdfAndRead={onFetchPublicPdfAndRead}
+                onOpenInLiterature={onOpenInLiterature}
               />
             </div>
           ) : null}

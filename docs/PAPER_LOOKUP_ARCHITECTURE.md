@@ -24,7 +24,7 @@ Illuminate 的 **论文查阅台（`/lookup`）与 PDF 智能分屏精读（`/pr
 
 **多路检索融合与合法 OA PDF 五级获取漏斗：**
 
-- **多角度查询扩展与跨源融合（`runPublicPaperLookup`）**：单次查阅最多执行 `4` 条大小写/NFKC 去重检索式（用户原始问题 + 确定性中英学术术语扩展或 AI 检索词规划），经 `Promise.allSettled` 隔离单源超时或 `429` 限流，通过 `deduplicateAndFusePublicItems` 按规范化 DOI、`arXiv` 基座号、`PMCID`/`PMID` 与标题相似度融合多源字段，输出完整 `PublicSourceTraceEntry[]` 检索审计轨迹（兼容 PRISMA 检索报告导出）。
+- **多角度查询扩展、跨年预印本合并与化学式归一化去重（`runPublicPaperLookup` / `progressivePublicLookup.ts`）**：单次查阅最多执行 `4` 条大小写/NFKC 去重检索式（用户原始问题 + 确定性中英学术术语扩展或 AI 检索词规划），经 `Promise.allSettled` 隔离单源超时或 `429` 限流；`deduplicateAndFusePublicItems` 与前端渐进流式池共享 Unicode/LaTeX 化学式上下标折叠（`TiO₂` ↔ `TiO2`）及跨年预印本（`arXiv` / `ChemRxiv` / `bioRxiv` / `medRxiv`）↔ 正式发表期刊智能合并（`|Δyear| <= 2` + 第一作者姓氏校验，保留正式期刊 DOI/卷期页码与预印本合法 OA PDF 链接），如实输出四级访问状态（`accessTier`）、OA 具体渠道（`oaChannelLabel`）、分数据源字段贡献（`sourceContributions`）与完整 `PublicSourceTraceEntry[]` 检索审计轨迹（兼容 PRISMA 检索报告与 `GB/T 7714` / `ACS` / `APA` / `BibTeX` / `RIS` / `EndNote .enw` / `CSL-JSON` 导出）。
 - **双向引文滚雪球追踪（`runPublicPaperSnowball`）**：支持 `1–8` 篇种子文献同时向前溯源（`references`）与向后追踪（`citations`），优先使用 `OpenAlex` 批量图谱并辅以 `OpenCitations COCI` 与 `Crossref` `message.reference` 容错回退；当种子文献 `>= 2` 篇时自动识别**共被引基石文献（`coCitedFoundations`）**与**共施引前沿进展（`coCitingFrontiers`）**。
 - **零任意外链的五级受控 OA PDF 拉取（`fetchPublicPaperPdf`）**：严禁直接请求未经校验的不可信第三方 URL，严格按以下五级验证顺序获取全文 PDF，校验 `%PDF-` 文件头、`%%EOF` 文件尾、64 MB 体积上限与 `realpath` 目录边界，并通过 **DOI + SHA-256 内容哈希** 实现 `Preview` 文献库零重复入库：
   1. `arXiv` 官方预印本通道（`arxivId` / `10.48550/arxiv.*`）；

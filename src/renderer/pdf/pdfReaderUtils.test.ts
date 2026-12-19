@@ -17,6 +17,7 @@ import {
   convertPdfQuadPointsToViewportRects,
   detectAcademicSectionsFromPages,
   enqueuePendingPdfSelectionAction,
+  findBestAnchorTextItemMatch,
   findPdfTextMatches,
   findPdfTextItemMatches,
   normalizeRotation,
@@ -179,6 +180,164 @@ describe("PDF text search helpers", () => {
     expect(findPdfTextItemMatches(["Cafe\u0301"], "café")[0]?.segments).toEqual([
       { itemIndex: 0, startOffset: 0, endOffset: 5 },
     ]);
+  });
+
+  it("matches split chemical subscript/superscript spans with exact DOM item offsets", () => {
+    const textItems = ["Oxidation over Au-Pd/TiO", "2", " with H", "2", "O", "2"];
+
+    const tio2Matches = findPdfTextItemMatches(textItems, "TiO2");
+    expect(tio2Matches).toHaveLength(1);
+    expect(tio2Matches[0]?.segments).toEqual([
+      { itemIndex: 0, startOffset: 21, endOffset: 24 },
+      { itemIndex: 1, startOffset: 0, endOffset: 1 },
+    ]);
+    expect(
+      tio2Matches[0]?.segments
+        .map((seg) => textItems[seg.itemIndex].slice(seg.startOffset, seg.endOffset))
+        .join(""),
+    ).toBe("TiO2");
+
+    const unicodeTio2Matches = findPdfTextItemMatches(textItems, "TiO₂");
+    expect(unicodeTio2Matches).toHaveLength(1);
+    expect(unicodeTio2Matches[0]?.segments).toEqual([
+      { itemIndex: 0, startOffset: 21, endOffset: 24 },
+      { itemIndex: 1, startOffset: 0, endOffset: 1 },
+    ]);
+
+    const h2o2Matches = findPdfTextItemMatches(textItems, "H2O2");
+    expect(h2o2Matches).toHaveLength(1);
+    expect(h2o2Matches[0]?.segments).toEqual([
+      { itemIndex: 2, startOffset: 6, endOffset: 7 },
+      { itemIndex: 3, startOffset: 0, endOffset: 1 },
+      { itemIndex: 4, startOffset: 0, endOffset: 1 },
+      { itemIndex: 5, startOffset: 0, endOffset: 1 },
+    ]);
+
+    // Also matches complex split formulas/isotopes without false-matching unrelated prose boundaries
+    expect(
+      findPdfTextItemMatches([" Heterojunction ZnIn", "2", "S", "4", " and Fe", "3", "O", "4"], "ZnIn2S4")[0]
+        ?.segments,
+    ).toEqual([
+      { itemIndex: 0, startOffset: 16, endOffset: 20 },
+      { itemIndex: 1, startOffset: 0, endOffset: 1 },
+      { itemIndex: 2, startOffset: 0, endOffset: 1 },
+      { itemIndex: 3, startOffset: 0, endOffset: 1 },
+    ]);
+    expect(
+      findPdfTextItemMatches(["Recorded ", "13", "C NMR in CDCl", "3"], "13C NMR")[0]?.segments,
+    ).toEqual([
+      { itemIndex: 1, startOffset: 0, endOffset: 2 },
+      { itemIndex: 2, startOffset: 0, endOffset: 5 },
+    ]);
+    expect(findPdfTextItemMatches(["the ratio", "2", " is high"], "TiO2")).toEqual([]);
+    expect(findPdfTextItemMatches(["can", "do"], "and")).toEqual([]);
+  });
+
+  it("heals end-of-item and soft hyphen line wraps while preserving compound hyphens", () => {
+    const wrappedItems = ["Selective photocata-", "lytic conversion of HMF"];
+    const matches = findPdfTextItemMatches(wrappedItems, "photocatalytic conversion");
+
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.segments).toEqual([
+      { itemIndex: 0, startOffset: 10, endOffset: 20 },
+      { itemIndex: 1, startOffset: 0, endOffset: 16 },
+    ]);
+    expect(wrappedItems[0].slice(10, 20)).toBe("photocata-");
+    expect(wrappedItems[1].slice(0, 16)).toBe("lytic conversion");
+
+    // Soft hyphen (\u00ad) wrap
+    const softWrapped = ["Bimetallic electrocata\u00ad", "lytic activity"];
+    expect(findPdfTextItemMatches(softWrapped, "electrocatalytic")[0]?.segments).toEqual([
+      { itemIndex: 0, startOffset: 11, endOffset: 23 },
+      { itemIndex: 1, startOffset: 0, endOffset: 5 },
+    ]);
+
+    // Compound hyphen before uppercase element stays intact
+    expect(findPdfTextItemMatches(["Bimetallic Au-", "Pd catalyst"], "Au-Pd")[0]?.segments).toEqual([
+      { itemIndex: 0, startOffset: 11, endOffset: 14 },
+      { itemIndex: 1, startOffset: 0, endOffset: 2 },
+    ]);
+  });
+
+  it("matches split chemical formulas and line-wrapped hyphens in full-document findPdfTextMatches", () => {
+    const pageTexts = [
+      "Oxidation over Au-Pd/TiO 2 with H 2 O 2 under mild conditions",
+      "Selective photocata-\nlytic conversion of HMF while the ratio 2 stays constant",
+    ];
+
+    expect(findPdfTextMatches(pageTexts, "TiO2")).toEqual([
+      { pageNumber: 1, start: 21, length: 5 },
+    ]);
+    expect(findPdfTextMatches(pageTexts, "TiO₂")).toEqual([
+      { pageNumber: 1, start: 21, length: 5 },
+    ]);
+    expect(findPdfTextMatches(pageTexts, "H2O2")).toEqual([
+      { pageNumber: 1, start: 32, length: 7 },
+    ]);
+    expect(findPdfTextMatches(pageTexts, "photocatalytic conversion")).toEqual([
+      { pageNumber: 2, start: 10, length: 27 },
+    ]);
+  });
+
+  it("recovers exact DOM segments via findBestAnchorTextItemMatch when head or tail of a 60+ char anchor has mutated symbols", () => {
+    const textItems = [
+      "Fig. 2a demonstrates selective photocata-",
+      "lytic oxidation of HMF over Au-Pd/TiO",
+      "2",
+      " achieving 98.4% FDCA yield.",
+    ];
+
+    // Mutated symbol cluster at the head of a ~70-char bilingual anchor snippet
+    const mutatedHeadAnchor =
+      "◈§∆ Fig-2(α) selective photocatalytic oxidation of HMF over Au-Pd/TiO2";
+    const headRecovered = findBestAnchorTextItemMatch(textItems, mutatedHeadAnchor);
+    expect(headRecovered).toHaveLength(1);
+    expect(headRecovered[0]?.segments).toEqual([
+      { itemIndex: 0, startOffset: 31, endOffset: 41 },
+      { itemIndex: 1, startOffset: 0, endOffset: 22 },
+    ]);
+    expect(textItems[0].slice(31, 41)).toBe("photocata-");
+    expect(textItems[1].slice(0, 22)).toBe("lytic oxidation of HMF");
+
+    // Mutated math/glyph cluster at the tail of a >60-char bilingual anchor snippet
+    const mutatedTailAnchor =
+      "demonstrates selective photocatalytic oxidation of HMF over Au-Pd/TiO2 (η ≈ 98.4% ± 0.3‰ ⊗∑)";
+    const tailRecovered = findBestAnchorTextItemMatch(textItems, mutatedTailAnchor);
+    expect(tailRecovered).toHaveLength(1);
+    expect(tailRecovered[0]?.segments[0]).toEqual({
+      itemIndex: 0,
+      startOffset: 8,
+      endOffset: 41,
+    });
+    expect(textItems[0].slice(8, 41)).toBe("demonstrates selective photocata-");
+
+    // Mutated symbols at BOTH head and tail, recovered by clean middle 40-char clause
+    const bothEndsMutatedAnchor =
+      "◈αβγ demonstrates selective aerobic oxidation of biomass derivatives over ∑∏∆Ω";
+    const proseItems = [
+      "Table 1 demonstrates selective aerobic oxidation of biomass derivatives over supported catalysts.",
+    ];
+    const middleRecovered = findBestAnchorTextItemMatch(
+      proseItems,
+      bothEndsMutatedAnchor,
+    );
+    expect(middleRecovered).toHaveLength(1);
+    const middleSlice = proseItems[0].slice(
+      middleRecovered[0]!.segments[0].startOffset,
+      middleRecovered[0]!.segments[0].endOffset,
+    );
+    expect(middleSlice).toBe("aerobic oxidation of biomass");
+
+    // Mutated symbols in head, center, and tail, recovered by sliding/longest 4+ word plain prose clause
+    const multiMutatedAnchor =
+      "◈αβγ (ΔG‡ ≈ 14.2) — ∑∏Ω demonstrates selective aerobic oxidation of biomass — (η ≈ 98.4‰ ⊗)";
+    const clauseRecovered = findBestAnchorTextItemMatch(proseItems, multiMutatedAnchor);
+    expect(clauseRecovered).toHaveLength(1);
+    const clauseSlice = proseItems[0].slice(
+      clauseRecovered[0]!.segments[0].startOffset,
+      clauseRecovered[0]!.segments[0].endOffset,
+    );
+    expect(clauseSlice).toContain("selective aerobic oxidation");
   });
 });
 

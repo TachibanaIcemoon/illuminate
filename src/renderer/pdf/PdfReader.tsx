@@ -21,9 +21,12 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { PDFHighlight } from "../../shared/ipc";
+import { isApplicationBrand } from "../../shared/legacy-format";
 import type { PdfPositionedTextAtom } from "../../shared/literature/advancedLookupContracts";
 import {
   ILLUMINATE_PDF_JUMP_EVENT,
+  dispatchPaperLookupNavigate,
+  dispatchPdfJumpToPage,
   dispatchPdfSelectionAction,
   type PdfJumpToPageDetail,
   type PdfSelectionLookupAction,
@@ -47,6 +50,7 @@ import {
   convertPdfQuadPointsToViewportRects,
   detectAcademicSectionsFromPages,
   enqueuePendingPdfSelectionAction,
+  findBestAnchorTextItemMatch,
   findPdfTextItemMatches,
   findPdfTextMatches,
   normalizeBookmarkPageIndexes,
@@ -135,7 +139,19 @@ export interface PdfReaderProps {
   initialPageOverride?: number;
   /** Primary pane paper ID when rendered inside the secondary split pane. */
   primarySplitPaperId?: string;
+  /**
+   * Optional 1-based controlled page number synced from the primary pane when
+   * `isSecondarySplitPane` is true and synchronized split paging is active.
+   */
+  controlledPageNumber?: number;
+  /** Optional monotonic revision paired with `controlledPageNumber`. */
+  controlledPageRevision?: number;
+  /** Reports secondary split pane page state back to the primary split host. */
+  onSecondaryPageStateChange?: (pageNumber: number, pageCount: number) => void;
 }
+
+const SI_REFERENCE_PATTERN =
+  /\b(?:Fig(?:ure)?\.?|Table|Scheme|Text|Section)\s*S[-–]?\d+[a-z]?\b/i;
 
 const isTextItem = (item: unknown): item is { str: string; hasEOL?: boolean } =>
   typeof item === "object" &&
@@ -363,6 +379,9 @@ export function PdfReader({
   isSecondarySplitPane = false,
   initialPageOverride,
   primarySplitPaperId,
+  controlledPageNumber,
+  controlledPageRevision,
+  onSecondaryPageStateChange,
 }: PdfReaderProps) {
   const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>("loading");
@@ -508,9 +527,28 @@ export function PdfReader({
     );
   }, [companionChoices, defaultSplitTarget, isSecondarySplitPane, splitTargetId]);
 
+  const isSamePaperSplit = activeSplitChoice?.id === SAME_PAPER_SPLIT_ID;
+  const resolvedTargetPaper = activeSplitChoice?.paper ?? paper;
+  const splitTargetKey = activeSplitChoice
+    ? `split-${paper.id}-${activeSplitChoice.id}`
+    : `split-${paper.id}-same`;
+
+  const [syncedPdfSelection, setSyncedPdfSelection] = useState<{
+    readonly text: string;
+    readonly yRatio?: number;
+    readonly revision: number;
+  } | null>(null);
+  const [syncSplitPaging, setSyncSplitPaging] = useState<boolean>(false);
+  const [controlledSecondaryState, setControlledSecondaryState] = useState<{
+    readonly pageNumber: number;
+    readonly revision: number;
+  } | null>(null);
+
   const sectionRef = useRef<HTMLElement | null>(null);
   const initialPageOverrideRef = useRef(initialPageOverride);
   initialPageOverrideRef.current = initialPageOverride;
+  const controlledPageNumberRef = useRef(controlledPageNumber);
+  controlledPageNumberRef.current = controlledPageNumber;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
@@ -530,6 +568,14 @@ export function PdfReader({
     pageNumber: number;
     searchQuery?: string;
   } | null>(null);
+  const activeAnchorRequestRef = useRef<{
+    readonly paperId: string;
+    readonly pageNumber: number;
+    readonly query: string;
+    readonly pdfYTopRatio?: number;
+  } | null>(null);
+  const [anchorTriggerRevision, setAnchorTriggerRevision] = useState(0);
+  const siJumpTimerRef = useRef<number | undefined>(undefined);
   const selectionFrameRef = useRef(0);
   const lastReportedPageRef = useRef<string | null>(null);
 
@@ -617,26 +663,38 @@ export function PdfReader({
     splitOpen,
   ]);
 
+  useEffect(() => {
+    setSyncedPdfSelection(null);
+  }, [pageNumber, paper.id]);
+
+  useEffect(() => {
+    return () => {
+      if (siJumpTimerRef.current !== undefined) {
+        window.clearTimeout(siJumpTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleHighlightAnchor = useCallback(
-    (snippet: string) => {
+    (snippet: string, options?: { readonly pdfYTopRatio?: number }) => {
       const trimmed = snippet.trim();
       if (!trimmed) {
         return;
       }
+      activeAnchorRequestRef.current = {
+        paperId: paper.id,
+        pageNumber,
+        query: trimmed,
+        pdfYTopRatio: options?.pdfYTopRatio,
+      };
+      setAnchorTriggerRevision((value) => value + 1);
       if (searchQuery.trim() === trimmed) {
         const matchOnCurrentPage = searchMatches.findIndex(
           (match) => match.pageNumber === pageNumber,
         );
-        if (matchOnCurrentPage >= 0) {
-          setCurrentMatchIndex(matchOnCurrentPage);
-        }
+        setCurrentMatchIndex(matchOnCurrentPage >= 0 ? matchOnCurrentPage : -1);
         return;
       }
-      pendingExternalJumpRef.current = {
-        paperId: paper.id,
-        pageNumber,
-        searchQuery: trimmed,
-      };
       setSearchQuery(trimmed);
     },
     [pageNumber, paper.id, searchMatches, searchQuery],
@@ -713,6 +771,9 @@ export function PdfReader({
       }
 
       const incomingQuery = detail.searchQuery?.trim() ?? "";
+      if (incomingQuery) {
+        activeAnchorRequestRef.current = null;
+      }
       if (!pdfDocument) {
         pendingExternalJumpRef.current = {
           paperId: paper.id,
@@ -780,6 +841,10 @@ export function PdfReader({
       pendingExternalJumpRef.current = null;
     }
 
+    if (activeAnchorRequestRef.current?.paperId !== paper.id) {
+      activeAnchorRequestRef.current = null;
+    }
+
     setPageTexts([]);
     setIndexStatus("idle");
     setIndexedPages(0);
@@ -820,7 +885,13 @@ export function PdfReader({
           pendingExternalJumpRef.current?.paperId === paper.id
             ? pendingExternalJumpRef.current
             : null;
-        const overrideStart = initialPageOverrideRef.current;
+        const controlledStart =
+          isSecondarySplitPane &&
+          typeof controlledPageNumberRef.current === "number" &&
+          Number.isFinite(controlledPageNumberRef.current)
+            ? controlledPageNumberRef.current
+            : undefined;
+        const overrideStart = controlledStart ?? initialPageOverrideRef.current;
         const restoredPage = clampPageNumber(
           activeExternalJump?.pageNumber ??
             reloadRequest?.pageNumber ??
@@ -910,7 +981,11 @@ export function PdfReader({
   }, [pageNumber]);
 
   useEffect(() => {
-    if (!pdfDocument || isSecondarySplitPane) {
+    if (!pdfDocument) {
+      return;
+    }
+    if (isSecondarySplitPane) {
+      onSecondaryPageStateChange?.(pageNumber, pdfDocument.numPages);
       return;
     }
 
@@ -921,7 +996,139 @@ export function PdfReader({
 
     lastReportedPageRef.current = reportKey;
     onPageChange?.(pageNumber - 1, pdfDocument.numPages);
-  }, [isSecondarySplitPane, onPageChange, pageNumber, paper.id, pdfDocument]);
+  }, [
+    isSecondarySplitPane,
+    onPageChange,
+    onSecondaryPageStateChange,
+    pageNumber,
+    paper.id,
+    pdfDocument,
+  ]);
+
+  useEffect(() => {
+    if (
+      !isSecondarySplitPane ||
+      typeof controlledPageNumber !== "number" ||
+      !Number.isFinite(controlledPageNumber)
+    ) {
+      return;
+    }
+    changePage(controlledPageNumber);
+  }, [
+    changePage,
+    controlledPageNumber,
+    controlledPageRevision,
+    isSecondarySplitPane,
+  ]);
+
+  const secondaryPageTrackerRef = useRef<{
+    pageNumber: number;
+    pageCount: number;
+  }>({
+    pageNumber: 1,
+    pageCount: 1,
+  });
+
+  const handleSecondaryPageStateChange = useCallback(
+    (secPageNumber: number, secPageCount: number) => {
+      secondaryPageTrackerRef.current = {
+        pageNumber: secPageNumber,
+        pageCount: Math.max(1, secPageCount),
+      };
+    },
+    [],
+  );
+
+  const prevPrimaryPagingRef = useRef<{
+    paperId: string;
+    pageNumber: number;
+    splitTargetKey: string;
+    splitOpen: boolean;
+    isPdfSplitMode: boolean;
+  }>({
+    paperId: paper.id,
+    pageNumber,
+    splitTargetKey,
+    splitOpen,
+    isPdfSplitMode: activeSmartSplitMode === null,
+  });
+
+  useEffect(() => {
+    if (isSecondarySplitPane) {
+      return;
+    }
+    const isPdfSplitMode = activeSmartSplitMode === null;
+    const prev = prevPrimaryPagingRef.current;
+    const targetChanged =
+      prev.paperId !== paper.id ||
+      prev.splitTargetKey !== splitTargetKey ||
+      (!prev.splitOpen && splitOpen) ||
+      (!prev.isPdfSplitMode && isPdfSplitMode);
+
+    prevPrimaryPagingRef.current = {
+      paperId: paper.id,
+      pageNumber,
+      splitTargetKey,
+      splitOpen,
+      isPdfSplitMode,
+    };
+
+    if (targetChanged) {
+      const seededCount = Math.max(
+        1,
+        isSamePaperSplit ? pageCount || 1 : resolvedTargetPaper.pageCount || 1,
+      );
+      const seededPage = isSamePaperSplit
+        ? Math.min(seededCount, pageNumber + 1)
+        : clampPageNumber(
+            (resolvedTargetPaper.lastPage ?? 0) + 1,
+            seededCount,
+          );
+      secondaryPageTrackerRef.current = {
+        pageNumber: seededPage,
+        pageCount: seededCount,
+      };
+      setControlledSecondaryState(null);
+      return;
+    }
+
+    const delta = pageNumber - prev.pageNumber;
+    if (!splitOpen || !isPdfSplitMode || !syncSplitPaging || delta === 0) {
+      return;
+    }
+
+    const currentSecondary = secondaryPageTrackerRef.current;
+    const effectiveSecCount = Math.max(
+      1,
+      isSamePaperSplit
+        ? pageCount || currentSecondary.pageCount
+        : currentSecondary.pageCount || resolvedTargetPaper.pageCount || 1,
+    );
+    const targetSecondaryPage = clampPageNumber(
+      currentSecondary.pageNumber + delta,
+      effectiveSecCount,
+    );
+    secondaryPageTrackerRef.current = {
+      pageNumber: targetSecondaryPage,
+      pageCount: effectiveSecCount,
+    };
+    setControlledSecondaryState((prevCtrl) => ({
+      pageNumber: targetSecondaryPage,
+      revision: (prevCtrl?.revision ?? 0) + 1,
+    }));
+  }, [
+    activeSmartSplitMode,
+    isSamePaperSplit,
+    isSecondarySplitPane,
+    pageCount,
+    pageNumber,
+    paper.id,
+    resolvedTargetPaper.lastPage,
+    resolvedTargetPaper.pageCount,
+    splitOpen,
+    splitTargetKey,
+    syncSplitPaging,
+  ]);
 
   useEffect(() => {
     const workspace = workspaceRef.current;
@@ -1185,7 +1392,7 @@ export function PdfReader({
     const surfaceWidth = surfaceRect.right - surfaceRect.left;
     const surfaceHeight = surfaceRect.bottom - surfaceRect.top;
     const preferredLeft = (selectionLeft + selectionRight) / 2 - surfaceRect.left;
-    const halfToolbar = Math.min(236, Math.max(74, Math.floor(surfaceWidth / 2) - 8));
+    const halfToolbar = Math.min(264, Math.max(74, Math.floor(surfaceWidth / 2) - 8));
     const left = Math.min(
       Math.max(halfToolbar, preferredLeft),
       Math.max(halfToolbar, surfaceWidth - halfToolbar),
@@ -1196,6 +1403,23 @@ export function PdfReader({
       relativeTop >= 44
         ? relativeTop - 40
         : Math.min(Math.max(4, surfaceHeight - 36), relativeBottom + 7);
+    const yRatio =
+      surfaceHeight > 0
+        ? Math.min(
+            1,
+            Math.max(
+              0,
+              ((selectionTop + selectionBottom) / 2 - surfaceRect.top) /
+                surfaceHeight,
+            ),
+          )
+        : undefined;
+
+    setSyncedPdfSelection((prev) => ({
+      text: selectedText.slice(0, 600),
+      yRatio,
+      revision: (prev?.revision ?? 0) + 1,
+    }));
 
     setPendingHighlight({
       pageIndex: pageNumber - 1,
@@ -1272,16 +1496,54 @@ export function PdfReader({
     }
 
     highlightLayer.replaceChildren();
-    if (
-      !pageSurface ||
-      !snapshot ||
-      snapshot.pageNumber !== pageNumber ||
-      !searchQuery.trim()
-    ) {
+    const trimmedQuery = searchQuery.trim();
+    if (!pageSurface || !trimmedQuery) {
       return;
     }
 
-    const pageMatches = findPdfTextItemMatches(snapshot.textItems, searchQuery);
+    const activeAnchor = activeAnchorRequestRef.current;
+    const isAnchorOnCurrentPage =
+      activeAnchor?.paperId === paper.id &&
+      activeAnchor?.pageNumber === pageNumber &&
+      activeAnchor?.query === trimmedQuery;
+
+    const scrollByAnchorYRatio = (): (() => void) | undefined => {
+      if (
+        !isAnchorOnCurrentPage ||
+        typeof activeAnchor?.pdfYTopRatio !== "number" ||
+        !Number.isFinite(activeAnchor.pdfYTopRatio) ||
+        !workspaceRef.current
+      ) {
+        return undefined;
+      }
+      const ratio = Math.min(1, Math.max(0, activeAnchor.pdfYTopRatio));
+      const workspace = workspaceRef.current;
+      const animationFrame = requestAnimationFrame(() => {
+        const targetTop = Math.max(
+          0,
+          pageSurface.offsetTop +
+            pageSurface.offsetHeight * ratio -
+            workspace.clientHeight * 0.35,
+        );
+        if (typeof workspace.scrollTo === "function") {
+          workspace.scrollTo({ top: targetTop, behavior: "smooth" });
+        } else {
+          workspace.scrollTop = targetTop;
+        }
+      });
+      return () => cancelAnimationFrame(animationFrame);
+    };
+
+    if (!snapshot || snapshot.pageNumber !== pageNumber) {
+      if (pageRenderStatus === "ready") {
+        return scrollByAnchorYRatio();
+      }
+      return;
+    }
+
+    const pageMatches = isAnchorOnCurrentPage
+      ? findBestAnchorTextItemMatch(snapshot.textItems, searchQuery)
+      : findPdfTextItemMatches(snapshot.textItems, searchQuery);
     const selectedMatch = searchMatches[currentMatchIndex];
     const selectedLocalIndex =
       selectedMatch?.pageNumber === pageNumber
@@ -1289,6 +1551,12 @@ export function PdfReader({
             .slice(0, currentMatchIndex)
             .filter((match) => match.pageNumber === pageNumber).length
         : -1;
+    const targetLocalMatchIndex =
+      isAnchorOnCurrentPage && pageMatches.length > 0
+        ? selectedLocalIndex >= 0
+          ? selectedLocalIndex
+          : 0
+        : selectedLocalIndex;
     const surfaceRect = pageSurface.getBoundingClientRect();
     let selectedHighlight: HTMLElement | null = null;
 
@@ -1310,7 +1578,7 @@ export function PdfReader({
           }
           const highlight = document.createElement("span");
           highlight.className = "pdf-reader__search-highlight";
-          if (matchIndex === selectedLocalIndex) {
+          if (matchIndex === targetLocalMatchIndex) {
             highlight.classList.add("is-current");
             selectedHighlight ??= highlight;
           }
@@ -1325,20 +1593,53 @@ export function PdfReader({
     });
 
     if (selectedHighlight) {
+      const scrollBehavior: ScrollBehavior = isAnchorOnCurrentPage
+        ? "smooth"
+        : "auto";
       const animationFrame = requestAnimationFrame(() => {
-        selectedHighlight?.scrollIntoView({
+        selectedHighlight?.scrollIntoView?.({
           block: "center",
           inline: "center",
-          behavior: "auto",
+          behavior: scrollBehavior,
         });
       });
       return () => cancelAnimationFrame(animationFrame);
     }
-  }, [currentMatchIndex, pageNumber, searchMatches, searchQuery, textLayerRevision]);
+
+    if (pageMatches.length === 0) {
+      return scrollByAnchorYRatio();
+    }
+  }, [
+    anchorTriggerRevision,
+    currentMatchIndex,
+    pageNumber,
+    pageRenderStatus,
+    paper.id,
+    searchMatches,
+    searchQuery,
+    textLayerRevision,
+  ]);
 
   useEffect(() => {
-    if (!searchQuery.trim() || indexStatus !== "ready" || searchMatches.length === 0) {
+    const trimmedQuery = searchQuery.trim();
+    const activeAnchor = activeAnchorRequestRef.current;
+    const isMatchingActiveAnchor =
+      Boolean(trimmedQuery) &&
+      activeAnchor !== null &&
+      activeAnchor.paperId === paper.id &&
+      activeAnchor.query === trimmedQuery;
+
+    if (!trimmedQuery || indexStatus !== "ready" || searchMatches.length === 0) {
       setCurrentMatchIndex(-1);
+      return;
+    }
+
+    if (isMatchingActiveAnchor && activeAnchor) {
+      const lockedPage = clampPageNumber(activeAnchor.pageNumber, pageCount);
+      const matchOnLockedPage = searchMatches.findIndex(
+        (match) => match.pageNumber === lockedPage,
+      );
+      setCurrentMatchIndex(matchOnLockedPage >= 0 ? matchOnLockedPage : -1);
       return;
     }
 
@@ -1347,7 +1648,7 @@ export function PdfReader({
       externalJump &&
       externalJump.paperId === paper.id &&
       externalJump.searchQuery &&
-      externalJump.searchQuery === searchQuery.trim()
+      externalJump.searchQuery === trimmedQuery
     ) {
       pendingExternalJumpRef.current = null;
       const targetPage = clampPageNumber(externalJump.pageNumber, pageCount);
@@ -1355,7 +1656,11 @@ export function PdfReader({
         (match) => match.pageNumber === targetPage,
       );
       setCurrentMatchIndex(matchOnTargetPage >= 0 ? matchOnTargetPage : 0);
-      changePage(targetPage);
+      changePage(
+        matchOnTargetPage >= 0 || targetPage > 1
+          ? targetPage
+          : searchMatches[0].pageNumber,
+      );
       return;
     }
 
@@ -1540,6 +1845,93 @@ export function PdfReader({
     return () => window.removeEventListener("keydown", handleKeyShortcuts);
   }, [attachment, isSecondarySplitPane, triggerSelectionLookupAction]);
 
+  const matchedSiReference = useMemo(() => {
+    if (!pendingHighlight?.text) {
+      return null;
+    }
+    const match = SI_REFERENCE_PATTERN.exec(pendingHighlight.text);
+    return match ? match[0].replace(/\s+/gu, " ").trim() : null;
+  }, [pendingHighlight?.text]);
+
+  const linkedSupplementChoice = useMemo(() => {
+    if (isSecondarySplitPane || companionChoices.length === 0) {
+      return null;
+    }
+    return (
+      companionChoices.find(
+        (choice) =>
+          choice.id !== SAME_PAPER_SPLIT_ID &&
+          choice.paper.id !== paper.id &&
+          choice.category === "associated-si",
+      ) ??
+      companionChoices.find(
+        (choice) =>
+          choice.id !== SAME_PAPER_SPLIT_ID &&
+          choice.paper.id !== paper.id &&
+          (choice.paper.attachmentRole === "supplement" ||
+            /\b(?:supporting\s+information|supplementary|supplement|si)\b/i.test(
+              `${choice.paper.title} ${choice.paper.filename}`,
+            )),
+      ) ??
+      null
+    );
+  }, [companionChoices, isSecondarySplitPane, paper.id]);
+
+  const lookupSelectedReference = () => {
+    if (!pendingHighlight || annotationAction !== null) {
+      return;
+    }
+    const query = pendingHighlight.text
+      .replace(/\s+/gu, " ")
+      .trim()
+      .slice(0, 240);
+    if (!query) {
+      return;
+    }
+    dispatchPaperLookupNavigate({
+      tab: "web-lookup",
+      query,
+      autoRun: true,
+    });
+    window.dispatchEvent(
+      new CustomEvent("illuminate:skill-route-navigate", {
+        detail: { skillId: "lookup" },
+      }),
+    );
+    setPendingHighlight(null);
+    window.getSelection()?.removeAllRanges();
+    setAnnotationNotice("已将选中内容送入论文查阅台检索。");
+  };
+
+  const openSelectedReferenceInSi = () => {
+    if (
+      !pendingHighlight ||
+      !matchedSiReference ||
+      !linkedSupplementChoice ||
+      annotationAction !== null
+    ) {
+      return;
+    }
+    const targetSiPaperId = linkedSupplementChoice.paper.id;
+    const targetSiRef = matchedSiReference;
+    setSplitTargetId(linkedSupplementChoice.id);
+    setSplitOpen(true);
+    setPendingHighlight(null);
+    window.getSelection()?.removeAllRanges();
+    setAnnotationNotice(`已在右侧对照视图打开补充材料并定位 ${targetSiRef}。`);
+    if (siJumpTimerRef.current !== undefined) {
+      window.clearTimeout(siJumpTimerRef.current);
+    }
+    siJumpTimerRef.current = window.setTimeout(() => {
+      siJumpTimerRef.current = undefined;
+      dispatchPdfJumpToPage({
+        paperId: targetSiPaperId,
+        pageNumber: 1,
+        searchQuery: targetSiRef,
+      });
+    }, 36);
+  };
+
   const copySelectionCitation = async () => {
     if (!pendingHighlight) {
       return;
@@ -1663,11 +2055,6 @@ export function PdfReader({
   ]
     .filter(Boolean)
     .join(" ");
-  const isSamePaperSplit = activeSplitChoice?.id === SAME_PAPER_SPLIT_ID;
-  const resolvedTargetPaper = activeSplitChoice?.paper ?? paper;
-  const splitTargetKey = activeSplitChoice
-    ? `split-${paper.id}-${activeSplitChoice.id}`
-    : `split-${paper.id}-same`;
   const isIndexing = indexStatus === "indexing";
   const searchReady = indexStatus === "ready";
   const searchStatus = isIndexing
@@ -1885,7 +2272,10 @@ export function PdfReader({
             type="search"
             value={searchQuery}
             placeholder="搜索论文"
-            onChange={(event) => setSearchQuery(event.target.value)}
+            onChange={(event) => {
+              activeAnchorRequestRef.current = null;
+              setSearchQuery(event.target.value);
+            }}
             onKeyDown={handleSearchKeyDown}
             disabled={!pdfDocument}
           />
@@ -2212,6 +2602,28 @@ export function PdfReader({
                     复制引用
                   </button>
                   <button
+                    className="pdf-reader__selection-action pdf-reader__selection-action--lookup"
+                    type="button"
+                    data-testid="pdf-selection-lookup-ref"
+                    title="在论文查阅台检索选中标题、DOI 或科学问题"
+                    onClick={lookupSelectedReference}
+                    disabled={annotationAction !== null}
+                  >
+                    查阅引文
+                  </button>
+                  {matchedSiReference && linkedSupplementChoice && (
+                    <button
+                      className="pdf-reader__selection-action pdf-reader__selection-action--si"
+                      type="button"
+                      data-testid="pdf-selection-open-si"
+                      title={`在右侧补充材料 (SI) 对照栏打开并定位 ${matchedSiReference}`}
+                      onClick={openSelectedReferenceInSi}
+                      disabled={annotationAction !== null}
+                    >
+                      对照 SI
+                    </button>
+                  )}
+                  <button
                     className="pdf-reader__selection-close"
                     type="button"
                     aria-label="关闭高亮工具"
@@ -2280,6 +2692,24 @@ export function PdfReader({
               ))}
             </select>
             <div className="pdf-split-header-pills" role="group" aria-label="快速切换智能对照模式">
+              {activeSmartSplitMode === null && (
+                <button
+                  type="button"
+                  className={`pdf-split-header-pill pdf-split-sync-pill${
+                    syncSplitPaging ? " is-active" : ""
+                  }`}
+                  data-testid="pdf-split-sync-page"
+                  aria-pressed={syncSplitPaging}
+                  title={
+                    syncSplitPaging
+                      ? "已开启同步翻页：主视图翻页时右侧对照文档按相同页差同步步进"
+                      : "开启同步翻页：锁定左右两栏页码差同步翻页"
+                  }
+                  onClick={() => setSyncSplitPaging((prev) => !prev)}
+                >
+                  同步翻页
+                </button>
+              )}
               <button
                 type="button"
                 className={`pdf-split-header-pill${
@@ -2323,6 +2753,7 @@ export function PdfReader({
                 pageHeightPt={activePageHeightPt}
                 isExtractingAtoms={isExtractingAtoms}
                 onHighlightAnchor={handleHighlightAnchor}
+                syncedPdfSelection={syncedPdfSelection}
               />
             ) : (
               <PdfReader
@@ -2335,6 +2766,9 @@ export function PdfReader({
                     ? Math.min(Math.max(1, pageCount), pageNumber + 1)
                     : undefined
                 }
+                controlledPageNumber={controlledSecondaryState?.pageNumber}
+                controlledPageRevision={controlledSecondaryState?.revision}
+                onSecondaryPageStateChange={handleSecondaryPageStateChange}
               />
             )}
           </div>
@@ -2343,5 +2777,4 @@ export function PdfReader({
     </div>
   );
 }
-import { isApplicationBrand } from "../../shared/legacy-format";
 

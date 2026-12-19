@@ -589,4 +589,137 @@ describe("SI Spectral Fingerprint Extractor, Peak Matcher & Handoff (Direction 2
     expect(fps[3]?.hplcRetention?.retentionTimeMin).toBe(7.64);
     expect(fps[3]?.hplcRetention?.column).toBe("HP-5MS column");
   });
+
+  it("parses real PDF-extracted multi-line wrapped SI blocks with Unicode ¹H/¹³C{¹H} NMR, deuterated solvents (CDCl₃/DMSO-d₆/CD₂Cl₂/CD₃CN/C₆D₆/THF-d₈), [M + Na]⁺ / C₆H₆O₃Na⁺, cm⁻¹, ligatures, and 2–5 wrapped peak lines", () => {
+    const pdfExtractedSi = [
+      "Supporting Information",
+      "5-Hydroxymethylfurfural (HMF): Pale\u00a0yellow ﬁbrous solid (92% yield).",
+      "¹H NMR (400\u00a0MHz, CDCl₃) δ 9.84 (s, 2H), 7.42",
+      "(d, J = 3.6 Hz, 2H), 6.88–6.82",
+      "(m, 1H), 5.58 (br",
+      "s, 1H, OH), 4.50",
+      "(s, 2H, CH₂).",
+      "¹³C{¹H} NMR (101 MHz, DMSO\u2011d₆) δ 179.2, 154.1",
+      "(2C), 129.6,",
+      "119.3, 56.3.",
+      "HRMS (ESI\u2011TOF) m/z: [M + Na]⁺ calcd for C₆H₆O₃Na⁺",
+      "149.0209; found",
+      "149.0212.",
+      "FT\u2011IR (ATR): νₘₐₓ = 3380, 1682, 1574,",
+      "1260cm⁻¹.",
+      "Chiral HPLC (Chiralpak AD-H, hexane/i-PrOH = 90:10,",
+      "1.0 mL/min, UV 284 nm):",
+      "major enantiomer tR = 11.20 min,",
+      "minor enantiomer tR = 14.65 min (98.4% ee).",
+      "(R)-1-Phenylethanol",
+      "Colorless ﬂuid oil. ¹H",
+      "NMR (500 MHz, THF-d₈) δ 7.36 (d, 𝐽 = 7.5",
+      "Hz, 2H), 4.82",
+      "(q, J = 6.5 Hz, 1H), 1.41 (d, J = 6.5 Hz, 3H).",
+      "¹³C{¹H} NMR (126 MHz, CD₂Cl₂) δ 146.4, 128.6, 125.7, 70.3, 25.4.",
+      "HRMS (ESI⁻) m/z: [M − H]⁻ calcd for C₈H₉O⁻ 121.0659, found 121.0661.",
+      "",
+      "Complex 9c",
+      "¹ H NMR (400 MHz, CD₃CN) δ 7.72 (dd, J = 8.0, 1.6 Hz, 2H), 2.35 (s, 3H).",
+      "¹³ C{¹ H} NMR (101 MHz, C₆D₆) δ 168.5, 138.2, 129.1, 21.4.",
+    ].join("\n");
+
+    const fps = extractSpectralFingerprintsFromTexts([
+      {
+        sourceRef: "[#10 PDF SI p.S6]",
+        paperId: "paper-real-pdf-si",
+        paperTitle: "Real PDF Unicode & Line-Wrap Benchmark",
+        pageNumber: 6,
+        text: pdfExtractedSi,
+      },
+    ]);
+
+    expect(fps).toHaveLength(3);
+
+    // 1) HMF with 5-line wrapped 1H NMR, 3-line wrapped 13C{1H} NMR, 3-line wrapped [M + Na]+ / C6H6O3Na+ HRMS, wrapped cm-1 IR, and 4-line Chiral HPLC
+    const hmf = fps[0]!;
+    expect(hmf.compoundName).toBe("5-Hydroxymethylfurfural (HMF)");
+    expect(hmf.smiles).toBe("OCC1=CC=C(C=O)O1");
+    expect(hmf.h1Nmr?.frequencyMhz).toBe(400);
+    expect(hmf.h1Nmr?.solvent).toBe("CDCl3");
+    expect(hmf.h1Nmr?.shifts).toEqual([
+      { deltaPpm: 9.84, multiplicity: "s", integrationH: 2 },
+      { deltaPpm: 7.42, multiplicity: "d", couplingHz: [3.6], integrationH: 2 },
+      { deltaPpm: 6.85, multiplicity: "m", integrationH: 1 },
+      { deltaPpm: 5.58, multiplicity: "br s", integrationH: 1, assignment: "OH" },
+      { deltaPpm: 4.5, multiplicity: "s", integrationH: 2, assignment: "CH2" },
+    ]);
+
+    expect(hmf.c13Nmr?.frequencyMhz).toBe(101);
+    expect(hmf.c13Nmr?.solvent).toBe("DMSO-d6");
+    expect(hmf.c13Nmr?.shiftsPpm).toEqual([179.2, 154.1, 129.6, 119.3, 56.3]);
+
+    expect(hmf.hrms).toMatchObject({
+      ionMode: "ESI-TOF [M + Na]+",
+      formula: "C6H6O3Na",
+      calcMz: 149.0209,
+      foundMz: 149.0212,
+      ppmError: 2.01,
+    });
+
+    expect(hmf.irCm1).toEqual([3380, 1682, 1574, 1260]);
+    expect(hmf.hplcRetention).toMatchObject({
+      retentionTimeMin: 11.2,
+      column: "Chiralpak AD-H",
+      mobilePhase: "hexane/i-PrOH = 90:10",
+      wavelengthNm: 284,
+      eePercent: 98.4,
+    });
+
+    // 2) Stereochemical heading (R)-1-Phenylethanol cleanly separated without being swallowed into HMF
+    const phenylethanol = fps[1]!;
+    expect(phenylethanol.compoundName).toBe("(R)-1-Phenylethanol");
+    expect(phenylethanol.h1Nmr?.frequencyMhz).toBe(500);
+    expect(phenylethanol.h1Nmr?.solvent).toBe("THF-d8");
+    expect(phenylethanol.h1Nmr?.shifts).toEqual([
+      { deltaPpm: 7.36, multiplicity: "d", couplingHz: [7.5], integrationH: 2 },
+      { deltaPpm: 4.82, multiplicity: "q", couplingHz: [6.5], integrationH: 1 },
+      { deltaPpm: 1.41, multiplicity: "d", couplingHz: [6.5], integrationH: 3 },
+    ]);
+    expect(phenylethanol.c13Nmr?.solvent).toBe("CD2Cl2");
+    expect(phenylethanol.c13Nmr?.shiftsPpm).toEqual([
+      146.4, 128.6, 125.7, 70.3, 25.4,
+    ]);
+    expect(phenylethanol.hrms).toMatchObject({
+      ionMode: "ESI- [M - H]-",
+      formula: "C8H9O",
+      calcMz: 121.0659,
+      foundMz: 121.0661,
+    });
+
+    // 3) Space-separated PDF superscripts + CD3CN / C6D6 solvents
+    const complex9c = fps[2]!;
+    expect(complex9c.compoundName).toBe("Complex 9c");
+    expect(complex9c.h1Nmr?.solvent).toBe("CD3CN");
+    expect(complex9c.c13Nmr?.solvent).toBe("C6D6");
+    expect(complex9c.c13Nmr?.shiftsPpm).toEqual([168.5, 138.2, 129.1, 21.4]);
+  });
+
+  it("ignores preceding screening-table rows and numbered section headers when extracting inline compound heading", () => {
+    const fps = extractSpectralFingerprintsFromTexts([
+      {
+        sourceRef: "[p.2]",
+        paperTitle: "Selective Aerobic Oxidation of HMF to DFF",
+        pageNumber: 2,
+        text: [
+          "Table 1. Catalyst screening",
+          "Entry Substrate Product Catalyst Solvent Temp (C) Time (h) Yield (%)",
+          "1 HMF DFF Pd/C Toluene/H2O 80 4 94.2%",
+          "3 HMF DFF Au-Pd/TiO2 1,4-Dioxane 90 5 89.5%",
+          "3.2 Product Spectral Characterization",
+          "2,5-Diformylfuran (DFF): 1H NMR (400 MHz, CDCl3) delta 9.86 (s, 2H), 7.32 (s, 2H).",
+          "13C NMR (100 MHz, CDCl3) delta 179.2, 154.1, 119.4.",
+          "HRMS (ESI-TOF) m/z: [M + H]+ calcd for C6H5O3 125.0233; found 125.0236. HPLC: tR = 6.42 min (284 nm).",
+        ].join("\n"),
+      },
+    ]);
+    expect(fps).toHaveLength(1);
+    expect(fps[0]!.compoundName).toBe("2,5-Diformylfuran (DFF)");
+    expect(fps[0]!.h1Nmr?.shifts.map((s) => s.deltaPpm)).toEqual([9.86, 7.32]);
+  });
 });

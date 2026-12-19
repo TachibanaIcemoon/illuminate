@@ -53,7 +53,11 @@ import {
 } from "../projects/types";
 import { saveResearchNote } from "../research/context";
 import { downloadText } from "../utils/download";
-import { buildEnhancedCitationOutput } from "./invisibleCitationEnhancer";
+import {
+  buildEnhancedCitationOutput,
+  buildEnhancedEndNoteTaggedOutput,
+  formatSingleEnhancedLookupCitation,
+} from "./invisibleCitationEnhancer";
 import { listLookupDisciplineTemplates } from "./lookupQuickTemplates";
 import {
   DEFAULT_INLINE_CITATION_POLISH_OPTIONS,
@@ -711,10 +715,23 @@ export function useLookupWorkspaceState(props: PaperLookupWorkspaceProps) {
 
   const handleExportWebLookupReport = useCallback(() => {
     if (!webResponse) return;
-    const bib = formatAcademicCitationBatch(
-      webResponse.items.map(publicLookupItemToCitationInput),
-      citationStyle,
-    );
+    const bib =
+      citationStyle === "csljson"
+        ? formatAcademicCitationBatch(
+            webResponse.items.map(publicLookupItemToCitationInput),
+            citationStyle,
+          )
+        : webResponse.items
+            .map((item, idx) =>
+              formatSingleEnhancedLookupCitation({
+                item,
+                style: citationStyle,
+                index: idx + 1,
+                options: citationPolishOptions,
+                candidatePool: webResponse.items,
+              }),
+            )
+            .join(citationStyle === "bibtex" || citationStyle === "ris" ? "\n\n" : "\n");
     const traceLines = webResponse.traces.map(
       (t) =>
         `- **${PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS[t.source] ?? t.source}** (\`${t.query}\`): ${TRACE_STATUS_LABELS[t.status]} · ${t.count} 条 · ${t.durationMs} ms`,
@@ -740,7 +757,7 @@ export function useLookupWorkspaceState(props: PaperLookupWorkspaceProps) {
       "",
     ].join("\n");
     downloadText("公开接口论文查阅报告.md", reportMd);
-  }, [citationStyle, webResponse, webSynthesisMarkdown]);
+  }, [citationPolishOptions, citationStyle, webResponse, webSynthesisMarkdown]);
 
   const handleOpenLocalPaperReader = useCallback(
     (
@@ -1142,6 +1159,64 @@ export function useLookupWorkspaceState(props: PaperLookupWorkspaceProps) {
     }
   }, [citationStyle, formattedBibliography, matrixRows.length]);
 
+  const formatSingleWebItemCitation = useCallback(
+    (item: PublicLookupPaperItem, rankNum: number) =>
+      formatSingleEnhancedLookupCitation({
+        item,
+        style: citationStyle,
+        index: rankNum,
+        options: citationPolishOptions,
+        candidatePool: allKnownPublicItems,
+      }),
+    [allKnownPublicItems, citationPolishOptions, citationStyle],
+  );
+
+  const handleDownloadEndNoteEnw = useCallback(() => {
+    const enwText = buildEnhancedEndNoteTaggedOutput({
+      rows: matrixRows,
+      options: citationPolishOptions,
+      candidatePool: allKnownPublicItems,
+    });
+    if (!enwText) return;
+    downloadText(
+      "illuminate-citations.enw",
+      enwText,
+      "application/x-endnote-refer;charset=utf-8",
+    );
+    setFeedbackBanner(
+      `已导出全部 ${matrixRows.length} 篇 EndNote (.enw) 题录文件。`,
+    );
+  }, [allKnownPublicItems, citationPolishOptions, matrixRows]);
+
+  const handleQuickLoadWebItemsToCitations = useCallback(() => {
+    const sourceItems = webResponse?.items?.length
+      ? webResponse.items
+      : allKnownPublicItems;
+    if (sourceItems.length === 0) return;
+    const ids = sourceItems.slice(0, 8).map((it) => {
+      const localId =
+        fetchedPreviewMap[it.id] ??
+        it.localPreviewPaperId ??
+        findMatchingLocalPaperForLookupItem(it, papers, literatureRecords)?.id;
+      return localId ?? `pub:${it.id}`;
+    });
+    setSelectedMatrixIds(ids);
+    setFeedbackBanner(`已载入当前检索结果前 ${ids.length} 篇文献至引文导出列表。`);
+  }, [
+    allKnownPublicItems,
+    fetchedPreviewMap,
+    literatureRecords,
+    papers,
+    webResponse?.items,
+  ]);
+
+  const handleQuickLoadLocalPapersToCitations = useCallback(() => {
+    if (papers.length === 0) return;
+    const ids = papers.slice(0, 8).map((p) => p.id);
+    setSelectedMatrixIds(ids);
+    setFeedbackBanner(`已载入本地资料库前 ${ids.length} 篇论文至引文导出列表。`);
+  }, [papers]);
+
   const handleDownloadCitations = useCallback(() => {
     if (!formattedBibliography) return;
     const ext =
@@ -1232,8 +1307,9 @@ export function useLookupWorkspaceState(props: PaperLookupWorkspaceProps) {
         : (webResponse?.items ?? []);
 
       setIncrementalWatching(true);
+      setPendingSourceIds([...enabledSources]);
       try {
-        const freshResponse = await runPublicPaperLookupClient(
+        const freshResponse = await runProgressivePublicPaperLookup(
           {
             query: targetQuery,
             expandedQueries:
@@ -1250,6 +1326,18 @@ export function useLookupWorkspaceState(props: PaperLookupWorkspaceProps) {
             literature: resolvedLiterature,
             localPapers: papers,
             literatureRecords,
+            onProgress: (snap) => {
+              setPendingSourceIds([...snap.pendingSources]);
+              setStreamingProgress({
+                completedCount: snap.completedCount,
+                totalSources: snap.totalSources,
+                isComplete: snap.isComplete,
+                firstPaintMs: snap.firstPaintMs,
+              });
+              if (snap.response.items.length > 0) {
+                setWebResponse(snap.response);
+              }
+            },
           },
         );
         const newKeys = computeIncrementalNewPaperKeys(
@@ -1291,6 +1379,7 @@ export function useLookupWorkspaceState(props: PaperLookupWorkspaceProps) {
         );
       } finally {
         setIncrementalWatching(false);
+        setPendingSourceIds([]);
       }
     },
     [
@@ -1837,6 +1926,10 @@ export function useLookupWorkspaceState(props: PaperLookupWorkspaceProps) {
     zoteroSyncItems,
     handleCopyAllCitations,
     handleDownloadCitations,
+    handleDownloadEndNoteEnw,
+    handleQuickLoadWebItemsToCitations,
+    handleQuickLoadLocalPapersToCitations,
+    formatSingleWebItemCitation,
     handleExportPrismaReview,
     bibRawInput,
     setBibRawInput,

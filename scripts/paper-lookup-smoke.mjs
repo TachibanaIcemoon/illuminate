@@ -526,6 +526,8 @@ async function runElectronChild() {
       const cards = [...document.querySelectorAll(".paper-lookup-web-card")];
       const doiCount = cards.filter((c) => /DOI:\\s*10\\./i.test(c.innerText)).length;
       const oaCount = cards.filter((c) => c.innerText.includes("公开全文 OA")).length;
+      const restrictedCount = cards.filter((c) => Boolean(c.querySelector('[data-testid="paper-access-restricted"]'))).length;
+      const openLitBtnCount = cards.filter((c) => Boolean(c.querySelector('[data-testid="paper-lookup-open-literature"]'))).length;
       const synthesisLen = document.querySelector('[aria-label="查阅综述与核心发现"]')?.innerText?.length ?? 0;
       const refJumpCount = document.querySelectorAll(".paper-lookup-ref-jumps button").length;
       const sortBtnCount = document.querySelectorAll('[aria-label="检索结果排序"] button').length;
@@ -536,6 +538,8 @@ async function runElectronChild() {
         cardCount: cards.length,
         doiCount,
         oaCount,
+        restrictedCount,
+        openLitBtnCount,
         synthesisLen,
         refJumpCount,
         sortBtnCount,
@@ -547,6 +551,7 @@ async function runElectronChild() {
   assert(webLookupSummary.executedPills.length >= 2, "Expected bilingual multi-query expansion.");
   assert(webLookupSummary.cardCount >= 3, "Expected >= 3 real deduplicated papers from public APIs.");
   assert(webLookupSummary.doiCount >= 2, "Expected verified real DOIs on public lookup results.");
+  assert.equal(webLookupSummary.openLitBtnCount, webLookupSummary.restrictedCount, "Every restricted non-OA card must provide /literature campus handoff button.");
   assert(webLookupSummary.synthesisLen > 120, "Expected non-empty grounded Lookup Synthesis Report.");
   assert(webLookupSummary.refJumpCount >= 3, "Expected [#1]..[#N] reference jump pills in synthesis card.");
   assert.equal(webLookupSummary.sortBtnCount, 4, "Expected 4 result sort mode buttons.");
@@ -928,11 +933,13 @@ async function runElectronChild() {
 
   await waitForRenderer(
     window,
-    "Matrix displays >= 3 rows with [p.2] quantitative yield metrics",
+    "Matrix displays >= 3 rows with [p.2] quantitative yield metrics and real <sub> chemical subscripts",
     `(() => {
-      const tableText = document.querySelector(".paper-lookup-table")?.innerText ?? "";
+      const table = document.querySelector(".paper-lookup-table");
+      const tableText = table?.innerText ?? "";
       const rowCount = document.querySelectorAll(".paper-lookup-table tbody tr").length;
-      return rowCount >= 3 && tableText.includes("94.2% yield") && tableText.includes("[p.2]");
+      const subCount = table?.querySelectorAll("sub").length ?? 0;
+      return rowCount >= 3 && tableText.includes("94.2% yield") && tableText.includes("[p.2]") && subCount >= 1;
     })()`,
     10_000,
   );
@@ -1045,9 +1052,10 @@ async function runElectronChild() {
   );
   await waitForRenderer(
     window,
-    "CSL-JSON formatted preview & PRISMA export button present",
+    "CSL-JSON formatted preview, EndNote (.enw) export & PRISMA export buttons present",
     `Boolean(
       document.querySelector('[data-testid="paper-lookup-export-prisma"]') &&
+      document.querySelector('[data-testid="paper-lookup-export-endnote"]:not([disabled])') &&
       document.querySelector(".paper-lookup-citation-preview")?.innerText?.includes('"article-journal"')
     )`,
     5_000,
@@ -1358,13 +1366,15 @@ async function runElectronChild() {
   );
   await waitForRenderer(
     window,
-    "Split-Screen PDF Reader renders both Main PDF and Companion SI PDF canvases side-by-side",
+    "Split-Screen PDF Reader renders both Main PDF and Companion SI PDF canvases side-by-side with sync-page & lookup bridge",
     `(() => {
       const secondary = document.querySelector('[data-testid="pdf-split-secondary-pane"]');
       const select = document.querySelector('[data-testid="pdf-split-target-select"]');
+      const syncBtn = document.querySelector('[data-testid="pdf-split-sync-page"]');
+      const lookupBridgeBtn = document.querySelector('[data-testid="preview-open-in-lookup-btn"]');
       const canvases = document.querySelectorAll(".pdf-reader__canvas");
       const selectedOptText = select?.selectedOptions?.[0]?.textContent ?? "";
-      return Boolean(secondary && canvases.length >= 2 && selectedOptText.includes("Supporting Information"));
+      return Boolean(secondary && syncBtn && lookupBridgeBtn && canvases.length >= 2 && selectedOptText.includes("Supporting Information"));
     })()`,
     20_000,
   );
@@ -1407,11 +1417,13 @@ async function runElectronChild() {
   );
   await waitForRenderer(
     window,
-    "First aligned bilingual block highlighted & synced with left PDF canvas",
+    "First aligned bilingual block highlighted & synced with left PDF canvas while staying locked on Page 2",
     `(() => {
       const block0 = document.querySelector('[data-testid="pdf-bilingual-block-0"]');
+      const pageVal = document.querySelector('input[aria-label="当前页码"]')?.value;
       return Boolean(
         block0 &&
+        pageVal === "2" &&
         (block0.classList.contains("is-active") || block0.getAttribute("aria-pressed") === "true")
       );
     })()`,
@@ -1433,16 +1445,19 @@ async function runElectronChild() {
   );
   await waitForRenderer(
     window,
-    "PdfReader Table & Chemical OCSR Split Pane reconstructed Table 1 and recognized HMF/DFF SMILES",
+    "PdfReader Table & Chemical OCSR Split Pane reconstructed Table 1, rendered chemical subscripts, and recognized HMF/DFF SMILES",
     `(() => {
       const pane = document.querySelector('[data-testid="pdf-table-ocsr-pane"]');
       if (!pane) return false;
       const tableCard = pane.querySelector('[data-testid="pdf-ocsr-table-card-0"]');
       const chemCard = pane.querySelector('[data-testid="pdf-ocsr-chemical-card-0"]');
+      const subCount = pane.querySelectorAll("sub").length;
       const txt = pane.innerText ?? "";
       return Boolean(
         tableCard &&
         chemCard &&
+        subCount >= 2 &&
+        txt.includes("2,5-Diformylfuran (DFF)") &&
         txt.includes("CuOx/CeO2") &&
         (txt.includes("HMF") || txt.includes("DFF")) &&
         txt.includes("C1=CC=C(C=O)O1")

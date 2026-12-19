@@ -19,6 +19,8 @@ import type {
   PublicBibliographyVerifyResponse,
   PublicLookupPaperItem,
 } from "../../shared/literature/publicLookupTypes";
+import type { Paper } from "../../shared/models";
+import { PreviewReaderWorkspace } from "../modules/preview/reader";
 import {
   LookupCitationsView,
   type LookupCitationsViewProps,
@@ -523,5 +525,112 @@ describe("LookupCitationsView modular Stage 4 SSR contract", () => {
     expect(html).toContain("DFF");
     expect(html).toContain("10.1021/acscatal.6c00101");
     expect(html.toLowerCase()).not.toContain("<kbd");
+  });
+
+  it("5. renders empty-state 1-click web/local quick-load buttons, EndNote (.enw) export button, and audit formula subscripts", () => {
+    const emptyWithQuickLoadHtml = renderToStaticMarkup(
+      createElement(
+        LookupCitationsView,
+        buildBaseCitationsViewProps({
+          matrixRows: [],
+          citationPolishResult: buildPolishResultForRows([], "gbt7714"),
+          availableWebItemsCount: 12,
+          availableLocalPapersCount: 5,
+          onQuickLoadWebItems: vi.fn(),
+          onQuickLoadLocalPapers: vi.fn(),
+          onDownloadEndNoteEnw: vi.fn(),
+        }),
+      ),
+    );
+
+    expect(emptyWithQuickLoadHtml).toContain("尚未勾选需要生成引文的论文");
+    expect(emptyWithQuickLoadHtml).toContain('data-testid="paper-lookup-citations-load-web"');
+    expect(emptyWithQuickLoadHtml).toContain("一键载入当前检索结果（8 篇）");
+    expect(emptyWithQuickLoadHtml).toContain('data-testid="paper-lookup-citations-load-local"');
+    expect(emptyWithQuickLoadHtml).toContain("一键载入本地资料库论文（5 篇）");
+    expect(emptyWithQuickLoadHtml).toContain(
+      'data-testid="paper-lookup-export-endnote" class="paper-lookup-action-btn" disabled=""',
+    );
+    expect(emptyWithQuickLoadHtml).toContain("导出 EndNote (.enw)");
+    expect(emptyWithQuickLoadHtml.toLowerCase()).not.toContain("<kbd");
+
+    const formulaRows = [
+      makeComparisonRow({
+        paperId: "sci-row-1",
+        title: "Photocatalytic CO2 Reduction over TiO2/CeO2 Heterojunctions",
+      }),
+    ];
+    const populatedWithEndNoteHtml = renderToStaticMarkup(
+      createElement(
+        LookupCitationsView,
+        buildBaseCitationsViewProps({
+          matrixRows: formulaRows,
+          citationPolishResult: buildPolishResultForRows(formulaRows, "acs"),
+          onDownloadEndNoteEnw: vi.fn(),
+        }),
+      ),
+    );
+
+    expect(populatedWithEndNoteHtml).toContain('data-testid="paper-lookup-export-endnote"');
+    expect(populatedWithEndNoteHtml).not.toContain(
+      'data-testid="paper-lookup-export-endnote" class="paper-lookup-action-btn" disabled=""',
+    );
+    expect(populatedWithEndNoteHtml).toMatch(/CO(?:2|<\/span><sub>2<\/sub>|<sub>2<\/sub>)/);
+    expect(populatedWithEndNoteHtml).not.toContain('data-testid="paper-lookup-citations-load-web"');
+    expect(populatedWithEndNoteHtml.toLowerCase()).not.toContain("<kbd");
+  });
+
+  it("6. renders universal PreviewReaderWorkspace linkage bar for local PDFs and DOI papers with 1-click /lookup jump", () => {
+    const basePaper: Paper = {
+      id: "local-pdf-1",
+      filename: "catalyst-draft.pdf",
+      title: "Local Imported Catalyst Manuscript",
+      pageCount: 14,
+      addedAt: 0,
+      lastPage: 0,
+      isFavorite: false,
+      bookmarks: [],
+      messages: [],
+      notes: "",
+      reports: {},
+    };
+
+    const localHtml = renderToStaticMarkup(
+      createElement(PreviewReaderWorkspace, {
+        papers: [basePaper],
+        selectedPaper: basePaper,
+        desktopAvailable: false,
+        hideProjectBar: true,
+        onImport: vi.fn(),
+        onPageChange: vi.fn(),
+        onToggleBookmark: vi.fn(),
+      }),
+    );
+
+    expect(localHtml).toContain('class="preview-linkage-bar"');
+    expect(localHtml).toContain("本地 PDF 精读 · 14 页");
+    expect(localHtml).toContain('data-testid="preview-linkage-split-btn"');
+    expect(localHtml).toContain('data-testid="preview-open-in-lookup-btn"');
+    expect(localHtml).toContain("在查阅台追踪引文与题录 (/lookup)");
+    expect(localHtml).not.toContain("在 Literature 中查看引文与指标");
+    expect(localHtml.toLowerCase()).not.toContain("<kbd");
+
+    const doiPaper: Paper = { ...basePaper, id: "doi-pdf-1", doi: "10.1021/acscatal.5c01042" };
+    const linkedHtml = renderToStaticMarkup(
+      createElement(PreviewReaderWorkspace, {
+        papers: [doiPaper],
+        selectedPaper: doiPaper,
+        desktopAvailable: false,
+        hideProjectBar: true,
+        onImport: vi.fn(),
+        onPageChange: vi.fn(),
+        onToggleBookmark: vi.fn(),
+      }),
+    );
+
+    expect(linkedHtml).toContain("DOI: 10.1021/acscatal.5c01042");
+    expect(linkedHtml).toContain('data-testid="preview-open-in-lookup-btn"');
+    expect(linkedHtml).toContain("在 Literature 中查看引文与指标");
+    expect(linkedHtml.toLowerCase()).not.toContain("<kbd");
   });
 });

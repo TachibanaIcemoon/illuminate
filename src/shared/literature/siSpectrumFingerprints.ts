@@ -89,10 +89,10 @@ const PROSE_SENTENCE_VERB_RE =
   /\b(?:was\s+(?:stirred|added|heated|cooled|extracted|washed|dried|filtered|concentrated|purified|dissolved|charged)|were\s+(?:stirred|added|heated|combined|dissolved|charged)|reaction\s+mixture|round-bottom(?:ed)?\s+flask|schlenk\s+tube|under\s+(?:nitrogen|argon|oxygen))\b/i;
 
 const MODALITY_LINE_START_RE =
-  /^(?:1H\s*(?:[-\s]?NMR)\b|13C(?:\s*\{\s*1H\s*\})?\s*(?:[-\s]?NMR)\b|19F\s*[-\s]?NMR\b|31P\s*[-\s]?NMR\b|HRMS\b|LRMS\b|ESI-?MS\b|EI-?MS\b|MALDI-?TOF\b|MS\s*\(|FT-?IR\b|ATR-?IR\b|IR\s*[:(]|(?:Chiral\s+)?(?:HPLC|UPLC|UHPLC|GC(?:-?(?:MS|FID|TCD))?)\b|(?:(?:major|minor)(?:\s+(?:enantiomer|isomer|diastereomer|peak))?\s+)?(?:retention\s+times?\b|t_?R\d*\s*(?:[,_-]\s*(?:major|minor)\b|\([^()]{1,25}\))?\s*[:=]|RT\d*\s*(?:\([^()]{1,25}\)\s*)?[:=]))/i;
+  /^(?:(?:1|¹)\s*H\s*(?:[-\s]?NMR)\b|(?:13|¹³)\s*C(?:\s*\{\s*(?:1|¹)\s*H\s*\})?\s*(?:[-\s]?NMR)\b|(?:19|¹⁹)\s*F(?:\s*\{\s*(?:1|¹)\s*H\s*\})?\s*[-\s]?NMR\b|(?:31|³¹)\s*P(?:\s*\{\s*(?:1|¹)\s*H\s*\})?\s*[-\s]?NMR\b|HRMS\b|LRMS\b|ESI-?TOF\b|ESI-?MS\b|EI-?MS\b|MALDI-?TOF\b|MS\s*\(|FT-?IR\b|ATR-?IR\b|IR\s*[:(]|(?:Chiral\s+)?(?:HPLC|UPLC|UHPLC|GC(?:-?(?:MS|FID|TCD))?)\b|(?:(?:major|minor)(?:\s+(?:enantiomer|isomer|diastereomer|peak))?\s+)?(?:retention\s+times?\b|t_?R\d*\s*(?:[,_-]\s*(?:major|minor)\b|\([^()]{1,25}\))?\s*[:=]|RT\d*\s*(?:\([^()]{1,25}\)\s*)?[:=]))/i;
 
 const ANY_MODALITY_TEST_RE =
-  /\b(?:1H\s*[-\s]?NMR|13C(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|HRMS|ESI-?TOF|ESI-?MS|EI-?MS|FT-?IR|ATR-?IR|IR\s*\([^)]*\)|IR\s*:\s*[νv]|(?:Chiral\s+)?(?:HPLC|UPLC|UHPLC)|(?:Chiral\s+)?GC(?:-?(?:MS|FID|TCD))?\s*[:(]|retention\s+times?(?:\s+(?:t_?R|RT))?\s*(?:[:=]|is\b)|\b(?:t_?R\d*|RT\d*)\s*(?:[,_-]\s*(?:major|minor)\b|\([^()]{1,25}\))?\s*[:=]\s*\d+(?:\.\d+)?\s*min)\b/i;
+  /(?:^|(?<![A-Za-z0-9]))(?:(?:1|¹)\s*H\s*[-\s]?NMR|(?:13|¹³)\s*C(?:\s*\{\s*(?:1|¹)\s*H\s*\})?\s*[-\s]?NMR|(?:19|¹⁹)\s*F(?:\s*\{\s*(?:1|¹)\s*H\s*\})?\s*[-\s]?NMR|(?:31|³¹)\s*P(?:\s*\{\s*(?:1|¹)\s*H\s*\})?\s*[-\s]?NMR|HRMS|LRMS|ESI-?TOF|ESI-?MS|EI-?MS|MALDI-?TOF|FT-?IR|ATR-?IR|IR\s*\([^)]*\)|IR\s*:\s*[νv]|(?:Chiral\s+)?(?:HPLC|UPLC|UHPLC)|(?:Chiral\s+)?GC(?:-?(?:MS|FID|TCD))?\s*[:(]|retention\s+times?(?:\s+(?:t_?R|RT))?\s*(?:[:=]|is\b)|(?:t_?R\d*|RT\d*)\s*(?:[,_-]\s*(?:major|minor)\b|\([^()]{1,25}\))?\s*[:=]\s*\d+(?:\.\d+)?\s*min)\b/i;
 
 const MULTIPLICITY_TOKEN_RE =
   /^(?:(?:(?:br\.?|broad|app\.?|appt\.?|apparent|ovlp\.?|overlapping)\s+)+)?(?:s|d|t|q|p|m|br|pent|quint|quintet|sext|sextet|sept|septet|hept|heptet|oct|octet|non|nonet|singlet|doublet|triplet|quartet|multiplet|dd|dt|td|tt|dq|qd|dp|pd|tq|qt|qq|dm|md|tm|qm|ddd|ddt|dtd|tdd|ddq|dqd|qdd|dtq|qtd|qdt|tdq|tdt|dtt|ttd|dquint|dsept|dhept|tquint|dddd|dddt|dtdt|tddd|dddq|ddqd|dqdd|qddd|ABq|AB\s+q|AB\s+quartet|AB|AX|ABX|AA'BB'|AA'XX'|brs|bs|brd|bd|brt|bt|brq|bq|brm|bm|brdd)$/i;
@@ -206,31 +206,64 @@ function normalizeSpectralText(raw: string): string {
       .replace(/&lt;/gi, "<")
       .replace(/&gt;/gi, ">")
       .replace(/&amp;/gi, "&")
-      .replace(/\u00a0/g, " ")
+      .replace(/[\u200b-\u200d\ufeff]/g, "")
+      .replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ")
       .replace(/\ufb01/g, "fi")
       .replace(/\ufb02/g, "fl")
       .replace(/\ufb00/g, "ff")
       .replace(/\ufb03/g, "ffi")
       .replace(/\ufb04/g, "ffl")
-      // Unit exponents (cm⁻¹, min⁻¹, s⁻¹)
-      .replace(/\b(cm|min|s|h)\s*[⁻−-]\s*([⁰¹²³⁴⁵⁶⁷⁸⁹]+|\d+\b)/gi, (_m, unit: string, exp: string) =>
-        `${unit}-${mapSuperscriptDigits(exp)}`,
+      .replace(/[\ufb05\ufb06]/g, "st")
+      // Mathematical alphanumeric italic/bold symbols from TeX/PDF fonts (e.g. 𝐽, 𝑑, 𝛿, 𝜈)
+      .replace(/[\u{1D400}-\u{1D7FF}]/gu, (ch) => ch.normalize("NFKC"))
+      // Normalize Unicode minus, hyphen, non-breaking hyphen, and figure dash
+      .replace(/[\u2010\u2011\u2012\u2212−]/g, "-")
+      // Unit exponents (cm⁻¹, 1682cm⁻¹, min⁻¹, s⁻¹, h⁻¹)
+      .replace(
+        /(\d)(cm|min|s|h)\s*[⁻-]\s*([⁰¹²³⁴⁵⁶⁷⁸⁹]+|\d+\b)/gi,
+        (_m, digit: string, unit: string, exp: string) =>
+          `${digit} ${unit}-${mapSuperscriptDigits(exp)}`,
       )
-      .replace(/cm\s*[−–]\s*1\b/gi, "cm-1")
-      // Isotope & coupling superscripts preceding letters (¹H, ¹³C, ¹⁹F, ³¹P, ³J)
+      .replace(
+        /\b(cm|min|s|h)\s*[⁻-]\s*([⁰¹²³⁴⁵⁶⁷⁸⁹]+|\d+\b)/gi,
+        (_m, unit: string, exp: string) =>
+          `${unit}-${mapSuperscriptDigits(exp)}`,
+      )
+      .replace(/cm\s*[-–]\s*1\b/gi, "cm-1")
+      // Isotope & coupling superscripts preceding letters (¹H, ¹ H NMR, ¹³C, ¹³ C, {¹H}, {¹ H}, ¹⁹F, ³¹P, ³J)
+      .replace(
+        /([⁰¹²³⁴⁵⁶⁷⁸⁹]+)\s+(?=(?:H|C|F|P|N|B|Si|Li)\b(?:\s*\{|\s*[-\s]?NMR\b|\s*\}))/gi,
+        (_m, digits: string) => mapSuperscriptDigits(digits),
+      )
+      .replace(
+        /(\{\s*)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)\s+(?=[A-Za-z]\s*\})/g,
+        (_m, brace: string, digits: string) =>
+          `${brace}${mapSuperscriptDigits(digits)}`,
+      )
+      .replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)\s+(?=J\b)/g, (_m, digits: string) =>
+        mapSuperscriptDigits(digits),
+      )
       .replace(/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=[A-Za-z])/g, (_m, digits: string) =>
         mapSuperscriptDigits(digits),
       )
-      // Ion charge superscripts after closing bracket ([M + H]⁺ -> [M + H]+)
-      .replace(/\]([⁰¹²³⁴⁵⁶⁷⁸⁹]*)([⁺⁻])/g, (_m, digits: string, sign: string) =>
-        `]${mapSuperscriptDigits(digits)}${sign === "⁺" ? "+" : "-"}`,
+      // Ion charge superscripts ([M + H]⁺, [M + Na]⁺, [M − H]⁻, [M + 2H]²⁺, C₆H₆O₃Na⁺, ESI⁺)
+      .replace(
+        /([⁰¹²³⁴⁵⁶⁷⁸⁹]+)([⁺⁻])/g,
+        (_m, digits: string, sign: string) =>
+          `${mapSuperscriptDigits(digits)}${sign === "⁺" ? "+" : "-"}`,
       )
-      // Subscript digits & signs (CDCl₃ -> CDCl3, DMSO-d₆ -> DMSO-d6, CD₃OD -> CD3OD, D₂O -> D2O)
+      .replace(/⁺/g, "+")
+      .replace(/⁻/g, "-")
+      // Subscript digits & signs (CDCl₃ -> CDCl3, DMSO-d₆ -> DMSO-d6, CD₂Cl₂ -> CD2Cl2, CD₃OD -> CD3OD, CD₃CN -> CD3CN, D₂O -> D2O, C₆D₆ -> C6D6, THF-d₈ -> THF-d8)
+      .replace(/([A-Za-z)])\s+([₀₁₂₃₄₅₆₇₈₉]+)/g, "$1$2")
+      .replace(/([₀₁₂₃₄₅₆₇₈₉]+)\s+(?=[A-Z][a-z]?\s*[₀₁₂₃₄₅₆₇₈₉])/g, "$1")
       .replace(/[₀₁₂₃₄₅₆₇₈₉₊₋]/g, (ch) => SUBSCRIPT_CHAR_MAP[ch] ?? ch)
+      .replace(/ν\u2098\u2090\u2093/gi, "νmax")
       .replace(/t\u1d63\b/gi, "tR")
       .replace(/δ\u2095\b/g, "δH")
-      .replace(/\uF064/g, "δ")
-      .replace(/[−]/g, "-")
+      .replace(/[\uF064\u1E9F]/g, "δ")
+      .replace(/\uF06E/g, "ν")
+      .replace(/\u00B5/g, "μ")
   );
 }
 
@@ -327,11 +360,24 @@ function sanitizeCandidateHeading(raw: string): string | undefined {
   ) {
     return undefined;
   }
-  // Reject wrapped NMR/HRMS/stoichiometry continuation fragments (e.g. "4.36 (d, J = 5.7 Hz, 4H)")
+  // Reject numbered section titles (e.g. "3.2 Product Spectral Characterization", "2.1 Experimental Section")
+  // and multi-column reaction screening table rows / headers (e.g. "3 HMF DFF Au-Pd/TiO2 1,4-Dioxane 90 5 89.5%")
+  if (
+    /^\d+\.\d+\b\s+[A-Za-z\u4e00-\u9fff]/.test(candidate) ||
+    /\bEntry\s+(?:Substrate|Reactant|Catalyst|Solvent|Temp|Time|Yield)\b/i.test(candidate) ||
+    (/^\d{1,2}\s+\S+\s+\S+\s+\S+/.test(candidate) && /\b\d+(?:\.\d+)?\s*%\s*$/.test(candidate))
+  ) {
+    return undefined;
+  }
+  // Reject wrapped NMR/HRMS/stoichiometry continuation fragments (e.g. "4.36 (d, J = 5.7 Hz, 4H)", "(2C), 119.3", "Hz, 2H), 6.50")
   if (
     /^-?\d+\.\d+\s*(?:[,;(]|[-–~])/.test(candidate) ||
     /\bJ\s*=\s*\d+(?:\.\d+)?(?:\s*,\s*\d+(?:\.\d+)?)*\s*Hz\b/i.test(candidate) ||
-    /\(\s*(?:\d+\s*H\b|(?:(?:br\.?|app\.?|appt\.?)\s+)?(?:s|d|t|q|m|dd|dt|td|tt|dq|qd|ddd|ABq|hept|sept)\s*,)/i.test(
+    /\b\d+(?:\.\d+)?\s*Hz\b|^Hz\s*[,)]/i.test(candidate) ||
+    /(?:^|[(,\s])\d+(?:\.\d+)?\s*H\s*[),]/i.test(candidate) ||
+    /^\(\s*\d+\s*C\s*\)/i.test(candidate) ||
+    /\bm\/z\b|\[M[^\]]*\][+-]?/i.test(candidate) ||
+    /\(\s*(?:\d+\s*H\b|(?:(?:br\.?|app\.?|appt\.?)\s+)?(?:s|d|t|q|m|dd|dt|td|tt|dq|qd|ddd|ABq|hept|sept|pent|quint|sext|brs|brd|brt|brm)\s*[,)])/i.test(
       candidate,
     ) ||
     /\b(?:calcd|calculated|found|obsd|observed)\b[\s.:,=]*\d{2,5}\.\d+/i.test(
@@ -446,8 +492,139 @@ interface CandidateCompoundBlock {
   modalities: Set<ModalityKey>;
 }
 
-function segmentSourceIntoCompoundBlocks(normalizedText: string): CandidateCompoundBlock[] {
+const ACTIVE_SPECTRAL_LINE_RE =
+  /\b(?:1H\s*[-\s]?NMR|13C(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|19F(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|31P(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|HRMS|LRMS|ESI-?TOF|ESI-?MS|EI-?MS|MALDI-?TOF|MS\s*\(|FT-?IR|ATR-?IR|IR\s*[:(]|(?:Chiral\s+)?(?:HPLC|UPLC|UHPLC|GC(?:-?(?:MS|FID|TCD))?)\b|retention\s+times?\b|t_?R\d*\s*(?:[,_-]\s*(?:major|minor)\b|\([^()]{1,25}\))?\s*[:=])/i;
+
+function countNetOpenBrackets(text: string): number {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
+  }
+  return depth;
+}
+
+/**
+ * Coalesces hard PDF column line-wraps inside a spectral characterization clause
+ * (e.g. `δ 9.84 (s, 2H), 7.42\n(d, J = 3.6 Hz, 2H)`, multi-line 13C peak lists,
+ * wrapped HRMS `calcd for ...\nfound ...`, wrapped FT-IR `...\n1260 cm-1`, or
+ * split `1H\nNMR`) while strictly preserving blank-line paragraph breaks,
+ * standalone compound headings, and new modality lines.
+ */
+function coalesceWrappedSpectralLines(normalizedText: string): string[] {
   const rawLines = normalizedText.split("\n");
+  const out: string[] = [];
+  let prevWasBlank = false;
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      out.push("");
+      prevWasBlank = true;
+      continue;
+    }
+
+    if (prevWasBlank || out.length === 0) {
+      out.push(trimmed);
+      prevWasBlank = false;
+      continue;
+    }
+
+    const prev = out[out.length - 1] ?? "";
+    if (!prev) {
+      out.push(trimmed);
+      prevWasBlank = false;
+      continue;
+    }
+
+    // 1. Modality header token split right across a PDF line wrap (e.g. "¹H\nNMR", "FT-\nIR", "Chiral\nHPLC")
+    const isSplitModalityToken =
+      (/(?:^|[\s.;:(])(?:1H|2H|13C(?:\s*\{\s*1H\s*\})?|19F(?:\s*\{\s*1H\s*\})?|31P(?:\s*\{\s*1H\s*\})?)-?$/i.test(
+        prev,
+      ) &&
+        /^NMR\b/i.test(trimmed)) ||
+      (/\bChiral$/i.test(prev) && /^(?:HPLC|UPLC|UHPLC|GC)\b/i.test(trimmed)) ||
+      (/\b(?:FT|ATR)-?$/i.test(prev) && /^IR\b/i.test(trimmed));
+
+    if (isSplitModalityToken) {
+      const glueNoSpace = /-$/.test(prev);
+      out[out.length - 1] = glueNoSpace ? `${prev}${trimmed}` : `${prev} ${trimmed}`;
+      continue;
+    }
+
+    // 2. Continuation of an active spectral clause across 2-5+ PDF wrapped lines
+    if (ACTIVE_SPECTRAL_LINE_RE.test(prev)) {
+      const prevIsChromatography =
+        /\b(?:HPLC|UPLC|UHPLC|GC(?:-?(?:MS|FID|TCD))?)\b/i.test(prev) &&
+        !/[。]$|\.\s*$/.test(prev);
+      const currIsRetentionBody =
+        /^(?:(?:major|minor)\b|retention\s+times?\b|t_?R\d*\b|RT\d*\b)/i.test(
+          trimmed,
+        );
+      const currHasInlineCompoundAndModality =
+        detectModalitiesInLine(trimmed).size > 0 &&
+        Boolean(extractInlineHeadingFromLine(trimmed));
+
+      const startsDistinctNewModality =
+        currHasInlineCompoundAndModality ||
+        (MODALITY_LINE_START_RE.test(trimmed) &&
+          !(prevIsChromatography && currIsRetentionBody));
+
+      if (!startsDistinctNewModality) {
+        const bracketDepth = countNetOpenBrackets(prev);
+        const prevEndsWithTerminalDot =
+          /[。]$|\.\s*$/.test(prev) &&
+          !/\b(?:calcd|obsd|br|app|appt|ca|approx|equiv|lit|m\.p|e\.e|t\.l\.c)\.\s*$/i.test(
+            prev,
+          );
+        const isStereochemHeadingStart =
+          /^\(\s*(?:[+\-±]|rac|rel|cis|trans|meso|[RSEZ]|\d+[RSEZ](?:,\s*\d+[RSEZ])*)\s*\)\s*[-–]\s*[A-Za-z0-9]/i.test(
+            trimmed,
+          );
+
+        const shouldCoalesce =
+          bracketDepth > 0 ||
+          /[,;:=+\-–—/~δ]$/.test(prev) ||
+          /\b(?:for|calcd\.?|calculated|found|obsd\.?|observed|measured|and|to|m\/z|ν_?max|vmax|δ|delta|in|at|[1-4]?J)\s*$/i.test(
+            prev,
+          ) ||
+          (!prevEndsWithTerminalDot &&
+            !isStereochemHeadingStart &&
+            (/^[,;)\]]/.test(trimmed) ||
+              /^\(/.test(trimmed) ||
+              /^(?:[-–—~]\s*)?-?\d+(?:\.\d+)?(?:\s*(?:[-–—~]|to)\s*-?\d+(?:\.\d+)?)?(?:\s*(?:[,;()]|\b(?:cm-1|MHz|Hz|ppm|min|nm|H)\b)|\.\s*$|$)/i.test(
+                trimmed,
+              ) ||
+              /^(?:m\/z\b|\[M\b|calcd\.?\b|calculated\b|found\b|obsd\.?\b|observed\b|measured\b|ν_?max\b|vmax\b|cm-1\b|Hz\b|MHz\b|ppm\b|δ\b|delta\b|[1-4]?J\s*=|(?:major|minor)\b|retention\s+times?\b|t_?R\d*\s*[:=(])/i.test(
+                trimmed,
+              )));
+
+        if (shouldCoalesce) {
+          const glueSolventDeuterium =
+            /(?:DMSO|THF|acetone|methanol|MeOD|toluene|DMF|pyridine)-$/i.test(
+              prev,
+            ) && /^d\d+\b/i.test(trimmed);
+          const glueNumericRange =
+            /\d[-–—]$/.test(prev) && /^\d/.test(trimmed);
+          out[out.length - 1] =
+            glueSolventDeuterium || glueNumericRange
+              ? `${prev}${trimmed}`
+              : `${prev} ${trimmed}`;
+          continue;
+        }
+      }
+    }
+
+    out.push(trimmed);
+    prevWasBlank = false;
+  }
+
+  return out;
+}
+
+function segmentSourceIntoCompoundBlocks(normalizedText: string): CandidateCompoundBlock[] {
+  const rawLines = coalesceWrappedSpectralLines(normalizedText);
   const blocks: CandidateCompoundBlock[] = [];
   let current: CandidateCompoundBlock = {
     heading: undefined,
@@ -499,6 +676,16 @@ function segmentSourceIntoCompoundBlocks(normalizedText: string): CandidateCompo
         continue;
       }
 
+      // Clear any stale pre-block candidate heading when crossing a generic section/table header
+      if (
+        current.modalities.size === 0 &&
+        (GENERIC_SECTION_HEADER_RE.test(line) ||
+          /^(?:s?\d+(?:\.\d+)+\b|table\s+s?\d+\b|figure\s+s?\d+\b|scheme\s+s?\d+\b)/i.test(line) ||
+          /\b(?:spectral\s+characterization|product\s+characterization|experimental\s+section|catalyst\s+screening)\b/i.test(line))
+      ) {
+        current.heading = undefined;
+      }
+
       // Check if prose line mentions "... to afford <Compound> ..."
       const inlineFromProse = extractInlineHeadingFromLine(line);
       if (inlineFromProse && current.modalities.size === 0 && !current.heading) {
@@ -545,8 +732,8 @@ function extractModalityClause(
   const slice = text.slice(startIndex);
   const nextModalityRe =
     currentModality === "hplc"
-      ? /\b(?:1H\s*[-\s]?NMR|13C(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|19F\s*[-\s]?NMR|31P\s*[-\s]?NMR|HRMS|LRMS|ESI-?MS|EI-?MS|MALDI-?TOF|FT-?IR|ATR-?IR|IR\s*[:(]|(?:Chiral\s+)?(?:HPLC|UPLC|UHPLC|GC(?:-?(?:MS|FID|TCD))?)\b|Anal\.\s*Calcd|Elem\.\s*Anal|m\.p\.|Mp\s*[:=])/gi
-      : /\b(?:1H\s*[-\s]?NMR|13C(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|19F\s*[-\s]?NMR|31P\s*[-\s]?NMR|HRMS|LRMS|ESI-?MS|EI-?MS|MALDI-?TOF|FT-?IR|ATR-?IR|IR\s*[:(]|(?:Chiral\s+)?(?:HPLC|UPLC|UHPLC|GC(?:-?(?:MS|FID|TCD))?)\b|retention\s+times?(?:\s+(?:t_?R|RT))?\s*[:=]|t_?R\s*[:=]|RT\s*[:=]|Anal\.\s*Calcd|Elem\.\s*Anal|m\.p\.|Mp\s*[:=])/gi;
+      ? /\b(?:1H\s*[-\s]?NMR|13C(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|19F(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|31P(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|HRMS|LRMS|ESI-?TOF|ESI-?MS|EI-?MS|MALDI-?TOF|FT-?IR|ATR-?IR|IR\s*[:(]|(?:Chiral\s+)?(?:HPLC|UPLC|UHPLC|GC(?:-?(?:MS|FID|TCD))?)\b|Anal\.\s*Calcd|Elem\.\s*Anal|m\.p\.|Mp\s*[:=])/gi
+      : /\b(?:1H\s*[-\s]?NMR|13C(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|19F(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|31P(?:\s*\{\s*1H\s*\})?\s*[-\s]?NMR|HRMS|LRMS|ESI-?TOF|ESI-?MS|EI-?MS|MALDI-?TOF|FT-?IR|ATR-?IR|IR\s*[:(]|(?:Chiral\s+)?(?:HPLC|UPLC|UHPLC|GC(?:-?(?:MS|FID|TCD))?)\b|retention\s+times?(?:\s+(?:t_?R|RT))?\s*[:=]|t_?R\s*[:=]|RT\s*[:=]|Anal\.\s*Calcd|Elem\.\s*Anal|m\.p\.|Mp\s*[:=])/gi;
 
   let depth = 0;
   for (let i = 0; i < slice.length; i += 1) {
@@ -889,16 +1076,16 @@ function parseHrms(blockText: string): CompoundSpectralFingerprint["hrms"] {
   ].filter(Boolean);
   const ionMode = ionModeParts.length > 0 ? ionModeParts.join(" ") : undefined;
 
-  // Extract molecular formula after "calcd for ..."
+  // Extract molecular formula after "calcd for ..." (including ionic formulas like C6H6O3Na+ or [C6H6O3Na]+)
   const formulaMatch =
-    /\b(?:calcd\.?|calculated)\s+for\s+(C\d*[A-Za-z0-9]{1,30}?)[+-]?(?=[\s,:;(\[]|$)/i.exec(
+    /\b(?:calcd\.?|calculated)\s+for\s+\[?(C\d*[A-Za-z0-9]{1,30}?)\]?(?:\d*[+-])?(?=[\s,:;(\[]|$)/i.exec(
       rawText,
-    ) ?? /\bfor\s+(C\d+H\d+[A-Za-z0-9]*)[+-]?\b/i.exec(rawText);
+    ) ?? /\bfor\s+\[?(C\d+H\d+[A-Za-z0-9]*)\]?(?:\d*[+-])?(?=[\s,:;(\[]|\b|$)/i.exec(rawText);
   const formula = formulaMatch?.[1]?.replace(/[+-]+$/, "");
 
   // Extract calcd m/z (skipping formula digits like C6H5O3!)
   const calcMatch =
-    /\b(?:calcd|calculated)\.?(?=\s|[:=,])(?:(?!\b(?:found|obsd|observed|measured)\b)[^\n]){0,75}?(\d{2,5}\.\d{1,6})\b/i.exec(
+    /\b(?:calcd|calculated)\.?(?=\s|[:=,])(?:(?!\b(?:found|obsd|observed|measured)\b)[^\n]){0,110}?(\d{2,5}\.\d{1,6})\b/i.exec(
       rawText,
     );
   const calcMz =

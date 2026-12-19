@@ -1,9 +1,11 @@
 import type { ProgressiveLookupProgressSnapshot } from "./lookupViewTypes";
 import {
   PUBLIC_ACADEMIC_SOURCES, type PublicAcademicSourceID, type PublicEditorialAlert,
-  type PublicFullTextSnippet, type PublicLookupPaperItem, type PublicPaperLookupRequest,
-  type PublicPaperLookupResponse, type PublicSourceTraceEntry, type PublicVenueMetrics,
+  type PublicFullTextSnippet, type PublicLookupPaperItem, type PublicPaperAccessTier,
+  type PublicPaperLookupRequest, type PublicPaperLookupResponse, type PublicSourceTraceEntry,
+  type PublicVenueMetrics,
 } from "../../shared/literature/publicLookupTypes";
+import { foldChemicalSubSupToAscii } from "../../shared/literature/chemicalFormulaTypography";
 import type { UnifiedLiteratureRecord } from "../../shared/literature/types";
 import type { Paper } from "../../shared/models";
 import {
@@ -300,38 +302,141 @@ export function rankDirectOpenAccessPdfUrl(
 }
 
 const isPreprintVenueName = (journal?: string): boolean =>
-  !journal || /^(?:arxiv|arxiv\s+preprint|corr|chemrxiv|biorxiv|medrxiv|preprint)\b/i.test(journal.trim());
+  !journal || /^(?:arxiv|arxiv\s+preprint|corr|chemrxiv|biorxiv|medrxiv|preprint|research\s+square|ssrn)\b/i.test(journal.trim());
 
-function mergeFullTextSnippets(
-  existing: readonly PublicFullTextSnippet[],
-  incoming: readonly PublicFullTextSnippet[],
-): PublicFullTextSnippet[] {
+const PREPRINT_DOI_RE =
+  /^10\.(?:48550\/arxiv\.|26434\/chemrxiv|1101\/|21203\/rs\.|20944\/preprints|22541\/|31234\/osf\.io|2139\/ssrn\.)/i;
+const isPreprintDoi = (normDoi?: string): boolean => Boolean(normDoi && PREPRINT_DOI_RE.test(normDoi));
+
+function extractArxivIdFromDoi(rawDoi?: string): string | undefined {
+  const norm = normalizeDoiKey(rawDoi);
+  return norm?.startsWith("10.48550/arxiv.") ? extractCleanArxivId(norm.slice(15)) : undefined;
+}
+
+function isPreprintOrArxivItem(item: PublicLookupPaperItem): boolean {
+  const normDoi = normalizeDoiKey(item.doi);
+  if ((!isPreprintVenueName(item.journal) || Boolean(normDoi && !isPreprintDoi(normDoi))) && !item.isPreprint) return false;
+  return Boolean(
+    item.isPreprint || extractCleanArxivId(item.arxivId) || isPreprintDoi(normDoi) ||
+      (item.journal && isPreprintVenueName(item.journal)) || item.matchedSources.includes("arxiv"),
+  );
+}
+
+function extractFirstAuthorSurname(authors: readonly string[]): string | undefined {
+  const rawFirst = authors[0]?.trim().replace(/\s+\d{3,4}$/, "").trim();
+  if (!rawFirst) return undefined;
+  const fold = (s: string): string =>
+    s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z\u4e00-\u9fff-]/g, "");
+  if (rawFirst.includes(",")) {
+    const beforeComma = fold(rawFirst.split(",")[0] ?? "");
+    return beforeComma.length >= 2 ? beforeComma : undefined;
+  }
+  const parts = rawFirst.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return undefined;
+  const first = parts[0]!;
+  const last = parts[parts.length - 1]!;
+  const chosen =
+    parts.length > 1 && /^(?:[A-Z]\.?){1,3}$/.test(last) && /[a-z]/.test(first) && first.length >= 2 ? fold(first) : fold(last);
+  return chosen.length >= 2 ? chosen : undefined;
+}
+
+function shareFirstAuthorSurname(a: PublicLookupPaperItem, b: PublicLookupPaperItem): boolean {
+  const sa = extractFirstAuthorSurname(a.authors);
+  return Boolean(sa && sa === extractFirstAuthorSurname(b.authors));
+}
+
+export function resolvePublicPaperAccessState(
+  item: PublicLookupPaperItem,
+  hasLocalPaper?: boolean,
+): { accessTier: PublicPaperAccessTier; oaChannelLabel: string } {
+  if (hasLocalPaper || Boolean(item.localPreviewPaperId || item.localPdfPath)) {
+    return { accessTier: "local_ready", oaChannelLabel: "本地已入库 PDF" };
+  }
+  const pdfUrl = item.openAccessPdfUrl?.trim() ?? "";
+  const cleanArxiv = extractCleanArxivId(item.arxivId) ?? (item.arxivId?.trim() || undefined);
+  const cleanPmc = normalizePmcidKey(item.pmcid) ?? (item.pmcid?.trim() || undefined);
+  if (Boolean(pdfUrl || cleanArxiv || (item.isOpenAccess && cleanPmc))) {
+    const parsed = parseSafeHttpsUrl(pdfUrl);
+    const host = parsed?.hostname.toLowerCase() ?? "";
+    const pathLower = parsed?.pathname.toLowerCase() ?? "";
+    const isArxivPdfHost = host === "arxiv.org" || host.endsWith(".arxiv.org");
+    const isPmcPdfHost =
+      host === "europepmc.org" || host.endsWith(".europepmc.org") ||
+      ((host === "ncbi.nlm.nih.gov" || host.endsWith(".ncbi.nlm.nih.gov")) && pathLower.startsWith("/pmc"));
+    const hasPublisherPdf = Boolean(parsed && !isArxivPdfHost && !isPmcPdfHost && host !== "doi.org" && host !== "dx.doi.org");
+    if (isArxivPdfHost || (!hasPublisherPdf && !isPmcPdfHost && Boolean(cleanArxiv))) {
+      return { accessTier: "oa_direct_pdf", oaChannelLabel: "arXiv 开放 PDF" };
+    }
+    if (isPmcPdfHost || (!hasPublisherPdf && Boolean(item.isOpenAccess && cleanPmc))) {
+      return { accessTier: "oa_direct_pdf", oaChannelLabel: "PMC 开放全文 PDF" };
+    }
+    return { accessTier: "oa_direct_pdf", oaChannelLabel: "开放获取 PDF 直链" };
+  }
+  const hasEuropePmcXml = item.fullTextSnippets.some((s) => s.source === "europepmc-xml");
+  if (item.isOpenAccess || hasEuropePmcXml) {
+    return { accessTier: "oa_landing_or_xml", oaChannelLabel: hasEuropePmcXml ? "Europe PMC 开放正文 XML" : "开放获取原文页" };
+  }
+  return { accessTier: "subscription_restricted", oaChannelLabel: "订阅受限（非 OA）" };
+}
+
+function inferSingleSourceFields(item: PublicLookupPaperItem, src: PublicAcademicSourceID): string[] {
+  const single = item.matchedSources.length <= 1;
+  const normDoi = normalizeDoiKey(item.doi);
+  const hasFormalDoi = Boolean(normDoi && !isPreprintDoi(normDoi));
+  const hasArxiv = Boolean(
+    extractCleanArxivId(item.arxivId) || isPreprintDoi(normDoi) || (item.openAccessPdfUrl && /arxiv\.org/i.test(item.openAccessPdfUrl)),
+  );
+  const hasXml = item.fullTextSnippets.some((s) => s.source === "europepmc-xml");
+  const hasAbs = Boolean(item.abstract?.trim() || item.fullTextSnippets.some((s) => s.source !== "europepmc-xml"));
+  const hasPmid = Boolean(normalizePmidKey(item.pmid) || item.fullTextSnippets.some((s) => s.source === "pubmed-abstract"));
+  const hasTruthfulOa = Boolean(item.isOpenAccess || item.openAccessPdfUrl || extractCleanArxivId(item.arxivId));
+  const out: string[] = [];
+  const push = (label: string): void => { if (!out.includes(label)) out.push(label); };
+  if (src === "arxiv" && (hasArxiv || single)) {
+    if (hasArxiv || hasTruthfulOa) push("arXiv 预印本 PDF");
+    if (hasAbs) push("论文摘要");
+  } else {
+    if (hasFormalDoi && (single || src === "crossref" || src === "openalex" || src === "dblp" || !item.matchedSources.includes("crossref"))) push("DOI 权威元数据");
+    if (item.editorialAlerts?.some((a) => a.source === src) || (item.isRetracted && (single || src === "crossref" || src === "europepmc" || src === "pubmed"))) push("撤稿/勘误核查");
+    if (item.citationCount !== undefined && (single || src === "openalex" || src === "semanticscholar" || src === "crossref" || src === "europepmc")) push("被引统计");
+    if (item.venueMetrics && (single || src === "openalex")) push("期刊公开指标");
+    if ((item.referencedOpenAlexIds?.length ?? 0) > 0 && (single || src === "openalex")) push("引文网络图谱");
+    if (hasXml && (single || src === "europepmc")) push("JATS 开放正文片段");
+    if (hasPmid && (src === "pubmed" || src === "europepmc")) push(hasAbs ? "PMID 摘要" : "PMID/PMC 索引");
+    else if (hasAbs && (single || src !== "dblp")) push("论文摘要");
+    if (hasTruthfulOa && (single || src === "openalex" || src === "europepmc" || src === "semanticscholar" || (src === "pubmed" && Boolean(item.pmcid)))) push("OA 全文链接");
+  }
+  if (out.length === 0) push("题录元数据");
+  return out;
+}
+
+function deriveItemSourceContributions(item: PublicLookupPaperItem): Partial<Record<PublicAcademicSourceID, readonly string[]>> {
+  const map: Partial<Record<PublicAcademicSourceID, readonly string[]>> = {};
+  for (const src of item.matchedSources) {
+    const preset = item.sourceContributions?.[src];
+    map[src] = preset && preset.length > 0 ? [...preset] : inferSingleSourceFields(item, src);
+  }
+  return map;
+}
+
+function mergeFullTextSnippets(existing: readonly PublicFullTextSnippet[], incoming: readonly PublicFullTextSnippet[]): PublicFullTextSnippet[] {
   const combined = [...existing, ...incoming].filter((s) => Boolean(s?.text?.trim()));
   combined.sort((a, b) => Number(b.source === "europepmc-xml") - Number(a.source === "europepmc-xml"));
   const seen = new Set<string>();
   const merged: PublicFullTextSnippet[] = [];
   for (const snip of combined) {
     const key = snip.text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").slice(0, 120);
-    if (key && !seen.has(key)) {
-      seen.add(key);
-      merged.push(snip);
-    }
+    if (key && !seen.has(key)) { seen.add(key); merged.push(snip); }
   }
   return merged;
 }
 
-function mergeEditorialAlerts(
-  existing?: readonly PublicEditorialAlert[],
-  incoming?: readonly PublicEditorialAlert[],
-): PublicEditorialAlert[] | undefined {
+function mergeEditorialAlerts(existing?: readonly PublicEditorialAlert[], incoming?: readonly PublicEditorialAlert[]): PublicEditorialAlert[] | undefined {
   const seen = new Set<string>();
   const out: PublicEditorialAlert[] = [];
   for (const alert of [...(existing ?? []), ...(incoming ?? [])]) {
     const key = `${alert.kind}::${alert.source}::${(alert.updatedDoi ?? "").toLowerCase()}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(alert);
-    }
+    if (!seen.has(key)) { seen.add(key); out.push(alert); }
   }
   return out.length > 0 ? out : undefined;
 }
@@ -347,32 +452,40 @@ function mergeVenueMetrics(existing?: PublicVenueMetrics, incoming?: PublicVenue
 function mergeTwoLookupItems(existing: PublicLookupPaperItem, incoming: PublicLookupPaperItem): PublicLookupPaperItem {
   const exDoi = normalizeDoiKey(existing.doi);
   const inDoi = normalizeDoiKey(incoming.doi);
-  const preferredDoi =
-    exDoi && !exDoi.startsWith("10.48550/arxiv.")
-      ? cleanDisplayDoiValue(existing.doi)
-      : inDoi && !inDoi.startsWith("10.48550/arxiv.")
-        ? cleanDisplayDoiValue(incoming.doi)
-        : cleanDisplayDoiValue(existing.doi) ?? cleanDisplayDoiValue(incoming.doi);
+  const exHasFormalDoi = Boolean(exDoi && !isPreprintDoi(exDoi));
+  const inHasFormalDoi = Boolean(inDoi && !isPreprintDoi(inDoi));
+  const exHasFormalJournal = !isPreprintVenueName(existing.journal);
+  const inHasFormalJournal = !isPreprintVenueName(incoming.journal);
+  const exIsFormalPub = (exHasFormalJournal || exHasFormalDoi) && !existing.isPreprint;
+  const inIsFormalPub = (inHasFormalJournal || inHasFormalDoi) && !incoming.isPreprint;
 
+  const preferredDoi = exHasFormalDoi
+    ? cleanDisplayDoiValue(existing.doi)
+    : inHasFormalDoi ? cleanDisplayDoiValue(incoming.doi) : cleanDisplayDoiValue(existing.doi) ?? cleanDisplayDoiValue(incoming.doi);
   const title =
     UNICODE_SCRIPT_RE.test(incoming.title) && !UNICODE_SCRIPT_RE.test(existing.title)
-      ? incoming.title
-      : existing.title.trim() || incoming.title.trim();
+      ? incoming.title : existing.title.trim() || incoming.title.trim();
   const authors =
     incoming.authors.length > existing.authors.length ||
     (incoming.authors.length === existing.authors.length && incoming.authors.join("").length > existing.authors.join("").length)
-      ? [...incoming.authors]
-      : [...existing.authors];
-  const year = existing.year ?? incoming.year;
-  const journal = !isPreprintVenueName(existing.journal)
-    ? existing.journal
-    : !isPreprintVenueName(incoming.journal)
-      ? incoming.journal
-      : existing.journal ?? incoming.journal;
+      ? [...incoming.authors] : [...existing.authors];
+  const preferIncomingBiblio =
+    (inIsFormalPub && !exIsFormalPub) ||
+    (inIsFormalPub && exIsFormalPub && Boolean(incoming.volume || incoming.pages) && !Boolean(existing.volume || existing.pages));
+  const preferExistingBiblio =
+    (exIsFormalPub && !inIsFormalPub) ||
+    (exIsFormalPub && inIsFormalPub && Boolean(existing.volume || existing.pages) && !Boolean(incoming.volume || incoming.pages));
+  const year =
+    preferIncomingBiblio && incoming.year !== undefined ? incoming.year
+    : preferExistingBiblio && existing.year !== undefined ? existing.year
+    : existing.year ?? incoming.year;
+  const journal = exHasFormalJournal ? existing.journal : inHasFormalJournal ? incoming.journal : existing.journal ?? incoming.journal;
 
   const pmcid = normalizePmcidKey(existing.pmcid) ?? normalizePmcidKey(incoming.pmcid);
   const pmid = normalizePmidKey(existing.pmid) ?? normalizePmidKey(incoming.pmid);
-  const arxivId = extractCleanArxivId(existing.arxivId) ?? extractCleanArxivId(incoming.arxivId);
+  const arxivId =
+    extractCleanArxivId(existing.arxivId) ?? extractCleanArxivId(incoming.arxivId) ??
+    extractArxivIdFromDoi(existing.doi) ?? extractArxivIdFromDoi(incoming.doi);
   const matchedSources = [...new Set([...existing.matchedSources, ...incoming.matchedSources])];
   const matchedQueries: string[] = [];
   const seenQLower = new Set<string>();
@@ -387,52 +500,54 @@ function mergeTwoLookupItems(existing: PublicLookupPaperItem, incoming: PublicLo
   const fullTextSnippets = mergeFullTextSnippets(existing.fullTextSnippets, incoming.fullTextSnippets);
   const editorialAlerts = mergeEditorialAlerts(existing.editorialAlerts, incoming.editorialAlerts);
   const isRetracted =
-    existing.isRetracted || incoming.isRetracted || editorialAlerts?.some((a) => a.kind === "retracted" || a.kind === "withdrawn")
-      ? true
-      : undefined;
+    existing.isRetracted || incoming.isRetracted || editorialAlerts?.some((a) => a.kind === "retracted" || a.kind === "withdrawn") ? true : undefined;
   const venueMetrics = mergeVenueMetrics(existing.venueMetrics, incoming.venueMetrics);
   const exAbs = existing.abstract?.trim() ?? "";
   const inAbs = incoming.abstract?.trim() ?? "";
   const abstract = inAbs.length > exAbs.length ? inAbs : exAbs || undefined;
   const citationCount =
     existing.citationCount !== undefined && incoming.citationCount !== undefined
-      ? Math.max(existing.citationCount, incoming.citationCount)
-      : existing.citationCount ?? incoming.citationCount;
-  const referencedOpenAlexIds = [
-    ...new Set([...(existing.referencedOpenAlexIds ?? []), ...(incoming.referencedOpenAlexIds ?? [])]),
-  ].slice(0, 40);
+      ? Math.max(existing.citationCount, incoming.citationCount) : existing.citationCount ?? incoming.citationCount;
+  const referencedOpenAlexIds = [...new Set([...(existing.referencedOpenAlexIds ?? []), ...(incoming.referencedOpenAlexIds ?? [])])].slice(0, 40);
   const localPreviewPaperId = existing.localPreviewPaperId ?? incoming.localPreviewPaperId;
   const localPdfPath = existing.localPdfPath ?? incoming.localPdfPath;
 
+  const confirmedOa = Boolean(existing.isOpenAccess || incoming.isOpenAccess);
   const directUrls: Array<string | undefined> = [existing.openAccessPdfUrl, incoming.openAccessPdfUrl];
   for (const u of [existing.url, incoming.url]) {
     const p = parseSafeHttpsUrl(u);
     if (p && isDirectPdfEndpoint(p).hasPdfPathOrParam) directUrls.push(u);
   }
-  const openAccessPdfUrl = rankDirectOpenAccessPdfUrl(directUrls, {
-    arxivId,
-    pmcid: existing.isOpenAccess || incoming.isOpenAccess || Boolean(pmcid) ? pmcid : undefined,
-  });
-  const isOpenAccess = Boolean(existing.isOpenAccess || incoming.isOpenAccess || openAccessPdfUrl || arxivId || pmcid);
+  const openAccessPdfUrl = rankDirectOpenAccessPdfUrl(directUrls, { arxivId, pmcid: confirmedOa ? pmcid : undefined });
+  const isOpenAccess = Boolean(confirmedOa || openAccessPdfUrl || arxivId);
   const normPrefDoi = normalizeDoiKey(preferredDoi);
-  const hasFormalVenue = !isPreprintVenueName(journal) && Boolean(normPrefDoi && !normPrefDoi.startsWith("10.48550/arxiv."));
+  const hasFormalVenue = !isPreprintVenueName(journal) && Boolean(normPrefDoi && !isPreprintDoi(normPrefDoi));
   const isPreprint = hasFormalVenue ? undefined : existing.isPreprint || incoming.isPreprint ? true : undefined;
-  const safeLandingUrl =
-    (preferredDoi ? `https://doi.org/${preferredDoi}` : undefined) ??
-    parseSafeHttpsUrl(existing.url)?.toString() ??
-    parseSafeHttpsUrl(incoming.url)?.toString() ??
-    openAccessPdfUrl;
+  const preferredUrl = preferIncomingBiblio
+    ? parseSafeHttpsUrl(incoming.url)?.toString() ?? parseSafeHttpsUrl(existing.url)?.toString()
+    : parseSafeHttpsUrl(existing.url)?.toString() ?? parseSafeHttpsUrl(incoming.url)?.toString();
+  const safeLandingUrl = (preferredDoi ? `https://doi.org/${preferredDoi}` : undefined) ?? preferredUrl ?? openAccessPdfUrl;
   const extraBonus = Math.max(0, matchedSources.length - Math.max(existing.matchedSources.length, incoming.matchedSources.length)) * 10;
   const relevanceScore = Math.round((Math.max(existing.relevanceScore, incoming.relevanceScore) + extraBonus) * 10) / 10;
-  const id = normPrefDoi && !normPrefDoi.startsWith("10.48550/arxiv.") ? `doi:${normPrefDoi}` : existing.id || incoming.id;
-  const issn = existing.issn ?? incoming.issn;
-  const volume = existing.volume ?? incoming.volume;
-  const issue = existing.issue ?? incoming.issue;
-  const pages = existing.pages ?? incoming.pages;
+  const id = normPrefDoi && !isPreprintDoi(normPrefDoi) ? `doi:${normPrefDoi}` : existing.id || incoming.id;
+  const issn = preferIncomingBiblio ? incoming.issn ?? existing.issn : existing.issn ?? incoming.issn;
+  const volume = preferIncomingBiblio ? incoming.volume ?? existing.volume : existing.volume ?? incoming.volume;
+  const issue = preferIncomingBiblio ? incoming.issue ?? existing.issue : existing.issue ?? incoming.issue;
+  const pages = preferIncomingBiblio ? incoming.pages ?? existing.pages : existing.pages ?? incoming.pages;
   const openAlexId = existing.openAlexId ?? incoming.openAlexId;
 
-  return {
-    id, title, authors, isOpenAccess, fullTextSnippets, matchedSources, matchedQueries, relevanceScore,
+  const selfOaItem =
+    existing === incoming ? { ...existing, isOpenAccess, ...(openAccessPdfUrl ? { openAccessPdfUrl } : {}), ...(arxivId ? { arxivId } : {}) } : existing;
+  const exContribs = deriveItemSourceContributions(selfOaItem);
+  const inContribs = existing === incoming ? exContribs : deriveItemSourceContributions(incoming);
+  const sourceContributions: Partial<Record<PublicAcademicSourceID, readonly string[]>> = {};
+  for (const src of matchedSources) {
+    const mergedList = [...new Set([...(exContribs[src] ?? []), ...(inContribs[src] ?? [])])];
+    if (mergedList.length > 0) sourceContributions[src] = mergedList;
+  }
+
+  const baseItem: PublicLookupPaperItem = {
+    id, title, authors, isOpenAccess, fullTextSnippets, matchedSources, matchedQueries, relevanceScore, sourceContributions,
     ...(year !== undefined ? { year } : {}), ...(journal ? { journal } : {}), ...(issn ? { issn } : {}),
     ...(volume ? { volume } : {}), ...(issue ? { issue } : {}), ...(pages ? { pages } : {}),
     ...(preferredDoi ? { doi: preferredDoi } : {}), ...(pmcid ? { pmcid } : {}), ...(pmid ? { pmid } : {}),
@@ -444,6 +559,23 @@ function mergeTwoLookupItems(existing: PublicLookupPaperItem, incoming: PublicLo
     ...(citationCount !== undefined ? { citationCount } : {}), ...(abstract ? { abstract } : {}),
     ...(localPreviewPaperId ? { localPreviewPaperId } : {}), ...(localPdfPath ? { localPdfPath } : {}),
   };
+  return { ...baseItem, ...resolvePublicPaperAccessState(baseItem) };
+}
+
+function computeFoldedTitleKey(rawTitle: string): string | undefined {
+  const k = makeLookupPaperKey({ id: "t", title: foldChemicalSubSupToAscii(rawTitle ?? "") });
+  if (!k.startsWith("title:")) return undefined;
+  const body = foldChemicalSubSupToAscii(k.slice(6)).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  return body.length >= 6 ? `title:${body}` : undefined;
+}
+
+function canFuseTitleAcrossYears(cand: PublicLookupPaperItem, item: PublicLookupPaperItem): boolean {
+  if (item.year === undefined || cand.year === undefined || cand.year === item.year) return true;
+  if (Math.abs(item.year - cand.year) > 2) return false;
+  const candDoi = normalizeDoiKey(cand.doi);
+  const itemDoi = normalizeDoiKey(item.doi);
+  if (candDoi && !isPreprintDoi(candDoi) && itemDoi && !isPreprintDoi(itemDoi) && candDoi !== itemDoi) return false;
+  return isPreprintOrArxivItem(item) !== isPreprintOrArxivItem(cand) || shareFirstAuthorSurname(item, cand);
 }
 
 export function fuseIncrementalLookupItems(
@@ -456,12 +588,9 @@ export function fuseIncrementalLookupItems(
   const byPmcid = new Map<string, number>();
   const byPmid = new Map<string, number>();
   const byTitleYear = new Map<string, number>();
-  const byTitleAnyYear = new Map<string, number>();
+  const byTitleIndices = new Map<string, number[]>();
 
-  const titleOnlyKey = (it: PublicLookupPaperItem): string | undefined => {
-    const k = makeLookupPaperKey({ id: it.id, title: it.title });
-    return k.startsWith("title:") ? k : undefined;
-  };
+  const titleOnlyKey = (it: PublicLookupPaperItem): string | undefined => computeFoldedTitleKey(it.title);
   const registerKeys = (item: PublicLookupPaperItem, idx: number): void => {
     const d = normalizeDoiKey(item.doi);
     const a = normalizeArxivKey(item.arxivId, item.doi);
@@ -474,7 +603,9 @@ export function fuseIncrementalLookupItems(
     const tk = titleOnlyKey(item);
     if (tk) {
       if (item.year !== undefined) byTitleYear.set(`${tk}::${item.year}`, idx);
-      if (!byTitleAnyYear.has(tk)) byTitleAnyYear.set(tk, idx);
+      const list = byTitleIndices.get(tk);
+      if (!list) byTitleIndices.set(tk, [idx]);
+      else if (!list.includes(idx)) list.push(idx);
     } else {
       byTitleYear.set(`${makeLookupPaperKey(item)}::${item.year ?? ""}`, idx);
     }
@@ -491,9 +622,10 @@ export function fuseIncrementalLookupItems(
     const tk = titleOnlyKey(item);
     if (tk) {
       if (item.year !== undefined && byTitleYear.has(`${tk}::${item.year}`)) return byTitleYear.get(`${tk}::${item.year}`);
-      const idx = byTitleAnyYear.get(tk);
-      const cand = idx !== undefined ? fused[idx] : undefined;
-      return cand && (item.year === undefined || cand.year === undefined || cand.year === item.year) ? idx : undefined;
+      for (const idx of byTitleIndices.get(tk) ?? []) {
+        if (fused[idx] && canFuseTitleAcrossYears(fused[idx]!, item)) return idx;
+      }
+      return undefined;
     }
     return byTitleYear.get(`${makeLookupPaperKey(item)}::${item.year ?? ""}`);
   };
@@ -521,29 +653,30 @@ function enrichFusedItemsWithLocalLibrary(
   localPapers?: readonly Paper[],
   literatureRecords?: readonly UnifiedLiteratureRecord[],
 ): PublicLookupPaperItem[] {
-  if (!localPapers?.length && !literatureRecords?.length) return [...items];
   return items.map((item) => {
     let localPreviewPaperId = item.localPreviewPaperId;
     let localPdfPath = item.localPdfPath;
     if (!localPreviewPaperId && localPapers?.length) {
-      localPreviewPaperId = findMatchingLocalPaperForLookupItem(item, localPapers, literatureRecords)?.id;
+      localPreviewPaperId =
+        findMatchingLocalPaperForLookupItem(item, localPapers, literatureRecords)?.id ??
+        findMatchingLocalPaperForLookupItem({ ...item, title: foldChemicalSubSupToAscii(item.title) }, localPapers, literatureRecords)?.id;
     }
     if (literatureRecords?.length && (!localPreviewPaperId || !localPdfPath)) {
-      const itemDoi = normalizeDoiKey(item.doi);
-      const itemArxiv = normalizeArxivKey(item.arxivId, item.doi);
+      const [itemDoi, itemArxiv, itemTitleKey] = [normalizeDoiKey(item.doi), normalizeArxivKey(item.arxivId, item.doi), computeFoldedTitleKey(item.title)];
       const rec = literatureRecords.find(
         (r) =>
           Boolean(localPreviewPaperId && r.previewPaperId === localPreviewPaperId) ||
           Boolean(itemDoi && normalizeDoiKey(r.doi) === itemDoi) ||
-          Boolean(itemArxiv && normalizeArxivKey(r.arxivId, r.doi) === itemArxiv),
+          Boolean(itemArxiv && normalizeArxivKey(r.arxivId, r.doi) === itemArxiv) ||
+          Boolean(itemTitleKey && computeFoldedTitleKey(r.title) === itemTitleKey),
       );
-      if (rec) {
-        localPreviewPaperId ??= rec.previewPaperId;
-        localPdfPath ??= rec.pdfPath;
-      }
+      if (rec) { localPreviewPaperId ??= rec.previewPaperId; localPdfPath ??= rec.pdfPath; }
     }
-    if (localPreviewPaperId === item.localPreviewPaperId && localPdfPath === item.localPdfPath) return item;
-    return { ...item, ...(localPreviewPaperId ? { localPreviewPaperId } : {}), ...(localPdfPath ? { localPdfPath } : {}) };
+    const candidate: PublicLookupPaperItem = {
+      ...item, sourceContributions: item.sourceContributions ?? deriveItemSourceContributions(item),
+      ...(localPreviewPaperId ? { localPreviewPaperId } : {}), ...(localPdfPath ? { localPdfPath } : {}),
+    };
+    return { ...candidate, ...resolvePublicPaperAccessState(candidate, Boolean(localPreviewPaperId || localPdfPath)) };
   });
 }
 

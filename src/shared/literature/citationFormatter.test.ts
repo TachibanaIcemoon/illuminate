@@ -4,6 +4,9 @@ import {
   buildPrismaLookupReviewMarkdown,
   formatAcademicCitation,
   formatAcademicCitationBatch,
+  formatEndNoteTaggedBatch,
+  formatEndNoteTaggedCitation,
+  normalizeBibtexPageRange,
   parseRawBibliographyInput,
   type CitationSourceInput,
 } from "./citationFormatter.js";
@@ -118,6 +121,7 @@ describe("deterministic academic citation formatter", () => {
     expect(bibEntries[0]).toContain("@article{smith2023selective,");
     expect(bibEntries[0]).toContain("  author = {Smith, John A. and Doe, Alice B. and Roe, Robert C. and Poe, Jane D.}");
     expect(bibEntries[0]).toContain("  number = {8}");
+    expect(bibEntries[0]).toContain("  pages = {5120--5132}");
     expect(bibEntries[0]).toContain("  doi = {10.1021/acscatal.3c00123}");
     expect(bibEntries[1]).toContain("@misc{ref2024mediated,");
     expect(bibEntries[1]).toContain("  title = {Cu\\{II\\}-Mediated Oxidation}");
@@ -204,5 +208,97 @@ describe("deterministic academic citation formatter", () => {
     expect(md).toContain("| 1. 多源公开数据库原始命中（Identification） | 18 篇 |");
     expect(md).toContain("| 4. 撤稿 / 勘误风险标记（Editorial Alerts） | 1 篇 |");
     expect(md).toContain("DOI:10.1021/acscatal.3c00123.");
+  });
+
+  it("normalizes BibTeX page ranges to LaTeX double-hyphen (--) while preserving electronic article IDs", () => {
+    expect(normalizeBibtexPageRange("1234-1242")).toBe("1234--1242");
+    expect(normalizeBibtexPageRange("1234–1242")).toBe("1234--1242");
+    expect(normalizeBibtexPageRange("1234—1242")).toBe("1234--1242");
+    expect(normalizeBibtexPageRange("S1-S18")).toBe("S1--S18");
+    expect(normalizeBibtexPageRange("S1–S18")).toBe("S1--S18");
+    expect(normalizeBibtexPageRange("1234--1242")).toBe("1234--1242");
+    expect(normalizeBibtexPageRange("e2401122")).toBe("e2401122");
+    expect(normalizeBibtexPageRange("045102-1--045102-12")).toBe("045102-1--045102-12");
+
+    const numericHyphenBib = formatAcademicCitation(
+      { title: "Catalytic Reforming", journal: "J. Catal.", year: 2024, pages: "1234-1242" },
+      "bibtex",
+    );
+    expect(numericHyphenBib).toContain("  pages = {1234--1242}");
+
+    const enDashSuppBib = formatAcademicCitation(
+      { title: "Supplemental Kinetics", journal: "ACS Catal.", year: 2024, pages: "S1–S18" },
+      "bibtex",
+    );
+    expect(enDashSuppBib).toContain("  pages = {S1--S18}");
+
+    const electronicIdBib = formatAcademicCitation(
+      { title: "Single-Atom Electrolysis", journal: "Angew. Chem. Int. Ed.", year: 2024, pages: "e2401122" },
+      "bibtex",
+    );
+    expect(electronicIdBib).toContain("  pages = {e2401122}");
+
+    const alreadyDoubleBib = formatAcademicCitation(
+      { title: "Preformatted Pages", journal: "Nature", year: 2024, pages: "1234--1242" },
+      "bibtex",
+    );
+    expect(alreadyDoubleBib).toContain("  pages = {1234--1242}");
+    expect(alreadyDoubleBib).not.toContain("1234----1242");
+  });
+
+  it("formats single and batch EndNote Tagged (.enw) exports without fabricating missing fields", () => {
+    const fullEnw = formatEndNoteTaggedCitation(englishArticle);
+    expect(fullEnw).toBe(
+      [
+        "%0 Journal Article",
+        "%T Selective Aerobic Oxidation of 5-Hydroxymethylfurfural over Copper Catalysts",
+        "%A Smith, John A.",
+        "%A Doe, Alice B.",
+        "%A Roe, Robert C.",
+        "%A Poe, Jane D.",
+        "%J ACS Catalysis",
+        "%D 2023",
+        "%V 13",
+        "%N 8",
+        "%P 5120-5132",
+        "%R 10.1021/acscatal.3c00123",
+        "%U https://doi.org/10.1021/acscatal.3c00123",
+      ].join("\n"),
+    );
+
+    const sparseEnw = formatEndNoteTaggedCitation({
+      ...sparseRecord,
+      year: 1500,
+      doi: "https://doi.org/",
+    });
+    expect(sparseEnw).toBe("%0 Generic\n%T Preliminary Catalyst Screening");
+    expect(sparseEnw).not.toMatch(/^%(?:A|J|D|V|N|P|R|U)\b/m);
+
+    const urlOnlyEnw = formatEndNoteTaggedCitation({
+      title: "Open Notebook Dataset",
+      authors: ["IUPAC"],
+      year: 2025,
+      url: "https://zenodo.org/records/8123456",
+    });
+    expect(urlOnlyEnw).toBe(
+      [
+        "%0 Generic",
+        "%T Open Notebook Dataset",
+        "%A IUPAC",
+        "%D 2025",
+        "%U https://zenodo.org/records/8123456",
+      ].join("\n"),
+    );
+    expect(urlOnlyEnw).not.toContain("%R");
+
+    const batchEnw = formatEndNoteTaggedBatch([englishArticle, cjkPrintArticle, sparseRecord]);
+    const records = batchEnw.split("\n\n");
+    expect(records).toHaveLength(3);
+    expect(records[1]).toContain("%0 Journal Article");
+    expect(records[1]).toContain("%A 王明\n%A 李华\n%A 张伟\n%A 赵强");
+    expect(records[1]).toContain("%J 催化学报\n%D 2022\n%V 43\n%N 5\n%P 1201-1210");
+    expect(records[1]).not.toMatch(/^%(?:R|U)\b/m);
+    expect(records[2]).toBe("%0 Generic\n%T Preliminary Catalyst Screening");
+    expect(formatEndNoteTaggedBatch([])).toBe("");
   });
 });

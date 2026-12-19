@@ -13,6 +13,7 @@ import {
   CITATION_STYLE_LABELS,
   EditorialAlertBadge,
   VenueMetricsBadge,
+  renderScientificText,
   type InlineCitationPolishOptions,
   type InlineCitationPolishResult,
 } from "./lookupViewTypes";
@@ -50,6 +51,11 @@ export interface LookupCitationsViewProps {
   readonly onBibFilePicked: (file: File | undefined) => void;
   readonly onMergeDiscoveredPaper: (item: PublicLookupPaperItem) => void;
   readonly onFetchPublicPdfAndRead: (item: PublicLookupPaperItem) => void;
+  readonly availableWebItemsCount?: number;
+  readonly availableLocalPapersCount?: number;
+  readonly onQuickLoadWebItems?: () => void;
+  readonly onQuickLoadLocalPapers?: () => void;
+  readonly onDownloadEndNoteEnw?: () => void;
 }
 
 export function LookupCitationsView({
@@ -78,6 +84,11 @@ export function LookupCitationsView({
   onBibFilePicked,
   onMergeDiscoveredPaper,
   onFetchPublicPdfAndRead,
+  availableWebItemsCount,
+  availableLocalPapersCount,
+  onQuickLoadWebItems,
+  onQuickLoadLocalPapers,
+  onDownloadEndNoteEnw,
 }: LookupCitationsViewProps) {
   const formattedBibliography = citationPolishResult.formattedText;
 
@@ -136,6 +147,18 @@ export function LookupCitationsView({
                 )
               </span>
             </button>
+            {onDownloadEndNoteEnw && (
+              <button
+                type="button"
+                data-testid="paper-lookup-export-endnote"
+                className="paper-lookup-action-btn"
+                disabled={!formattedBibliography}
+                onClick={onDownloadEndNoteEnw}
+              >
+                <Icon name="import" size={13} />
+                <span>导出 EndNote (.enw)</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="paper-lookup-export-prisma"
@@ -211,6 +234,43 @@ export function LookupCitationsView({
             <p>
               可在「全网公开接口查阅」卡片点击「加入对比矩阵」，或在「多篇横向对比矩阵」中勾选目标文献，此处将基于公开权威元数据生成零幻觉标准引文。
             </p>
+            {(((availableWebItemsCount ?? 0) > 0 &&
+              Boolean(onQuickLoadWebItems)) ||
+              ((availableLocalPapersCount ?? 0) > 0 &&
+                Boolean(onQuickLoadLocalPapers))) && (
+              <div
+                className="paper-lookup-matrix-actions"
+                style={{ justifyContent: "center", marginTop: 4 }}
+              >
+                {(availableWebItemsCount ?? 0) > 0 && onQuickLoadWebItems && (
+                  <button
+                    type="button"
+                    data-testid="paper-lookup-citations-load-web"
+                    className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+                    onClick={onQuickLoadWebItems}
+                  >
+                    <Icon name="check" size={13} />
+                    <span>
+                      {`一键载入当前检索结果（${Math.min(8, availableWebItemsCount!)} 篇）`}
+                    </span>
+                  </button>
+                )}
+                {(availableLocalPapersCount ?? 0) > 0 &&
+                  onQuickLoadLocalPapers && (
+                    <button
+                      type="button"
+                      data-testid="paper-lookup-citations-load-local"
+                      className="paper-lookup-action-btn"
+                      onClick={onQuickLoadLocalPapers}
+                    >
+                      <Icon name="library" size={13} />
+                      <span>
+                        {`一键载入本地资料库论文（${Math.min(8, availableLocalPapersCount!)} 篇）`}
+                      </span>
+                    </button>
+                  )}
+              </div>
+            )}
           </div>
         ) : (
           <>
@@ -263,7 +323,7 @@ export function LookupCitationsView({
                       }}
                     >
                       <strong>
-                        [{idx + 1}] {scrub(row.title)}
+                        [{idx + 1}] {renderScientificText(scrub(row.title))}
                       </strong>
                       <EditorialAlertBadge
                         isRetracted={row.isRetracted}

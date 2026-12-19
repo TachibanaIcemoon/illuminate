@@ -195,38 +195,8 @@ export const convertPdfQuadPointsToViewportRects = (
 export const normalizePdfSearchText = (value: string): string =>
   value.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
 
-export const findPdfTextMatches = (
-  pageTexts: readonly string[],
-  query: string,
-): PdfSearchMatch[] => {
-  const normalizedQuery = normalizePdfSearchText(query);
-  if (!normalizedQuery) {
-    return [];
-  }
-
-  const matches: PdfSearchMatch[] = [];
-
-  pageTexts.forEach((pageText, pageIndex) => {
-    const normalizedPage = normalizePdfSearchText(pageText);
-    let searchFrom = 0;
-
-    while (searchFrom <= normalizedPage.length - normalizedQuery.length) {
-      const start = normalizedPage.indexOf(normalizedQuery, searchFrom);
-      if (start === -1) {
-        break;
-      }
-
-      matches.push({
-        pageNumber: pageIndex + 1,
-        start,
-        length: normalizedQuery.length,
-      });
-      searchFrom = start + Math.max(1, normalizedQuery.length);
-    }
-  });
-
-  return matches;
-};
+const canonicalizeHealedDash = (value: string): string =>
+  value.replace(/[\u2212\u2010\u2011\u2012\u2013]/gu, "-");
 
 interface TextLocation {
   itemIndex: number;
@@ -237,6 +207,19 @@ interface TextLocation {
 interface NormalizedTextMap {
   text: string;
   locations: Array<TextLocation | null>;
+}
+
+interface CompactHealedTextMap extends NormalizedTextMap {
+  tightText: string;
+  tightLocations: TextLocation[];
+  tightBoundaryBefore: boolean[];
+  tightBoundaryAfter: boolean[];
+}
+
+interface GraphemeSlice {
+  segment: string;
+  startOffset: number;
+  endOffset: number;
 }
 
 const graphemeSegmenter = new Intl.Segmenter(undefined, {
@@ -286,6 +269,302 @@ const createNormalizedTextMap = (textItems: readonly string[]): NormalizedTextMa
   return { text: characters.join(""), locations };
 };
 
+const isInterItemSoftHyphenWrap = (leftText: string, rightText: string): boolean =>
+  /\p{L}[-\u00ad\u2010]\s*$/u.test(leftText) && /^\s*[a-z]/u.test(rightText);
+
+const shouldJoinFormulaOrCompoundItems = (
+  leftText: string,
+  rightText: string,
+): boolean => {
+  if (!leftText || !rightText || /\s$/u.test(leftText) || /^\s/u.test(rightText)) {
+    return false;
+  }
+  // Compound hyphen followed by uppercase or digit (e.g. ["Au-", "Pd"], ["5-", "HMF"])
+  if (/[-\u2010\u2013]$/u.test(leftText)) {
+    return true;
+  }
+  // Chemical element/bracket/deuterated-d + subscript/superscript digits or ionic charge
+  if (
+    /(?:[A-Z][a-z]?|[)\]}]|-d)$/u.test(leftText) &&
+    /^(?:\d+[+-]?|[+-]\d*|[₀-₉⁰-⁹⁺⁻]+)(?=$|[\s,.;:)!?\]\}\/]|[A-Z])/u.test(rightText)
+  ) {
+    return true;
+  }
+  // Unit + negative exponent (e.g. ["cm", "-1"], ["mol", "−1"])
+  if (
+    /[A-Za-z]$/u.test(leftText) &&
+    /^[-−\u207b]\d+(?=$|[\s,.;:)!?\]\}\/])/u.test(rightText)
+  ) {
+    return true;
+  }
+  // Subscript or isotope digits + next chemical element/group/charge (e.g. ["H", "2", "O", "2"], ["13", "C NMR"])
+  if (
+    /(?:^|[\s\/(\[{+-]|[A-Z][a-z]?)\d+$/u.test(leftText) &&
+    /^(?:[A-Z][a-z]?|\(|\[|\{|[+-])(?=$|[\s,.;:)!?\]\}\/\dA-Z+-])/u.test(rightText)
+  ) {
+    return true;
+  }
+  return false;
+};
+
+export const createCompactHealedTextMap = (
+  textItems: readonly string[],
+): CompactHealedTextMap => {
+  const characters: string[] = [];
+  const locations: Array<TextLocation | null> = [];
+  const tightChars: string[] = [];
+  const tightOrigChars: string[] = [];
+  const tightLocations: TextLocation[] = [];
+  const tightBoundaryBefore: boolean[] = [];
+  const tightBoundaryAfter: boolean[] = [];
+  let pendingWhitespaceBoundary = true;
+
+  const nonEmptyItems: Array<{ itemIndex: number; text: string; parts: GraphemeSlice[] }> =
+    [];
+  textItems.forEach((text, itemIndex) => {
+    if (text.length === 0) {
+      return;
+    }
+    const parts: GraphemeSlice[] = [];
+    for (const part of graphemeSegmenter.segment(text)) {
+      parts.push({
+        segment: part.segment,
+        startOffset: part.index,
+        endOffset: part.index + part.segment.length,
+      });
+    }
+    nonEmptyItems.push({ itemIndex, text, parts });
+  });
+
+  let lastEmittedLocation = null as TextLocation | null;
+
+  const appendCharacter = (character: string, location: TextLocation | null) => {
+    const normalizedNfkc = canonicalizeHealedDash(character.normalize("NFKC"));
+    for (let index = 0; index < normalizedNfkc.length; index += 1) {
+      const origChar = normalizedNfkc[index];
+      const lowerChar = origChar.toLowerCase();
+      if (/\s/u.test(lowerChar)) {
+        pendingWhitespaceBoundary = true;
+        if (characters.length === 0 || characters.at(-1) === " ") {
+          continue;
+        }
+        characters.push(" ");
+        locations.push(location);
+      } else {
+        characters.push(lowerChar);
+        locations.push(location);
+        if (location) {
+          lastEmittedLocation = location;
+          const tightIdx = tightChars.length;
+          const prevLower = tightIdx > 0 ? tightChars[tightIdx - 1] : "";
+          const prevOrig = tightIdx > 0 ? tightOrigChars[tightIdx - 1] : "";
+          const isCaseTransition =
+            /[a-z]/u.test(prevOrig) && /[A-Z]/u.test(origChar);
+          const isNonAlphaNumBoundary =
+            tightIdx > 0 &&
+            (!/[a-z0-9]/u.test(prevLower) || !/[a-z0-9]/u.test(lowerChar));
+          const hasBoundary =
+            tightIdx === 0 ||
+            pendingWhitespaceBoundary ||
+            isNonAlphaNumBoundary ||
+            isCaseTransition;
+
+          if (tightIdx > 0 && hasBoundary) {
+            tightBoundaryAfter[tightIdx - 1] = true;
+          }
+          tightChars.push(lowerChar);
+          tightOrigChars.push(origChar);
+          tightLocations.push(location);
+          tightBoundaryBefore.push(hasBoundary);
+          tightBoundaryAfter.push(false);
+          pendingWhitespaceBoundary = false;
+        }
+      }
+    }
+  };
+
+  let skipLeadingWhitespaceOnNext = false;
+
+  for (let entryIdx = 0; entryIdx < nonEmptyItems.length; entryIdx += 1) {
+    const current = nonEmptyItems[entryIdx];
+    const next =
+      entryIdx + 1 < nonEmptyItems.length ? nonEmptyItems[entryIdx + 1] : undefined;
+    const collapseTrailingHyphen =
+      next !== undefined && isInterItemSoftHyphenWrap(current.text, next.text);
+
+    let trailingHyphenPartIdx = -1;
+    if (collapseTrailingHyphen) {
+      for (let p = current.parts.length - 1; p >= 0; p -= 1) {
+        if (!/\s/u.test(current.parts[p].segment)) {
+          trailingHyphenPartIdx = p;
+          break;
+        }
+      }
+    }
+
+    const limit =
+      trailingHyphenPartIdx >= 0 ? trailingHyphenPartIdx : current.parts.length;
+    let skippingLeadingWs = skipLeadingWhitespaceOnNext;
+    skipLeadingWhitespaceOnNext = false;
+
+    for (let p = 0; p < limit; p += 1) {
+      const part = current.parts[p];
+      if (skippingLeadingWs) {
+        if (/\s/u.test(part.segment)) {
+          continue;
+        }
+        skippingLeadingWs = false;
+      }
+
+      // Collapse in-item soft hyphen (\u00ad)
+      if (part.segment === "\u00ad") {
+        if (lastEmittedLocation && lastEmittedLocation.itemIndex === current.itemIndex) {
+          lastEmittedLocation.endOffset = Math.max(
+            lastEmittedLocation.endOffset,
+            part.endOffset,
+          );
+        }
+        let lookahead = p + 1;
+        while (lookahead < limit && /\s/u.test(current.parts[lookahead].segment)) {
+          lookahead += 1;
+        }
+        if (lookahead < limit && /^[a-z]/u.test(current.parts[lookahead].segment)) {
+          p = lookahead - 1;
+        }
+        continue;
+      }
+
+      // Collapse in-item line-wrap hyphen (e.g. "photocata-\nlytic" or "photocata- lytic")
+      if (
+        (part.segment === "-" || part.segment === "\u2010") &&
+        p > 0 &&
+        /\p{L}/u.test(current.parts[p - 1].segment) &&
+        p + 1 < limit &&
+        /\s/u.test(current.parts[p + 1].segment)
+      ) {
+        let lookahead = p + 1;
+        while (lookahead < limit && /\s/u.test(current.parts[lookahead].segment)) {
+          lookahead += 1;
+        }
+        if (lookahead < limit && /^[a-z]/u.test(current.parts[lookahead].segment)) {
+          if (
+            lastEmittedLocation &&
+            lastEmittedLocation.itemIndex === current.itemIndex
+          ) {
+            lastEmittedLocation.endOffset = Math.max(
+              lastEmittedLocation.endOffset,
+              part.endOffset,
+            );
+          }
+          p = lookahead - 1;
+          continue;
+        }
+      }
+
+      appendCharacter(part.segment, {
+        itemIndex: current.itemIndex,
+        startOffset: part.startOffset,
+        endOffset: part.endOffset,
+      });
+    }
+
+    if (collapseTrailingHyphen && trailingHyphenPartIdx >= 0) {
+      if (lastEmittedLocation && lastEmittedLocation.itemIndex === current.itemIndex) {
+        lastEmittedLocation.endOffset = Math.max(
+          lastEmittedLocation.endOffset,
+          current.parts[trailingHyphenPartIdx].endOffset,
+        );
+      }
+      skipLeadingWhitespaceOnNext = true;
+    } else if (next !== undefined) {
+      if (!shouldJoinFormulaOrCompoundItems(current.text, next.text)) {
+        appendCharacter(" ", null);
+      }
+    }
+  }
+
+  while (characters.at(-1) === " ") {
+    characters.pop();
+    locations.pop();
+  }
+  if (tightBoundaryAfter.length > 0) {
+    tightBoundaryAfter[tightBoundaryAfter.length - 1] = true;
+  }
+
+  return {
+    text: characters.join(""),
+    locations,
+    tightText: tightChars.join(""),
+    tightLocations,
+    tightBoundaryBefore,
+    tightBoundaryAfter,
+  };
+};
+
+const mergeLocationsToSegments = (
+  matchLocations: ReadonlyArray<TextLocation | null>,
+  textItems: readonly string[],
+  bridgeIntraItemWhitespace: boolean,
+): PdfTextItemMatchSegment[] => {
+  const segments: PdfTextItemMatchSegment[] = [];
+  for (const location of matchLocations) {
+    if (!location) {
+      continue;
+    }
+    const previous = segments.at(-1);
+    const canBridgeSameItem =
+      previous !== undefined &&
+      previous.itemIndex === location.itemIndex &&
+      (location.startOffset <= previous.endOffset ||
+        (bridgeIntraItemWhitespace &&
+          /^[\s\u00ad]*$/u.test(
+            textItems[location.itemIndex]?.slice(
+              previous.endOffset,
+              location.startOffset,
+            ) ?? "",
+          )));
+    if (previous && canBridgeSameItem) {
+      previous.endOffset = Math.max(previous.endOffset, location.endOffset);
+    } else {
+      segments.push({ ...location });
+    }
+  }
+  return segments;
+};
+
+const doMatchSegmentsOverlap = (
+  left: readonly PdfTextItemMatchSegment[],
+  right: readonly PdfTextItemMatchSegment[],
+): boolean => {
+  for (const segA of left) {
+    for (const segB of right) {
+      if (
+        segA.itemIndex === segB.itemIndex &&
+        Math.max(segA.startOffset, segB.startOffset) <
+          Math.min(segA.endOffset, segB.endOffset)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const isEligibleForTightTokenSearch = (
+  rawQuery: string,
+  tightQuery: string,
+): boolean => {
+  if (tightQuery.length >= 3) {
+    return true;
+  }
+  if (tightQuery.length === 2) {
+    return (
+      /[₀-₉⁰-⁹⁺⁻]/u.test(rawQuery) || /^[A-Z][a-z]?[\d+-]$/u.test(rawQuery.trim())
+    );
+  }
+  return false;
+};
+
 export const findPdfTextItemMatches = (
   textItems: readonly string[],
   query: string,
@@ -305,31 +584,287 @@ export const findPdfTextItemMatches = (
       break;
     }
 
-    const segments: PdfTextItemMatchSegment[] = [];
-    const matchLocations = normalized.locations.slice(start, start + normalizedQuery.length);
-    for (const location of matchLocations) {
-      if (!location) {
-        continue;
-      }
-      const previous = segments.at(-1);
-      if (
-        previous &&
-        previous.itemIndex === location.itemIndex &&
-        location.startOffset <= previous.endOffset
-      ) {
-        previous.endOffset = Math.max(previous.endOffset, location.endOffset);
-      } else {
-        segments.push({ ...location });
-      }
-    }
-
+    const segments = mergeLocationsToSegments(
+      normalized.locations.slice(start, start + normalizedQuery.length),
+      textItems,
+      false,
+    );
     if (segments.length > 0) {
       matches.push({ start, length: normalizedQuery.length, segments });
     }
     searchFrom = start + Math.max(1, normalizedQuery.length);
   }
 
+  const healedQuery = canonicalizeHealedDash(normalizedQuery);
+  const healed = createCompactHealedTextMap(textItems);
+  let addedFallbackMatch = false;
+
+  // Pass 2: Compact hyphen-healed & split-formula-healed text map
+  let healedFrom = 0;
+  while (healedFrom <= healed.text.length - healedQuery.length) {
+    const start = healed.text.indexOf(healedQuery, healedFrom);
+    if (start === -1) {
+      break;
+    }
+
+    const segments = mergeLocationsToSegments(
+      healed.locations.slice(start, start + healedQuery.length),
+      textItems,
+      true,
+    );
+    if (
+      segments.length > 0 &&
+      !matches.some((existing) => doMatchSegmentsOverlap(existing.segments, segments))
+    ) {
+      matches.push({ start, length: healedQuery.length, segments });
+      addedFallbackMatch = true;
+    }
+    healedFrom = start + Math.max(1, healedQuery.length);
+  }
+
+  // Pass 3: Space-insensitive tight-token index with token/formula boundary safety
+  const tightQuery = healedQuery.replace(/\s+/gu, "");
+  if (isEligibleForTightTokenSearch(query, tightQuery)) {
+    const relaxWordBoundaries = tightQuery.length >= 12 && healedQuery.includes(" ");
+    let tightFrom = 0;
+    while (tightFrom <= healed.tightText.length - tightQuery.length) {
+      const start = healed.tightText.indexOf(tightQuery, tightFrom);
+      if (start === -1) {
+        break;
+      }
+      const endIdx = start + tightQuery.length - 1;
+      const validStart =
+        relaxWordBoundaries ||
+        !/[a-z0-9]/u.test(tightQuery[0]) ||
+        healed.tightBoundaryBefore[start];
+      const validEnd =
+        relaxWordBoundaries ||
+        !/[a-z0-9]/u.test(tightQuery[tightQuery.length - 1]) ||
+        healed.tightBoundaryAfter[endIdx];
+
+      if (validStart && validEnd) {
+        const segments = mergeLocationsToSegments(
+          healed.tightLocations.slice(start, start + tightQuery.length),
+          textItems,
+          true,
+        );
+        if (
+          segments.length > 0 &&
+          !matches.some((existing) => doMatchSegmentsOverlap(existing.segments, segments))
+        ) {
+          matches.push({ start, length: tightQuery.length, segments });
+          addedFallbackMatch = true;
+        }
+        tightFrom = start + Math.max(1, tightQuery.length);
+      } else {
+        tightFrom = start + 1;
+      }
+    }
+  }
+
+  if (addedFallbackMatch && matches.length > 1) {
+    matches.sort(
+      (left, right) =>
+        left.segments[0].itemIndex - right.segments[0].itemIndex ||
+        left.segments[0].startOffset - right.segments[0].startOffset,
+    );
+  }
+
   return matches;
+};
+
+export const findPdfTextMatches = (
+  pageTexts: readonly string[],
+  query: string,
+): PdfSearchMatch[] => {
+  const normalizedQuery = normalizePdfSearchText(query);
+  if (!normalizedQuery) {
+    return [];
+  }
+
+  const matches: PdfSearchMatch[] = [];
+
+  pageTexts.forEach((pageText, pageIndex) => {
+    const normalizedPage = normalizePdfSearchText(pageText);
+    const pageMatches: PdfSearchMatch[] = [];
+    let searchFrom = 0;
+
+    while (searchFrom <= normalizedPage.length - normalizedQuery.length) {
+      const start = normalizedPage.indexOf(normalizedQuery, searchFrom);
+      if (start === -1) {
+        break;
+      }
+
+      pageMatches.push({
+        pageNumber: pageIndex + 1,
+        start,
+        length: normalizedQuery.length,
+      });
+      searchFrom = start + Math.max(1, normalizedQuery.length);
+    }
+
+    const compactOriginal = pageText.normalize("NFKC").replace(/\s+/gu, " ").trim();
+    const probeSurface =
+      compactOriginal.length === normalizedPage.length
+        ? compactOriginal
+        : normalizedPage;
+    if (probeSurface) {
+      let addedHealedOnPage = false;
+      for (const itemMatch of findPdfTextItemMatches([probeSurface], query)) {
+        const seg = itemMatch.segments[0];
+        if (!seg) {
+          continue;
+        }
+        const start = seg.startOffset;
+        const end = itemMatch.segments.at(-1)!.endOffset;
+        const length = Math.max(1, end - start);
+        const overlapsExisting = pageMatches.some(
+          (existing) =>
+            Math.max(existing.start, start) <
+            Math.min(existing.start + existing.length, start + length),
+        );
+        if (!overlapsExisting) {
+          pageMatches.push({
+            pageNumber: pageIndex + 1,
+            start,
+            length,
+          });
+          addedHealedOnPage = true;
+        }
+      }
+      if (addedHealedOnPage && pageMatches.length > 1) {
+        pageMatches.sort((left, right) => left.start - right.start);
+      }
+    }
+
+    matches.push(...pageMatches);
+  });
+
+  return matches;
+};
+
+const snapSliceStartToWord = (text: string, rawStart: number): string => {
+  if (rawStart <= 0) {
+    return text.trim();
+  }
+  const sliced = text.slice(rawStart);
+  if (/\s/u.test(text[rawStart - 1]) || /\s/u.test(text[rawStart] ?? "")) {
+    return sliced.trim();
+  }
+  const nextSpace = sliced.search(/\s/u);
+  return nextSpace > 0 ? sliced.slice(nextSpace + 1).trim() : sliced.trim();
+};
+
+const snapSliceEndToWord = (text: string, maxLen: number): string => {
+  if (text.length <= maxLen) {
+    return text.trim();
+  }
+  const sliced = text.slice(0, maxLen);
+  if (/\s/u.test(text[maxLen] ?? "") || /\s/u.test(text[maxLen - 1] ?? "")) {
+    return sliced.trim();
+  }
+  const lastSpace = sliced.lastIndexOf(" ");
+  return lastSpace >= 12 ? sliced.slice(0, lastSpace).trim() : sliced.trim();
+};
+
+export const findBestAnchorTextItemMatch = (
+  textItems: readonly string[],
+  anchorQuery: string,
+): PdfTextItemMatch[] => {
+  const cleaned = anchorQuery.replace(/\s+/gu, " ").trim();
+  if (!cleaned) {
+    return [];
+  }
+
+  const directMatches = findPdfTextItemMatches(textItems, cleaned);
+  if (directMatches.length > 0) {
+    return directMatches;
+  }
+
+  const candidates: string[] = [];
+  const seen = new Set<string>([normalizePdfSearchText(cleaned)]);
+  const pushCandidate = (rawCandidate: string) => {
+    const trimmed = rawCandidate.replace(/\s+/gu, " ").trim();
+    const norm = normalizePdfSearchText(trimmed);
+    if (norm.length < 10 || seen.has(norm)) {
+      return;
+    }
+    seen.add(norm);
+    candidates.push(trimmed);
+  };
+
+  // 1) First 44 chars (whole-word-snapped preferred, then exact slice)
+  if (cleaned.length > 20) {
+    pushCandidate(snapSliceEndToWord(cleaned, 44));
+    pushCandidate(cleaned.slice(0, 44));
+  }
+
+  // 2) Middle 40 chars (whole-word-snapped preferred, then exact slice)
+  if (cleaned.length > 24) {
+    const midStart = Math.max(0, Math.floor((cleaned.length - 40) / 2));
+    const rawMid = cleaned.slice(midStart, midStart + 40);
+    const snappedMidStart = snapSliceStartToWord(rawMid, rawMid.startsWith(" ") || (midStart > 0 && !/\s/u.test(cleaned[midStart - 1])) ? 1 : 0);
+    pushCandidate(snapSliceEndToWord(snappedMidStart, snappedMidStart.length - (midStart + 40 < cleaned.length && !/\s/u.test(cleaned[midStart + 40] ?? "") && !/\s/u.test(rawMid.at(-1) ?? "") ? 1 : 0)));
+    pushCandidate(rawMid);
+  }
+
+  // 3) Last 44 chars (whole-word-snapped preferred, then exact slice)
+  if (cleaned.length > 20) {
+    const tailStart = Math.max(0, cleaned.length - 44);
+    pushCandidate(snapSliceStartToWord(cleaned, tailStart));
+    pushCandidate(cleaned.slice(tailStart));
+  }
+
+  // 4) 26-char sliding word clauses
+  const words = cleaned.split(" ").filter(Boolean);
+  for (let startWord = 0; startWord < words.length; startWord += 1) {
+    let clause = "";
+    let wordCount = 0;
+    for (let endWord = startWord; endWord < words.length; endWord += 1) {
+      clause = clause ? `${clause} ${words[endWord]}` : words[endWord];
+      wordCount += 1;
+      if (clause.length >= 26 && wordCount >= 2) {
+        pushCandidate(clause);
+        break;
+      }
+    }
+  }
+  if (words.length < 3 && cleaned.length > 26) {
+    for (let offset = 0; offset + 20 <= cleaned.length; offset += 10) {
+      pushCandidate(cleaned.slice(offset, offset + 26));
+    }
+  }
+
+  // 5) Longest 4+ word contiguous clause without chemical/math symbols
+  const plainClauses: string[] = [];
+  let currentRun: string[] = [];
+  for (const word of words) {
+    const strippedPunct = word.replace(/^[,.;:()"']+|[,.!?;:()"']+$/gu, "");
+    if (strippedPunct && /^[A-Za-z]+(?:-[A-Za-z]+)*$/u.test(strippedPunct)) {
+      currentRun.push(strippedPunct);
+    } else {
+      if (currentRun.length >= 4) {
+        plainClauses.push(currentRun.join(" "));
+      }
+      currentRun = [];
+    }
+  }
+  if (currentRun.length >= 4) {
+    plainClauses.push(currentRun.join(" "));
+  }
+  plainClauses.sort((left, right) => right.length - left.length);
+  for (const plainClause of plainClauses) {
+    pushCandidate(plainClause);
+  }
+
+  for (const candidate of candidates) {
+    const matched = findPdfTextItemMatches(textItems, candidate);
+    if (matched.length > 0) {
+      return matched;
+    }
+  }
+
+  return [];
 };
 
 export const normalizeBookmarkPageIndexes = (
@@ -609,34 +1144,19 @@ export const buildSearchMatchSnippets = (
       continue;
     }
 
-    const lowerChars: string[] = [];
-    const lowerToDisplayStart: number[] = [];
-    const lowerToDisplayEnd: number[] = [];
-    for (const part of graphemeSegmenter.segment(compactDisplay)) {
-      const lowered = part.segment.toLowerCase();
-      for (let index = 0; index < lowered.length; index += 1) {
-        lowerChars.push(lowered[index]);
-        lowerToDisplayStart.push(part.index);
-        lowerToDisplayEnd.push(part.index + part.segment.length);
-      }
-    }
-    const compactLower = lowerChars.join("");
-
-    let searchFrom = 0;
+    const displayMatches = findPdfTextItemMatches([compactDisplay], query);
     let matchIndexOnPage = 0;
-    while (
-      snippets.length < safeMax &&
-      searchFrom <= compactLower.length - normalizedQuery.length
-    ) {
-      const start = compactLower.indexOf(normalizedQuery, searchFrom);
-      if (start === -1) {
+    for (const itemMatch of displayMatches) {
+      if (snippets.length >= safeMax) {
         break;
       }
-
-      const displayStart = lowerToDisplayStart[start] ?? start;
-      const displayEnd =
-        lowerToDisplayEnd[start + normalizedQuery.length - 1] ??
-        displayStart + normalizedQuery.length;
+      const firstSeg = itemMatch.segments[0];
+      const lastSeg = itemMatch.segments.at(-1);
+      if (!firstSeg || !lastSeg) {
+        continue;
+      }
+      const displayStart = firstSeg.startOffset;
+      const displayEnd = lastSeg.endOffset;
       const sliceStart = Math.max(0, displayStart - SNIPPET_CONTEXT_RADIUS);
       const sliceEnd = Math.min(
         compactDisplay.length,
@@ -652,7 +1172,6 @@ export const buildSearchMatchSnippets = (
       });
 
       matchIndexOnPage += 1;
-      searchFrom = start + Math.max(1, normalizedQuery.length);
     }
   }
 

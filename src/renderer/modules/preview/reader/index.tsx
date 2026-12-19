@@ -15,6 +15,7 @@ import {
   getBlindReviewState,
   subscribeBlindReviewState,
 } from "../../../../shared/anonymize";
+import { dispatchPaperLookupNavigate } from "../../../../shared/literature/pdfEvents";
 import type { LiteratureAPI } from "../../../../shared/literature/types";
 import type { Paper } from "../../../../shared/models";
 import { Icon } from "../../../components/Icon";
@@ -394,6 +395,29 @@ export function PreviewReaderWorkspace({
     }
   };
 
+  const handleOpenInLookup = () => {
+    if (!selectedPaper) return;
+    const query =
+      (selectedPaper as { doi?: string }).doi?.trim() ||
+      linkage?.effectiveDoi?.trim() ||
+      selectedPaper.title.trim();
+    dispatchPaperLookupNavigate({ tab: "web-lookup", query, autoRun: true });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("illuminate:skill-route-navigate", {
+          detail: { skillId: "lookup" },
+        }),
+      );
+    }
+  };
+
+  const handleToggleSplit = () => {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(
+      new CustomEvent("illuminate:pdf-toggle-split", { detail: { open: true } }),
+    );
+  };
+
   return (
     <WorkspaceModuleShell
       title="Preview"
@@ -414,126 +438,137 @@ export function PreviewReaderWorkspace({
         }}
       >
         {headerSlot}
-        {selectedPaper && linkage && (
+        {selectedPaper && (
           <div
             className="preview-linkage-bar"
             role="toolbar"
             aria-label="正文与补充材料联动栏"
           >
-            {(linkage.effectiveDoi || linkage.effectiveJournal) && (
-              <div className="preview-linkage-bar__meta">
-                {linkage.effectiveDoi && (
-                  <span
-                    className="preview-linkage-bar__doi"
-                    title={`DOI: ${linkage.effectiveDoi}`}
-                  >
-                    <Icon name="check" size={11} />
-                    <span>DOI: {linkage.effectiveDoi}</span>
-                  </span>
+            {linkage ? (
+              <>
+                {(linkage.effectiveDoi || linkage.effectiveJournal) && (
+                  <div className="preview-linkage-bar__meta">
+                    {linkage.effectiveDoi && (
+                      <span
+                        className="preview-linkage-bar__doi"
+                        title={`DOI: ${linkage.effectiveDoi}`}
+                      >
+                        <Icon name="check" size={11} />
+                        <span>DOI: {linkage.effectiveDoi}</span>
+                      </span>
+                    )}
+                    {linkage.effectiveJournal && (
+                      <span
+                        className="preview-linkage-bar__journal"
+                        title={
+                          blindReview.enabled
+                            ? anonymizeText(linkage.effectiveJournal)
+                            : linkage.effectiveJournal
+                        }
+                      >
+                        {blindReview.enabled
+                          ? anonymizeText(linkage.effectiveJournal)
+                          : linkage.effectiveJournal}
+                        {linkage.effectiveYear ? ` · ${linkage.effectiveYear}` : ""}
+                      </span>
+                    )}
+                  </div>
                 )}
-                {linkage.effectiveJournal && (
-                  <span
-                    className="preview-linkage-bar__journal"
-                    title={
-                      blindReview.enabled
-                        ? anonymizeText(linkage.effectiveJournal)
-                        : linkage.effectiveJournal
-                    }
+
+                {linkage.hasFamilySwitcher && (
+                  <div
+                    className="preview-linkage-bar__switcher"
+                    role="group"
+                    aria-label="正文与补充材料切换"
                   >
-                    {blindReview.enabled
-                      ? anonymizeText(linkage.effectiveJournal)
-                      : linkage.effectiveJournal}
-                    {linkage.effectiveYear ? ` · ${linkage.effectiveYear}` : ""}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {linkage.hasFamilySwitcher && (
-              <div
-                className="preview-linkage-bar__switcher"
-                role="group"
-                aria-label="正文与补充材料切换"
-              >
-                <button
-                  type="button"
-                  className="preview-linkage-pill"
-                  aria-pressed={
-                    linkage.mainPaper
-                      ? selectedPaper.id === linkage.mainPaper.id
-                      : selectedPaper.attachmentRole !== "supplement"
-                  }
-                  disabled={
-                    !linkage.mainPaper ||
-                    (selectedPaper.id !== linkage.mainPaper.id && !onSelectPaper)
-                  }
-                  title={
-                    linkage.mainPaper
-                      ? blindReview.enabled
-                        ? anonymizeText(linkage.mainPaper.title)
-                        : linkage.mainPaper.title
-                      : "关联正文未在当前资料库中"
-                  }
-                  onClick={() => {
-                    if (
-                      linkage.mainPaper &&
-                      selectedPaper.id !== linkage.mainPaper.id
-                    ) {
-                      onSelectPaper?.(linkage.mainPaper.id);
-                    }
-                  }}
-                >
-                  <Icon name="document" size={12} />
-                  <span>正文 PDF</span>
-                </button>
-
-                {linkage.supplementPdfs.map((supplement, index) => {
-                  const isCurrent = selectedPaper.id === supplement.id;
-                  const label =
-                    linkage.supplementPdfs.length > 1
-                      ? `补充材料 (SI ${index + 1}) PDF`
-                      : "补充材料 (SI) PDF";
-                  const tooltip = blindReview.enabled
-                    ? anonymizeText(supplement.title || supplement.filename)
-                    : supplement.title || supplement.filename;
-                  return (
                     <button
-                      key={supplement.id}
                       type="button"
                       className="preview-linkage-pill"
-                      aria-pressed={isCurrent}
-                      disabled={!isCurrent && !onSelectPaper}
-                      title={tooltip}
+                      aria-pressed={
+                        linkage.mainPaper
+                          ? selectedPaper.id === linkage.mainPaper.id
+                          : selectedPaper.attachmentRole !== "supplement"
+                      }
+                      disabled={
+                        !linkage.mainPaper ||
+                        (selectedPaper.id !== linkage.mainPaper.id && !onSelectPaper)
+                      }
+                      title={
+                        linkage.mainPaper
+                          ? blindReview.enabled
+                            ? anonymizeText(linkage.mainPaper.title)
+                            : linkage.mainPaper.title
+                          : "关联正文未在当前资料库中"
+                      }
                       onClick={() => {
-                        if (!isCurrent) onSelectPaper?.(supplement.id);
+                        if (
+                          linkage.mainPaper &&
+                          selectedPaper.id !== linkage.mainPaper.id
+                        ) {
+                          onSelectPaper?.(linkage.mainPaper.id);
+                        }
                       }}
                     >
                       <Icon name="document" size={12} />
-                      <span>{label}</span>
+                      <span>正文 PDF</span>
                     </button>
-                  );
-                })}
 
-                {linkage.nonPdfOrExternalPaths.map((filePath) => {
-                  const displayName = blindReview.enabled
-                    ? anonymizeFolderLabel(filePath)
-                    : extractFileBasename(filePath);
-                  const displayPath = blindReview.enabled
-                    ? anonymizePath(filePath)
-                    : filePath;
-                  return (
-                    <button
-                      key={filePath}
-                      type="button"
-                      className="preview-linkage-pill preview-linkage-pill--file"
-                      title={`定位补充材料文件：${displayPath}`}
-                      onClick={() => handleRevealSupplement(filePath)}
-                    >
-                      <Icon name="folder" size={12} />
-                      <span>SI 附件 · {displayName}</span>
-                    </button>
-                  );
-                })}
+                    {linkage.supplementPdfs.map((supplement, index) => {
+                      const isCurrent = selectedPaper.id === supplement.id;
+                      const label =
+                        linkage.supplementPdfs.length > 1
+                          ? `补充材料 (SI ${index + 1}) PDF`
+                          : "补充材料 (SI) PDF";
+                      const tooltip = blindReview.enabled
+                        ? anonymizeText(supplement.title || supplement.filename)
+                        : supplement.title || supplement.filename;
+                      return (
+                        <button
+                          key={supplement.id}
+                          type="button"
+                          className="preview-linkage-pill"
+                          aria-pressed={isCurrent}
+                          disabled={!isCurrent && !onSelectPaper}
+                          title={tooltip}
+                          onClick={() => {
+                            if (!isCurrent) onSelectPaper?.(supplement.id);
+                          }}
+                        >
+                          <Icon name="document" size={12} />
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
+
+                    {linkage.nonPdfOrExternalPaths.map((filePath) => {
+                      const displayName = blindReview.enabled
+                        ? anonymizeFolderLabel(filePath)
+                        : extractFileBasename(filePath);
+                      const displayPath = blindReview.enabled
+                        ? anonymizePath(filePath)
+                        : filePath;
+                      return (
+                        <button
+                          key={filePath}
+                          type="button"
+                          className="preview-linkage-pill preview-linkage-pill--file"
+                          title={`定位补充材料文件：${displayPath}`}
+                          onClick={() => handleRevealSupplement(filePath)}
+                        >
+                          <Icon name="folder" size={12} />
+                          <span>SI 附件 · {displayName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="preview-linkage-bar__meta">
+                <span className="preview-linkage-bar__journal" style={{ gap: 4 }}>
+                  <Icon name="document" size={11} />
+                  <span>{`本地 PDF 精读 · ${selectedPaper.pageCount} 页`}</span>
+                </span>
               </div>
             )}
 
@@ -543,15 +578,7 @@ export function PreviewReaderWorkspace({
                 className="preview-linkage-jump-btn"
                 data-testid="preview-linkage-split-btn"
                 title="正文与补充材料 (SI) 或同篇跨页双栏同屏对照阅读"
-                onClick={() => {
-                  if (typeof window !== "undefined") {
-                    window.dispatchEvent(
-                      new CustomEvent("illuminate:pdf-toggle-split", {
-                        detail: { open: true },
-                      }),
-                    );
-                  }
-                }}
+                onClick={handleToggleSplit}
               >
                 <Icon name="panel" size={12} />
                 <span>双栏对照阅读</span>
@@ -559,11 +586,23 @@ export function PreviewReaderWorkspace({
               <button
                 type="button"
                 className="preview-linkage-jump-btn"
-                onClick={handleOpenLiterature}
+                data-testid="preview-open-in-lookup-btn"
+                title="携带当前论文 DOI 或标题直达查阅台 (/lookup) 检索公开题录与引文"
+                onClick={handleOpenInLookup}
               >
-                <Icon name="search" size={12} />
-                <span>在 Literature 中查看引文与指标</span>
+                <Icon name="book" size={12} />
+                <span>在查阅台追踪引文与题录 (/lookup)</span>
               </button>
+              {(linkage || onOpenInLiterature) && (
+                <button
+                  type="button"
+                  className="preview-linkage-jump-btn"
+                  onClick={handleOpenLiterature}
+                >
+                  <Icon name="search" size={12} />
+                  <span>在 Literature 中查看引文与指标</span>
+                </button>
+              )}
             </div>
           </div>
         )}

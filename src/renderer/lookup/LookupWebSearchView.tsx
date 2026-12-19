@@ -1,11 +1,8 @@
 import { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { formatAcademicCitation, type CitationStyle } from "../../shared/literature/citationFormatter";
 import {
-  PUBLIC_ACADEMIC_SOURCES,
-  type PublicAcademicSourceID,
-  type PublicLookupPaperItem,
-  type PublicPaperLookupResponse,
-  type PublicSnowballSeed,
+  PUBLIC_ACADEMIC_SOURCES, type PublicAcademicSourceID, type PublicLookupPaperItem,
+  type PublicPaperLookupResponse, type PublicSnowballSeed,
 } from "../../shared/literature/publicLookupTypes";
 import type { LiteratureAPI, UnifiedLiteratureRecord } from "../../shared/literature/types";
 import type { Paper } from "../../shared/models";
@@ -13,24 +10,14 @@ import { Icon } from "../components/Icon";
 import { MarkdownText } from "../components/MarkdownText";
 import type { LookupDisciplineTemplate } from "./lookupQuickTemplates";
 import {
-  CITATION_STYLE_LABELS,
-  EditorialAlertBadge,
-  PUBLIC_WEB_EXAMPLE_TOPICS,
-  TRACE_STATUS_LABELS,
-  VenueMetricsBadge,
-  buildSafeExternalPaperUrl,
-  renderKeywordHighlightedText,
-  type SourceTraceSummaryItem,
-  type WebLookupSortMode,
+  CITATION_STYLE_LABELS, EditorialAlertBadge, PUBLIC_WEB_EXAMPLE_TOPICS, TRACE_STATUS_LABELS,
+  VenueMetricsBadge, buildSafeExternalPaperUrl, renderScientificText,
+  type SourceTraceSummaryItem, type WebLookupSortMode,
 } from "./lookupViewTypes";
 import { LookupTopicWatchBar } from "./LookupWatchAndSotaPanel";
 import {
-  PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS,
-  findMatchingLocalPaperForLookupItem,
-  makeLookupPaperKey,
-  publicLookupItemToCitationInput,
-  type PaperLookupSnapshot,
-  type PublicLiteratureCapableAPI,
+  PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS, findMatchingLocalPaperForLookupItem, makeLookupPaperKey,
+  publicLookupItemToCitationInput, type PaperLookupSnapshot, type PublicLiteratureCapableAPI,
 } from "./paperLookupEngine";
 
 export interface LookupWebStreamingProgress {
@@ -100,6 +87,8 @@ export interface LookupWebSearchViewProps {
   readonly onToggleMatrixPaper: (matrixId: string, pubItem?: PublicLookupPaperItem) => void;
   readonly onRunSnowball: (seeds: readonly PublicSnowballSeed[]) => void;
   readonly onFeedback: (message: string) => void;
+  readonly onOpenInLiterature?: (doiOrTitle: string) => void;
+  readonly formatSingleCitation?: (item: PublicLookupPaperItem, rankNum: number) => string;
 }
 
 const SORT_OPTIONS: ReadonlyArray<readonly [WebLookupSortMode, string]> = [
@@ -114,8 +103,18 @@ type CardSharedCtx = Pick<
   | "scrub" | "papers" | "literatureRecords" | "fetchedPreviewMap" | "fetchingPdfIds"
   | "fetchErrorMap" | "selectedMatrixIds" | "citationStyle" | "snowballLoading"
   | "onOpenLocalPaperReader" | "onFetchPublicPdfAndRead" | "onToggleMatrixPaper"
-  | "onRunSnowball" | "onFeedback"
+  | "onRunSnowball" | "onFeedback" | "onOpenInLiterature" | "formatSingleCitation"
 >;
+
+function triggerOpenInLiterature(doiOrTitle: string, onOpenInLiterature?: (doiOrTitle: string) => void): void {
+  if (onOpenInLiterature) return onOpenInLiterature(doiOrTitle);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("illuminate:literature-navigate", { detail: { tab: "search", query: doiOrTitle, autoSearch: true } }),
+    );
+    window.dispatchEvent(new CustomEvent("illuminate:skill-route-navigate", { detail: { skillId: "literature" } }));
+  }
+}
 
 function WebLookupPaperCard({
   item, rankNum, queryContext, webHighlightKeywords, incrementalNewKeySet, abstractExpanded, onToggleAbstract, ctx,
@@ -132,6 +131,8 @@ function WebLookupPaperCard({
   const { scrub } = ctx;
   const matchedLocalPaper = findMatchingLocalPaperForLookupItem(item, ctx.papers, ctx.literatureRecords);
   const resolvedLocalId = ctx.fetchedPreviewMap[item.id] ?? item.localPreviewPaperId ?? matchedLocalPaper?.id;
+  const hasLinkedSi = Boolean(resolvedLocalId && ctx.papers.some((p) => p.parentPaperId === resolvedLocalId));
+  const isGenuineOa = Boolean(item.isOpenAccess || item.openAccessPdfUrl || item.arxivId);
   const justFetched = Boolean(ctx.fetchedPreviewMap[item.id]);
   const isFetchingPdf = Boolean(ctx.fetchingPdfIds[item.id]);
   const fetchErr = ctx.fetchErrorMap[item.id];
@@ -157,19 +158,44 @@ function WebLookupPaperCard({
         <div className="paper-lookup-hit-title-group">
           <span className="paper-lookup-badge paper-lookup-badge--page">[#{rankNum}]</span>
           {isNewIncremental && <span className="paper-lookup-badge paper-lookup-badge--new">NEW</span>}
-          <strong className="paper-lookup-hit-title">{scrub(item.title)}</strong>
+          <strong className="paper-lookup-hit-title">{renderScientificText(scrub(item.title))}</strong>
           <EditorialAlertBadge isRetracted={item.isRetracted} editorialAlerts={item.editorialAlerts} />
-          {item.isOpenAccess && <span className="paper-lookup-badge paper-lookup-badge--oa">公开全文 OA</span>}
+          {isGenuineOa && (
+            <span className="paper-lookup-badge paper-lookup-badge--oa">
+              {item.oaChannelLabel &&
+              item.oaChannelLabel !== "本地已入库 PDF" &&
+              item.oaChannelLabel !== "公开全文 OA"
+                ? `公开全文 OA · ${scrub(item.oaChannelLabel)}`
+                : "公开全文 OA"}
+            </span>
+          )}
+          {!resolvedLocalId && !isGenuineOa && (
+            <span
+              className="paper-lookup-badge"
+              data-testid="paper-access-restricted"
+              title="公开学术库标记该论文为非开放获取（闭源/订阅期），可通过高校订阅权限或官方 DOI 页访问"
+            >
+              订阅受限（非 OA）
+            </span>
+          )}
           {item.isPreprint && <span className="paper-lookup-badge">预印本</span>}
           {resolvedLocalId && <span className="paper-lookup-badge paper-lookup-badge--doi">已在本地资料库</span>}
+          {resolvedLocalId && hasLinkedSi && (
+            <span className="paper-lookup-badge paper-lookup-badge--oa">含补充材料 SI</span>
+          )}
         </div>
 
         <div className="paper-lookup-hit-title-group">
-          {item.matchedSources.map((src) => (
-            <span key={src} className="paper-lookup-badge paper-lookup-badge--source">
-              {PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS[src] ?? src}
-            </span>
-          ))}
+          {item.matchedSources.map((src) => {
+            const label = PUBLIC_ACADEMIC_SOURCE_SHORT_LABELS[src] ?? src;
+            const contribs = item.sourceContributions?.[src];
+            const tip = contribs?.length ? `${label} 贡献：${contribs.join("、")}` : `命中数据源：${label}`;
+            return (
+              <span key={src} className="paper-lookup-badge paper-lookup-badge--source" title={scrub(tip)}>
+                {label}
+              </span>
+            );
+          })}
           {typeof item.citationCount === "number" && (
             <span className="paper-lookup-badge">被引 {item.citationCount}</span>
           )}
@@ -205,7 +231,7 @@ function WebLookupPaperCard({
               <div className="paper-lookup-snippet-tag">
                 [{scrub(snip.section)} 原文段落 · Europe PMC 开放全文]
               </div>
-              <div>{renderKeywordHighlightedText(scrub(snip.text), webHighlightKeywords)}</div>
+              <div>{renderScientificText(scrub(snip.text), webHighlightKeywords)}</div>
             </blockquote>
           ))}
         </div>
@@ -214,13 +240,9 @@ function WebLookupPaperCard({
       {shownAbstract && (
         <div className="paper-lookup-web-abstract">
           <span className="paper-lookup-abstract-label">摘要：</span>
-          <span>{renderKeywordHighlightedText(scrub(shownAbstract), webHighlightKeywords)}</span>
+          <span>{renderScientificText(scrub(shownAbstract), webHighlightKeywords)}</span>
           {abstractText.length > 340 && (
-            <button
-              type="button"
-              className="paper-lookup-inline-link"
-              onClick={() => onToggleAbstract(item.id)}
-            >
+            <button type="button" className="paper-lookup-inline-link" onClick={() => onToggleAbstract(item.id)}>
               {abstractExpanded ? "收起摘要" : "展开全文摘要"}
             </button>
           )}
@@ -239,7 +261,7 @@ function WebLookupPaperCard({
             <Icon name="document" size={13} />
             <span>{justFetched ? "立即打开 PDF 精读" : "打开本地 PDF 精读"}</span>
           </button>
-        ) : (
+        ) : isGenuineOa ? (
           <button
             type="button"
             className="paper-lookup-action-btn paper-lookup-action-btn--primary"
@@ -249,6 +271,27 @@ function WebLookupPaperCard({
             <Icon name="import" size={13} />
             <span>{isFetchingPdf ? "正在拉取公开 PDF…" : "公开接口取全文并精读"}</span>
           </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              data-testid="paper-lookup-open-literature"
+              className="paper-lookup-action-btn paper-lookup-action-btn--primary"
+              onClick={() => triggerOpenInLiterature(item.doi || item.title, ctx.onOpenInLiterature)}
+            >
+              <Icon name="library" size={13} />
+              <span>高校订阅获取 (/literature)</span>
+            </button>
+            <button
+              type="button"
+              className="paper-lookup-action-btn"
+              disabled={isFetchingPdf}
+              onClick={() => ctx.onFetchPublicPdfAndRead(item)}
+            >
+              <Icon name="import" size={13} />
+              <span>{isFetchingPdf ? "正在拉取公开 PDF…" : "尝试查找公开 OA 全文"}</span>
+            </button>
+          </>
         )}
 
         <button
@@ -267,17 +310,10 @@ function WebLookupPaperCard({
           className="paper-lookup-action-btn"
           disabled={ctx.snowballLoading}
           onClick={() =>
-            ctx.onRunSnowball([
-              {
-                id: item.id,
-                title: item.title,
-                doi: item.doi,
-                openAlexId: item.openAlexId,
-                pmid: item.pmid,
-                arxivId: item.arxivId,
-                referencedOpenAlexIds: item.referencedOpenAlexIds,
-              },
-            ])
+            ctx.onRunSnowball([{
+              id: item.id, title: item.title, doi: item.doi, openAlexId: item.openAlexId,
+              pmid: item.pmid, arxivId: item.arxivId, referencedOpenAlexIds: item.referencedOpenAlexIds,
+            }])
           }
         >
           <Icon name="network" size={13} />
@@ -288,11 +324,9 @@ function WebLookupPaperCard({
           type="button"
           className="paper-lookup-action-btn"
           onClick={() => {
-            const formatted = formatAcademicCitation(
-              publicLookupItemToCitationInput(item),
-              ctx.citationStyle,
-              rankNum,
-            );
+            const formatted = ctx.formatSingleCitation
+              ? ctx.formatSingleCitation(item, rankNum)
+              : formatAcademicCitation(publicLookupItemToCitationInput(item), ctx.citationStyle, rankNum);
             void navigator.clipboard
               ?.writeText(formatted)
               .then(() =>
@@ -366,7 +400,9 @@ export function LookupWebSearchView(props: LookupWebSearchViewProps) {
       if (webSortBy === "year") {
         return (b.item.year ?? 0) - (a.item.year ?? 0) || a.originalRank - b.originalRank;
       }
-      return Number(b.item.isOpenAccess) - Number(a.item.isOpenAccess) || a.originalRank - b.originalRank;
+      const aOa = Number(Boolean(a.item.isOpenAccess || a.item.openAccessPdfUrl || a.item.arxivId));
+      const bOa = Number(Boolean(b.item.isOpenAccess || b.item.openAccessPdfUrl || b.item.arxivId));
+      return bOa - aOa || a.originalRank - b.originalRank;
     });
   }, [webFilterText, webResponse, webSortBy]);
 
@@ -715,15 +751,9 @@ export function LookupWebSearchView(props: LookupWebSearchViewProps) {
       </section>
 
       <LookupTopicWatchBar
-        projectId={effectiveProjectID}
-        currentQuery={webQuery}
-        currentKnownItems={webResponse?.items}
-        literature={resolvedLiterature}
-        localPapers={papers}
-        literatureRecords={literatureRecords}
-        onFeedback={onFeedback}
-        onMergeItems={onMergeWatchItems}
-        onMergeSingleItem={onMergeSingleWatchItem}
+        projectId={effectiveProjectID} currentQuery={webQuery} currentKnownItems={webResponse?.items}
+        literature={resolvedLiterature} localPapers={papers} literatureRecords={literatureRecords}
+        onFeedback={onFeedback} onMergeItems={onMergeWatchItems} onMergeSingleItem={onMergeSingleWatchItem}
       />
 
       {/* Empty Welcome State before first search */}
@@ -768,11 +798,7 @@ export function LookupWebSearchView(props: LookupWebSearchViewProps) {
                       <Icon name="spark" size={13} />
                       <span>{webSynthesizingAI ? "正在生成 AI 综述…" : "AI 深度综述"}</span>
                     </button>
-                    <button
-                      type="button"
-                      className="paper-lookup-action-btn"
-                      onClick={onExportWebLookupReport}
-                    >
+                    <button type="button" className="paper-lookup-action-btn" onClick={onExportWebLookupReport}>
                       <Icon name="document" size={13} />
                       <span>导出查阅报告 (.md)</span>
                     </button>
@@ -847,7 +873,10 @@ export function LookupWebSearchView(props: LookupWebSearchViewProps) {
                 <span>
                   共融合去重 <strong>{webResponse.deduplicatedCount}</strong> 篇文献，当前展示{" "}
                   <strong>{displayedWebItems.length}</strong> / {webResponse.items.length} 篇（开放获取全文 OA{" "}
-                  <strong>{webResponse.items.filter((it) => it.isOpenAccess).length}</strong> 篇）
+                  <strong>
+                    {webResponse.items.filter((it) => Boolean(it.isOpenAccess || it.openAccessPdfUrl || it.arxivId)).length}
+                  </strong>{" "}
+                  篇）
                 </span>
 
                 <div className="paper-lookup-results-controls">

@@ -150,6 +150,67 @@ function escapeBibtex(value: string): string {
   return value.replace(/([{}])/g, "\\$1");
 }
 
+const ROMAN_LOWER_PAGE_RE = /^[ivxlcdm]+$/;
+const ROMAN_UPPER_PAGE_RE = /^[IVXLCDM]+$/;
+
+function isBibtexPageRangePair(
+  left: string,
+  right: string,
+  isUnicodeDash: boolean,
+): boolean {
+  if (/^\d+[A-Za-z]?$/.test(left) && /^\d+[A-Za-z]?$/.test(right)) {
+    return true;
+  }
+  const mL = /^([A-Za-z]{1,4})(\d+[A-Za-z]?)$/.exec(left);
+  const mR = /^([A-Za-z]{1,4})(\d+[A-Za-z]?)$/.exec(right);
+  if (mL && mR && mL[1].toLowerCase() === mR[1].toLowerCase()) {
+    return true;
+  }
+  if (
+    mL &&
+    /^[A-Za-z]$/.test(mL[1]) &&
+    /^[1-9]\d*$/.test(mL[2]) &&
+    /^[1-9]\d*$/.test(right) &&
+    Number(right) > Number(mL[2])
+  ) {
+    return true;
+  }
+  if (
+    (ROMAN_LOWER_PAGE_RE.test(left) && ROMAN_LOWER_PAGE_RE.test(right)) ||
+    (ROMAN_UPPER_PAGE_RE.test(left) && ROMAN_UPPER_PAGE_RE.test(right))
+  ) {
+    return true;
+  }
+  return isUnicodeDash && /\d/.test(left) && /\d/.test(right);
+}
+
+/**
+ * Normalizes numeric/alphanumeric page ranges joined by single hyphen or Unicode
+ * en-dash/em-dash/minus (e.g. `1234-1242`, `1234–1242`, `S1-S18`) to standard
+ * LaTeX/BibTeX double-hyphen (`1234--1242`, `S1--S18`), while keeping single
+ * electronic article IDs (`e2401122`) or already double-hyphenated ranges intact.
+ */
+export function normalizeBibtexPageRange(rawPages: string): string {
+  const cleaned = cleanText(rawPages);
+  if (!cleaned) return "";
+  return cleaned
+    .split(/(\s*[,;]\s*)/)
+    .map((segment) => {
+      if (!segment || /^\s*[,;]\s*$/.test(segment)) return segment;
+      if (segment.includes("--")) {
+        return segment.replace(/\s*--+\s*/g, "--");
+      }
+      return segment.replace(
+        /\b([A-Za-z0-9]+)\s*([-–—−]+)\s*([A-Za-z0-9]+)\b/g,
+        (full, left: string, sep: string, right: string) =>
+          isBibtexPageRangePair(left, right, /[–—−]/.test(sep))
+            ? `${left}--${right}`
+            : full,
+      );
+    })
+    .join("");
+}
+
 export function buildCslJsonObject(
   input: CitationSourceInput,
   index = 1,
@@ -241,7 +302,7 @@ export function formatAcademicCitation(
     if (year !== undefined) fields.push(["year", String(year)]);
     if (volume) fields.push(["volume", escapeBibtex(volume)]);
     if (issue) fields.push(["number", escapeBibtex(issue)]);
-    if (pages) fields.push(["pages", escapeBibtex(pages)]);
+    if (pages) fields.push(["pages", escapeBibtex(normalizeBibtexPageRange(pages))]);
     if (doi) fields.push(["doi", doi]);
     if (url) fields.push(["url", url]);
     return `@${entryType}{${key},\n${fields
@@ -360,6 +421,50 @@ export function formatAcademicCitationBatch(
   return inputs
     .map((item, idx) => formatAcademicCitation(item, style, idx + 1))
     .join(style === "bibtex" || style === "ris" ? "\n\n" : "\n");
+}
+
+/**
+ * Formats a single academic record into standard EndNote Tagged Import (`.enw`) format.
+ * Never fabricates missing authors, journal, year, volume, issue, pages, DOI, or URL.
+ */
+export function formatEndNoteTaggedCitation(input: CitationSourceInput): string {
+  const title = cleanText(input.title) || "Untitled";
+  const authors = (input.authors ?? []).map(cleanText).filter(Boolean);
+  const journal = cleanText(input.journal);
+  const year =
+    typeof input.year === "number" && Number.isInteger(input.year) && input.year > 1500
+      ? input.year
+      : undefined;
+  const doi = cleanDoiString(input.doi);
+  const url = doi
+    ? `https://doi.org/${doi}`
+    : cleanText(input.url) || undefined;
+  const volume = cleanText(input.volume);
+  const issue = cleanText(input.issue);
+  const pages = cleanText(input.pages);
+
+  const lines: string[] = [
+    `%0 ${journal ? "Journal Article" : "Generic"}`,
+    `%T ${title}`,
+  ];
+  for (const a of authors) {
+    const { family, given, isCjk } = parseAuthorParts(a);
+    lines.push(`%A ${isCjk || !given ? family : `${family}, ${given}`}`);
+  }
+  if (journal) lines.push(`%J ${journal}`);
+  if (year !== undefined) lines.push(`%D ${year}`);
+  if (volume) lines.push(`%V ${volume}`);
+  if (issue) lines.push(`%N ${issue}`);
+  if (pages) lines.push(`%P ${pages}`);
+  if (doi) lines.push(`%R ${doi}`);
+  if (url) lines.push(`%U ${url}`);
+  return lines.join("\n");
+}
+
+export function formatEndNoteTaggedBatch(
+  inputs: readonly CitationSourceInput[],
+): string {
+  return inputs.map((item) => formatEndNoteTaggedCitation(item)).join("\n\n");
 }
 
 const DOI_EXTRACT_RE = /\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/i;
