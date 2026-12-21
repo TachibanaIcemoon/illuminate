@@ -24,189 +24,11 @@ export type LiteratureAIAdapter =
   | Pick<IlluminateAPI["ai"], "generate" | "cancel">
   | undefined;
 
-export interface LiteratureSourceCatalogEntry {
-  id: string;
-  label: string;
-  group: "open" | "preprint" | "apikey" | "regional";
-  requiresApiKey: boolean;
-  apiKeyName?: string;
-  description: string;
-}
-
-export const LITERATURE_SOURCE_CATALOG: readonly LiteratureSourceCatalogEntry[] = [
-  {
-    id: "crossref",
-    label: "Crossref",
-    group: "open",
-    requiresApiKey: false,
-    description: "全球期刊 DOI 权威注册元数据与参考文献库",
-  },
-  {
-    id: "openalex",
-    label: "OpenAlex",
-    group: "open",
-    requiresApiKey: false,
-    description: "开放学术图谱、实时被引统计与开放获取链接",
-  },
-  {
-    id: "pubmed",
-    label: "PubMed",
-    group: "open",
-    requiresApiKey: false,
-    description: "NCBI 生物医学、药学与化学生物学核心数据库",
-  },
-  {
-    id: "pmc",
-    label: "PMC",
-    group: "open",
-    requiresApiKey: false,
-    description: "PubMed Central 免费全文与开放获取补充材料 (SI)",
-  },
-  {
-    id: "europepmc",
-    label: "Europe PMC",
-    group: "open",
-    requiresApiKey: false,
-    description: "欧洲生物医学与生命科学全文及引文索引",
-  },
-  {
-    id: "semantic_scholar",
-    label: "Semantic Scholar",
-    group: "open",
-    requiresApiKey: false,
-    apiKeyName: "SEMANTIC_SCHOLAR_API_KEY",
-    description: "学术检索与引文网络（配置 API Key 可解锁 Full Text 正文片段检索）",
-  },
-  {
-    id: "arxiv",
-    label: "arXiv",
-    group: "preprint",
-    requiresApiKey: false,
-    description: "物理、计算化学、机器学习与计算机科学预印本",
-  },
-  {
-    id: "biorxiv",
-    label: "bioRxiv",
-    group: "preprint",
-    requiresApiKey: false,
-    description: "生命科学与生物化学预印本库",
-  },
-  {
-    id: "medrxiv",
-    label: "medRxiv",
-    group: "preprint",
-    requiresApiKey: false,
-    description: "医学与临床研究预印本库",
-  },
-  {
-    id: "chemrxiv",
-    label: "ChemRxiv",
-    group: "preprint",
-    requiresApiKey: false,
-    description: "化学与材料科学开放预印本库",
-  },
-  {
-    id: "core",
-    label: "CORE",
-    group: "open",
-    requiresApiKey: false,
-    apiKeyName: "CORE_API_KEY",
-    description: "全球机构知识库开放获取论文聚合检索",
-  },
-  {
-    id: "openaire",
-    label: "OpenAIRE",
-    group: "open",
-    requiresApiKey: false,
-    description: "欧盟开放科研基础设施文献与成果图谱",
-  },
-  {
-    id: "doaj",
-    label: "DOAJ",
-    group: "open",
-    requiresApiKey: false,
-    description: "开放获取同行评审学术期刊目录",
-  },
-  {
-    id: "dblp",
-    label: "DBLP",
-    group: "open",
-    requiresApiKey: false,
-    description: "计算机科学与人工智能会议/期刊文献库",
-  },
-  {
-    id: "openreview",
-    label: "OpenReview",
-    group: "open",
-    requiresApiKey: false,
-    description: "机器学习顶会论文与公开同行评审库",
-  },
-  {
-    id: "cnki",
-    label: "中国知网 CNKI",
-    group: "regional",
-    requiresApiKey: false,
-    description: "中文期刊、硕博学位论文与会议文献（需桌面浏览器扩展，单用户串行）",
-  },
-  {
-    id: "wos",
-    label: "Web of Science",
-    group: "apikey",
-    requiresApiKey: true,
-    apiKeyName: "WOS_API_KEY",
-    description: "科睿唯安 SCI/SSCI 核心合集检索（需配置 Key）",
-  },
-  {
-    id: "scopus",
-    label: "Scopus",
-    group: "apikey",
-    requiresApiKey: true,
-    apiKeyName: "ELSEVIER_API_KEY",
-    description: "Elsevier Scopus 摘要与引文数据库（需配置 Key）",
-  },
-  {
-    id: "sciencedirect",
-    label: "ScienceDirect",
-    group: "apikey",
-    requiresApiKey: true,
-    apiKeyName: "ELSEVIER_API_KEY",
-    description: "Elsevier 全文期刊数据库检索（需配置 Key）",
-  },
-  {
-    id: "springer",
-    label: "Springer Nature",
-    group: "apikey",
-    requiresApiKey: true,
-    apiKeyName: "SPRINGER_API_KEY",
-    description: "Springer / Nature 元数据与开放获取接口（需配置 Key）",
-  },
-  {
-    id: "ieee",
-    label: "IEEE Xplore",
-    group: "apikey",
-    requiresApiKey: true,
-    apiKeyName: "IEEE_API_KEY",
-    description: "IEEE 电子电气与工程文献检索（需配置 Key）",
-  },
-] as const;
-
-const KNOWN_SOURCE_IDS = new Set(LITERATURE_SOURCE_CATALOG.map((item) => item.id));
-
-export const DEFAULT_OPEN_SOURCES: readonly string[] = [
-  "crossref",
-  "openalex",
-  "pubmed",
-  "europepmc",
-  "arxiv",
-  "semantic_scholar",
-] as const;
-
 export interface LiteratureQueryPlan {
   effectiveQuery: string;
   year?: string;
   author?: string;
   journal?: string;
-  suggestedSources?: string[];
   sortBy?: "relevance" | "date" | "citations";
   snippetQuery?: string;
   rationale: string;
@@ -362,6 +184,8 @@ export function validateSummaryDoisAgainstRecords(
 
 const DOMAIN_TERM_MAP: ReadonlyArray<readonly [RegExp, string]> = [
   [/大语言模型|大模型|\bllm(?:s)?\b/i, "large language model"],
+  [/图神经网络/, "graph neural networks"],
+  [/(?<!图)神经网络/, "neural networks"],
   [/贝叶斯优化/, "Bayesian optimization"],
   [/多目标优化/, "multi-objective optimization"],
   [/自动化有机合成|自动合成|自动化合成/, "automated organic synthesis"],
@@ -423,25 +247,6 @@ function detectSortIntent(prompt: string): "relevance" | "date" | "citations" {
   return "relevance";
 }
 
-function inferSourcesFromPrompt(prompt: string): string[] {
-  if (/知网|中文论文|硕士论文|博士论文|学位论文|\bcnki\b/i.test(prompt)) {
-    return ["cnki"];
-  }
-  const sources = new Set<string>(["crossref", "openalex"]);
-  if (/生物|医药|临床|蛋白|基因|细胞|酶|\b(?:pubmed|biomedical|clinical|protein)\b/i.test(prompt)) {
-    sources.add("pubmed");
-    sources.add("europepmc");
-  } else {
-    sources.add("semantic_scholar");
-    sources.add("europepmc");
-  }
-  if (/大语言模型|机器学习|深度学习|算法|神经网络|贝叶斯|\b(?:llm|machine\s+learning|arxiv|neural)\b/i.test(prompt)) {
-    sources.add("arxiv");
-    sources.add("semantic_scholar");
-  }
-  return Array.from(sources);
-}
-
 /**
  * Deterministic local fallback query planner when offline, when no AI provider
  * key is configured, or if AI JSON parsing fails. Never fabricates DOIs or papers.
@@ -452,7 +257,6 @@ export function buildDeterministicFallbackPlan(rawPrompt: string): LiteratureQue
     return {
       effectiveQuery: "",
       sortBy: "relevance",
-      suggestedSources: [...DEFAULT_OPEN_SOURCES],
       rationale: "请输入自然语言检索需求或学术关键词。",
       usedFallback: true,
     };
@@ -463,7 +267,6 @@ export function buildDeterministicFallbackPlan(rawPrompt: string): LiteratureQue
     return {
       effectiveQuery: promptDois[0],
       sortBy: "relevance",
-      suggestedSources: ["crossref", "openalex", "semantic_scholar"],
       rationale: `识别到明确 DOI（${promptDois[0]}），直接进行精确核验检索。`,
       usedFallback: true,
     };
@@ -471,7 +274,6 @@ export function buildDeterministicFallbackPlan(rawPrompt: string): LiteratureQue
 
   const year = extractYearConstraint(trimmed);
   const sortBy = detectSortIntent(trimmed);
-  const suggestedSources = inferSourcesFromPrompt(trimmed);
 
   const authorMatch = /(?:作者(?:为|是)?|author[:\s]+)([A-Za-z\u4e00-\u9fff][A-Za-z\u4e00-\u9fff\s.-]{1,40}?)(?:[，,。；;]|发表|的|$)/i.exec(
     trimmed,
@@ -501,7 +303,7 @@ export function buildDeterministicFallbackPlan(rawPrompt: string): LiteratureQue
     .trim();
 
   let effectiveQuery: string;
-  if (suggestedSources.includes("cnki") && suggestedSources.length === 1) {
+  if (/知网|CNKI/i.test(trimmed)) {
     effectiveQuery = cleanedChinese || trimmed;
   } else if (matchedEnglishTerms.length > 0) {
     const combined = [...matchedEnglishTerms, ...asciiTokens];
@@ -529,7 +331,6 @@ export function buildDeterministicFallbackPlan(rawPrompt: string): LiteratureQue
     year,
     author: authorMatch?.[1]?.trim() || undefined,
     journal: journalMatch?.[1]?.trim() || undefined,
-    suggestedSources,
     sortBy,
     snippetQuery: needsSnippet ? effectiveQuery : undefined,
     rationale: `${rationaleParts.join("，")}（离线确定性规划，零虚构参数）。`,
@@ -568,7 +369,7 @@ function sanitizePlannedQueryAgainstHallucinatedDois(
 }
 
 const QUERY_PLANNER_SYSTEM_PROMPT = `你是 illuminate 文献平台的零幻觉检索式规划器（Powered by DeepSeek）。
-你的唯一职责是把用户的中文或英文自然语言科研需求，转换为用于学术数据库（Crossref / OpenAlex / PubMed / Europe PMC / arXiv / Semantic Scholar / CNKI）的结构化 JSON 检索计划。
+你的唯一职责是把用户的中文或英文自然语言科研需求，转换为用于公开联网检索的结构化 JSON 计划。
 
 严格约束（违反任何一条即失败）：
 1. 绝对禁止编造任何论文标题、DOI（10.xxxx/...）、影响因子、分区或用户未提及的作者姓名！
@@ -576,8 +377,7 @@ const QUERY_PLANNER_SYSTEM_PROMPT = `你是 illuminate 文献平台的零幻觉�
 3. 识别时间范围（例如 "2022年以来" -> "2022-"，"2020到2024" -> "2020-2024"，"2023年" -> "2023"）。
 4. 识别排序偏好：高被引/经典 -> "citations"；最新/前沿 -> "date"；其余 -> "relevance"。
 5. 若用户询问具体实验操作、配液方法、表征细节或正文方法片段，额外生成英文方法检索词 snippetQuery。
-6. suggestedSources 只能从以下合法平台 ID 中选择 2~6 个：
-   ["crossref","openalex","pubmed","pmc","europepmc","arxiv","biorxiv","medrxiv","chemrxiv","semantic_scholar","core","openaire","doaj","dblp","openreview","cnki","wos","scopus","sciencedirect","springer","ieee"]
+6. 只生成检索词，不选择数据库。数量与默认篇数由应用处理。
 
 只输出合法 JSON 对象，字段如下：
 {
@@ -585,9 +385,8 @@ const QUERY_PLANNER_SYSTEM_PROMPT = `你是 illuminate 文献平台的零幻觉�
   "year": "string (可选，如 2022- 或 2020-2024)",
   "author": "string (可选，仅当用户明确指定作者时填写)",
   "journal": "string (可选，仅当用户明确指定期刊时填写)",
-  "suggestedSources": ["openalex", "crossref", "semantic_scholar"],
   "sortBy": "relevance" | "date" | "citations",
-  "snippetQuery": "string (可选，用于 Semantic Scholar 正文实验/方法片段检索的英文短语)",
+  "snippetQuery": "string (可选，用于公开原文实验/方法片段检索的英文短语)",
   "rationale": "string (必填，简短中文说明检索式拆解逻辑)"
 }`;
 
@@ -642,17 +441,6 @@ export async function planLiteratureQueryWithDeepSeek(
         ? parsed.journal.trim().slice(0, 120)
         : fallback.journal;
 
-    const suggestedSources = Array.isArray(parsed.suggestedSources)
-      ? Array.from(
-          new Set(
-            parsed.suggestedSources
-              .filter((item): item is string => typeof item === "string")
-              .map((item) => item.trim().toLowerCase())
-              .filter((item) => KNOWN_SOURCE_IDS.has(item)),
-          ),
-        )
-      : undefined;
-
     const rawSort = parsed.sortBy;
     const sortBy: "relevance" | "date" | "citations" =
       rawSort === "relevance" || rawSort === "date" || rawSort === "citations"
@@ -675,10 +463,6 @@ export async function planLiteratureQueryWithDeepSeek(
       year: validYear,
       author,
       journal,
-      suggestedSources:
-        suggestedSources && suggestedSources.length > 0
-          ? suggestedSources
-          : fallback.suggestedSources,
       sortBy,
       snippetQuery,
       rationale: rawRationale || fallback.rationale,
@@ -690,7 +474,7 @@ export async function planLiteratureQueryWithDeepSeek(
 }
 
 const LITERATURE_SYNTHESIS_SYSTEM_PROMPT = `你是 illuminate 文献平台的零幻觉科研证据归纳助手（Powered by DeepSeek）。
-你将收到用户的科研问题，以及由 PaperSearch 真实检出并去重核验的文献列表 JSON（严格编号为 [1]..[N]）。
+你将收到用户的科研问题，以及由联网检索返回并去重的文献列表 JSON（严格编号为 [1]..[N]）。
 
 铁律（绝对零幻觉）：
 1. 你只能基于输入 JSON 中提供的 [1]..[N] 真实文献记录进行归纳、对比与分类整理！

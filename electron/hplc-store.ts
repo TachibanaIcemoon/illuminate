@@ -52,7 +52,7 @@ const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 const summary = (batch: HplcBatch): HplcBatchSummary => ({ id: batch.id, name: batch.name, createdAt: batch.createdAt,
-  samples: batch.reports.length, files: batch.files.length });
+  samples: batch.reports.length, files: batch.files.length, revision: batch.revision, projectID: batch.projectID });
 
 function automaticAnalytes(batch: HplcBatch): HplcAnalyte[] {
   const compounds = new Map<string, HplcAnalyte>();
@@ -119,7 +119,7 @@ export class HplcStore {
     }
     return value;
   }
- 
+
   async statisticsSettings(id: string) {
     await this.get(id);
     return this.statistics.settings(id);
@@ -154,12 +154,12 @@ export class HplcStore {
     return { name: basename(file.path), bytes };
   }
 
-  import(inputs: HplcInput[], title: string, onProgress?: (progress: HplcProgress) => void): Promise<HplcBatch> {
+  import(inputs: HplcInput[], title: string, onProgress?: (progress: HplcProgress) => void, projectID?: string): Promise<HplcBatch> {
     return this.serialize(async () => {
       if (!inputs.length || inputs.length > HPLC_FILE_LIMIT) throw new Error("每批支持导入 1–1,000 个文件。");
       const createdAt = new Date().toISOString();
       const batch: HplcBatch = {
-        schema: 1, id: randomUUID(), name: title.trim().slice(0, 240) || "HPLC 批次", createdAt, revision: 0, files: [],
+        schema: 1, ...(projectID ? {projectID} : {}), id: randomUUID(), name: title.trim().slice(0, 240) || "HPLC 批次", createdAt, revision: 0, files: [],
         reports: [], curves: [], references: [], config: defaultHplcConfig(), importWarnings: [],
         analysis: { results: [], warnings: [] }, audit: [],
       };

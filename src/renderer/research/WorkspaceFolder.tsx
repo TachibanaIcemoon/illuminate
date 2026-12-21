@@ -23,22 +23,23 @@ function Sheet({title,children,close}: {title:string; children:ReactNode; close(
 }
 
 export function useFileReview() {
-  const [pending,setPending]=useState<{preview:ReviewPreview; finish:(allow:boolean)=>void}>();
+  const [queue,setQueue]=useState<{preview:ReviewPreview;finish:(allow:boolean)=>void}[]>([]);
+  const pending=queue[0];
   const request=useCallback<ReviewChange>((preview,signal)=>new Promise(resolve=>{
     if(signal.aborted) return resolve(false);
     const cancel=()=>finish(false);
     function finish(allow:boolean) {
       signal.removeEventListener("abort",cancel);
-      setPending(current=>current?.preview.ticket===preview.ticket?undefined:current);
+      setQueue(current=>current.filter(item=>item.finish!==finish));
       resolve(allow);
     }
     signal.addEventListener("abort",cancel,{once:true});
-    setPending({preview,finish});
+    setQueue(current=>[...current,{preview,finish}]);
   }),[]);
   const preview=pending?.preview;
   const action=preview?.kind==="command"?"运行命令":preview?.kind==="edit"?"应用修改":preview?.kind==="mkdir"?"创建文件夹":"创建文件";
   const dialog=pending && preview && (
-    <Sheet title={preview.kind==="command"?"确认终端命令":"确认本地变更"} close={()=>pending.finish(false)}>
+    <Sheet key={preview.ticket} title={preview.kind==="command"?"确认终端命令":"确认本地变更"} close={()=>pending.finish(false)}>
       <div className="local-diff">
         <div className="local-target">{anonymizePath(preview.folder)}</div>
         {preview.kind==="command" ? <>

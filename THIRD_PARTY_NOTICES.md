@@ -2,6 +2,9 @@
 
 ## 一、随包与内嵌组件
 
+- **Model Context Protocol TypeScript SDK 1.29.0**，MIT，Copyright (c) 2024 Anthropic, PBC。用于本机标准输入输出服务的连接、工具发现和调用。许可原文见本文件附录。
+- **Ajv 8.20.0**，MIT，Copyright (c) 2015-2021 Evgeny Poberezkin。用于按工具声明验证输入。许可原文见本文件附录。
+
 - **LangGraph.js**。应用使用 [LangGraph.js](https://github.com/langchain-ai/langgraphjs) 1.8.1 与 [@langchain/core](https://github.com/langchain-ai/langchainjs) 1.5.6。随包依赖包括 LangGraph Checkpoint、LangGraph SDK、LangChain Protocol 和 LangSmith JS。相关 MIT 许可如下。
 
 The MIT License
@@ -40,7 +43,6 @@ THE SOFTWARE.
 
 ## 二、外部可选命令行与独立 Python 隔离引擎
 
-- **PaperSearch（外部可选命令行工具，适配验证版本 v0.9.1，commit `9f51ddc439790b7e1d074da55a1602d4b28c77de`，`AGPL-3.0-only`）**。上游项目地址为 [dr-dumpling/PaperSearch](https://github.com/dr-dumpling/PaperSearch)。PaperSearch 是由用户自行安装的可选外部命令行程序，Illuminate 仅在独立子进程（out-of-process，`shell: false`）中通过标准命令行参数调用并读取其标准输出 JSON 结果；Illuminate 不内嵌、不修改、不捆绑也不再分发 PaperSearch 的任何源代码或二进制文件。任何对 PaperSearch 本身进行修改或再分发的用户与分发者须遵守 `AGPL-3.0` 许可证要求。
 - **EDBO+（Doyle Group 化学反应贝叶斯优化引擎，`MIT License`）**。上游项目地址为 [doyle-lab-ucla/edboplus](https://github.com/doyle-lab-ucla/edboplus)（参考论文：Shields et al., *Nature* 2021, `10.1038/s41586-021-03213-y`；Torres et al., *J. Am. Chem. Soc.* 2022, `10.1021/jacs.2c08592`）。Illuminate 通过独立子进程 JSON 桥接器 `electron/bo-python-bridge.ts`（环境变量 `ILLUMINATE_EDBOPLUS_PYTHON`）在独立 Python 环境中调用 EDBO+，不与 Atlas 或主程序混合任何内部代码。
 - **Atlas（The Matter Lab 混合变量与未知约束贝叶斯优化引擎，`MIT License`）**。上游项目地址为 [the-matter-lab/atlas](https://github.com/the-matter-lab/atlas) 与 [the-matter-lab/olympus](https://github.com/the-matter-lab/olympus)。Illuminate 通过独立子进程 JSON 桥接器 `electron/bo-python-bridge.ts`（环境变量 `ILLUMINATE_ATLAS_PYTHON`）在独立 Python 环境中调用 Atlas，严格保持与 EDBO+ 的进程与依赖隔离。
 
@@ -53,3 +55,53 @@ THE SOFTWARE.
 - **TLC2.0 许可证合规排除声明（[boxuan-zhao/TLC2.0](https://github.com/boxuan-zhao/TLC2.0)，无开源许可证 / All Rights Reserved）**。经许可证审计，上游 `boxuan-zhao/TLC2.0` 仓库未声明标准开源许可证。为严格遵守著作权与开源合规要求，**Illuminate 未下载、未引用、未衍生亦未复制 `TLC2.0` 的任何一行代码、模型权重或资源文件（0 字节引入）**；`Separate` 中的 TLC 板基线、溶剂前沿、斑点质心识别与人工拖拽 $R_f$ 校准完全由团队基于经典数字图像处理原理（水平亮度梯度投影与局部对比度连通域质心检测）以 TypeScript 净室（Clean-Room）独立实现。
 
 各组件的原始版权、许可条件和数据归属由相应文件规定。
+
+
+## @modelcontextprotocol/sdk · MIT License
+
+MIT License
+
+Copyright (c) 2024 Anthropic, PBC
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+## ajv · MIT License
+
+The MIT License (MIT)
+
+Copyright (c) 2015-2021 Evgeny Poberezkin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

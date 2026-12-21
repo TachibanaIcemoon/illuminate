@@ -241,7 +241,7 @@ export async function saveDocument<T extends { id: string }>(
   const done = completed(transaction);
   try {
     transaction.objectStore("documents").put({ ...asset, record });
-    if (namespace === "conversations" && "archivedAt" in record && record.archivedAt)
+    if (namespace === "research-desk" || namespace === "reading-sessions" || namespace === "reading-clippings" || (namespace === "conversations" && "archivedAt" in record && record.archivedAt))
       transaction.objectStore("assets").delete(asset.key);
     else transaction.objectStore("assets").put(asset);
   } catch (error) {

@@ -1,3 +1,4 @@
+import { useWorkspaceShelf } from "../components/EdgePanels";
 import { shortcutMatches } from "../app/shortcuts";
 import { useEffect, useRef, useState } from "react";
 import type { IlluminateAPI } from "../../shared/ipc";
@@ -25,7 +26,6 @@ import {
   newStructure,
   validateStructure,
   type AtomicStructure,
-  type Vec3,
 } from "./types";
 import "../chemistry/workspace.css";
 
@@ -51,6 +51,7 @@ export function ModelingWorkspace({
   const { perform: runAtomic, cancel: cancelNative } =
     useAtomicScope(projectID);
   const assistant = useStructureAssistantScope(projectID, store.selectedID);
+  const shelf=useWorkspaceShelf("modeling",store.documents.length>0);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]),
     [tool, setTool] = useState<"select" | "move" | "add">("select"),
@@ -499,14 +500,14 @@ export function ModelingWorkspace({
           </button>
         </div>
       )}
-      <div className="structure-layout" data-library={store.documents.length > 0} data-tools={toolsOpen}>
-        <nav className="structure-documents" aria-label="三维结构列表">
+      <div className="structure-layout" data-library={!shelf.floating && store.documents.length > 0} data-tools={toolsOpen}>
+        {shelf.render(<nav className="structure-documents" aria-label="三维结构列表">
           <h3>本项目的三维结构</h3>
           {store.documents.map((d) => (
             <button
               key={d.id}
               className={doc?.id === d.id ? "active" : ""}
-              onClick={() => store.select(d.id)}
+              onClick={() => {store.select(d.id);shelf.dismiss?.();}}
             >
               <span>{d.title}</span>
               <small>
@@ -514,7 +515,7 @@ export function ModelingWorkspace({
               </small>
             </button>
           ))}
-        </nav>
+        </nav>)}
         <main
           className="structure-editor"
           onDragOver={(e) => e.preventDefault()}
@@ -652,6 +653,7 @@ export function ModelingWorkspace({
               绑定当前项目与结构。可建立分子、体相晶体和超胞，构建表面与吸附几何，或按原子编号测量和编辑。
             </p>
             <WorkspaceAssistant
+                projectID={projectID}
               ai={ai}
               title="建模助手"
               scope={assistant.scope}

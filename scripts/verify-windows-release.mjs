@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,9 +18,17 @@ const launch = promisify(execFile);
 const release = await realpath(process.argv.slice(2).find(arg => !arg.startsWith("--")) ?? join(root, "release", "v" + version));
 const local = process.argv.includes("--local");
 const checkInstaller = process.argv.includes("--install-on-runner");
+const extractSetup = process.argv.includes("--extract-setup");
 const upgradeFromAlpha = process.argv.includes("--upgrade-from-alpha");
+const localBaseline = process.argv.includes("--upgrade-from-local");
+if (localBaseline && (checkInstaller || upgradeFromAlpha || process.argv.includes("--upgrade-from-previous"))) {
+  throw Error("A local baseline can only be used for the isolated portable update test.");
+}
 // Use the signed-off baseline for all public release checks. Only CI may install NSIS.
-const upgradePrevious = !upgradeFromAlpha && (checkInstaller || process.argv.includes("--upgrade-from-previous"));
+const upgradePrevious = !upgradeFromAlpha && (checkInstaller || localBaseline || process.argv.includes("--upgrade-from-previous"));
+if (extractSetup && (checkInstaller || upgradeFromAlpha || upgradePrevious || local)) {
+  throw Error("Use --extract-setup alone for a shareable build without installing it.");
+}
 if (local && (checkInstaller || upgradeFromAlpha || upgradePrevious)) {
   throw new Error("Local verification only extracts the payload. Install and upgrade tests require a public build.");
 }
@@ -39,7 +47,11 @@ const profile = join(appData, "illuminate-preview");
 await mkdir(profile);
 const marker = join(profile, ".owned-release-preview");
 await writeFile(marker, testRoot, { flag: "wx" });
-const bundle = join(testRoot, upgradeFromAlpha || upgradePrevious ? "portable bundle under a long Windows directory with spaces" : "portable");
+// The older scientific loader predates long-path support. Keep its first
+// startup under MAX_PATH. Test extra-deep installs independently on the new binary.
+const bundle = join(testRoot, localBaseline ? "previous portable 版本" :
+  upgradeFromAlpha || upgradePrevious || process.argv.includes("--long-path")
+    ? "portable bundle under a long Windows directory with spaces" : "portable");
 const setup = join(release, local ? "illuminate-" + version + "-Windows-x64.exe" : "illuminate-Setup-" + baseVersion + ".exe");
 const portable = join(release, "illuminate-Portable-" + (local ? version + "-Windows-x64" : baseVersion) + ".zip");
 const archiver = join(root, "resources", "hplc-archive", "7z.exe");
@@ -52,19 +64,29 @@ try {
       assert(sums.includes(hash.digest("hex") + "  " + file.slice(release.length + 1)), "Release checksum mismatch");
     }
   }
-  const previous = upgradeFromAlpha || upgradePrevious ? await fetchBaseline() : undefined;
-  await launch(archiver, ["x", previous?.portable ?? portable, "-o" + bundle, "-y", "-bd"],
-    { windowsHide: true, timeout: 120_000 });
+  const previous = localBaseline ? await extractLocalBaseline() :
+    upgradeFromAlpha || upgradePrevious ? await fetchBaseline() : undefined;
+  if (!localBaseline) {
+    await launch(archiver, ["x", previous?.portable ?? portable, "-o" + bundle, "-y", "-bd"],
+      { windowsHide: true, timeout: 120_000 });
+  }
   if (upgradeFromAlpha) await recordLegacyInventory(bundle);
   if(upgradePrevious)assert.equal(JSON.parse(await readFile(join(bundle,".illuminate-portable.json"),"utf8")).version,previous.version);
   const portableExecutable = join(bundle, "illuminate.exe");
+  let firstGraph;
   const batch = await startApp(portableExecutable, async (evaluate) => {
     if (previous) await saveUpgradeSettings(evaluate, "light", "portable-upgrade-test");
-    return importSample(evaluate);
+    const batch=await importSample(evaluate);
+    if(extractSetup)firstGraph=await testCalculation(evaluate,"svg");
+    return batch;
   }, previous?.version);
   if (previous) {
     await writeFile(join(bundle, "keep-my-file.txt"), "keep the file beside the program\n");
-    await applyUpgrade("portable", bundle, portable);
+    // Give the updater only a disposable copy. Nothing in either release is writable by the test.
+    const updateCopy=join(testRoot,portable.slice(release.length+1));
+    await copyFile(portable,updateCopy);
+    await applyUpgrade("portable", bundle, updateCopy);
+    assert.equal(JSON.parse(await readFile(join(bundle,".illuminate-portable.json"),"utf8")).version,version);
     assert.equal(await readFile(join(bundle, "keep-my-file.txt"), "utf8"), "keep the file beside the program\n");
     await startApp(portableExecutable, async (evaluate) => {
       await checkSaved(evaluate, batch);
@@ -75,11 +97,34 @@ try {
     console.log("PASS portable ZIP, visible workspaces and brand, Python Worker, engine discovery and saved HPLC data");
   }
 
-  if (local) {
+  if (extractSetup) {
+    await startApp(portableExecutable, async evaluate=>{
+      await checkSaved(evaluate,batch);
+      await testCalculation(evaluate,undefined,firstGraph,1.2);
+    });
+    console.log("PASS portable ZIP cold restart with preserved HPLC data");
+  }
+  if (local || extractSetup) {
     const payload = join(testRoot, "installer");
     const options = { windowsHide: true, timeout: 120_000 };
     await launch(archiver, ["e", setup, "$PLUGINSDIR\\app-64.7z", "-o" + testRoot, "-bd"], options);
     await launch(archiver, ["x", join(testRoot, "app-64.7z"), "-o" + payload, "-bd"], options);
+    if (extractSetup) {
+      assert(!existsSync(join(payload,".illuminate-portable.json")), "Portable marker in installer");
+      const inventory=JSON.parse(await readFile(join(bundle,".illuminate-portable.json"),"utf8"));
+      assert.equal(inventory.version,version);
+      const regular=(await readdir(payload,{recursive:true,withFileTypes:true}));
+      assert(!regular.some(f=>f.isSymbolicLink()));
+      const names=regular.filter(f=>f.isFile()).map(f=>join(f.parentPath,f.name).slice(payload.length+1).replaceAll("\\","/"));
+      assert.deepEqual(names.sort(),[...inventory.files].sort(),"Setup and ZIP contents differ");
+      // Compare every shipped file. Files created on first launch are not part of the manifest.
+      for (const name of names) {
+        const a=await readFile(join(payload,name));
+        const b=await readFile(join(bundle,name));
+        assert(a.equals(b),"Content mismatch in "+name);
+      }
+      console.log("PASS all "+names.length+" installer files match the portable inventory byte for byte");
+    }
     await startApp(join(payload, "illuminate.exe"), async (evaluate) => {
       await checkSaved(evaluate, batch);
       const water = await evaluate(async () => {
@@ -88,6 +133,19 @@ try {
       });
       assert.equal(water, 3);
     });
+    if(extractSetup){
+      let secondGraph;
+      const secondBatch=await startApp(join(payload,"illuminate.exe"),async evaluate=>{
+        const id=await importSample(evaluate);
+        secondGraph=await testCalculation(evaluate,"png");
+        return id;
+      });
+      await startApp(join(payload,"illuminate.exe"),async evaluate=>{
+        await checkSaved(evaluate,secondBatch);
+        await testCalculation(evaluate,undefined,secondGraph,.6);
+      });
+      console.log("PASS extracted NSIS payload restart, Python, engine discovery and HPLC persistence");
+    }
     console.log("PASS checksums, extracted NSIS payload startup, Python, chat toolbox and data saved by ZIP build (no installation)");
   } else if (checkInstaller) {
     const installedDirectory = join(testRoot, "installed");
@@ -182,6 +240,7 @@ async function startApp(executable, test, expectedVersion = version) {
     }, expectedVersion !== version), "the illuminate UI and loaded logo");
     assert.equal(await evaluate(() => window.illuminate.app.version()), expectedVersion);
     if (!local && expectedVersion === version) {
+      assert.equal(await evaluate(()=>window.illuminate.voice.localAvailable()),true,"missing packaged speech model");
       const status=await evaluate(()=>window.illuminate.app.updateStatus());
       assert.equal(status.kind,existsSync(join(dirname(executable),".illuminate-portable.json"))?"portable":"installer");
       assert.equal(status.phase,"idle");
@@ -199,6 +258,40 @@ async function startApp(executable, test, expectedVersion = version) {
     }
     assert(closed, "The desktop test process did not exit");
   }
+}
+
+/** Reconstruct an extracted, local-only previous release without zipping a user's
+ * working folder. Trust only the pinned checksums, NSIS payload and portable marker. */
+async function extractLocalBaseline() {
+  const old=await realpath(process.env.ILLUMINATE_QA_BASELINE_DIR || "");
+  const pinned=process.env.ILLUMINATE_QA_BASELINE_SHA256?.toLowerCase();
+  assert(process.env.ILLUMINATE_QA_BASELINE_DIR && /^[a-f0-9]{64}$/.test(pinned??""),
+    "Specify ILLUMINATE_QA_BASELINE_DIR and an independently verified SHA-256 of SHA256SUMS.txt.");
+  const sums=await readFile(join(old,"SHA256SUMS.txt"));
+  assert.equal(createHash("sha256").update(sums).digest("hex"),pinned,"Untrusted baseline manifest");
+  const records=sums.toString("utf8").trim().split(/\r?\n/);
+  const verified=async name=>{
+    const data=join(old,name);
+    const hash=createHash("sha256");
+    for await (const chunk of createReadStream(data)) hash.update(chunk);
+    assert(records.includes(hash.digest("hex")+"  "+name),"Baseline content mismatch: "+name);
+    return data;
+  };
+  const marker=await verified("win-unpacked/.illuminate-portable.json");
+  const manifest=JSON.parse(await readFile(marker,"utf8"));
+  assert.match(manifest.version,/^\d+\.\d+\.\d+-alpha$/);
+  assert.notEqual(manifest.version,version);
+  const setup=await verified("illuminate-Setup-"+manifest.version.split("-")[0]+".exe");
+  const options={windowsHide:true,timeout:120_000};
+  await launch(archiver,["e",setup,"$PLUGINSDIR\\app-64.7z","-o"+testRoot,"-bd"],options);
+  await launch(archiver,["x",join(testRoot,"app-64.7z"),"-o"+bundle,"-bd"],options);
+  const files=await readdir(bundle,{recursive:true,withFileTypes:true});
+  assert(!files.some(file=>file.isSymbolicLink()));
+  assert.deepEqual(files.filter(f=>f.isFile()).map(f=>join(f.parentPath,f.name)
+    .slice(bundle.length+1).replaceAll("\\","/")).sort(),[...manifest.files].sort());
+  await copyFile(marker,join(bundle,".illuminate-portable.json"));
+  console.log("PASS reconstructed previous portable build from pinned installer and manifest",manifest.version);
+  return {version:manifest.version};
 }
 
 async function fetchBaseline() {
@@ -313,6 +406,98 @@ async function checkSaved(evaluate, id) {
   await until(() => click(evaluate, "统计表格"), "the HPLC statistics tab");
   await until(() => evaluate(() => document.querySelector(".hplc-worksheet")?.textContent.includes("Alpha-QA") ?? false),
     "the persisted batch in the renderer");
+}
+
+/** Exercise the actual packaged preload, worker, editor, exports and IDB in both distributions. */
+async function testCalculation(evaluate,format,expectedID,priorX) {
+  await until(()=>evaluate(()=>{
+    const navigation=document.querySelector("[data-edge-trigger=navigation]");
+    if(navigation?.getAttribute("aria-expanded")==="false")navigation.click();
+    return !!document.querySelector(".sidebar:not([inert])");
+  }),"main navigation");
+  await until(()=>evaluate(()=>{
+    const toolbox=document.querySelector(".toolbox-trigger");
+    if(toolbox?.getAttribute("aria-expanded")==="false")toolbox.click();
+    const item=document.querySelector("#sidebar-tools [data-tool=calculator]");
+    if(!item || item.closest("[inert]") || !item.checkVisibility())return false;
+    item.scrollIntoView({block:"nearest"});item.click();return true;
+  }),"packaged calculator workspace");
+  const id=()=>evaluate(()=>document.querySelector(".calc-workspace")?.dataset.doc);
+  const opened=await until(id,"current calculator page");
+  if(expectedID){
+    assert.equal(opened,expectedID,"wrong calculation after cold restart");
+  }else{
+    const template=async title=>{
+      const before=await id();
+      await until(()=>click(evaluate,"模板"),"template menu");
+      await until(()=>evaluate(name=>{
+        const item=[...document.querySelectorAll(".calc-templates button")].find(b=>b.textContent.trim()===name);
+        item?.click();
+        return !!item;
+      },title),title+" template");
+      await until(async()=>{const next=await id();return next&&next!==before},"new "+title+" document");
+    };
+    const input=async(selector,text)=>until(()=>evaluate((sel,value)=>{
+      const field=document.querySelector(sel);
+      if(!field)return false;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field,value);
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+      return true;
+    },selector,String(text)),"calculator input "+selector);
+    await until(()=>click(evaluate,"新建计算"),"new calculation");
+    await until(async()=>{const next=await id();return next&&next!==opened},"blank calculation page");
+    await until(()=>evaluate(()=>!!document.querySelector(".calc-svg")&&!!document.querySelector(".calc-controls .calc-expression")),"graph-first calculator");
+    await input(".calc-controls .calc-expression","sqrt(2)^2+sin(pi/2)");
+    await until(()=>evaluate(()=>document.querySelector(".calc-answer output")?.textContent.trim()==="= 3"),"scientific answer");
+    await until(()=>evaluate(()=>{
+      const submit=document.querySelector(".calc-answer .calc-record:enabled");
+      submit?.click();return !!submit;
+    }),"commit result");
+    await until(()=>evaluate(()=>!!document.querySelector(".calc-history button")),"calculator history");
+    await input(".calc-controls .calc-expression","Ans*2");
+    await until(()=>evaluate(()=>document.querySelector(".calc-answer output")?.textContent.trim()==="= 6"),"reuse Ans");
+    await template("一元二次方程");
+    await until(()=>evaluate(()=>{
+      const text=document.querySelector(".calc-facts")?.innerText;
+      return text?.includes("x₁ = 2")&&text.includes("x₂ = 3")&&document.querySelectorAll('.calc-svg [data-mark^="零点"]').length===2;
+    }),"equation roots and chart");
+    await template("一维热传导");
+    await until(()=>evaluate(()=>document.querySelector(".calc-facts")?.innerText.includes("0.37270784 K")),"heat midpoint at 1 s");
+    await input('[data-param="t"] input[type=range]',0);
+    await until(()=>evaluate(()=>document.querySelector(".calc-facts")?.innerText.includes("1 K")),"heat midpoint at 0 s");
+    console.log("PASS packaged scientific calculation, Ans, Python quadratic roots and adjusted heat equation");
+    await template("函数与切线");
+    await until(()=>evaluate(()=>!!document.querySelector('[data-param="probe"] input[type=range]')),"tangent controls");
+    await evaluate((value)=>{
+      const input=document.querySelector('[data-param="probe"] input[type=range]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value);
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    },format==="svg"?1.2:.6);
+  }
+  const point=await until(()=>evaluate(()=>{
+    const marker=document.querySelector(".calc-svg [data-mark]");
+    const answer=document.querySelector(".calc-derivative .calc-math");
+    if(!marker||!answer||document.querySelector(".calc-workspace .calc-alert"))return;
+    return {x:Number(document.querySelector('[data-param="probe"] input[type=number]').value),
+      slope:Number(document.querySelector(".calc-derivative strong").textContent.replace("−","-")),
+      kind:document.querySelector(".calc-workspace").dataset.doc};
+  }),"Python tangent through application UI");
+  const x=format?(format==="svg"?1.2:.6):priorX;
+  assert(Math.abs(point.x-x)<1e-8&&Math.abs(point.slope-(3*x*x-3))<1e-7,"unexpected numerical result "+JSON.stringify(point));
+  if(format){
+    await until(()=>evaluate(()=>{const b=document.querySelector('.calc-toolbar [aria-label="导出"]:enabled');b?.click();return !!b}),"calculator export");
+    await until(()=>evaluate((type)=>{
+      const b=[...document.querySelectorAll(".calc-formats button")].find(el=>el.textContent===type);
+      b?.click();return !!b;
+    },format.toUpperCase()),"export type");
+    await until(()=>evaluate(()=>{const b=document.querySelector(".calc-dialog button[type=submit]:enabled");b?.click();return !!b}),"export action");
+    const path=join(profile,"Exports","函数与切线."+format);
+    const file=await until(async()=>{try{const bytes=await readFile(path);if(bytes.length>200)return bytes}catch{}},"calculator output file");
+    if(format==="svg")assert(file.toString("utf8").includes("<svg") && file.toString("utf8").includes("切线"));
+    else assert.equal(file.subarray(1,4).toString("ascii"),"PNG");
+    console.log("PASS packaged calculator: drag value, Python result and saved "+format.toUpperCase());
+  }else console.log("PASS packaged calculator: document ID, value and slope preserved across process restart");
+  return point.kind;
 }
 
 async function click(evaluate, label) {

@@ -80,6 +80,10 @@ export async function drawingChecks({run,mock,has,click,done,fresh,wait,win,targ
   await click(".chat-model-controls button");
   await has(".workspace-modeling .modeling-scene canvas");
   await wait(()=>run(()=>document.querySelector(".workspace-modeling input.structure-title")?.value==="苯炔"),"correct 3D document");
+  await click('[data-edge-trigger=shelf]');
+  await wait(()=>run(()=>document.querySelector(".tool-shelf .structure-documents button.active")?.checkVisibility({visibilityProperty:true})),"model list opens above scene");
+  await click(".tool-shelf .structure-documents button.active");
+  await has(".tool-shelf[inert]");
   await run(()=>{
     const select=document.querySelector('.workspace-modeling [aria-label="导出结构"]');
     select.value="sdf";select.dispatchEvent(new Event("change",{bubbles:true}));

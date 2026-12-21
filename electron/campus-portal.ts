@@ -3,12 +3,12 @@ import { fileURLToPath } from "node:url";
 import { BrowserWindow, type Session } from "electron";
 import { CampusError, schoolUrl } from "./campus-download.js";
 
-/** Only use the portal's own UI to resolve a DOI. No proxy URL generation,
+/** Only use the portal's own UI to resolve an article. No proxy URL generation,
  * password access or browser bridge. The school's URL is used in memory. */
 export async function openPortalDoi(partition:Session, portal:string, article:URL, signal:AbortSignal):Promise<URL> {
   signal.throwIfAborted();
   const home=schoolUrl(portal);
-  if(article.origin!=="https://doi.org" || !/^\/10\.\d{4,9}\//.test(article.pathname))throw new CampusError("address");
+  schoolUrl(article.href);
   const nonce=randomUUID();
   const window=new BrowserWindow({
     title:"学校文献入口",show:false,skipTaskbar:true,width:1160,height:800,

@@ -3,7 +3,6 @@ import {
   cross,
   dot,
   gridIndex,
-  inverseApply,
   length,
   mul,
   normalize,

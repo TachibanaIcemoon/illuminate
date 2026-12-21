@@ -1,6 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { parseLibraryData } from "./library-schema.js";
+import { parseLibraryData, parsePreferences } from "./library-schema.js";
+import { defaultPreferences, providerDefaults } from "../src/shared/models.js";
+
+it("round-trips per-provider context settings and ignores corrupted or unsupported windows",()=>{
+  const prefs=(contextTokens:unknown)=>parsePreferences({...defaultPreferences,
+    configurations:{deepseek:{...providerDefaults.deepseek,contextTokens},ollama:providerDefaults.ollama}});
+  expect(prefs(16384).configurations.deepseek?.contextTokens).toBe(16384);
+  expect(prefs(16384).configurations.ollama?.contextTokens).toBeUndefined();
+  for(const size of [undefined,-1,0,8000,0.33,Number.POSITIVE_INFINITY,"65536"]) {
+    expect(prefs(size).configurations.deepseek?.contextTokens).toBeUndefined();
+  }
+});
 
 function validVersionOneLibrary(): Record<string, unknown> {
   return {

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { Paper } from "../../shared/models";
+import {peekKnowledgeNetworkSelection,consumeKnowledgeNetworkSelection,requestKnowledgeNetworkSelection} from "../projects/types";
 import { KnowledgeWorkspace } from "../components/KnowledgeWorkspace";
 
 function paper(id: string, folderID?: string, concepts?: readonly string[]): Paper {
@@ -34,6 +35,26 @@ function paper(id: string, folderID?: string, concepts?: readonly string[]): Pap
 }
 
 describe("KnowledgeWorkspace", () => {
+  it("retains pending paper ids through render retries, avoiding stale consumption",()=>{
+    const first=requestKnowledgeNetworkSelection({paperIDs:["one","one"],autoAnalyze:false});
+    expect(peekKnowledgeNetworkSelection()?.paperIDs).toEqual(["one"]);
+    expect(peekKnowledgeNetworkSelection()).toEqual(first);
+    const second=requestKnowledgeNetworkSelection({paperIDs:["two"],autoAnalyze:false});
+    expect(consumeKnowledgeNetworkSelection(first)).toBeUndefined();
+    expect(peekKnowledgeNetworkSelection()).toEqual(second);
+    expect(consumeKnowledgeNetworkSelection(second)).toEqual(second);
+    expect(peekKnowledgeNetworkSelection()).toBeUndefined();
+  });
+  it("never falls back to all papers for a missing handoff",()=>{
+    const handoff=requestKnowledgeNetworkSelection({paperIDs:["deleted"],mode:"concepts",autoAnalyze:false});
+    try{
+      const render=()=>renderToStaticMarkup(createElement(KnowledgeWorkspace,{
+        papers:[paper("one"),paper("two")],folders:[],onOpenPaper:()=>{},
+      }));
+      expect(render()).toContain("0 / 2 篇");
+      expect(render()).toContain("0 / 2 篇");
+    }finally{consumeKnowledgeNetworkSelection(handoff);}
+  });
   it("defaults to the full library and offers generation only for missing concepts", () => {
     const markup = renderToStaticMarkup(createElement(KnowledgeWorkspace, {
       papers: [paper("one", "folder", ["NMR"]), paper("two", "folder"), paper("three")],

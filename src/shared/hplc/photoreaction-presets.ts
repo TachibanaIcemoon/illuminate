@@ -268,7 +268,6 @@ export function detectPhotoreactionSignature(reports: readonly HplcReport[], tol
 type PresetBatch = Pick<HplcBatch, "reports" | "curves" | "config" | "files" | "importWarnings">;
 
 const newID = () => globalThis.crypto.randomUUID();
-const definition = (key: PhotoreactionAnalyteKey) => BENZOPHENONE_PHOTOREACTION_PRESET.analytes.find((item) => item.key === key)!;
 const boundTo = (curve: HplcCurve, report: HplcReport) => curve.reportID === report.id || !!curve.reportIDs?.includes(report.id);
 const shared = (curve: HplcCurve) => !curve.reportID && !curve.reportIDs?.length;
 

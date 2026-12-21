@@ -1,0 +1,117 @@
+.flow-list,
+.flow-tools {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.flow-list h3,
+.flow-list p {
+  margin: 5px 0;
+}
+.flow-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.desk-panel .flow-presets button.desk-card {
+  background: linear-gradient(150deg, var(--system-blue-soft), var(--surface));
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  min-height: 99px;
+  display: flex;
+  align-items: start;
+  flex-direction: column;
+  justify-content: center;
+  text-align: left;
+  padding: 13px;
+  gap: 6px;
+}
+.desk-panel .flow-presets button:hover {
+  border-color: var(--system-blue-strong);
+}
+.flow-list small,
+.flow-tools small {
+  color: var(--graphite);
+  display: block;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.flow-tools summary {
+  font-size: 12px;
+  color: var(--system-blue-strong);
+  cursor: pointer;
+  width: fit-content;
+}
+.flow-tools details[open] {
+  padding: 10px 14px;
+  background: var(--paper);
+  border-radius: 14px;
+}
+.flow-tools details[open] summary {
+  margin-bottom: 10px;
+}
+.flow-tools details[open] label {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.flow-tools .desk-row {
+  margin: 4px 0;
+}
+.flow-strip,
+.flow-pair {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.flow-strip {
+  overflow: auto;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+.flow-pair > div {
+  display: grid;
+  gap: 5px;
+  flex: none;
+}
+.flow-pair svg {
+  color: var(--graphite);
+}
+.desk-panel .flow-pair button {
+  color: var(--graphite);
+  font-size: 12px;
+  border-radius: 13px;
+  padding: 6px 12px;
+  white-space: nowrap;
+  height: 30px;
+  min-height: 28px;
+}
+.desk-panel .flow-pair button[draggable="true"] {
+  cursor: grab;
+}
+.desk-panel .flow-pair button[data-progress="active"] {
+  background: var(--system-blue-soft);
+  color: var(--system-blue-strong);
+}
+.desk-panel .flow-pair button[data-progress="done"] {
+  background: light-dark(#e5f6f3, #163e40);
+  color: light-dark(#006958, #6ee2c7);
+}
+.flow-presets strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 620;
+  color: var(--ink);
+  font-size: 14px;
+}
+.flow-presets svg {
+  color: var(--system-blue-strong);
+}
+@media (max-width: 660px) {
+  .flow-presets {
+    grid-template-columns: 1fr;
+  }
+}

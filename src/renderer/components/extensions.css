@@ -1,0 +1,197 @@
+.extension-settings {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.extension-settings > * {
+  flex: none;
+}
+.extension-settings .settings-section-heading {
+  margin: 0;
+}
+.extension-settings p,
+.extension-settings small {
+  font: 400 12.5px/1.65 var(--font-ui);
+  color: var(--graphite);
+  margin: 0;
+}
+.extension-settings .ext-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.extension-settings .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  white-space: nowrap;
+}
+.extension-settings .ext-link {
+  background: transparent;
+  border: none;
+  font: 500 13px/1.5 var(--font-ui);
+  color: var(--system-blue-strong);
+  border-radius: 9px;
+  padding: 5px 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.extension-settings .ext-link:hover {
+  background: var(--hover);
+}
+.extension-settings button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.extension-settings .ext-intro,
+.extension-settings .ext-card,
+.extension-settings .ext-guide {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  padding: 15px 17px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  background: var(--surface);
+}
+.extension-settings .ext-intro {
+  background: linear-gradient(130deg, var(--system-blue-soft), var(--surface));
+}
+.extension-settings .ext-symbol {
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  color: var(--system-blue-strong);
+  background: var(--system-blue-soft);
+  border-radius: 11px;
+}
+.extension-settings .ext-title {
+  flex: 1 1 100px;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.extension-settings strong {
+  font: 600 14px/1.4 var(--font-ui);
+  color: var(--ink);
+}
+.extension-settings .ext-head button:last-child {
+  color: var(--graphite);
+}
+.extension-settings .ext-card[data-ready="true"] .ext-head small {
+  color: var(--signal-green);
+}
+.extension-settings .ext-tool {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  min-width: 0;
+}
+.extension-settings .ext-tool input[role="switch"] {
+  appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border-radius: 99px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--graphite) 30%, var(--surface));
+  transition: background 0.17s;
+}
+.extension-settings .ext-tool input[role="switch"]::before {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px #203b6045;
+  transition: transform 0.17s;
+}
+.extension-settings .ext-tool input[role="switch"]:checked {
+  background: var(--system-blue);
+  border-color: var(--system-blue);
+}
+.extension-settings .ext-tool input[role="switch"]:checked::before {
+  transform: translateX(14px);
+}
+.extension-settings .ext-tool input[role="switch"]:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+@media (prefers-reduced-motion: reduce) {
+  .extension-settings .ext-tool input[role="switch"],
+  .extension-settings .ext-tool input[role="switch"]::before {
+    transition: none;
+  }
+}
+.extension-settings .ext-tool summary {
+  color: var(--system-blue-strong);
+  font-size: 12px;
+  cursor: pointer;
+}
+.extension-settings .ext-tool details {
+  min-width: 0;
+}
+.extension-settings .ext-tool pre {
+  background: var(--paper);
+  color: var(--graphite);
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 140px;
+  border-radius: 9px;
+  padding: 9px;
+  font:
+    12px/1.5 Consolas,
+    monospace;
+}
+.extension-settings textarea,
+.extension-settings .ext-args input {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 9px;
+  border-radius: 9px;
+  resize: vertical;
+  margin-block: 6px;
+  font:
+    13px/1.5 Consolas,
+    monospace;
+}
+.extension-settings .ext-guide h3,
+.extension-settings .ext-args {
+  font-size: 14px;
+  margin: 0;
+}
+.extension-settings .ext-guide code {
+  color: var(--system-blue-strong);
+  font-family: Consolas, monospace;
+}
+.extension-settings .ext-guide .ext-link {
+  justify-self: start;
+  padding-inline: 0;
+}
+.extension-settings .ext-error {
+  border-radius: 10px;
+  padding: 9px 12px;
+  color: var(--warning);
+  background: var(--warning-soft);
+  font-size: 13px;
+}

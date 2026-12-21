@@ -34,8 +34,8 @@ describe.skipIf(process.platform !== "win32")("Native Windows Bader", () => {
     await rm(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }, 30000);
 
-  it.skipIf(executableAvailable)("reports the missing executable when the release runtime is absent", async () => {
-    const service = new WavefunctionEngineService(resources, join(temporaryDirectory, "missing-runtime"));
+  it("reports the missing executable when the release runtime is absent", async () => {
+    const service = new WavefunctionEngineService(join(temporaryDirectory, "empty-resources"), join(temporaryDirectory, "missing-runtime"));
     const status = await service.status();
     expect(status.bader.available).toBe(false);
     expect(status.bader.reason).toBeTruthy();
@@ -54,6 +54,33 @@ describe.skipIf(process.platform !== "win32")("Native Windows Bader", () => {
     expect(bytes.toString("ascii", peOffset, peOffset + 4)).toBe("PE\0\0");
     expect(bytes.readUInt16LE(peOffset + 4)).toBe(0x8664);
   });
+
+  it.skipIf(!executableAvailable)("conserves charge on an analytic single-centre test grid without any private pseudopotentials",async()=>{
+    // A synthetic periodic grid, not the optional NaCl reference benchmark.
+    const size=20;
+    function density(exponent:number){
+      const samples=Array.from({length:size**3},(_,i)=>{
+        const x=i%size-size/2, y=Math.floor(i/size)%size-size/2, z=Math.floor(i/(size*size))-size/2;
+        return Math.exp(-exponent*(x*x+y*y+z*z));
+      });
+      const mean=samples.reduce((sum,n)=>sum+n,0)/samples.length;
+      const lines=["Synthetic density","1.0","5 0 0","0 5 0","0 0 5","H","1","Direct","0.5 0.5 0.5","","20 20 20"];
+      for(let i=0;i<samples.length;i+=5)
+        lines.push(samples.slice(i,i+5).map(value=>(value/mean).toExponential(12)).join(" "));
+      const bytes=Buffer.from(lines.join("\n")+"\n");
+      const data=parseElectronic(bytes.toString("utf8"),"CHGCAR",sha256(bytes),{kind:"density"});
+      if(data.type!=="volume")throw Error("Expected a density grid");
+      return data.volume;
+    }
+    const charge=density(.07),reference=density(.1);
+    const service=new WavefunctionEngineService(resources,join(temporaryDirectory,"analytic"));
+    const result=await service.bader({jobID:randomUUID(),charge,reference,zval:[1]});
+    expect(integral(charge,0)).toBeCloseTo(1,5);
+    expect(result.report?.rows).toHaveLength(1);
+    expect(result.report!.rows[0].values[0]).toBeCloseTo(1,4);
+    expect(result.report!.rows[0].values[3]).toBeCloseTo(0,4);
+    expect(result.log).toContain("GRID BASED BADER ANALYSIS");
+  },30000);
 
   // The upstream numerical fixtures are test-only; a checkout without them must not
   // claim the reference calculation ran. The small validation record is bundled.

@@ -277,7 +277,7 @@ export function HplcWorkspace({
           <Suspense fallback={workbookLoading}><HplcWorkbookPreview key={source.key} picker={picker}
             sheet={source.sheet} original={source.book} view={tab} ai={ai} modelLabel={modelLabel} onOpenSettings={onOpenSettings}/>
           </Suspense> : batch ?
-          <HplcStatistics key={batch.id} batch={batch} picker={picker} batches={batches} api={api} view={tab}
+          <HplcStatistics key={batch.id} batch={batch} picker={picker} batches={batches} api={api} view={tab} projectID={projectID}
             saveFile={saveFile} busy={busy} ai={ai} modelLabel={modelLabel} onOpenSettings={onOpenSettings}
             initialCurveSpec={curve?.spec} onQuantitation={()=>setTab("quantitation")}
             onInspectReport={(fileID)=>{ setInspectedFileID(fileID); setTab("pdfStats"); }}

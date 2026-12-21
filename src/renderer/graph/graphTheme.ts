@@ -11,33 +11,36 @@ export interface GraphThemePalette {
   labelBorder: string;
   labelText: string;
   secondary: string;
+  isolated: string;
   nodeColors: readonly string[];
 }
 
 export const GRAPH_THEME_PALETTES: Readonly<Record<GraphTheme, GraphThemePalette>> = {
   light: {
-    background: "#f7f9fc",
+    background: "#f5f9ff",
     outline: "#ffffff",
-    edge: "#9eafc3",
+    edge: "#6f96d3",
     edgeMuted: "#c5d0dc",
-    selection: "#1769e0",
+    selection: "#075ee5",
     labelBackground: "rgba(255, 255, 255, 0.96)",
     labelBorder: "#c9d2dd",
     labelText: "#17202a",
     secondary: "#5e6875",
-    nodeColors: ["#4f79a8", "#6b8eb3", "#879baa"],
+    isolated: "#7994ba",
+    nodeColors: ["#246bfa", "#00a596", "#8665ea", "#eb8538", "#159ddc", "#dc5894"],
   },
   dark: {
-    background: "#20242a",
-    outline: "#2d3239",
-    edge: "#657487",
-    edgeMuted: "#414a56",
-    selection: "#63a7ff",
+    background: "#0a1428",
+    outline: "#111e39",
+    edge: "#5074ae",
+    edgeMuted: "#233858",
+    selection: "#8beaff",
     labelBackground: "rgba(49, 55, 64, 0.97)",
     labelBorder: "#4b5562",
     labelText: "#e8edf3",
     secondary: "#a5afbc",
-    nodeColors: ["#84a8c9", "#98b2ca", "#929fae"],
+    isolated: "#89a4ce",
+    nodeColors: ["#559dff", "#28dbbe", "#ae95ff", "#ffb45e", "#44d6f5", "#fd89b8"],
   },
 };
 
@@ -49,9 +52,10 @@ export function graphNameHash(name: string): number {
   return hash;
 }
 
-export function graphNodeColor(name: string, theme: GraphTheme): string {
-  const colors = GRAPH_THEME_PALETTES[theme].nodeColors;
-  return colors[graphNameHash(name) % colors.length];
+export function graphNodeColor(name: string, theme: GraphTheme, component?: number): string {
+  const {nodeColors, isolated} = GRAPH_THEME_PALETTES[theme];
+  if (component === -1) return isolated;
+  return nodeColors[(component ?? graphNameHash(name)) % nodeColors.length];
 }
 
 export function documentGraphTheme(value: string | null | undefined): GraphTheme | null {

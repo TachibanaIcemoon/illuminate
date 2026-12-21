@@ -2,14 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, opendir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
-  LocalChange, LocalChunk, LocalMatches, LocalPreview, LocalReceipt, LocalSearch,
+  LocalChange, LocalChunk, LocalMatches, LocalPreview, LocalReceipt, LocalSearch, RecentTextEdit,
 } from "../src/shared/localWorkspace.js";
 import { atomicWriteFile } from "./atomic-file.js";
 import { ProjectFileStore, localFilePath } from "./project-file-store.js";
 
 const MiB = 1024 * 1024;
 const CHUNK = 4 * MiB;
-const textFile = /\.(?:txt|md|markdown|rst|csv|tsv|tab|dat|xy|xvg|xyz|mol|sdf|pdb|cif|inp|gjf|out|log|jsonl?|ndjson|ya?ml|toml|xml|tex|bib|py|r|jl|m|js|ts|css|html|sql|ini)$/i;
+const textFile = /\.(?:txt|md|markdown|rst|csv|tsv|tab|dat|xy|xvg|xyz|mol|sdf|pdb|cif|inp|gjf|out|log|jsonl?|ndjson|ya?ml|toml|xml|tex|bib|py|r|jl|m|[cm]?js|[cm]?ts|jsx|tsx|vue|svelte|rs|go|java|c|cpp|h|hpp|cs|rb|swift|kt|css|html|sql|ini)$/i;
 const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const changed = () => new Error("文件或工作目录已变化。请重新读取后再确认。");
 
@@ -21,6 +21,7 @@ type Pending = {
   bytes: Uint8Array;
   revision?: string;
   originalHash?: string;
+  undo?: {bytes:Uint8Array;before:string;after:string};
   expires: number;
 };
 
@@ -46,6 +47,32 @@ function decode(bytes: Uint8Array) {
  * committed, once, to the same project, folder and original file revision. */
 export class LocalWorkspace {
   private readonly pending = new Map<string, Pending>();
+
+  // Session-only. Never persist original content or expose undo identifiers to the model.
+  private readonly history = new Map<string, {
+    projectID:string;root:string;revision:string;expected:string;original:Uint8Array;edit:RecentTextEdit;
+  }>();
+
+  async recent(projectID:string):Promise<RecentTextEdit[]> {
+    const root=await this.store.resolveBoundRoot(projectID);
+    return [...this.history.values()].filter(v=>v.projectID===projectID&&v.root===root).reverse().map(v=>v.edit);
+  }
+
+  async undo(projectID:string,id:string) {
+    return this.store.serializeMapping(async()=>{
+      const item=this.history.get(id);
+      if (!item || item.projectID!==projectID) throw Error("此操作已失效。");
+      const {root,revision,expected,original,edit}=item;
+      const check=async()=>{
+        if(root!==await this.root(projectID))throw changed();
+        const current=await this.readChunk(projectID,edit.path,0,revision);
+        if(current.bytes.length!==current.size||digest(current.bytes)!==expected)throw changed();
+      };
+      await check();
+      await atomicWriteFile(join(root,edit.path),original,{replace:true,beforeCommit:check});
+      this.history.delete(id);
+    });
+  }
 
   constructor(private readonly store: ProjectFileStore) {}
 
@@ -147,6 +174,7 @@ export class LocalWorkspace {
     const target = await this.store.locateLocal(root, path);
     const ticket = randomUUID();
     const preview: LocalPreview = {ticket,kind:change.kind,path,folder:root,before:"",after:"",parents};
+    let undo:Pending["undo"];
     let revision: string | undefined, originalHash: string | undefined, content = "";
     if (change.kind === "edit") {
       if (!target?.info.isFile()) throw new Error("找不到要修改的文件。");
@@ -163,6 +191,7 @@ export class LocalWorkspace {
       if (start < 0 || start !== source.lastIndexOf(before))
         throw new Error("待替换的原文必须精确匹配一处，请重新读取并补充上下文。");
       if (before === after) throw new Error("修改前后内容一致。");
+      undo={bytes:original.bytes,before,after};
       preview.before = before;
       preview.after = after;
       preview.line = source.slice(0,start).split("\n").length;
@@ -174,7 +203,7 @@ export class LocalWorkspace {
     }
     if (root !== await this.root(projectID)) throw changed();
     for (const [id,item] of this.pending) if (item.expires <= Date.now() || item.projectID === projectID) this.pending.delete(id);
-    this.pending.set(ticket,{projectID,root,path,kind:change.kind,revision,originalHash,
+    this.pending.set(ticket,{projectID,root,path,kind:change.kind,revision,originalHash,undo,
       bytes:new TextEncoder().encode(content),expires:Date.now()+10*60_000});
     return preview;
   }
@@ -216,6 +245,24 @@ export class LocalWorkspace {
           else if (existing) throw changed();
         },
       });
+      if(item.undo && bytes.length<=CHUNK){
+        // Recording history is optional. A locked file after commit must not report that the write failed.
+        const current=await this.readChunk(projectID,path,0).catch(()=>undefined);
+        const expected=digest(bytes);
+        if(current&&current.size===bytes.length&&digest(current.bytes)===expected){
+          for(const [id,h] of this.history)if(h.root===root&&h.edit.path===path)this.history.delete(id);
+          const id=randomUUID();
+          const clip=(s:string)=>s.length>3200?s.slice(0,3200)+"…":s;
+          this.history.set(id,{projectID,root,expected,revision:current.revision,original:item.undo.bytes,
+            edit:{id,time:Date.now(),path,before:clip(item.undo.before),after:clip(item.undo.after)}});
+          let size=0;
+          for(const [key,h] of [...this.history].reverse()){
+            size+=h.original.length;
+            if(size>16*MiB)this.history.delete(key);
+          }
+          while(this.history.size>10)this.history.delete(this.history.keys().next().value!);
+        }
+      }
       return {kind,path,bytesWritten:bytes.byteLength};
     });
   }

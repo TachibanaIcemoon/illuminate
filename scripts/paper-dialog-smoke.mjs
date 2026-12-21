@@ -68,32 +68,9 @@ export async function paperChecks({run,mock,has,click,done,fresh,wait,win,target
     {id:"three",title:"An Introduction to Convolutional Neural Networks",year:2015,doi:"10.48550/arxiv.1511.08458",pdfUrl:"https://arxiv.org/pdf/1511.08458"},
   ].map(r=>({...r,abstract:"",sources:["Crossref"],url:"https://doi.org/"+r.doi}));
   const stored=records.map(r=>({...r,verified:{doiVerified:true},journal:r.id==="three"?"arXiv":"Neural Networks"}));
-  const attempts=[
-    ["primary","No primary downloader for crossref"],
-    ["direct_pdf_url","No pdf_url found in source metadata."],
-    ["repositories","Not in PubMed Central."],
-    ["unpaywall","No OA PDF URL found or email not configured."],
-    ["publisher_api","ELSEVIER_API_KEY not configured."],
-    ["entitled_access","Entitled access disabled by useEntitledAccess=false."],
-    ["preprint","No DOI-linked arXiv preprint found."],
-  ].map(([stage,message])=>({stage,status:"skipped",message}));
-  const failed=records.slice(0,2).map(r=>({...r,recordId:r.id,taskId:r.id,createdAt:new Date().toISOString(),attempts,
-    status:"failed",failureClass:"unknown",error:"Download with fallback error.",useEntitledAccess:false}));
-  const queue=[],retries=[],modes=[];
-  mock("literature:search",async()=>({records,sourcesUsed:["crossref"]}));
-  mock("literature:verify-dois",async()=>({found:[],lookupFailed:[],notFound:[]}));
-  mock("literature:list-records",async()=>stored);
-  mock("literature:list-downloads",async()=>failed);
-  mock("literature:enqueue-download",async(_,request)=>{
-    queue.push(request);
-    return request.items.map(i=>({...i,status:"queued",taskId:"added",createdAt:new Date().toISOString()}));
-  });
-  mock("literature:retry-download",async(_,taskId,entitled)=>{
-    retries.push({taskId,entitled});
-    const job={...failed.find(j=>j.taskId===taskId),useEntitledAccess:entitled,status:"queued"};
-    win.webContents.send("literature:download-event",{type:"updated",task:job,tasks:[job,...failed.filter(j=>j.taskId!==taskId)]});
-    return job;
-  });
+  const modes=[],opened=[];
+  mock("literature:search",async()=>({records:stored,sourcesUsed:["fixture"],warnings:[]}));
+  mock("literature:open-article",async(_,target)=>{opened.push(target);});
   mock("research:search",async()=>[]);
   mock("ai:generate",async(_,system,messages)=>{
     if (system.includes("effectiveQuery")) return JSON.stringify({effectiveQuery:"neural networks"});
@@ -110,27 +87,13 @@ export async function paperChecks({run,mock,has,click,done,fresh,wait,win,target
     assert(!await run(()=>/拟方案|拟定方案|需要你确认|请确认检索范围|补充实验条件/.test(document.querySelector('.study-card[data-kind="search"]').innerText)));
   };
   await send("你帮我找一下神经网络相关的文献");await done(1);
-  await has('.study-card[data-kind="search"] .paper-diagnosis');
+  await has('.study-card[data-kind="search"] .study-paper a');
   assert.deepEqual(modes,["search"]);await quiet();
-  assert.equal(queue.length,0);assert.equal(retries.length,0);
-  await wait(()=>run(()=>document.querySelectorAll(".study-paper").length===3 &&
-    [...document.querySelectorAll(".study-paper")].every(p=>p.innerText.includes("DOI 已核验"))),"verified records");
-  assert.equal(await run(()=>document.querySelectorAll(".paper-diagnosis").length),2);
+  assert.equal(await run(()=>document.querySelectorAll(".paper-number input,.paper-queue,.paper-diagnosis").length),0);
+  assert.equal(await run(()=>document.querySelectorAll(".study-paper a").length),3);
   await checkHeading('.study-card[data-kind="search"] .study-sources',"chat");
-  assert.match(await run(()=>document.querySelector(".study-paper").innerText),/预印本/);
-  await click('.paper-number input');await quiet();
-  await click('.paper-queue button:enabled');
-  assert.equal(queue[0].useEntitledAccess,false);
-  assert.equal(queue[0].items.length,1);
-  assert.equal(queue[0].items[0].doi,records[2].doi);
-  await click(".paper-diagnosis summary");
-  assert.match(await run(()=>document.querySelector(".paper-diagnosis").innerText),/未配置 Elsevier API Key/);
-  assert.match(await run(()=>document.querySelector(".paper-diagnosis").innerText),/机构访问/);
-  await click(".paper-queue label:last-of-type input");
-  await click(".paper-state:has(.paper-diagnosis) button");
-  assert.equal(retries[0].entitled,true);
-  await wait(()=>run(()=>document.querySelectorAll(".paper-diagnosis").length===1),"retry event");
-  console.log("PASS pure search, 3 rows, DOI refresh, skipped-source explanation, explicit institution retry and public-only default");
+  await click(".study-paper a");
+  assert.equal(opened.length,1);assert(opened[0].url.startsWith("https://doi.org/"));
 
   // Restore the kind of extra fields stored by a previous release.
   await run(async()=>{
@@ -150,10 +113,10 @@ export async function paperChecks({run,mock,has,click,done,fresh,wait,win,target
     });db.close();
   });
   await win.loadFile(join(target,"dist","index.html"));await done(1);
-  await has(".paper-diagnosis");await quiet();
-  await click(".study-card .result-tile");await has(".research-result .paper-diagnosis");
+  await has(".study-paper a");await quiet();
+  await click(".study-card .result-tile");await has(".research-result .study-paper a");
   await checkHeading(".research-result .study-sources","detail");
-  await quiet();await click(".paper-diagnosis summary");
+  await quiet();await click(".study-paper a");
   await run(()=>document.querySelector(".study-sources").scrollIntoView({block:"center"}));
   await shot("search",".study-sources");
   await click(".result-back");await done(1);
@@ -162,80 +125,14 @@ export async function paperChecks({run,mock,has,click,done,fresh,wait,win,target
   assert.deepEqual(modes,["search","study"]);
   console.log("PASS legacy record, detail panel and explicit follow-up switches to experiment design");
 
-  await fresh();
-  const catalog=[
-    ["10.36227/techrxiv.174889082.24174240/v1","SuperHyperGraph Neural Network and Dynamic SuperHyperGraph Neural Network"],
-    ["10.32920/ryerson.14650011","Effects of Parameter Change on Neural Network and Deep Neural Network"],
-    ["10.32920/ryerson.14650011.v1","Effects of Parameter Change on Neural Network and Deep Neural Network"],
-    ["10.18637/jss.v046.i07","Neural Networks in R Using the Stuttgart Neural Network Simulator: RSNNS"],
-    ["10.31274/cc-20240624-269","Automatic Seizure Detection based on a Convolutional Neural Network-Recurrent Neural Network Model"],
-  ].map(([doi,title],index)=>({doi,title,id:"paper"+index,url:"https://doi.org/"+doi,sources:["crossref"],verified:{doiVerified:true}}));
-  const missing=catalog.map((r,i)=>({...r,taskId:r.id,recordId:r.id,createdAt:new Date().toISOString(),status:"failed",
-    useEntitledAccess:true,attempts:[
-      {stage:"entitled_access",status:"skipped",message:"Entitled access backend unavailable."},
-      ...(i===3 ? [{stage:"direct_pdf_url",status:"error",message:"provider returned an HTML challenge page"}] : []),
-    ]}));
-  mock("literature:search",async()=>({records:catalog,sourcesUsed:["crossref"]}));
-  mock("literature:list-records",async()=>catalog);
-  mock("literature:list-downloads",async()=>missing);
-  const queuedBefore=queue.length;
-  await send("/literature neural network");await done(1);
-  await has(".paper-download-summary button");
-  await wait(()=>run(()=>document.querySelectorAll(".paper-diagnosis").length===5),"five previous failures");
-  const displayed=await run(()=>document.querySelector(".study-sources").innerText);
-  assert.match(displayed,/订阅服务未就绪/);
-  assert.match(displayed,/上次收到网页/);
-  assert.match(displayed,/版本 v1/);
-  assert.match(displayed,/重试公开全文 \(5\)/);
-  assert.equal(queue.length,queuedBefore);
-  await click(".study-card .result-tile");
-  await has(".research-result .paper-download-summary button");
-  await run(()=>document.querySelector(".research-result .study-sources").scrollIntoView({block:"start"}));
-  await shot("retry",".research-result .study-sources");
-  await click(".research-result .paper-download-summary button");
-  await wait(()=>queue.length===queuedBefore+1,"public retry");
-  const requested=queue.at(-1);
-  assert.deepEqual(requested.items.map(i=>i.doi).sort(),catalog.map(i=>i.doi).sort());
-  assert.equal(requested.useEntitledAccess,false);
-  assert.equal(requested.useSciHub,false);
-  win.webContents.send("literature:download-event",{type:"queue_snapshot",tasks:missing.map((job,i)=>i===0 ?
-    {...job,useEntitledAccess:false,attempts:[{stage:"techrxiv",status:"error",code:"site_denied",message:"HTTP 403"}]} :
-    {...job,status:"succeeded",pdfPath:"test-file-"+(i===2?1:i)+".pdf",attempts:[]})});
-  await wait(()=>run(()=>document.querySelector(".paper-download-summary")?.innerText.includes("3 份 PDF")),"unique file count");
-  const after=await run(()=>document.querySelector(".study-sources").innerText);
-  assert.match(after,/HTTP 403/);
-  assert.match(after,/共用同一份 PDF/);
-  assert.match(after,/打开原文/);
-  assert.doesNotMatch(after,/上次已勾选机构访问/);
-  await shot("result",".research-result .study-sources");
-  console.log("PASS public batch retry, one unavailable institution notice, matching PDF paths and HTTP 403 action");
-
-  await click(".result-back");
-  await fresh();
-  const rs={id:"preprint",doi:"10.21203/rs.3.rs-123456/v2",title:"Density functional theory",
-    sources:["crossref"],verified:{doiVerified:true}};
-  const legacy={...rs,taskId:"old-preprint",recordId:rs.id,createdAt:new Date().toISOString(),
-    status:"failed",failureClass:"unsupported",useEntitledAccess:true,attempts:[
-      {stage:"entitled_access",status:"skipped",message:"Entitled access backend unavailable."},
-      {stage:"openalex-oa",status:"error",code:"unsupported_link",message:"unsupported source"},
-    ]};
-  mock("literature:search",async()=>({records:[rs],sourcesUsed:["crossref"]}));
-  mock("literature:list-records",async()=>[rs]);
-  mock("literature:list-downloads",async()=>[legacy]);
-  const prior=queue.length;
-  await send("/literature density functional theory");await done(1);
-  await has(".study-card .paper-state button");
-  const copy=await run(()=>document.querySelector(".study-sources").innerText);
-  assert.match(copy,/Research Square 预印本 v2/);
-  assert.match(copy,/下载 v2 PDF/);
-  assert.doesNotMatch(copy,/订阅服务未就绪/);
-  assert.equal(queue.length,prior);
-  await click(".study-card .paper-state button");
-  await wait(()=>queue.length===prior+1,"preprint request");
-  const retry=queue.at(-1);
-  assert.equal(retry.items.length,1);
-  assert.equal(retry.items[0].doi,rs.doi);
-  assert.equal(retry.useEntitledAccess,false);
-  assert.equal(retry.useSciHub,false);
-  console.log("PASS legacy Research Square retry preserves version and requests public access only");
+  // Return to simple paper retrieval even with an experiment in the same conversation.
+  const before = opened.length;
+  await send("我想找几篇用催化反应做研究的综述");await done(3);
+  await has('.conversation-message:last-child .study-card[data-kind="search"] .study-sources');
+  await send("只看最近五年");await done(4);
+  await has('.conversation-message:last-child .study-card[data-kind="search"] .study-sources');
+  assert.deepEqual(modes.slice(-2), ["search", "search"]);
+  assert(!await run(()=>!!document.querySelector('.conversation-message:last-child :is(.journey-card,.study-proposal,.study-matrix,.study-pending,.study-plan,.screening-edit)')));
+  assert.equal(opened.length,before);
+  console.log("PASS review article request and search refinement after a study do not open a new experiment");
 }

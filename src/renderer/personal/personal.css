@@ -1,0 +1,320 @@
+.personal-ui {
+  --tile: 42px;
+  --ease: cubic-bezier(0.18, 0.84, 0.22, 1);
+}
+dialog.personal-dialog {
+  color: var(--ink);
+  background: radial-gradient(90% 190px at 0% 0%, light-dark(#e3f1ff, #183861), transparent), var(--surface);
+  width: min(524px, calc(100vw - 32px));
+  max-height: calc(100dvh - 56px);
+  border: 1px solid var(--glass-rim, var(--line));
+  border-radius: 25px;
+  padding: 0;
+  margin: auto;
+  box-shadow:
+    0 30px 95px #142e542e,
+    0 5px 18px #17335d12;
+  font: inherit;
+  font-size: 14px;
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+.personal-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  animation: pt-appear 0.22s var(--ease);
+}
+.personal-dialog::backdrop {
+  background: light-dark(#1a35532b, #0012256e);
+  backdrop-filter: blur(8px);
+}
+.personal-dialog :is(header, footer, .pt-row, .pt-check, .pt-tags, .pt-examples, .pt-text > div) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.personal-dialog header {
+  padding: 20px 22px 8px;
+  gap: 14px;
+}
+.personal-dialog header div {
+  flex: 1;
+  min-width: 0;
+}
+.personal-dialog h2 {
+  font-size: 18px;
+  color: var(--ink);
+  margin: 0 0 2px;
+  line-height: 1.4;
+}
+.personal-dialog header :is(h2, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.personal-dialog small {
+  color: var(--graphite);
+  font-size: 12px;
+  line-height: 1.6;
+  display: block;
+}
+.personal-dialog button,
+.personal-dialog .pt-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 8px 13px;
+  border-radius: 20px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 530;
+  cursor: pointer;
+  transition:
+    color 0.18s,
+    background 0.18s,
+    transform 0.2s var(--ease);
+}
+.personal-dialog .pt-symbol {
+  background: var(--surface);
+  color: var(--system-blue-strong);
+  width: 42px;
+  height: 42px;
+  border-radius: 15px;
+  padding: 0;
+  cursor: default;
+}
+.personal-dialog :is(.pt-icon, .pt-plain) {
+  border: none;
+  background: none;
+  padding: 3px;
+  color: var(--system-blue-strong);
+}
+.personal-dialog .pt-icon {
+  position: relative;
+  padding: 0;
+  border-radius: 12px;
+}
+.personal-dialog .pt-icon i {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  right: -5px;
+  bottom: -4px;
+  border-radius: 50%;
+  width: 21px;
+  height: 21px;
+  background: var(--surface);
+  box-shadow: 0 1px 5px #12345a27;
+}
+.personal-dialog button.pt-icon:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.personal-dialog button:disabled {
+  cursor: default;
+  opacity: 0.52;
+}
+.personal-dialog .pt-close {
+  background: color-mix(in srgb, var(--graphite) 8%, transparent);
+  border: none;
+  width: 30px;
+  height: 30px;
+  color: var(--graphite);
+  padding: 0;
+}
+.personal-dialog button:enabled:hover {
+  background: var(--system-blue-soft);
+  color: var(--system-blue-strong);
+}
+.personal-dialog button:enabled:active {
+  transform: scale(0.97);
+}
+.personal-dialog :is(button, input, textarea, select):focus-visible {
+  outline: 2px solid var(--system-blue-strong);
+  outline-offset: 2px;
+}
+.personal-dialog .pt-body {
+  display: grid;
+  gap: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 24px 20px;
+  animation: pt-appear 0.18s var(--ease);
+}
+.personal-dialog label,
+.personal-dialog .pt-text {
+  display: grid;
+  font-size: 13px;
+  font-weight: 550;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.personal-dialog :is(input:not([type="checkbox"]), textarea, select, .pt-text pre) {
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  width: 100%;
+  padding: 9px 12px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--ink);
+}
+.personal-dialog textarea {
+  resize: vertical;
+  min-height: 92px;
+  max-height: 32vh;
+  field-sizing: content;
+}
+.personal-dialog textarea.pt-description {
+  min-height: 105px;
+}
+.personal-dialog textarea.pt-value {
+  min-height: 44px;
+}
+.personal-dialog .pt-text pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  background: var(--system-blue-soft);
+  margin: 0;
+  max-height: 31vh;
+  overflow: auto;
+}
+.personal-dialog .pt-check {
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.personal-dialog .pt-check label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 450;
+  cursor: pointer;
+}
+.personal-dialog .pt-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--system-blue-strong);
+  margin: 0;
+}
+.personal-dialog .pt-row > * {
+  flex: 1;
+  min-width: 0;
+}
+.personal-dialog .pt-row small {
+  padding-top: 16px;
+}
+.personal-dialog .pt-text > div:first-child {
+  justify-content: space-between;
+}
+.personal-dialog .pt-tags {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.personal-dialog .pt-tags span {
+  background: var(--system-blue-soft);
+  color: var(--system-blue-strong);
+  font-weight: 450;
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 14px;
+}
+.personal-dialog .pt-examples {
+  --tile: 22px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.personal-dialog .pt-examples button {
+  font-size: 12px;
+  padding: 5px 9px 5px 6px;
+}
+.personal-dialog .pt-icons {
+  --tile: 32px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(45px, 1fr));
+  gap: 5px;
+}
+.personal-dialog .pt-icons button {
+  padding: 5px;
+  border-radius: 14px;
+  border-color: transparent;
+}
+.personal-dialog .pt-icons button[aria-pressed="true"] {
+  border-color: var(--system-blue-strong);
+  background: var(--system-blue-soft);
+}
+.personal-dialog footer {
+  padding: 13px 24px 18px;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.personal-dialog .pt-primary {
+  background: #1266e9;
+  color: white;
+  border-color: transparent;
+  box-shadow: 0 2px 5px #145ad31c;
+  padding-inline: 18px;
+}
+.personal-dialog button.pt-primary:enabled:hover {
+  background: #0957d3;
+  color: white;
+}
+.personal-dialog .pt-error,
+.personal-dialog .pt-danger {
+  color: light-dark(#b3341c, #ffaaa1);
+  font-size: 13px;
+  margin: 0;
+}
+.personal-dialog footer > :first-child:not(:only-child) {
+  margin-right: auto;
+}
+.personal-dialog footer .pt-danger {
+  border-color: transparent;
+  background: transparent;
+}
+.conversation-shortcuts .personal-ui.home-pin {
+  --tile: 20px;
+  max-width: 150px;
+  min-width: 0;
+}
+.conversation-shortcuts .home-pin .launch-icon {
+  flex-shrink: 0;
+}
+.home-pin > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.personal-skill .skill-catalogue-actions button {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--system-blue-strong);
+  border-radius: 16px;
+  padding: 6px 11px;
+  cursor: pointer;
+}
+@keyframes pt-appear {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.989);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .personal-dialog[open],
+  .personal-dialog .pt-body {
+    animation: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .personal-dialog::backdrop {
+    backdrop-filter: none;
+  }
+}

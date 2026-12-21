@@ -82,7 +82,7 @@ describe("deepseekPlanner zero-hallucination literature planning & validation", 
     expect(plan.usedFallback).toBe(false);
     expect(plan.year).toBe("2022-");
     expect(plan.sortBy).toBe("citations");
-    expect(plan.suggestedSources).toEqual(["openalex", "crossref", "semantic_scholar"]);
+    expect(plan).not.toHaveProperty("suggestedSources");
     expect(plan.effectiveQuery).not.toContain("10.9999/fake-injected-doi");
     expect(plan.effectiveQuery).toContain("Bayesian optimization");
     expect(plan.snippetQuery).toContain("Bayesian optimization");
@@ -130,7 +130,7 @@ describe("deepseekPlanner zero-hallucination literature planning & validation", 
     expect(brokenAiPlan.snippetQuery).toBeDefined();
 
     const cnkiPlan = buildDeterministicFallbackPlan("检索知网近3年光催化博士论文");
-    expect(cnkiPlan.suggestedSources).toEqual(["cnki"]);
+    expect(cnkiPlan).not.toHaveProperty("suggestedSources");
   });
 
   it("strips any fabricated DOIs while keeping verified DOIs intact in validateSummaryDoisAgainstRecords", () => {
@@ -223,59 +223,13 @@ describe("deepseekPlanner zero-hallucination literature planning & validation", 
     expect(emptySynthesis.summaryMarkdown).toContain("检索结果为空");
   });
 
-  describe("LiteratureWorkspace native UI & blind-review compliance across all 7 tabs", () => {
-    afterEach(() => {
-      setBlindReviewState({ enabled: false, customTerms: [] });
-    });
 
-    it("exports LITERATURE_NAV_EVENT and renders all 6 sub-features + Settings cleanly", () => {
-      expect(LITERATURE_NAV_EVENT).toBe("illuminate:literature-navigate");
-
-      for (const tabId of LITERATURE_TAB_IDS) {
-        const html = renderToStaticMarkup(
-          createElement(LiteratureWorkspace, {
-            papers: [],
-            folders: [{ id: "f1", name: "光催化课题" }],
-            activeTab: tabId,
-            onOpenInPreview: vi.fn(),
-          }),
-        );
-        expect(html).toContain("data-testid=\"literature-workspace\"");
-        expect(html).toContain("Search");
-        expect(html).toContain("Full Text");
-        expect(html).toContain("Metrics");
-        expect(html).toContain("Citations");
-        expect(html).toContain("Downloads");
-        expect(html).toContain("Zotero");
-        expect(html).toContain("Settings");
-      }
-    });
-
-    it("scrubs university names in Downloads & Settings when blind-review mode is enabled", () => {
-      setBlindReviewState({ enabled: true, customTerms: [] });
-
-      const downloadsHtml = renderToStaticMarkup(
-        createElement(LiteratureWorkspace, {
-          destination:{projectID:"qa",projectName:"复旦大学光谱分析"},
-          papers: [],
-          folders: [],
-          activeTab: "downloads",
-          onOpenInPreview: vi.fn(),
-        }),
-      );
-      expect(downloadsHtml).not.toContain("复旦大学");
-      expect(downloadsHtml).toContain("[匿名高校]");
-
-      const settingsHtml = renderToStaticMarkup(
-        createElement(LiteratureWorkspace, {
-          papers: [],
-          folders: [],
-          activeTab: "settings",
-          onOpenInPreview: vi.fn(),
-        }),
-      );
-      expect(settingsHtml).not.toContain("复旦大学");
-      expect(settingsHtml).toContain("[匿名高校]");
-    });
+  it("shows the web library and never restores legacy download controls for old routes",()=>{
+    for(const activeTab of ["search","downloads","settings","fulltext","zotero"] as const){
+      const html=renderToStaticMarkup(createElement(LiteratureWorkspace,{activeTab,papers:[],folders:[],onOpenInPreview:()=>{}}));
+      expect(html).toContain("WebVPN");
+      expect(html).toContain("检索篇数");
+      expect(html).not.toMatch(/下载所选|PaperSearch|五源|Downloads|复旦大学/);
+    }
   });
 });

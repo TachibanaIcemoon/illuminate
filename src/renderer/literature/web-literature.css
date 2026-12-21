@@ -1,0 +1,53 @@
+.web-literature {
+  --web-line: color-mix(in srgb,var(--graphite) 16%,transparent);
+  background: radial-gradient(ellipse 75% 46% at 42% 0%, var(--system-blue-soft),transparent),var(--paper);
+}
+.web-vpn,.web-options button,.web-results button,.web-history button,.web-options select {
+  display:inline-flex; align-items:center; gap:6px; border:0; border-radius:9px; color:var(--graphite);
+  padding:6px 10px; background:transparent; cursor:pointer; font-size:13px; font-family:inherit;
+}
+.web-vpn[data-ready=true] {color:var(--signal-green)}
+.web-vpn:hover,.web-options button:hover,.web-history button:hover,.web-results button:hover,.web-options select:hover {color:var(--system-blue);background:var(--system-blue-soft)}
+.web-body {flex:1;min-height:0;overflow:auto;container-type:inline-size;padding:0 20px 28px}
+.web-wrap {max-width:940px;margin:0 auto;padding:clamp(16px,3vh,40px) 0 36px}
+.web-body[data-empty=true] .web-wrap {max-width:790px;padding-top:clamp(45px,18vh,215px)}
+.web-wrap h2 {font-size:clamp(22px,4cqw,29px);font-weight:600;letter-spacing:.02em;margin:0 0 25px;text-align:center;color:var(--ink)}
+.web-search {
+  display:flex;align-items:center;gap:12px;border-radius:22px;padding:11px 12px 11px 21px;
+  border:1px solid var(--web-line);background:color-mix(in srgb,var(--surface) 89%,transparent);
+  color:var(--graphite);box-shadow:0 10px 32px #1746800d,0 1px 3px #1a45620c,inset 0 1px 0 #ffffff66;
+  transition:border-color .2s ease,box-shadow .2s ease;
+}
+.web-search:focus-within {border-color:color-mix(in srgb,var(--system-blue) 52%,transparent);box-shadow:0 0 0 3px var(--system-blue-soft),0 10px 24px #1758990e}
+.web-search input {color:var(--ink);background:none;border:0;box-shadow:none;outline:none;min-width:0;font:inherit;padding:4px}
+.web-search>input {flex:1;font-size:15px}
+.web-search input::placeholder {color:var(--graphite);opacity:.82}
+.web-search label {display:flex;align-items:center;border-left:1px solid var(--web-line);font-size:13px;white-space:nowrap;padding-left:6px}
+.web-search label input {width:64px;text-align:right}
+.web-search .button {border-radius:13px;min-width:68px}
+.web-options {display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:var(--graphite);font-size:13px;margin:10px 0 0}
+.web-options>span {flex:1;min-width:0;overflow-wrap:anywhere}
+.web-history {margin:24px 0 0;color:var(--graphite)}
+.web-history div {display:flex;align-items:center;justify-content:space-between;font-size:13px;margin:0 1px 8px}
+.web-history>button {display:inline-block;border:1px solid var(--web-line);padding:7px 14px;border-radius:18px;margin:0 8px 8px 0;max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.web-results {margin:0;padding:0;list-style:none}
+.web-results li {display:flex;align-items:start;gap:18px;border-bottom:1px solid var(--web-line);padding:16px 0;content-visibility:auto;contain-intrinsic-size:auto 120px}
+.web-results li>span {min-width:20px;text-align:right;font-size:14px;font-variant-numeric:tabular-nums;color:var(--graphite);padding-top:4px}
+.web-results article {overflow-wrap:anywhere;flex:1;min-width:0;line-height:1.65}
+.web-results h3 {font-size:17px;line-height:1.45;font-weight:600;margin:0 0 5px}
+.web-results h3 a {color:var(--system-blue-strong);text-decoration:none}
+.web-results h3 a:hover {text-decoration:underline;text-underline-offset:3px}
+.web-results article>div,.web-results summary,.web-warnings {color:var(--graphite);font-size:13px}
+.web-results p {margin:7px 0;font-size:14px;line-height:1.75}
+.web-results details {display:inline-block;margin:7px 26px 0 0;vertical-align:middle}
+.web-results details[open]{display:block}
+.web-results summary {cursor:pointer}
+.web-results button {margin:6px 10px 0 -10px;vertical-align:middle;color:var(--system-blue-strong)}
+.web-warnings {padding:9px 12px;margin-top:12px;background:var(--system-blue-soft);border-radius:11px}
+@container (max-width:570px) {
+  .web-search {flex-wrap:wrap;gap:8px;padding:12px}
+  .web-search>input {flex-basis:calc(100% - 40px)}
+  .web-search label {border:0;margin-left:auto}
+  .web-results li {gap:10px}
+  .web-options>span {flex-basis:100%}
+}

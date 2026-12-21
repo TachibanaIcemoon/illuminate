@@ -1,3 +1,4 @@
+import { useWorkspaceShelf } from "../components/EdgePanels";
 import {
   useCallback,
   useEffect,
@@ -830,6 +831,7 @@ export function MoleculeWorkspace({
   ]);
   const input = useRef<HTMLInputElement>(null),
     appendMode = useRef(false);
+  const shelf=useWorkspaceShelf("trajectories");
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [question, setQuestion] = useState<LibraryQuestion>();
   const [pendingImport, setPendingImport] = useState<{
@@ -870,7 +872,7 @@ export function MoleculeWorkspace({
           </span>
         </div>
         <div className="molecule-workspace__import">
-          {library.loaded && (
+          {!shelf.floating && library.loaded && (
             <button
               type="button"
               className="button secondary-button"
@@ -946,8 +948,8 @@ export function MoleculeWorkspace({
           )}
         </div>
       )}
-      <div className="molecule-workspace__content" data-library={libraryOpen || !library.loaded}>
-        <ProjectLibrary
+      <div className="molecule-workspace__content" data-library={!shelf.floating && (libraryOpen || !library.loaded)}>
+        {shelf.render(<ProjectLibrary
           projects={library.projects}
           folders={library.folders}
           activeProjectID={library.loaded?.metadata.id}
@@ -959,6 +961,7 @@ export function MoleculeWorkspace({
             run(async () => {
               await flush();
               await library.openProject(project);
+              shelf.dismiss?.();
             })
           }
           onRenameProject={(project) =>
@@ -1017,7 +1020,7 @@ export function MoleculeWorkspace({
                 await library.deleteFolder(folder);
             })
           }
-        />
+        />)}
         {library.loaded ? (
           <MoleculeProjectView
             key={`${library.loaded.metadata.id}:${library.loaded.metadata.revision ?? "legacy"}`}

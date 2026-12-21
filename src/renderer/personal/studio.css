@@ -1,0 +1,216 @@
+dialog.personal-dialog[data-studio] {
+  width: min(878px, calc(100vw - 34px));
+  height: min(844px, calc(100dvh - 56px));
+}
+.personal-dialog[data-studio] .pt-body {
+  flex: 1;
+  display: block;
+}
+.studio-stack,
+.studio-results,
+.studio-plot,
+.studio-cell {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+.studio-stack {
+  gap: 18px;
+  margin-top: 5px;
+}
+.studio-row,
+.studio-pills,
+.studio-source {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.studio-pills {
+  gap: 6px;
+}
+.personal-dialog .studio-pills button {
+  font-size: 12px;
+  padding: 6px 10px;
+  background: var(--system-blue-soft);
+  color: var(--system-blue-strong);
+  border: 0;
+}
+.personal-dialog .studio-row :is(button, select, input:not([type="checkbox"])) {
+  min-height: 31px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  border-radius: 12px;
+}
+.personal-dialog .studio-row :is(select, input:not([type="checkbox"])) {
+  width: auto;
+  min-width: 44px;
+  max-width: 185px;
+}
+.personal-dialog .studio-row input:not([type="checkbox"]):not([type="color"]) {
+  flex: 1;
+  width: 120px;
+  max-width: 100%;
+}
+.personal-dialog .studio-row.factor input:nth-child(3) {
+  flex: 3;
+}
+.personal-dialog .studio-row input[type="color"] {
+  width: 40px;
+  cursor: pointer;
+  padding: 4px;
+}
+.personal-dialog .studio-row label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.personal-dialog .studio-row strong {
+  font-size: 13px;
+  margin-right: auto;
+}
+.studio-row input[type="checkbox"] {
+  accent-color: var(--system-blue-strong);
+}
+.studio-row summary,
+.studio-stack summary,
+.studio-fields summary {
+  cursor: pointer;
+  color: var(--system-blue-strong);
+  font-size: 13px;
+}
+.studio-fields[open] .studio-row,
+.studio-stack details[open] > .studio-results {
+  margin-top: 9px;
+}
+.studio-source {
+  flex: 1;
+}
+.studio-source details[open] {
+  flex: 1 1 100%;
+}
+.studio-source details textarea {
+  margin: 8px 0;
+}
+.studio-source .studio-file {
+  position: relative;
+  cursor: pointer;
+  background: var(--system-blue-soft);
+  color: var(--system-blue-strong);
+  border-radius: 18px;
+  padding: 9px 15px;
+  overflow: hidden;
+}
+.studio-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.studio-file:focus-within {
+  outline: 2px solid var(--system-blue-strong);
+}
+.studio-table {
+  overflow: auto;
+  max-height: 260px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+.studio-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+  user-select: text;
+  font-variant-numeric: tabular-nums;
+}
+.studio-table th,
+.studio-table td {
+  padding: 8px 13px;
+  text-align: right;
+  white-space: nowrap;
+}
+.studio-table th:first-child,
+.studio-table td:first-child {
+  text-align: left;
+}
+.studio-table th {
+  position: sticky;
+  top: 0;
+  color: var(--graphite);
+  background: var(--system-blue-soft);
+  font-weight: 550;
+}
+.studio-table tbody tr + tr {
+  border-top: 1px solid var(--line);
+}
+.studio-table tbody tr:hover {
+  background: var(--system-blue-soft);
+}
+.studio-plot > svg {
+  width: 100%;
+  height: auto;
+  max-height: 340px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.studio-prompt,
+.studio-note,
+.studio-cell {
+  border-radius: 16px;
+  padding: 18px;
+  background: color-mix(in srgb, var(--system-blue-soft) 48%, var(--surface));
+  font-size: 13px;
+}
+.studio-prompt {
+  display: grid;
+  place-content: center;
+  min-height: 28vh;
+  text-align: center;
+  line-height: 2;
+}
+.studio-note small {
+  margin: 7px 0;
+}
+.studio-cell textarea,
+.studio-cell pre {
+  font:
+    14px/1.6 Consolas,
+    monospace;
+  white-space: pre-wrap;
+  margin: 0;
+  user-select: text;
+}
+.personal-dialog [role="alert"] {
+  color: light-dark(#b3341c, #ffaaa1);
+}
+@media (max-width: 560px) {
+  .personal-dialog .pt-row {
+    display: grid;
+  }
+  .personal-dialog footer {
+    padding: 9px 12px;
+  }
+  .personal-dialog footer button {
+    font-size: 12px;
+    padding: 7px 9px;
+  }
+}
+@media (min-width: 880px) and (min-height: 680px) {
+  .personal-dialog[data-studio] .studio-stack:has(.studio-plot) {
+    gap: 10px;
+  }
+  .personal-dialog[data-studio] .studio-plot > svg {
+    max-height: clamp(220px, 32vh, 324px);
+  }
+  .personal-dialog[data-studio] .studio-table :is(th, td) {
+    padding-block: 6px;
+  }
+  .personal-dialog[data-studio] .studio-results {
+    gap: 6px;
+  }
+  .personal-dialog[data-studio] footer {
+    padding-block: 8px 11px;
+  }
+}

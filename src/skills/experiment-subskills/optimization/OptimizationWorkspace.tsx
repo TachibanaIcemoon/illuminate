@@ -30,6 +30,7 @@ import {
   probeAvailableOptimizationEngines,
   runCampaignViaPreferredRuntime,
 } from "./executor";
+import { factorBounds } from "./factorBounds";
 import "./optimization.css";
 
 export interface OptimizationWorkspaceProps {
@@ -177,6 +178,7 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
   const [newVarMin, setNewVarMin] = useState("20");
   const [newVarMax, setNewVarMax] = useState("100");
   const [newVarStep, setNewVarStep] = useState("5");
+  const [boundsError, setBoundsError] = useState("");
   const [newVarCats, setNewVarCats] = useState("MeCN, DMF, THF");
 
   const [showAddObj, setShowAddObj] = useState(false);
@@ -559,27 +561,35 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
       setStatusMessage({ text: `变量标识符 ${key} 已存在。`, tone: "warning" });
       return;
     }
+    let bounds:ReturnType<typeof factorBounds>|undefined;
+    if (newVarKind !== "categorical") {
+      try {
+        bounds = factorBounds(newVarMin, newVarMax, newVarStep, newVarKind === "discrete");
+      } catch (error) {
+        setBoundsError(error instanceof Error ? error.message : "请检查上下界和步长。");
+        return;
+      }
+    }
+    const categories = [...new Set(newVarCats.split(/[,，;；]/).map(value=>value.trim()).filter(Boolean))];
+    if(newVarKind==="categorical"&&!categories.length){
+      setBoundsError("请至少填写一个候选类别。");
+      return;
+    }
+    setBoundsError("");
     const nextVar: OptimizationVariable =
       newVarKind === "categorical"
         ? {
             key,
             label,
             kind: "categorical",
-            categories: newVarCats
-              .split(/[,，;；]/)
-              .map((s) => s.trim())
-              .filter(Boolean),
+            categories,
           }
         : {
             key,
             label,
             kind: newVarKind,
             ...(newVarUnit.trim() ? { unit: newVarUnit.trim() } : {}),
-            min: Number(newVarMin) || 0,
-            max: Number(newVarMax) || 100,
-            ...(newVarKind === "discrete" || Number(newVarStep) > 0
-              ? { step: Number(newVarStep) || 1 }
-              : {}),
+            ...bounds,
           };
 
     setShowAddVar(false);
@@ -1037,35 +1047,35 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
       </section>
 
       <details className="focus-details opt-card">
-        <summary>实验变量 {campaign.variables.length} · 优化目标 {campaign.objectives.length} · 约束 {campaign.constraints.length}</summary>
+        <summary data-testid="factor-settings">实验变量 {campaign.variables.length} · 优化目标 {campaign.objectives.length} · 约束 {campaign.constraints.length}</summary>
       <div className="opt-grid-2">
         {/* Input Experimental Factors Card */}
         <section className="opt-card">
           <div className="opt-card-header">
             <div>
               <h3 className="opt-card-title">
-                实验输入变量 (Search Space Inputs · {campaign.variables.length})
+                实验输入变量 · {campaign.variables.length}
               </h3>
               <p className="opt-card-subtitle">
-                连续 / 离散 / 分类因子，支持 EDBO+ 物理化学描述符 (DFT / 介电常数 / LogP / 锥角)
+                连续、离散与分类变量，可使用 EDBO+ 描述符
               </p>
             </div>
             <button
               type="button"
               className="opt-btn opt-btn-xs"
-              onClick={() => setShowAddVar((v) => !v)}
+              onClick={() => {setBoundsError("");setShowAddVar(v=>!v);}}
             >
               {showAddVar ? "收起" : "＋ 添加输入因子"}
             </button>
           </div>
 
           {showAddVar && (
-            <div className="opt-inline-form">
+            <div className="opt-inline-form opt-factor-form" onChange={() => setBoundsError("")}>
               <label className="opt-field">
-                <span className="opt-field-label">变量键名 (key)</span>
+                <span className="opt-field-label">变量键名</span>
                 <input
                   className="opt-input"
-                  placeholder="如 catalystMolPct"
+                  aria-label="变量键名" placeholder="如 catalystMolPct"
                   value={newVarKey}
                   onChange={(e) => setNewVarKey(e.target.value)}
                 />
@@ -1083,7 +1093,7 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
                 <span className="opt-field-label">类型</span>
                 <select
                   className="opt-select"
-                  value={newVarKind}
+                  aria-label="新增因子类型" value={newVarKind}
                   onChange={(e) => setNewVarKind(e.target.value as FactorVariableKind)}
                 >
                   <option value="continuous">连续 (Continuous)</option>
@@ -1103,32 +1113,35 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
               ) : (
                 <>
                   <label className="opt-field">
-                    <span className="opt-field-label">下界 Min</span>
+                    <span className="opt-field-label">下界</span>
                     <input
                       type="number"
                       className="opt-input"
-                      style={{ width: 82 }}
-                      value={newVarMin}
+                      step="any" aria-label="因子下界" value={newVarMin}
                       onChange={(e) => setNewVarMin(e.target.value)}
                     />
                   </label>
                   <label className="opt-field">
-                    <span className="opt-field-label">上界 Max</span>
+                    <span className="opt-field-label">上界</span>
                     <input
                       type="number"
                       className="opt-input"
-                      style={{ width: 82 }}
-                      value={newVarMax}
+                      step="any" aria-label="因子上界" value={newVarMax}
                       onChange={(e) => setNewVarMax(e.target.value)}
                     />
                   </label>
                   <label className="opt-field">
-                    <span className="opt-field-label">步长/单位</span>
+                    <span className="opt-field-label">步长</span>
+                    <input className="opt-input" type="number" min="0" step="any"
+                      aria-label="因子步长" placeholder={newVarKind === "continuous" ? "可留空" : "正数"}
+                      value={newVarStep} onChange={e => setNewVarStep(e.currentTarget.value)} />
+                  </label>
+                  <label className="opt-field">
+                    <span className="opt-field-label">单位</span>
                     <input
                       className="opt-input"
-                      style={{ width: 82 }}
                       placeholder="°C / mol%"
-                      value={newVarUnit}
+                      aria-label="因子单位" value={newVarUnit}
                       onChange={(e) => setNewVarUnit(e.target.value)}
                     />
                   </label>
@@ -1137,10 +1150,11 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
               <button
                 type="button"
                 className="opt-btn opt-btn-primary opt-btn-xs"
-                onClick={() => void handleAddVariable()}
+                disabled={busy} onClick={() => void handleAddVariable()}
               >
                 确认添加
               </button>
+              {boundsError && <small role="alert">{boundsError}</small>}
             </div>
           )}
 
@@ -1160,6 +1174,7 @@ export const OptimizationWorkspace: React.FC<OptimizationWorkspaceProps> = ({
                         ? `分类 (${(v.categories ?? []).join(" / ")})`
                         : `${v.kind === "discrete" ? "离散" : "连续"} [${v.min ?? 0} – ${v.max ?? 1}] ${v.unit ?? ""}`}
                     </span>
+                    {v.kind !== "categorical" && v.step !== undefined && <span className="opt-badge">步长 {v.step}</span>}
                     {descKeys.length > 0 && (
                       <span
                         className="opt-badge"

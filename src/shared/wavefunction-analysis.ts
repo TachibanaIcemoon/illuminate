@@ -8,7 +8,6 @@ import {
   type Vec3,
 } from "./wavefunction.js";
 import {
-  add,
   sub,
   mul,
   dot,

@@ -1,54 +1,27 @@
+import type {DeepLookup} from "../src/shared/deep-research.js";
+import {deepLookup} from "./deep-lookup.js";
 import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { IPC_CHANNELS } from "../src/shared/ipc.js";
 import {
   literatureChannels,
-  type CampusAccountInput,
   type CampusProfile,
   type AttachSupplementRequest,
-  type DownloadOaSupplementRequest,
-  type LiteratureAPI,
-  type LiteratureAdapterSettings,
   type LiteratureCitationLookupRequest,
-  type LiteratureDownloadEnqueueRequest,
-  type LiteratureJournalMetricsRequest,
   type LiteratureSearchRequest,
   type LiteratureSnippetRequest,
-  type LiteratureZoteroEditRequest,
-  type LiteratureZoteroExportRequest,
-  type LiteratureZoteroSaveRequest,
   type OpenInPreviewRequest,
-  type SchoolSetupRequest,
 } from "../src/shared/literature/types.js";
 import type { IPCHandlerOptions } from "./ipc-handlers.js";
 import type { LiteratureStore } from "./literature-store.js";
 import { checkedProfile } from "./campus-download.js";
-
-function exportExtensionForFormat(format: LiteratureZoteroExportRequest["format"]): string {
-  switch (format) {
-    case "bibtex":
-    case "biblatex":
-      return "bib";
-    case "ris":
-      return "ris";
-    case "csljson":
-      return "json";
-    case "csv":
-      return "csv";
-    case "bibliography":
-      return "txt";
-    default:
-      return "txt";
-  }
-}
 
 export function registerLiteratureHandlers({
   getMainWindow,
   services,
 }: IPCHandlerOptions): { dispose(): void } {
   let attachedStore: LiteratureStore | undefined;
-  let unsubscribeDownload: (() => void) | undefined;
   let unsubscribeLibrary: (() => void) | undefined;
   const registeredChannels: string[] = [];
 
@@ -80,17 +53,8 @@ export function registerLiteratureHandlers({
 
   function ensureStoreAttached(store: LiteratureStore): LiteratureStore {
     if (attachedStore === store) return store;
-    unsubscribeDownload?.();
     unsubscribeLibrary?.();
     attachedStore = store;
-
-    unsubscribeDownload = store.onDownloadEvent((event) => {
-      const mainWindow = getMainWindow();
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send(literatureChannels.onDownloadEvent, event);
-      }
-    });
-
     unsubscribeLibrary = store.onLibraryChanged(() => {
       void broadcastLibraryChanged();
     });
@@ -136,7 +100,7 @@ export function registerLiteratureHandlers({
     campus().state((await getLiteratureStore().getSettings()).campusProfile));
   handle(literatureChannels.campusLogin, async (event, profile:CampusProfile, doi?:string)=>{
     const safe=checkedProfile(profile);
-    const status=await campus().open(assertTrustedWindow(event),safe,doi);
+    const status=await campus().open(assertTrustedWindow(event),safe);
     await getLiteratureStore().saveAdapterSettings({campusProfile:safe});
     return status;
   });
@@ -145,135 +109,32 @@ export function registerLiteratureHandlers({
     await service.disconnect();
     return service.state((await getLiteratureStore().getSettings()).campusProfile);
   });
-  handle(literatureChannels.saveCampusAccount, (_event, input:CampusAccountInput) =>
-    campus().changeAccount(store=>store.save(input)));
   handle(literatureChannels.forgetCampusAccount, async ()=>{
-    await campus().changeAccount(store=>store.forget());
+    await campus().forget();
     return campus().state((await getLiteratureStore().getSettings()).campusProfile);
   });
-  handle(literatureChannels.enableCampusAccount, (_event, enabled:boolean)=>
-    campus().changeAccount(store=>store.enable(enabled)));
-  handle(literatureChannels.bindFudanUIS, ()=>
-    campus().changeAccount(store=>store.bindFudanUIS()));
-  handle(literatureChannels.signInCampusAccount, event=>campus().signIn(assertTrustedWindow(event),true));
-  handle(literatureChannels.pickCampusLoginPage, (event,portal:string)=>
-    campus().pickLoginPage(assertTrustedWindow(event),portal));
+  const preferences=async()=>{
+    const store=getLiteratureStore();
+    return {engine:(await store.getSettings()).webEngine??"public",hasKey:await store.hasOfficialKey()};
+  };
+  handle(literatureChannels.webPreferences,preferences);
+  handle(literatureChannels.setWebEngine,async(_event,engine:"public"|"openai")=>{
+    if(engine!=="public"&&engine!=="openai")throw Error("未知联网方式");
+    if(engine==="openai"&&!(await getLiteratureStore().hasOfficialKey()))throw Error("请先在模型设置配置 OpenAI 官方接口和密钥。");
+    await getLiteratureStore().saveAdapterSettings({webEngine:engine});
+    return preferences();
+  });
+  handle(literatureChannels.deepLookup,(_event,request:DeepLookup)=>
+    getLiteratureStore().runWeb(request?.requestId,options=>deepLookup(request,options)));
+  handle(literatureChannels.cancelSearch,(_event,id:string)=>getLiteratureStore().cancelSearch(id));
+  handle(literatureChannels.openArticle,(event,target:{url?:string;doi?:string},direct?:boolean)=>
+    campus().openArticle(assertTrustedWindow(event),target,direct===true));
   handle(literatureChannels.revealTaskFile,async (_event,taskId:string)=>{
     const task=(await getLiteratureStore().listDownloads()).find(t=>t.taskId===taskId);
     if(!task?.pdfPath || !existsSync(task.pdfPath) || !/\.pdf$/i.test(task.pdfPath))
       throw Error("文件已移动或尚未下载。");
     shell.showItemInFolder(task.pdfPath);
   });
-  handle(
-    literatureChannels.environment,
-    (_event, options?: { validateKeys?: boolean }) =>
-      getLiteratureStore().environment(options),
-  );
-
-  handle(
-    literatureChannels.saveAdapterSettings,
-    (_event, patch: Partial<LiteratureAdapterSettings>) => {
-      if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
-        throw new Error("设置参数格式无效。");
-      }
-      return getLiteratureStore().saveAdapterSettings(patch);
-    },
-  );
-
-  handle(literatureChannels.pickDownloadDirectory, async (event) => {
-    const window = assertTrustedWindow(event);
-    const current = await getLiteratureStore().getSettings();
-    const selection = await dialog.showOpenDialog(window, {
-      title: "选择文献与补充材料默认下载目录",
-      defaultPath: current.downloadDirectory,
-      properties: ["openDirectory", "createDirectory"],
-    });
-    assertTrustedWindow(event);
-    if (selection.canceled || !selection.filePaths[0]) return null;
-    return selection.filePaths[0];
-  });
-
-  handle(literatureChannels.pickCliExecutable, async (event) => {
-    const window = assertTrustedWindow(event);
-    const selection = await dialog.showOpenDialog(window, {
-      title: "选择 PaperSearch CLI（dist/cli.js、paper-search.cmd 或可执行文件）",
-      properties: ["openFile"],
-      filters:
-        process.platform === "win32"
-          ? [
-              {
-                name: "PaperSearch CLI",
-                extensions: ["js", "mjs", "cjs", "cmd", "exe"],
-              },
-              { name: "所有文件", extensions: ["*"] },
-            ]
-          : [{ name: "PaperSearch CLI", extensions: ["*"] }],
-    });
-    assertTrustedWindow(event);
-    if (selection.canceled || !selection.filePaths[0]) return null;
-    return selection.filePaths[0];
-  });
-
-  handle(literatureChannels.setConfigKey, (_event, key: string, value: string) => {
-    if (typeof key !== "string" || typeof value !== "string") {
-      throw new Error("配置键值参数无效。");
-    }
-    return getLiteratureStore().setConfigKey(key, value);
-  });
-
-  handle(literatureChannels.unsetConfigKey, (_event, key: string) => {
-    if (typeof key !== "string") {
-      throw new Error("配置键名无效。");
-    }
-    return getLiteratureStore().unsetConfigKey(key);
-  });
-
-  handle(literatureChannels.testConfigKey, (_event, key?: string) => {
-    if (key !== undefined && typeof key !== "string") {
-      throw new Error("配置键名无效。");
-    }
-    return getLiteratureStore().testConfigKey(key);
-  });
-
-  handle(literatureChannels.checkUpdates, () => getLiteratureStore().checkUpdates());
-
-  handle(
-    literatureChannels.installOrUpdateCli,
-    (_event, action: "install" | "update") => {
-      if (action !== "install" && action !== "update") {
-        throw new Error("未知的 CLI 安装/更新操作。");
-      }
-      return getLiteratureStore().installOrUpdateCli(action);
-    },
-  );
-
-  handle(
-    literatureChannels.installSchoolExtension,
-    (_event, options?: { force?: boolean }) =>
-      getLiteratureStore().installSchoolExtension(options),
-  );
-
-  handle(literatureChannels.configureSchool, (_event, request: SchoolSetupRequest) => {
-    if (!request || typeof request !== "object") {
-      throw new Error("学校认证配置参数无效。");
-    }
-    return getLiteratureStore().configureSchool(request);
-  });
-
-  handle(literatureChannels.listCarsiSchools, (_event, keyword: string) =>
-    getLiteratureStore().listCarsiSchools(typeof keyword === "string" ? keyword : ""),
-  );
-
-  handle(literatureChannels.testSchoolLogin, (_event, doi: string) =>
-    getLiteratureStore().testSchoolLogin(typeof doi === "string" ? doi : ""),
-  );
-
-  handle(literatureChannels.openExternalSettings, (_event, page?: string) =>
-    getLiteratureStore().openExternalSettings(typeof page === "string" ? page : undefined),
-  );
-
-  handle(literatureChannels.failuresReport, () => getLiteratureStore().failuresReport());
-
   handle(literatureChannels.listRecords, () => getLiteratureStore().listRecords());
 
   handle(literatureChannels.searchHistory, () => getLiteratureStore().searchHistory());
@@ -304,16 +165,6 @@ export function registerLiteratureHandlers({
   });
 
   handle(
-    literatureChannels.metrics,
-    (_event, request: LiteratureJournalMetricsRequest) => {
-      if (!request || typeof request !== "object" || !Array.isArray(request.journals)) {
-        throw new Error("期刊指标查询参数无效。");
-      }
-      return getLiteratureStore().metrics(request);
-    },
-  );
-
-  handle(
     literatureChannels.citations,
     (_event, request: LiteratureCitationLookupRequest) => {
       if (!request || typeof request !== "object") {
@@ -323,57 +174,7 @@ export function registerLiteratureHandlers({
     },
   );
 
-  handle(
-    literatureChannels.enqueueDownload,
-    (event, request: LiteratureDownloadEnqueueRequest) => {
-      if (!request || typeof request !== "object" || !Array.isArray(request.items)) {
-        throw new Error("下载任务参数无效。");
-      }
-      const parent=assertTrustedWindow(event);
-      return getLiteratureStore().enqueueDownload(request,async()=>{await campus().signIn(parent);});
-    },
-  );
-
-  handle(literatureChannels.cancelDownload, (_event, taskId: string) => {
-    if (typeof taskId !== "string" || !taskId.trim()) {
-      throw new Error("下载任务 ID 无效。");
-    }
-    return getLiteratureStore().cancelDownload(taskId.trim());
-  });
-
-  handle(literatureChannels.retryDownload, async (event, taskId: string, useEntitledAccess?:boolean) => {
-    if (typeof taskId !== "string" || !taskId.trim()) {
-      throw new Error("下载任务 ID 无效。");
-    }
-    if (useEntitledAccess!==undefined && typeof useEntitledAccess!=="boolean") throw Error("机构访问选项无效。");
-    const store=getLiteratureStore();
-    const service=services().campus;
-    if(service?.state().account?.enabled && useEntitledAccess!==false){
-      const selected=(await store.listDownloads()).find(task=>task.taskId===taskId.trim());
-      if(selected?.status==="failed" && (useEntitledAccess || selected.useCampus))
-        await service.signIn(assertTrustedWindow(event));
-    }
-    return store.retryDownload(taskId.trim(),useEntitledAccess);
-  });
-
   handle(literatureChannels.listDownloads, () => getLiteratureStore().listDownloads());
-
-  handle(literatureChannels.discoverOaSupplements, (_event, recordId: string) => {
-    if (typeof recordId !== "string" || !recordId.trim()) {
-      throw new Error("文献记录 ID 无效。");
-    }
-    return getLiteratureStore().discoverOaSupplements(recordId.trim());
-  });
-
-  handle(
-    literatureChannels.downloadOaSupplement,
-    (_event, request: DownloadOaSupplementRequest) => {
-      if (!request || typeof request !== "object" || typeof request.recordId !== "string") {
-        throw new Error("开放获取 SI 下载参数无效。");
-      }
-      return getLiteratureStore().downloadOaSupplement(request);
-    },
-  );
 
   handle(literatureChannels.attachSupplements, async (event, request: AttachSupplementRequest) => {
     if (!request || typeof request !== "object" || typeof request.recordId !== "string") {
@@ -442,102 +243,8 @@ export function registerLiteratureHandlers({
     return getLiteratureStore().openInPreview(request);
   });
 
-  handle(literatureChannels.zoteroStatus, () => getLiteratureStore().zoteroStatus());
-
-  handle(literatureChannels.zoteroOpen, () => getLiteratureStore().zoteroOpen());
-
-  handle(literatureChannels.zoteroAllow, () => getLiteratureStore().zoteroAllow());
-
-  handle(literatureChannels.zoteroCollectionsAndTags, () =>
-    getLiteratureStore().zoteroCollectionsAndTags(),
-  );
-
-  handle(
-    literatureChannels.zoteroItems,
-    (_event, options?: Parameters<LiteratureAPI["zoteroItems"]>[0]) =>
-      getLiteratureStore().zoteroItems(options),
-  );
-
-  handle(literatureChannels.zoteroItemDetail, (_event, item: string) => {
-    if (typeof item !== "string" || !item.trim()) {
-      throw new Error("Zotero 条目标识无效。");
-    }
-    return getLiteratureStore().zoteroItemDetail(item);
-  });
-
-  handle(literatureChannels.zoteroDuplicates, (_event, collection?: string) =>
-    getLiteratureStore().zoteroDuplicates(
-      typeof collection === "string" ? collection : undefined,
-    ),
-  );
-
-  handle(
-    literatureChannels.zoteroExport,
-    async (event, request: LiteratureZoteroExportRequest) => {
-      if (!request || typeof request !== "object" || typeof request.format !== "string") {
-        throw new Error("Zotero 导出参数无效。");
-      }
-      const store = getLiteratureStore();
-      let outputFilePath: string | undefined;
-
-      if (request.saveToFile) {
-        const window = assertTrustedWindow(event);
-        const ext = exportExtensionForFormat(request.format);
-        const settings = await store.getSettings();
-        const selection = await dialog.showSaveDialog(window, {
-          title: "保存 Zotero 参考文献导出文件",
-          defaultPath: join(settings.downloadDirectory, `zotero-export.${ext}`),
-          filters: [{ name: request.format.toUpperCase(), extensions: [ext] }],
-        });
-        assertTrustedWindow(event);
-        if (selection.canceled || !selection.filePath) {
-          return { count: 0, format: request.format, text: "" };
-        }
-        outputFilePath = selection.filePath;
-      }
-
-      return store.zoteroExport(request, outputFilePath);
-    },
-  );
-
-  handle(
-    literatureChannels.zoteroPreviewSave,
-    (_event, request: LiteratureZoteroSaveRequest) => {
-      if (!request || typeof request !== "object") {
-        throw new Error("Zotero 归档预览参数无效。");
-      }
-      return getLiteratureStore().zoteroPreviewSave(request);
-    },
-  );
-
-  handle(literatureChannels.zoteroCommitSave, (_event, approvalToken: string) => {
-    if (typeof approvalToken !== "string" || !approvalToken.trim()) {
-      throw new Error("缺少 Zotero 归档授权确认令牌。");
-    }
-    return getLiteratureStore().zoteroCommitSave(approvalToken.trim());
-  });
-
-  handle(
-    literatureChannels.zoteroPreviewEdit,
-    (_event, request: LiteratureZoteroEditRequest) => {
-      if (!request || typeof request !== "object" || typeof request.action !== "string") {
-        throw new Error("Zotero 编辑预览参数无效。");
-      }
-      return getLiteratureStore().zoteroPreviewEdit(request);
-    },
-  );
-
-  handle(literatureChannels.zoteroCommitEdit, (_event, approvalToken: string) => {
-    if (typeof approvalToken !== "string" || !approvalToken.trim()) {
-      throw new Error("缺少 Zotero 编辑授权确认令牌。");
-    }
-    return getLiteratureStore().zoteroCommitEdit(approvalToken.trim());
-  });
-
   return {
     dispose() {
-      unsubscribeDownload?.();
-      unsubscribeDownload = undefined;
       unsubscribeLibrary?.();
       unsubscribeLibrary = undefined;
       attachedStore = undefined;

@@ -85,7 +85,7 @@ describe("HPLC-to-Reaction quantitative HITL backfill bridge", () => {
       fixedAt,
     );
     const rxBatch = project.batches[1];
-    const [c1, c2, c3] = rxBatch.conditions;
+    const c3 = rxBatch.conditions[2];
 
     const reports: HplcReport[] = [
       // Pure solvent blank (ACN) with only a tiny solvent-front noise peak at 0.65 min -> should be skipped

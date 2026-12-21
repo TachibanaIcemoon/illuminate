@@ -19,8 +19,8 @@ const icons: Partial<Record<ToolID, IconName>> = {
 
 const order: { title: string; ids: ToolID[] }[] = [
   { title: "研究与实验", ids: ["research", "experiment", "design", "separate", "optimization", "reaction"] },
-  { title: "文献与资料", ids: ["literature", "preview", "knowledge", "docx", "ocr"] },
-  { title: "分析与建模", ids: ["data", "spectrum", "hplc", "draw", "model", "structure", "wavefunction"] },
+  { title: "文献与资料", ids: ["deepresearch", "literature", "preview", "knowledge", "docx", "ocr"] },
+  { title: "分析与建模", ids: ["calculator", "data", "spectrum", "hplc", "draw", "model", "structure", "wavefunction"] },
   { title: "其他工具", ids: ["project", "terminal", "settings"] },
 ];
 

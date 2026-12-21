@@ -26,6 +26,7 @@ app.on("before-quit", () => {
   for (const dispose of [
     () => disposeIPC?.(),
     () => applicationServices?.atomic.dispose(),
+    () => applicationServices?.calculator.dispose(),
     () => applicationServices?.wavefunction.dispose(),
   ]) {
     try { dispose(); } catch { /* quitting anyway */ }

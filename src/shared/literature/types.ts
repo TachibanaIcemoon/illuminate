@@ -1,11 +1,6 @@
-/**
- * Shared contracts for the Illuminate Literature platform (powered by external
- * PaperSearch CLI via a controlled main-process adapter) and bidirectional
- * linkage with the Preview PDF/document workspace.
- */
+import type {DeepLookup,DeepResponse} from "../deep-research.js";
+/** Literature records, web research and legacy library data. */
 
-export const PAPERSEARCH_TESTED_VERSION = "0.9.1";
-export const PAPERSEARCH_TESTED_COMMIT = "9f51ddc439790b7e1d074da55a1602d4b28c77de";
 
 export type LiteratureTabID =
   | "search"
@@ -16,15 +11,7 @@ export type LiteratureTabID =
   | "zotero"
   | "settings";
 
-export const LITERATURE_TAB_IDS: readonly LiteratureTabID[] = [
-  "search",
-  "fulltext",
-  "metrics",
-  "citations",
-  "downloads",
-  "zotero",
-  "settings",
-] as const;
+export const LITERATURE_TAB_IDS: readonly LiteratureTabID[]=["search","fulltext","citations"];
 
 export type LiteratureDownloadStatus =
   | "none"
@@ -135,12 +122,16 @@ export type LiteratureSearchMode =
   | "doi"
   | "cnki";
 
+export type WebEngine = "public" | "openai";
+export interface WebPaperPreferences {engine: WebEngine; hasKey: boolean}
 export interface LiteratureSearchRequest {
+  requestId?: string;
+  readOnly?: boolean;
+  publicOnly?:boolean;
+  exclude?:string[];
   query: string;
   mode?: LiteratureSearchMode;
-  /** Comma-joined or array of PaperSearch source IDs, or "no-key" / "all" */
   sources?: string[];
-  /** Single platform override when querying one specific platform */
   platform?: string;
   year?: string;
   author?: string;
@@ -150,7 +141,6 @@ export interface LiteratureSearchRequest {
   sortOrder?: "asc" | "desc";
   /** Automatically verify DOIs of top results via get_paper_by_doi */
   verifyDois?: boolean;
-  /** CNKI-specific filters when mode === "cnki" */
   cnkiType?: "journal" | "thesis" | "conference" | "newspaper";
   cnkiDegree?: "doctoral" | "master";
   yearFrom?: number;
@@ -195,6 +185,7 @@ export interface LiteratureDoiVerifyResponse {
 export type SnippetContentKind = "body" | "abstract" | "title";
 
 export interface LiteratureSnippetRequest {
+  requestId?:string;
   query: string;
   limit?: number;
   year?: string;
@@ -649,6 +640,7 @@ export interface CampusAccountInfo {
 }
 
 export interface CampusStatus {
+  legacyAccount?: boolean;
   profile: CampusProfile;
   phase: "signed-out" | "signing-in" | "ready" | "verified";
   lastHost?: string;
@@ -658,7 +650,7 @@ export interface CampusStatus {
 }
 
 export interface LiteratureAdapterSettings {
-  /** Auto keeps installed PaperSearch sources; federated pins the built-in five-source catalog. */
+  webEngine?: WebEngine;
   catalogMode?: "auto" | "federated";
   autoImportToPreview?: boolean;
   campusProfile?: CampusProfile;
@@ -727,126 +719,61 @@ export interface SchoolSetupResult {
 }
 
 export const literatureChannels = {
+  deepLookup:"literature:deep-lookup",
+  webPreferences: "literature:web-preferences",
+  setWebEngine: "literature:set-web-engine",
+  openArticle: "literature:open-article",
+  cancelSearch: "literature:cancel-search",
   campusStatus: "literature:campus-status",
   campusLogin: "literature:campus-login",
   campusLogout: "literature:campus-logout",
-  saveCampusAccount: "literature:save-campus-account",
-  enableCampusAccount: "literature:enable-campus-account",
-  bindFudanUIS: "literature:bind-fudan-uis",
+
   forgetCampusAccount: "literature:forget-campus-account",
-  signInCampusAccount: "literature:sign-in-campus-account",
-  pickCampusLoginPage: "literature:pick-campus-login-page",
+
   revealTaskFile: "literature:reveal-task-file",
-  environment: "literature:environment",
-  saveAdapterSettings: "literature:save-adapter-settings",
-  pickDownloadDirectory: "literature:pick-download-directory",
-  pickCliExecutable: "literature:pick-cli-executable",
-  setConfigKey: "literature:set-config-key",
-  unsetConfigKey: "literature:unset-config-key",
-  testConfigKey: "literature:test-config-key",
-  checkUpdates: "literature:check-updates",
-  installOrUpdateCli: "literature:install-or-update-cli",
-  installSchoolExtension: "literature:install-school-extension",
-  configureSchool: "literature:configure-school",
-  listCarsiSchools: "literature:list-carsi-schools",
-  testSchoolLogin: "literature:test-school-login",
-  openExternalSettings: "literature:open-external-settings",
-  failuresReport: "literature:failures-report",
   listRecords: "literature:list-records",
   searchHistory: "literature:search-history",
   clearSearchHistory: "literature:clear-search-history",
   search: "literature:search",
   verifyDois: "literature:verify-dois",
   snippets: "literature:snippets",
-  metrics: "literature:metrics",
+
   citations: "literature:citations",
-  enqueueDownload: "literature:enqueue-download",
-  cancelDownload: "literature:cancel-download",
-  retryDownload: "literature:retry-download",
+
   listDownloads: "literature:list-downloads",
-  onDownloadEvent: "literature:download-event",
-  discoverOaSupplements: "literature:discover-oa-supplements",
-  downloadOaSupplement: "literature:download-oa-supplement",
+
   attachSupplements: "literature:attach-supplements",
   revealFile: "literature:reveal-file",
   openInPreview: "literature:open-in-preview",
-  zoteroStatus: "literature:zotero-status",
-  zoteroOpen: "literature:zotero-open",
-  zoteroAllow: "literature:zotero-allow",
-  zoteroCollectionsAndTags: "literature:zotero-collections-tags",
-  zoteroItems: "literature:zotero-items",
-  zoteroItemDetail: "literature:zotero-item-detail",
-  zoteroDuplicates: "literature:zotero-duplicates",
-  zoteroExport: "literature:zotero-export",
-  zoteroPreviewSave: "literature:zotero-preview-save",
-  zoteroCommitSave: "literature:zotero-commit-save",
-  zoteroPreviewEdit: "literature:zotero-preview-edit",
-  zoteroCommitEdit: "literature:zotero-commit-edit",
+
 } as const;
 
 export interface LiteratureAPI {
+  deepLookup(request:DeepLookup):Promise<DeepResponse>;
+  webPreferences():Promise<WebPaperPreferences>;
+  setWebEngine(engine:WebEngine):Promise<WebPaperPreferences>;
+  openArticle(target:{url?:string;doi?:string},direct?:boolean):Promise<void>;
+  cancelSearch(requestId:string):Promise<void>;
   campusStatus?(): Promise<CampusStatus>;
   campusLogin?(profile: CampusProfile, doi?: string): Promise<CampusStatus>;
   campusLogout?(): Promise<CampusStatus>;
-  saveCampusAccount?(input: CampusAccountInput): Promise<CampusStatus>;
-  enableCampusAccount?(enabled: boolean): Promise<CampusStatus>;
-  bindFudanUIS?(): Promise<CampusStatus>;
+
   forgetCampusAccount?(): Promise<CampusStatus>;
-  signInCampusAccount?(): Promise<CampusStatus>;
-  pickCampusLoginPage?(portal: string): Promise<string>;
+
   revealTaskFile?(taskId:string):Promise<void>;
-  environment(options?: { validateKeys?: boolean }): Promise<PaperSearchEnvironmentStatus>;
-  saveAdapterSettings(patch: Partial<LiteratureAdapterSettings>): Promise<LiteratureAdapterSettings>;
-  pickDownloadDirectory(): Promise<string | null>;
-  pickCliExecutable(): Promise<string | null>;
-  setConfigKey(key: string, value: string): Promise<void>;
-  unsetConfigKey(key: string): Promise<void>;
-  testConfigKey(key?: string): Promise<PaperSearchKeyTestResult[]>;
-  checkUpdates(): Promise<{ current: string; latest?: string | null; hasUpdate: boolean; notes: string }>;
-  installOrUpdateCli(action: "install" | "update"): Promise<{ ok: boolean; version?: string; message: string }>;
-  installSchoolExtension(options?: { force?: boolean }): Promise<{ ok: boolean; message: string }>;
-  configureSchool(request: SchoolSetupRequest): Promise<SchoolSetupResult>;
-  listCarsiSchools(keyword: string): Promise<Array<{ name: string; name_en?: string; domain?: string; entity_id?: string }>>;
-  testSchoolLogin(doi: string): Promise<{ ok: boolean; state?: string; message: string }>;
-  openExternalSettings(page?: string): Promise<{ ok: boolean; message: string }>;
-  failuresReport(): Promise<string>;
   listRecords(): Promise<UnifiedLiteratureRecord[]>;
   searchHistory(): Promise<LiteratureSearchHistoryEntry[]>;
   clearSearchHistory(): Promise<void>;
   search(request: LiteratureSearchRequest): Promise<LiteratureSearchResponse>;
   verifyDois(dois: string[]): Promise<LiteratureDoiVerifyResponse>;
   snippets(request: LiteratureSnippetRequest): Promise<LiteratureSnippetResponse>;
-  metrics(request: LiteratureJournalMetricsRequest): Promise<LiteratureJournalMetricsResponse>;
+
   citations(request: LiteratureCitationLookupRequest): Promise<LiteratureCitationResponse>;
-  enqueueDownload(request: LiteratureDownloadEnqueueRequest): Promise<LiteratureDownloadTask[]>;
-  cancelDownload(taskId: string): Promise<void>;
-  retryDownload(taskId: string, useEntitledAccess?: boolean): Promise<LiteratureDownloadTask>;
+
   listDownloads(): Promise<LiteratureDownloadTask[]>;
-  onDownloadEvent(listener: (event: LiteratureDownloadEvent) => void): () => void;
-  discoverOaSupplements(recordId: string): Promise<LiteratureSupplementItem[]>;
-  downloadOaSupplement(request: DownloadOaSupplementRequest): Promise<UnifiedLiteratureRecord>;
+
   attachSupplements(request: AttachSupplementRequest): Promise<UnifiedLiteratureRecord>;
   revealFile(filePath: string): Promise<void>;
   openInPreview(request: OpenInPreviewRequest): Promise<OpenInPreviewResult>;
-  zoteroStatus(): Promise<LiteratureZoteroStatus>;
-  zoteroOpen(): Promise<LiteratureZoteroStatus>;
-  zoteroAllow(): Promise<LiteratureZoteroStatus>;
-  zoteroCollectionsAndTags(): Promise<{ collections: LiteratureZoteroCollection[]; tags: LiteratureZoteroTag[] }>;
-  zoteroItems(options?: {
-    collection?: string;
-    query?: string;
-    fulltext?: boolean;
-    tag?: string;
-    dois?: string[];
-    missingPdf?: boolean;
-    limit?: number;
-  }): Promise<{ count: number; items: LiteratureZoteroItem[]; withoutDoi?: number }>;
-  zoteroItemDetail(item: string): Promise<Record<string, unknown>>;
-  zoteroDuplicates(collection?: string): Promise<LiteratureZoteroDuplicateGroup[]>;
-  zoteroExport(request: LiteratureZoteroExportRequest): Promise<LiteratureZoteroExportResponse>;
-  zoteroPreviewSave(request: LiteratureZoteroSaveRequest): Promise<LiteratureZoteroDryRunPreview>;
-  zoteroCommitSave(approvalToken: string): Promise<Record<string, unknown>>;
-  zoteroPreviewEdit(request: LiteratureZoteroEditRequest): Promise<LiteratureZoteroDryRunPreview>;
-  zoteroCommitEdit(approvalToken: string): Promise<Record<string, unknown>>;
+
 }
-export const FEDERATED_SOURCES = ["openalex", "europepmc", "arxiv", "pubmed", "crossref"] as const;

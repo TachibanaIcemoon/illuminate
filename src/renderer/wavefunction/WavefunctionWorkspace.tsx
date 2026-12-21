@@ -1,3 +1,4 @@
+import { useWorkspaceShelf } from "../components/EdgePanels";
 import { useEffect, useRef, useState } from "react";
 import type { IlluminateAPI } from "../../shared/ipc";
 import { useWorkspaceResearchSource } from "../research/workspaceSource";
@@ -47,6 +48,7 @@ export function WavefunctionWorkspace({
   className = "",
   ai,
 }: Props) {
+  const shelf=useWorkspaceShelf("wavefunction");
   const native = (
     window.illuminate as
       | (IlluminateAPI & { wavefunction?: WavefunctionNativeAPI })
@@ -369,8 +371,8 @@ export function WavefunctionWorkspace({
           </button>
         </div>
       )}
-      <div className="wf-content">
-        <aside className="wf-library">
+      <div className="wf-content" data-floating-list={shelf.floating}>
+        {shelf.render(<aside className="wf-library">
           <h3>项目资料</h3>
           <div className="wf-import-options">
             <label>
@@ -407,6 +409,7 @@ export function WavefunctionWorkspace({
                 onClick={() => {
                   store.cancel();
                   setSelectedID(d.id);
+                  shelf.dismiss?.();
                 }}
               >
                 <strong>{d.title}</strong>
@@ -436,7 +439,7 @@ export function WavefunctionWorkspace({
               删除当前资料
             </button>
           )}
-        </aside>
+        </aside>)}
         <main className="wf-main">
           {!document ? (
             <div className="wf-empty">

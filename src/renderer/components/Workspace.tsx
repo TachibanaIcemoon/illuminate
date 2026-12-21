@@ -27,6 +27,9 @@ import type { WorkspaceModuleChromeProps } from "../modules/shared/WorkspaceProj
 import { TerminalConsoleModuleWorkspace } from "../modules/terminal";
 import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
 import { WORKSPACE_TITLES, type WorkspaceID } from "./libraryState";
+import { DEFAULT_PROJECT_ID } from "../workbench/persistence";
+
+const CalculatorWorkspace = lazy(()=>import("../calculator/CalculatorWorkspace"));
 
 export interface WorkspaceSlots {
   experiment?: () => ReactNode;
@@ -35,6 +38,7 @@ export interface WorkspaceSlots {
   knowledgeGraph?: (papers: readonly Paper[]) => ReactNode;
   research?: () => ReactNode;
   researchRuns?: () => ReactNode;
+  deepResearch?: () => ReactNode;
   skills?: () => ReactNode;
   molecule?: () => ReactNode;
   analysis?: () => ReactNode;
@@ -49,6 +53,8 @@ export interface WorkspaceSlots {
 }
 
 export interface WorkspaceProps {
+  tabStrip?: ReactNode;
+  onCalculationSource?: import("../calculator/document").OriginAction;
   workspace: WorkspaceID;
   papers: readonly Paper[];
   folders: readonly PaperFolder[];
@@ -98,6 +104,8 @@ export interface WorkspaceProps {
 }
 
 export function Workspace({
+  tabStrip,
+  onCalculationSource,
   workspace,
   papers,
   folders,
@@ -184,6 +192,7 @@ export function Workspace({
           : WORKSPACE_TITLES[workspace]
       }
     >
+      {tabStrip}
       <div className="workspace-surface">
         <Suspense
           fallback={
@@ -268,6 +277,8 @@ export function Workspace({
                     {...mergedChrome}
                   />
                 )
+              ) : workspace === "deepresearch" ? (
+                slots?.deepResearch?.()
               ) : workspace === "research-runs" ? (
                 slots?.researchRuns ? (
                   slots.researchRuns()
@@ -349,6 +360,13 @@ export function Workspace({
                 slots?.research?.()
               ) : workspace === "projects" ? (
                 slots?.projects?.()
+              ) : workspace === "calculator" ? (
+                <CalculatorWorkspace
+                  key={effectiveProjectID}
+                  projectID={effectiveProjectID??DEFAULT_PROJECT_ID}
+                  openSource={onCalculationSource}
+                  documentRequest={openDocument?.namespace==="calculator"||openDocument?.namespace==="calculator-templates"?openDocument:undefined}
+                />
               ) : workspace === "analysis" ? (
                 slots?.analysis ? (
                   slots.analysis()

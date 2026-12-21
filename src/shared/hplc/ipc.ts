@@ -40,8 +40,8 @@ export interface HplcStatisticsAPI {
 
 export interface HplcAPI extends HplcStatisticsAPI {
   list(): Promise<HplcBatchSummary[]>;
-  pick(mode: "files" | "folder"): Promise<HplcBatch | undefined>;
-  drop(files: HplcUpload[]): Promise<HplcBatch>;
+  pick(mode: "files" | "folder", projectID?: string): Promise<HplcBatch | undefined>;
+  drop(files: HplcUpload[], projectID?: string): Promise<HplcBatch>;
   onProgress(callback: (progress: HplcProgress) => void): () => void;
   save(id: string, revision: number, config: HplcConfig): Promise<HplcBatch>;
   calibration(id: string, revision: number, input: HplcCalibrationInput): Promise<HplcBatch>;

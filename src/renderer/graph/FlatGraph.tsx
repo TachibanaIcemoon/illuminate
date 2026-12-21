@@ -11,17 +11,18 @@ import {
 } from "react";
 
 import type { GraphEdge, GraphPosition2D } from "./graphData";
+import { graphInsets, type ConceptMark } from "./graphPresentation";
 import { GRAPH_THEME_PALETTES, graphNodeColor, type GraphTheme } from "./graphTheme";
 import type { ProjectedGraphNode } from "./labelLayout";
 import styles from "./KnowledgeGraph.module.css";
 
 const MIN_SCALE = 0.18;
 const MAX_SCALE = 4;
-const FIT_PADDING = 76;
 
 export interface FlatGraphNode {
   name: string;
   position: GraphPosition2D;
+  mark?: ConceptMark;
 }
 
 export interface FlatGraphViewState {
@@ -74,10 +75,11 @@ export function fitFlatGraphView(
 
   const graphWidth = Math.max(1, maxX - minX);
   const graphHeight = Math.max(1, maxY - minY);
+  const padding = graphInsets(width, height);
   const scale = clamp(
     Math.min(
-      Math.max(1, width - FIT_PADDING * 2) / graphWidth,
-      Math.max(1, height - FIT_PADDING * 2) / graphHeight,
+      Math.max(1, width - padding.x * 2) / graphWidth,
+      Math.max(1, height - padding.y * 2) / graphHeight,
     ),
     MIN_SCALE,
     MAX_SCALE,
@@ -121,6 +123,7 @@ export const FlatGraph = forwardRef<FlatGraphHandle, FlatGraphProps>(function Fl
     () => new Map(nodes.map((node) => [node.name, node.position] as const)),
     [nodes],
   );
+  const components = useMemo(() => new Map(nodes.map(node => [node.name, node.mark?.component])), [nodes]);
   const focusNames = useMemo(
     () => [selectedName, hoveredName].filter((name): name is string => Boolean(name)),
     [hoveredName, selectedName],
@@ -144,7 +147,8 @@ export const FlatGraph = forwardRef<FlatGraphHandle, FlatGraphProps>(function Fl
           x: width / 2 + activeView.panX + node.position[0] * activeView.scale,
           y: height / 2 + activeView.panY + node.position[1] * activeView.scale,
           depth: 0,
-          radius: selected ? 9 : hovered ? 8.5 : neighbors.has(node.name) ? 7.5 : 6.5,
+          radius: (node.mark?.radius ?? 6.5) * (selected ? 1.36 : hovered ? 1.28 : neighbors.has(node.name) ? 1.1 : 1),
+          component: node.mark?.component,
         };
       }),
     [activeView, height, hoveredName, neighbors, nodes, selectedName, width],
@@ -282,16 +286,17 @@ export const FlatGraph = forwardRef<FlatGraphHandle, FlatGraphProps>(function Fl
               y1={source[1]}
               x2={target[0]}
               y2={target[1]}
-              stroke={active ? palette.selection : hasFocus ? palette.edgeMuted : palette.edge}
-              opacity={active ? 0.92 : hasFocus ? 0.42 : 0.7}
+              stroke={active ? palette.selection : hasFocus ? palette.edgeMuted : graphNodeColor(edge.source, theme, components.get(edge.source))}
+              opacity={active ? .92 : hasFocus ? .42 : .46}
             />
           );
         })}
-        {nodes.map((node) => {
+        {nodes.map((node, index) => {
           const selected = node.name === selectedName;
           const hovered = node.name === hoveredName;
           const neighbor = neighbors.has(node.name);
-          const radius = selected ? 9 : hovered ? 8.5 : neighbor ? 7.5 : 6.5;
+          const radius = projected[index].radius;
+          const color = selected || hovered ? palette.selection : graphNodeColor(node.name, theme, node.mark?.component);
           const opacity = selected || hovered ? 1 : neighbor ? 0.96 : hasFocus ? 0.42 : 0.94;
           return (
             <g
@@ -316,9 +321,10 @@ export const FlatGraph = forwardRef<FlatGraphHandle, FlatGraphProps>(function Fl
                 }
               }}
             >
+              <circle r={(radius * 1.65) / activeView.scale} fill={color} opacity={opacity * .12} />
               <circle
                 r={radius / activeView.scale}
-                fill={selected || hovered ? palette.selection : graphNodeColor(node.name, theme)}
+                fill={color}
                 stroke={selected || hovered ? palette.selection : palette.outline}
                 strokeWidth={selected || hovered ? 2.5 : 2}
                 opacity={opacity}

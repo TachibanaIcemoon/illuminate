@@ -1,3 +1,4 @@
+import {agentKernel} from "./runtime/kernel";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -267,6 +268,10 @@ describe("ExperimentOrchestrator — Smart Decomposition, Structured JSON Handof
     expect(first.status).toBe("waiting_approval");
     expect(second.steps[0].outputPayload).toEqual(first.steps[0].outputPayload);
     expect(execute).toHaveBeenCalledOnce();
+    const waiting=agentKernel.list(id).find(v=>v.owner==="experiment")!;
+    expect(waiting.state.status).toBe("waiting_approval");
+    expect(waiting.events.flatMap(e=>e.type==="handoff"?[e.direction]:[])).toEqual(["request","response"]);
+    expect(JSON.stringify(waiting.events)).not.toContain("验证人工审核的断点");
     const restarted=new ExperimentOrchestrator({registry,runtime,bus,dataClient:unifiedDataClient});
     const after=vi.spyOn(restarted.stepExecutor,"executeStep");
     await expect(restarted.retryFailedStep(id,task.taskId,{stepId:first.steps[0].stepId})).rejects.toThrow(/失败/);
@@ -277,6 +282,8 @@ describe("ExperimentOrchestrator — Smart Decomposition, Structured JSON Handof
     expect(completed.status).toBe("completed");
     expect(after).toHaveBeenCalledOnce();
     expect(after.mock.calls[0][0].agentId).toBe("result_synthesis");
+    expect(agentKernel.list(id).some(v=>v.owner==="approval"&&v.state.status==="complete")).toBe(true);
+    expect(agentKernel.list(id).some(v=>v.owner==="experiment"&&v.state.status==="complete"&&v.events.some(e=>e.type==="plan"&&e.first===1))).toBe(true);
   });
 
   it("parks on cancellation before a skill, without replaying its completed predecessor",async()=>{

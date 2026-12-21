@@ -6,6 +6,7 @@ type RouteKey = ConversationSkillID | "knowledge";
 // A hint only narrows the model's task. Never turn a classifier prediction
 // into permission to run a command, download a paper or edit a project.
 const hints: readonly [RouteKey,RegExp][] = [
+  ["deepresearch", /^(?:请|帮我|给我|我想|做|用|发起|进行|启动|一次|一份|\s)*(?:深度调研|深度研究|deep[ -]?research)(?!是什么|怎么用)/i],
   ["research", /(?:多|六|6)(?:个)?(?:智能体|角色|agent)s?.{0,16}(?:调研|协作|研究|分析|综述|检索)|(?:multi[- ]agent|six agents?).{0,24}research/i],
   ["experiment", /实验工作流|实验流程编排|编排.{0,10}实验流程|experiment(?:al)? workflow/i],
   ["reaction", /历史反应|反应项目|反应批次|legacy reaction/i],
@@ -25,6 +26,7 @@ const hints: readonly [RouteKey,RegExp][] = [
   ["draw", /画.{0,12}(?:分子|结构|反应式)|化学结构图|二维结构|绘制反应|图稿|CDXML|Reactio|draw a molecule/i],
   ["spectrum", /峰位|光谱|谱图|拉曼|红外|基线校正|寻峰|Raman|spectrum/i],
   ["data", /数据(?:表|集|分析)|描述统计|线性(?:回归|拟合)|直方图|散点图|标准差|regression|statistics/i],
+  ["calculator", /计算器|函数图像|函数绘图|解方程|方程组|联立|求根|求导|定积分|一维热传导|弦振动|斜率和切线|阻尼振动|拉普拉斯方程|微分方程|矩阵乘法|行列式|逆矩阵|矩阵.{0,6}(?:特征值|秩)|calculator|\b(?:solve|graph|plot)\b.*[=()]/i],
   ["project", /项目(?:列表|资料|文件|笔记)|新建项目|列出.{0,6}项目|工作文件夹|保存.{0,6}笔记|list projects/i],
   ["settings", /(?:模型|主题|语音|软件)设置|偏好设置|settings/i],
 ];

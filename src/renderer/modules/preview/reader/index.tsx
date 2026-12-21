@@ -17,6 +17,8 @@ import {
 } from "../../../../shared/anonymize";
 import type { LiteratureAPI } from "../../../../shared/literature/types";
 import type { Paper } from "../../../../shared/models";
+import PREVIEW_LINKAGE_STYLES from "./ReferenceBar.css?inline";
+import { ReferenceButton } from "./ReferenceButton";
 import { Icon } from "../../../components/Icon";
 import { PREVIEW_READER_MODULE } from "../../registry";
 import {
@@ -32,158 +34,6 @@ const LazyPdfReader = lazy(() =>
 export const moduleDefinition: SkillModuleDefinition = PREVIEW_READER_MODULE;
 
 const LINKAGE_STYLE_ELEMENT_ID = "illuminate-preview-linkage-styles";
-
-const PREVIEW_LINKAGE_STYLES = `
-.preview-linkage-bar {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--surface) 88%, var(--system-blue-soft)) 0%,
-    color-mix(in srgb, var(--paper) 84%, var(--surface)) 100%
-  );
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  color: var(--ink);
-  font-size: 11.5px;
-}
-
-.preview-linkage-bar__meta {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.preview-linkage-bar__doi {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 280px;
-  height: 23px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--signal-green) 34%, var(--line));
-  background: var(--signal-green-soft);
-  color: var(--signal-green);
-  font-family: Cascadia Mono, Consolas, ui-monospace, monospace;
-  font-size: 11px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.preview-linkage-bar__journal {
-  display: inline-flex;
-  align-items: center;
-  max-width: 240px;
-  height: 23px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  color: var(--graphite);
-  font-size: 11px;
-  font-weight: 560;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.preview-linkage-bar__switcher {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-
-.preview-linkage-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 240px;
-  height: 25px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  color: var(--ink);
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 560;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color 120ms ease, background 120ms ease, color 120ms ease, box-shadow 120ms ease;
-}
-
-.preview-linkage-pill > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.preview-linkage-pill:hover:not(:disabled) {
-  border-color: var(--system-blue);
-  background: var(--hover);
-}
-
-.preview-linkage-pill[aria-pressed="true"] {
-  border-color: color-mix(in srgb, var(--system-blue) 62%, var(--line));
-  background: var(--system-blue-soft);
-  color: var(--system-blue-strong);
-  font-weight: 640;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-}
-
-.preview-linkage-pill:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.preview-linkage-pill--file {
-  border-style: dashed;
-  color: var(--graphite);
-}
-
-.preview-linkage-bar__actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-inline-start: auto;
-}
-
-.preview-linkage-jump-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 25px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--system-blue) 38%, var(--line));
-  background: color-mix(in srgb, var(--system-blue-soft) 72%, var(--surface));
-  color: var(--system-blue-strong);
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 610;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
-}
-
-.preview-linkage-jump-btn:hover {
-  border-color: var(--system-blue);
-  background: var(--system-blue-soft);
-}
-`;
 
 export function ensurePreviewLinkageStyles(): void {
   if (typeof document === "undefined" || !document.head) return;
@@ -310,6 +160,8 @@ export function PreviewReaderWorkspace({
     const shouldRender = Boolean(
       effectiveDoi ||
         effectiveJournal ||
+        effectiveYear ||
+        selectedPaper.authors?.length ||
         supplementPdfs.length > 0 ||
         nonPdfOrExternalPaths.length > 0 ||
         selectedPaper.parentPaperId,
@@ -420,35 +272,7 @@ export function PreviewReaderWorkspace({
             role="toolbar"
             aria-label="正文与补充材料联动栏"
           >
-            {(linkage.effectiveDoi || linkage.effectiveJournal) && (
-              <div className="preview-linkage-bar__meta">
-                {linkage.effectiveDoi && (
-                  <span
-                    className="preview-linkage-bar__doi"
-                    title={`DOI: ${linkage.effectiveDoi}`}
-                  >
-                    <Icon name="check" size={11} />
-                    <span>DOI: {linkage.effectiveDoi}</span>
-                  </span>
-                )}
-                {linkage.effectiveJournal && (
-                  <span
-                    className="preview-linkage-bar__journal"
-                    title={
-                      blindReview.enabled
-                        ? anonymizeText(linkage.effectiveJournal)
-                        : linkage.effectiveJournal
-                    }
-                  >
-                    {blindReview.enabled
-                      ? anonymizeText(linkage.effectiveJournal)
-                      : linkage.effectiveJournal}
-                    {linkage.effectiveYear ? ` · ${linkage.effectiveYear}` : ""}
-                  </span>
-                )}
-              </div>
-            )}
-
+            <ReferenceButton key={selectedPaper.id} paper={selectedPaper} main={linkage.mainPaper}/>
             {linkage.hasFamilySwitcher && (
               <div
                 className="preview-linkage-bar__switcher"
@@ -483,8 +307,7 @@ export function PreviewReaderWorkspace({
                     }
                   }}
                 >
-                  <Icon name="document" size={12} />
-                  <span>正文 PDF</span>
+                  <span>正文<span className="preview-extra"> PDF</span></span>
                 </button>
 
                 {linkage.supplementPdfs.map((supplement, index) => {
@@ -501,6 +324,7 @@ export function PreviewReaderWorkspace({
                       key={supplement.id}
                       type="button"
                       className="preview-linkage-pill"
+                      aria-label={label}
                       aria-pressed={isCurrent}
                       disabled={!isCurrent && !onSelectPaper}
                       title={tooltip}
@@ -508,8 +332,9 @@ export function PreviewReaderWorkspace({
                         if (!isCurrent) onSelectPaper?.(supplement.id);
                       }}
                     >
-                      <Icon name="document" size={12} />
-                      <span>{label}</span>
+                      <span>补充材料<span className="preview-extra"> (SI</span>
+                        {linkage.supplementPdfs.length>1?" "+(index+1):""}<span className="preview-extra">) PDF</span>
+                      </span>
                     </button>
                   );
                 })}
@@ -541,10 +366,11 @@ export function PreviewReaderWorkspace({
               <button
                 type="button"
                 className="preview-linkage-jump-btn"
+                aria-label="查看引文与指标" title="在文献检索中查看引文与指标"
                 onClick={handleOpenLiterature}
               >
-                <Icon name="search" size={12} />
-                <span>在 Literature 中查看引文与指标</span>
+                <Icon name="network" size={15} />
+                <span>引文与指标</span>
               </button>
             </div>
           </div>

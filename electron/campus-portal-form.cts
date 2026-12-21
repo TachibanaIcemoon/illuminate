@@ -1,4 +1,4 @@
-// Dedicated sandbox. This preload only receives a canonical DOI address
+// Dedicated sandbox. This preload only receives a public article address
 // after navigation to the account owner's configured school portal.
 import {ipcRenderer} from "electron";
 
@@ -13,7 +13,7 @@ if(process.isMainFrame && process.contextIsolated) {
   };
   ipcRenderer.once("campus-portal:open",(_e,nonce:string,origin:string,url:string)=>{
     const send=(step:"jump"|"missing"|"login")=>ipcRenderer.send("campus-portal:state",nonce,step);
-    if(location.protocol!=="https:" || location.origin!==origin || !/^https:\/\/doi\.org\/10\.\d{4,9}\//.test(url))return;
+    if(location.protocol!=="https:" || location.origin!==origin || !url.startsWith("https://"))return;
     let shown=false,tries=0;
     const locate=()=>{
       if(location.origin!==origin)return;

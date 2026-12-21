@@ -24,29 +24,32 @@ if (process.env.ILLUMINATE_DIALOG_QA === "child") {
   const flag = process.argv.indexOf("--asar");
   try {
     const target = flag < 0 ? root : await realpath(process.argv[flag + 1]);
+    const previousFlag=process.argv.indexOf("--previous-asar");
+    if(process.argv.includes("--reading-upgrade"))assert(previousFlag>=0,"Supply a verified local v0.21.2-alpha app.asar");
+    if(process.argv.includes("--study-upgrade"))assert(previousFlag>=0,"Supply --previous-asar followed by a trusted local v0.20.0-alpha app.asar");
+    const baseline=previousFlag<0?undefined:await realpath(process.argv[previousFlag+1]);
+    if(baseline)assert.equal(basename(baseline),"app.asar");
     const env = { ...process.env, ILLUMINATE_DIALOG_QA:"child", ILLUMINATE_QA_PROFILE:profile, ILLUMINATE_QA_APP:target };
     delete env.ELECTRON_RUN_AS_NODE;
     for (const name of ["OPENAI_API_KEY","ANTHROPIC_API_KEY","DEEPSEEK_API_KEY","ILLUMINATE_DEEPSEEK_API_KEY"]) delete env[name];
     const large = process.argv.includes("--large");
     const workspace = process.argv.includes("--workspace");
     const sample = process.argv.indexOf("--voice-sample");
-    const launch=async(reopen=false)=>{
+    const launch=async(reopen=false,restartCalc=false)=>{
       const child = spawn(require("electron"), [file, "--user-data-dir="+profile, "--enable-automation",
-        ...(reopen?["--account-reopen"]:[]),
+        ...(restartCalc?["--reopen-calculator"]:baseline?[reopen?"--upgrade-check":"--upgrade-prepare"]:reopen?[process.argv.includes("--harness")?"--reopen-harness":process.argv.includes("--task-recovery")?"--resume-task":"--account-reopen"]:[]),
         ...(process.argv.includes("--plain-tools")?["--tool-audit","--plain-tools"]:[]),
-        ...(process.argv.includes("--federated")?["--campus","--federated"]:[]),
-        ...(process.argv.includes("--campus-account")?["--campus","--fixture-tls","--campus-account"]:[]),
-        ...(process.argv.includes("--fudan-uis")?["--campus","--fudan-uis"]:[]),
         ...(sample > 0 ? ["--mute-audio","--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture="+await realpath(process.argv[sample+1]), "--test-dictation"] : []),
-        ...["--updates","--history","--tool-audit","--natural-audit","--campus","--journey","--sections","--fixture-tls","--hplc-feedback"].filter(x=>process.argv.includes(x)),
-        ...["--large","--workspace","--draw","--papers"].filter(x=>process.argv.includes(x))], {
-        cwd:root, env, windowsHide:true, stdio:"inherit", timeout:large||process.argv.includes("--natural-audit")||process.argv.includes("--plain-tools")?240_000:115_000,
+        ...["--formulation","--deep-research","--web-literature","--extensions","--planner","--context","--runtime","--tools-migration","--studio","--personal","--harness","--task-recovery","--continuity","--updates","--history","--tool-audit","--natural-audit","--journey","--sections","--hplc-feedback"].filter(x=>process.argv.includes(x)),
+        ...["--launchpad","--calculator-interaction","--calculator-sources","--calculator","--edge-panels","--reading-room","--reading-scale","--reading-http","--reading-upgrade","--concept-graph","--desk","--large","--workspace","--draw","--papers"].filter(x=>process.argv.includes(x))], {
+        cwd:root, env:baseline&&!reopen?{...env,ILLUMINATE_QA_APP:baseline}:env, windowsHide:true, stdio:"inherit", timeout:large||process.argv.includes("--calculator")||process.argv.includes("--reading-room")||process.argv.includes("--continuity")||process.argv.includes("--natural-audit")||process.argv.includes("--plain-tools")?240_000:115_000,
       });
       const status = await new Promise((res,rej) => { child.once("error",rej); child.once("close",res); });
       assert.equal(status,0,"Conversation checks failed");
     };
     await launch();
-    if(process.argv.includes("--campus-account"))await launch(true);
+    if(baseline||process.argv.includes("--runtime")||process.argv.includes("--personal")||process.argv.includes("--harness")||process.argv.includes("--task-recovery"))await launch(true);
+    if(process.argv.includes("--calculator"))await launch(true,true);
   } finally {
     assert.equal(await realpath(profile),profile);
     assert.equal(dirname(profile),tmp);
@@ -66,17 +69,16 @@ async function desktop() {
   app.setAppLogsPath(directory);
   app.commandLine.appendSwitch("disable-background-timer-throttling");
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
+  // This harness keeps the compositor active for PDF.js even when the test window is occluded.
+  app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
   app.commandLine.appendSwitch("force-device-scale-factor","1");
-  if(process.argv.includes("--fudan-uis")){
+  if(process.argv.includes("--runtime")||process.argv.includes("--tools-migration")||process.argv.includes("--studio")||process.argv.includes("--personal")||process.argv.includes("--harness")||process.argv.includes("--launchpad")||process.argv.includes("--calculator-interaction")||process.argv.includes("--calculator-sources")||process.argv.includes("--calculator")||process.argv.includes("--edge-panels")||process.argv.includes("--concept-graph")||process.argv.includes("--reading-scale")||process.argv.includes("--reading-room")||process.argv.includes("--reading-upgrade")){
     app.commandLine.appendSwitch("host-resolver-rules","MAP * ~NOTFOUND");
-    app.commandLine.appendSwitch("no-proxy-server");
-  }else if (process.argv.includes("--fixture-tls") && process.argv.includes("--campus")) {
-    app.commandLine.appendSwitch("host-resolver-rules","MAP library.school.test 127.0.0.1");
-    app.commandLine.appendSwitch("no-proxy-server");
   }
   dialog.showErrorBox=title=>{errors.push(title);};
   app.on("browser-window-created",(_,w)=>{
-    if(win && process.argv.includes("--campus")){
+    if(win&&process.argv.includes("--studio")){w.setSkipTaskbar(true);w.setOpacity(0);return;}
+    if(win && (process.argv.includes("--web-literature"))){
       w.setSkipTaskbar(true); w.setOpacity(0); return;
     }
     win=w;
@@ -93,7 +95,7 @@ async function desktop() {
   });
 
   const wait=async(check,label)=>{
-    const deadline=Date.now()+(process.argv.includes("--large")?60_000:13_000);
+    const deadline=Date.now()+(process.argv.includes("--large")?60_000:(process.argv.includes("--calculator")||process.argv.includes("--harness"))?28_000:13_000);
     do { if (await check()) return;await pause(40); } while(Date.now()<deadline);
     throw new Error("Timeout: "+label);
   };
@@ -106,6 +108,9 @@ async function desktop() {
     el.dispatchEvent(new Event("input",{bubbles:true}));
   },s,text);await pause(65);};
   const send=async(text,dock=false)=>{
+    if (dock && await run(()=>!!document.querySelector('[data-edge-trigger="assistant"][aria-expanded="false"]'))) {
+      await click('[data-edge-trigger="assistant"]');
+    }
     const scope=dock?".workspace-ai-dock-composer-form":".conversation-composer form";
     await input(scope+" textarea",text);await click(scope+" button[type=submit]:enabled");
   };
@@ -118,26 +123,44 @@ async function desktop() {
       document.querySelector(".research-assistant-workspace").dispatchEvent(new DragEvent("drop",{dataTransfer,bubbles:true,cancelable:true}));
     },files);
   };
-  const fresh=async()=>{await click(".sidebar-new-conversation button:enabled");await has(".conversation-start");await pause(100);};
-  let uis;
-  if(process.argv.includes("--fudan-uis")){
-    const {installUISFixture}=await import("./fudan-uis-smoke.mjs");
-    await app.whenReady();
-    uis=await installUISFixture(app,directory);
-  }
+  const fresh=async()=>{
+    if(await run(()=>!!document.querySelector('[data-edge-trigger=navigation][aria-expanded=false]')))await click('[data-edge-trigger=navigation]');
+    await click(".sidebar-new-conversation button:enabled");await has(".conversation-start");await pause(100);
+  };
   await import(pathToFileURL(join(target,"dist-electron/electron/main.js")).href);
   await app.whenReady();
   await wait(()=>win && win.webContents.getURL().startsWith("file:")&&!win.webContents.isLoadingMainFrame(),"main frame");
   await has(".sidebar-new-conversation button:enabled");
   await has(".conversation-composer textarea");
 
-  const jobs=[];
-  let requested=[];
+  const openedArticles=[];
   const mock=(name,handler)=>{ipcMain.removeHandler(name);ipcMain.handle(name,handler);};
-  if (["--campus","--journey","--sections"].some(flag=>process.argv.includes(flag))) {
+  if(process.argv.includes("--runtime")||process.argv.includes("--tools-migration")||process.argv.includes("--studio")||process.argv.includes("--personal")||process.argv.includes("--harness")){
+    const harnessChecks=process.argv.includes("--formulation")?(await import("./formulation-smoke.mjs")).formulationChecks:process.argv.includes("--deep-research")?(await import("./deep-research-smoke.mjs")).deepChecks:process.argv.includes("--web-literature")?(await import("./web-literature-smoke.mjs")).webChecks:process.argv.includes("--extensions")?(await import("./extensions-smoke.mjs")).extensionChecks:process.argv.includes("--planner")?(await import("./planner-smoke.mjs")).plannerChecks:process.argv.includes("--context")?(await import("./context-smoke.mjs")).contextChecks:process.argv.includes("--runtime")?(await import("./runtime-smoke.mjs")).runtimeChecks:process.argv.includes("--tools-migration")?(await import("./studio-smoke.mjs")).migrationChecks:process.argv.includes("--studio")?(await import("./studio-smoke.mjs")).studioChecks:process.argv.includes("--personal")?(await import("./personal-smoke.mjs")).personalChecks:(await import("./harness-smoke.mjs")).harnessChecks;
+    try{
+      await harnessChecks({run,mock,has,click,done,fresh,wait,win,input,send,drop,dialog,directory});
+      assert.deepEqual(errors,[]);
+      win.destroy();app.exit(0);return;
+    }catch(error){
+      console.error(errors,await run(()=>document.body.innerText.slice(-950)));
+      throw error;
+    }
+  }
+  if(process.argv.includes("--desk")){
+    const {deskChecks}=await import("./desk-smoke.mjs");
+    try{
+      await deskChecks({run,mock,has,click,done,fresh,wait,win,input,send,directory,dialog});
+      assert.deepEqual(errors,[]);
+      win.destroy();app.exit(0);return;
+    }catch(error){
+      console.error(errors,await run(()=>document.body.innerText.slice(-900)));
+      throw error;
+    }
+  }
+  if (["--launchpad","--calculator-interaction","--calculator-sources","--calculator","--edge-panels","--reading-room","--reading-scale","--reading-http","--concept-graph","--upgrade-prepare","--upgrade-check","--task-recovery","--continuity","--journey","--sections"].some(flag=>process.argv.includes(flag))) {
     const {desktopChecks} = await import("./desktop-workflows.mjs");
     try{
-      await desktopChecks({app,run,mock,has,click,done,fresh,wait,win,target,directory,dialog,input,send,drop,uis});
+      await desktopChecks({app,run,mock,has,click,done,fresh,wait,win,target,directory,dialog,input,send,drop});
       assert.deepEqual(errors,[]);
       win.destroy();app.exit(0);return;
     }catch(error){
@@ -239,12 +262,7 @@ async function desktop() {
   mock("literature:search",async()=>({records,sourcesUsed:["fixture"]}));
   mock("literature:verify-dois",async()=>({found:[],lookupFailed:[],notFound:[]}));
   mock("research:search",async()=>[]);
-  mock("literature:list-downloads",async()=>jobs);
-  mock("literature:enqueue-download",async(_,request)=>{
-    requested=request.items;
-    for(const item of requested) jobs.push({...item,taskId:"qa",status:"queued",createdAt:new Date().toISOString()});
-    return jobs;
-  });
+  mock("literature:open-article",async(_,request)=>{openedArticles.push(request);});
   mock("ai:generate",async(_,system,messages)=>{
     if(system.includes("spectrum_agent")) {
       if(!messages[0].content.includes("Raman.csv")) throw Error("Spectrum calculation receipt was not forwarded");
@@ -305,19 +323,40 @@ async function desktop() {
   await snapshot("chat");
   await click(toggle);
   await has('.toolbox-trigger[aria-expanded="true"]');
+  await pause(340);
+  await has("#sidebar-tools[open]");
   await snapshot("tools");
+  assert.equal(await run(()=>document.querySelector(".launch-app")?.textContent.trim()),"图形计算器");
+  assert.equal(await run(()=>document.querySelectorAll(".launch-app").length),24);
+  await input('.launch-search input',"图形计算器");
+  assert.equal(await run(()=>document.querySelectorAll(".launch-tile:not([hidden])").length),1);
+  await input('.launch-search input',"");await pause(450);
   assert.deepEqual(await frame(), initialFrame);
   assert(await run(() => !document.querySelector(".quick-find") && !!document.querySelector(".conversation-main")));
   const toolIdList = await run(() => Array.from(document.querySelectorAll("#sidebar-tools [data-tool]"), el => el.dataset.tool));
-  assert.equal(new Set(toolIdList).size, 21);
-  assert.equal(toolIdList.length, 21);
+  assert.equal(new Set(toolIdList).size, toolIdList.length);
+  assert.deepEqual(toolIdList.slice().sort(),[
+    "deepresearch","research","experiment","design","separate","optimization","reaction","literature","preview","knowledge",
+    "docx","ocr","calculator","data","spectrum","hplc","draw","model","structure","wavefunction","project","terminal","settings",
+  ].sort());
   await pickTool("design");
   await has('[data-testid="guided-design"]');
   await snapshot("guided-design");
   await click(".guide-mode");
   await has('[data-testid="design-workspace"]');
   await snapshot("design");
-  assert.deepEqual(await frame(), initialFrame);
+  const showNavigation=async()=>{
+    await has('[data-edge-trigger=navigation][aria-expanded=false]');
+    const box=()=>run(()=>{const r=document.querySelector(".workspace-pane").getBoundingClientRect();return [r.x,r.width];});
+    const closed=await box();
+    await click('[data-edge-trigger=navigation]');await pause(290);
+    const [start,width]=await box();
+    assert(start>closed[0]+200 && width<closed[1]-200,"main view makes room for navigation");
+    assert.equal((await frame())[0][2],initialFrame[0][2]);
+    assert.equal(await run(()=>document.querySelector(".sidebar").inert),false);
+  };
+  await showNavigation();
+  await click(toggle);await pause(380);
   assert(await run(() => !!document.querySelector('[data-tool=design][aria-current=page]') &&
     !document.querySelector('.sidebar-level2-group[data-open=true]') && !document.querySelector(".quick-find")));
   await click('[data-skill-toggle="experiment"]');
@@ -325,14 +364,14 @@ async function desktop() {
   await pause(300);
   assert(await run(() => !!document.querySelector('[data-testid="design-workspace"]') &&
     !document.querySelector('[data-subpage-id=workflow]').closest("[inert]")));
-  await click('[data-skill-toggle="experiment"]');
-  await pause(300);
+  await click('.launch-subpages:not([hidden]) [aria-label="收起子页面"]');
+  await pause(350);
   await pickTool("hplc");
   await has(".hplc-workspace");
-  assert.deepEqual(await frame(), initialFrame);
-  await click(toggle);
+  await showNavigation();
+  await click(toggle);await click(".launch-close");
   await has("#sidebar-tools[inert]");
-  await snapshot("hplc");
+  await pause(260);await snapshot("hplc");
   assert(await run(() => document.querySelector("#sidebar-tools").getBoundingClientRect().height === 0));
   await run(() => {
     const trigger = document.querySelector(".toolbox-trigger");
@@ -355,27 +394,30 @@ async function desktop() {
   await wait(async () => (await frame())[0][2] === 58, "compact rail settled");
   const narrowFrame = await frame();
   await click(toggle);
-  await has("#sidebar-tools:popover-open");
+  await has("#sidebar-tools[open]");await pause(370);
   await snapshot("compact");
   await click('[data-skill-toggle="experiment"]');
   await pause(300);
   assert(await run(() => document.querySelector('[data-subpage-id="workflow"]')?.checkVisibility({visibilityProperty:true})));
   assert.deepEqual(await frame(), narrowFrame);
-  assert(await run(() => {
-    const panel = document.querySelector("#sidebar-tools").getBoundingClientRect();
-    const trigger = document.querySelector(".toolbox-trigger").getBoundingClientRect();
-    return panel.x >= trigger.right && panel.bottom <= innerHeight && !document.querySelector(".quick-find");
-  }), "compact toolbox fits beside the rail");
+  await snapshot("tool-pages");
+  const dimensions=await run(()=>{
+    const panel=document.querySelector("#sidebar-tools").getBoundingClientRect();
+    return [panel.width,panel.height,innerWidth,innerHeight];
+  });
+  assert.deepEqual(dimensions.slice(0,2),dimensions.slice(2));
+  await click('.launch-subpages:not([hidden]) [aria-label="收起子页面"]');
+  await pause(390);
   await pickTool("data");
   await has(".workspace-scientific");
-  assert.deepEqual(await frame(), narrowFrame);
-  assert(await run(() => !document.querySelector("#sidebar-tools:popover-open")));
+  assert(await run(()=>document.querySelector(".sidebar").inert && !!document.querySelector("[data-edge-trigger=navigation]")));
+  assert(await run(() => !document.querySelector("#sidebar-tools[open]")));
   await fresh();
   win.setContentSize(1390, 850);
   await has('.illuminate-shell[data-navigation="expanded"]');
   await wait(async () => (await frame())[0][2] === initialFrame[0][2], "expanded rail settled");
   assert.deepEqual(await frame(), initialFrame);
-  console.log("PASS 21 tools, independent search, design and HPLC, stable wide and compact sidebar");
+  console.log("PASS",toolIdList.length,"tools, independent search, design and HPLC, stable wide and compact sidebar");
 
   await run(()=>window.dispatchEvent(new KeyboardEvent("keydown",{ctrlKey:true,key:"k",cancelable:true})));
   await input(".quick-find input","HPLC");
@@ -388,6 +430,7 @@ async function desktop() {
   assert.match(await run(()=>document.querySelector(".output-card").innerText),/44\.8/);
   await click(".output-card button");
   await has(".numeric-main");
+  await click('[data-edge-trigger=assistant][aria-expanded=false]');
   await has(".workspace-ai-dock-composer-form");
   await wait(()=>run(()=>document.querySelector(".numeric-title")?.textContent==="数据.csv"),"bound CSV");
   await send("横轴换成 Time，纵轴用 Yield，改成散点图并做线性拟合",true);
@@ -395,7 +438,12 @@ async function desktop() {
     document.querySelectorAll(".workspace-ai-dock .output-card").length===2 &&
     document.querySelector(".numeric-main")?.innerText.includes("35.5")),"live chart");
   await click(".window-detail");
-  assert(await run(()=>document.querySelector(".numeric-library").checkVisibility()));
+  await click('[data-edge-trigger=shelf]');
+  await pause(330);
+  assert(await run(()=>document.querySelector(".numeric-library").checkVisibility({visibilityProperty:true})));
+  await snapshot("data-list");
+  await click('.numeric-library .numeric-record button:first-child');
+  await has(".tool-shelf[inert]");
   await click(".window-return");
   await done(2);
   console.log("PASS drop CSV, fit, right-side edit, same conversation and tool controls");
@@ -408,9 +456,9 @@ async function desktop() {
   await snapshot("brief");
   await click(".study-sources summary");
   await click(".paper-number input");
-  assert.equal(jobs.length,0);
-  await click(".paper-queue button:first-child");
-  assert.deepEqual(requested.map(i=>i.doi),["10.9999/fixture1"]);
+  assert.equal(openedArticles.length,0);
+  await click(".study-paper a");
+  assert.deepEqual(openedArticles.map(i=>i.doi),["10.9999/fixture1"]);
   await click(".screening-edit .primary-button:enabled");
   await done(2);
   await has(".study-matrix");
@@ -431,7 +479,7 @@ async function desktop() {
   await click(".result-back");await done(5);
   await win.loadFile(join(target,"dist","index.html")); await done(5);
   assert.match(await run(()=>document.querySelector(".conversation-message:last-child").innerText),/R3-01/);
-  console.log("PASS ranked literature, one selected queue item, plan, two rounds and reload");
+  console.log("PASS ranked literature, selected article opens via school browser, plan, two rounds and reload");
 
   await fresh();
   await drop([["Raman.csv","Wavenumber,Absorbance\n100,0.1\n105,0.25\n110,0.3\n115,0.89\n120,0.4\n125,0.3\n130,0.18\n135,0.13\n140,0.08\n145,0.04\n150,0.05"]]);
@@ -455,6 +503,18 @@ async function desktop() {
   await done(1);
   await click(".output-card button");
   await has(".trajectory-annotations");
+  await click('[data-edge-trigger=shelf]');
+  await pause(350);
+  assert(await run(()=>document.querySelector(".molecule-projects").checkVisibility({visibilityProperty:true})));
+  assert(await run(()=>{
+    const fields=[...document.querySelectorAll(".tool-shelf-body .molecule-projects select")].filter(n=>n.clientHeight);
+    return fields.length>1&&fields.every(n=>{
+      const style=getComputedStyle(n);
+      return n.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)>=parseFloat(style.fontSize)*1.4;
+    });
+  }),"trajectory list selects leave room for the full label");
+  await snapshot("trajectory-shelf");
+  await click('[data-edge-trigger=shelf]');
   await click('.traj-tabs [data-panel=period]');
   await has('.molecule-workspace__inspector:not([hidden]) [aria-label="Z 方向复制"]:disabled');
   await send("追踪原子 12，切换到第 2 帧，标注 ID，复制 2×2×1，截断 1.9",true);

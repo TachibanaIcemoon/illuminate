@@ -24,6 +24,16 @@ describe("settings tutorials", () => {
     }
   });
 
+  it("connects the calculator workflows and their example figures",()=>{
+    const math=find("/calculator","图形计算器");
+    expect(math).toHaveLength(12);
+    expect(math.every(v=>v.image?.startsWith("calc-"))).toBe(true);
+    expect(new Set(math.map(v=>v.image)).size).toBe(math.length);
+    expect(find("/calculator","图形计算器").map(v=>v.id)).toEqual(expect.arrayContaining([
+      "calculator-start","calculator-chat","calculator-solve","calculator-calculus","calculator-models","calculator-calibration","calculator-save"
+    ]));
+    for(const term of ["切点","热传导","反算","改图"])expect(find(term,"图形计算器").some(v=>v.image)).toBe(true);
+  });
   it("ships exactly the local illustrations used by the catalog", () => {
     const images = new Set(lessons.flatMap(({ image }) => image ? [image + ".png"] : []));
     expect(images.size).toBeGreaterThan(0);
@@ -39,6 +49,12 @@ describe("settings tutorials", () => {
     expect(find("/unknown")).toEqual([]);
   });
 
+  it("finds all reading-room walkthroughs and their diagrams",()=>{
+    for(const [word,id] of [["智能分类","reading-catalog"],["双语阅读","reading-bilingual"],["项目摘录","reading-clips"],
+      ["联合问答","reading-joint"],["导出 Excel","reading-comparison"],["术语归一","knowledge"]]){
+      expect(find(word,"阅读与知识网络").some(item=>item.id===id&&item.image)).toBe(true);
+    }
+  });
   it("respects the selected category and clears back to the complete index", () => {
     const first = chapters[0];
     expect(find("", first.title)).toEqual(first.lessons);

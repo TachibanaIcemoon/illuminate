@@ -6,6 +6,7 @@ export interface ProjectedGraphNode {
   y: number;
   depth: number;
   radius: number;
+  component?: number;
   emphasis: GraphEmphasis;
 }
 
@@ -27,6 +28,8 @@ export interface LabelLayoutOptions {
   width: number;
   height: number;
   showAll: boolean;
+  featured?: ReadonlySet<string>;
+  edges?: readonly {source:string; target:string}[];
   reserved?: readonly GraphRect[];
 }
 
@@ -45,9 +48,9 @@ const priority: Record<GraphEmphasis, number> = {
 };
 
 function estimateLabelWidth(text: string): number {
-  let width = 18;
+  let width = 24;
   for (const character of text) {
-    width += /[\u2e80-\u9fff\uf900-\ufaff]/u.test(character) ? 12 : 7;
+    width += /[\u2e80-\u9fff\uf900-\ufaff]/u.test(character) ? 13 : 8;
   }
   return Math.min(MAX_LABEL_WIDTH, Math.max(40, Math.ceil(width)));
 }
@@ -75,6 +78,16 @@ function coversNode(rect: GraphRect, node: ProjectedGraphNode): boolean {
   const closestY = Math.min(rect.y + rect.height, Math.max(rect.y, node.y));
   const clearance = Math.max(NODE_HIT_RADIUS, node.radius + 4);
   return Math.hypot(node.x - closestX, node.y - closestY) < clearance;
+}
+
+function crossesLabel(box: GraphRect, from: ProjectedGraphNode, to: ProjectedGraphNode) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  if (Math.max(from.x,to.x) < box.x || Math.min(from.x,to.x) > box.x + box.width ||
+      Math.max(from.y,to.y) < box.y || Math.min(from.y,to.y) > box.y + box.height) return false;
+  const cross = (x:number,y:number) => dx * (y-from.y) - dy * (x-from.x);
+  const corners = [cross(box.x,box.y),cross(box.x+box.width,box.y),
+    cross(box.x,box.y+box.height),cross(box.x+box.width,box.y+box.height)];
+  return Math.min(...corners) <= 0 && Math.max(...corners) >= 0;
 }
 
 function candidateFrames(node: ProjectedGraphNode, width: number, height: number): GraphRect[] {
@@ -134,8 +147,19 @@ export function placeGraphLabels(
       node.y <= options.height + NODE_HIT_RADIUS,
   );
   const candidates = visibleNodes
-    .filter((node) => options.showAll || priority[node.emphasis] >= priority.neighbor)
-    .sort((left, right) => priority[right.emphasis] - priority[left.emphasis] || left.name.localeCompare(right.name));
+    .filter((node) => options.showAll || options.featured?.has(node.name) || priority[node.emphasis] >= priority.neighbor)
+    .sort((left, right) => priority[right.emphasis] - priority[left.emphasis] || right.radius - left.radius || left.name.localeCompare(right.name));
+  // Prefer a free side of the node over writing a label across its connecting line.
+  const neighbours = new Map<string, ProjectedGraphNode[]>();
+  const byName = new Map(visibleNodes.map(n => [n.name,n]));
+  for (const {source, target} of options.edges ?? []) {
+    const a = byName.get(source), b = byName.get(target);
+    if (!a || !b) continue;
+    if (!neighbours.has(source)) neighbours.set(source, []);
+    if (!neighbours.has(target)) neighbours.set(target, []);
+    neighbours.get(source)!.push(b);
+    neighbours.get(target)!.push(a);
+  }
   const occupied: GraphRect[] = [...(options.reserved ?? [])];
   const result: GraphLabelPlacement[] = [];
 
@@ -165,12 +189,24 @@ export function placeGraphLabels(
       });
     }
 
-    const frame = candidatesForNode.find(
-      (candidate) =>
-        contains(bounds, candidate) &&
-        !occupied.some((item) => intersects(candidate, item, LABEL_GAP)) &&
-        !visibleNodes.some((item) => coversNode(candidate, item)),
-    );
+    let frame: GraphRect | undefined;
+    let fallback: GraphRect | undefined;
+    for (const candidate of candidatesForNode) {
+      if (!contains(bounds, candidate) ||
+          occupied.some(item => intersects(candidate, item, LABEL_GAP)) ||
+          visibleNodes.some(item => coversNode(candidate, item))) continue;
+      fallback ??= candidate;
+      const separation = Math.hypot(
+        Math.max(0, Math.abs(node.x - candidate.x - candidate.width/2) - candidate.width/2),
+        Math.max(0, Math.abs(node.y - candidate.y - candidate.height/2) - candidate.height/2),
+      );
+      if (separation > 46) continue;
+      if (!neighbours.get(node.name)?.some(end => crossesLabel(candidate, node, end))) {
+        frame = candidate;
+        break;
+      }
+    }
+    frame ??= fallback;
     if (!frame) continue;
 
     occupied.push(frame);

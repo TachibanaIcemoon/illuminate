@@ -44,14 +44,16 @@ export function registerHplcHandlers({ getMainWindow, services }: IPCHandlerOpti
       return handler(window, ...args);
     };
   let importing = false;
-  async function importFiles(window: BrowserWindow, files: HplcInput[], label: string) {
+  async function importFiles(window: BrowserWindow, files: HplcInput[], label: string, owner?: unknown) {
+    // Optional opaque identifier only. Never use it to build filesystem paths.
+    const projectID=z.string().min(1).max(160).optional().parse(owner);
     if (importing) throw new Error("正在导入另一个批次，请等待该批次完成。");
     importing = true;
     try {
       const progress = (value: HplcProgress) => {
         if (!window.isDestroyed()) window.webContents.send(hplcChannels.progress, value);
       };
-      return await store().import(files, label, progress);
+      return await store().import(files, label, progress, projectID);
     } finally {
       importing = false;
     }
@@ -73,7 +75,7 @@ export function registerHplcHandlers({ getMainWindow, services }: IPCHandlerOpti
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }));
-  ipcMain.handle(hplcChannels.pick, trusted(async (window, mode: unknown) => {
+  ipcMain.handle(hplcChannels.pick, trusted(async (window, mode: unknown, projectID?:unknown) => {
     if (mode !== "files" && mode !== "folder") throw new Error("导入方式无效。");
     const selection = await dialog.showOpenDialog(window, mode === "folder"
       ? { title: "导入 HPLC 文件夹", properties: ["openDirectory"] }
@@ -82,12 +84,12 @@ export function registerHplcHandlers({ getMainWindow, services }: IPCHandlerOpti
     const files: HplcInput[] = [];
     for (const path of selection.filePaths) await hplcFromDisk(path, basename(path), files);
     const first = basename(selection.filePaths[0], mode === "files" ? extname(selection.filePaths[0]) : undefined);
-    return importFiles(window, files, mode === "folder" || files.length === 1 ? first : first + " 等 " + files.length + " 个文件");
+    return importFiles(window, files, mode === "folder" || files.length === 1 ? first : first + " 等 " + files.length + " 个文件", projectID);
   }));
-  ipcMain.handle(hplcChannels.drop, trusted((window, input: unknown) => {
+  ipcMain.handle(hplcChannels.drop, trusted((window, input: unknown, projectID?:unknown) => {
     const { files, title } = hplcUploadBatch(uploadSchema.parse(input).map(({ path, bytes }) =>
       ({ path, size: bytes.byteLength, load: async () => bytes })));
-    return importFiles(window, files, title);
+    return importFiles(window, files, title, projectID);
   }));
   ipcMain.handle(hplcChannels.save, trusted((_window, id: string, revision: number, input: unknown) => store().save(id, revision, input)));
   ipcMain.handle(hplcChannels.calibration, trusted((_window, id: string, revision: number, input: unknown) => store().calibration(id, revision, input)));

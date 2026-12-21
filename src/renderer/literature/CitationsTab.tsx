@@ -1,3 +1,4 @@
+import {ArticleLink} from "./ArticleLink";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   anonymizeText,
@@ -108,7 +109,7 @@ export function CitationsTab({
     setErrorMessage(undefined);
     if (!api) {
       setErrorMessage(
-        "当前处于浏览器界面预览模式，真实参考文献与施引网络追踪需在桌面版连接 PaperSearch CLI 执行。",
+        "当前处于浏览器界面预览模式，真实参考文献与施引网络追踪需在桌面版联网执行。",
       );
       return;
     }
@@ -739,6 +740,7 @@ export function CitationsTab({
                           继续追踪此篇引文
                         </button>
                       )}
+                    {selectedNode.doi&&<ArticleLink api={api} record={selectedNode}>打开原文</ArticleLink>}
                     <button
                       type="button"
                       className="lit-btn lit-btn-sm"
@@ -747,13 +749,13 @@ export function CitationsTab({
                       }
                     >
                       <Icon name="search" size={12} />
-                      在 Search 中检索
+                      检索此文
                     </button>
                   </div>
                 </>
               ) : (
                 <p className="lit-section-sub">
-                  悬停或点击左侧图谱中的任意节点，即可查看作者、发表年份、期刊、DOI 与实时被引频次，并一键推进下一跳引文追踪或跳转至 Search 下载全文。
+                  悬停或点击左侧图谱中的任意节点，即可查看作者、发表年份、期刊、DOI 与实时被引频次，并一键推进下一跳引文追踪或打开论文原站。
                 </p>
               )}
 
@@ -852,6 +854,7 @@ export function CitationsTab({
                                 继续追踪此篇引文
                               </button>
                             )}
+                            {item.doi&&<ArticleLink api={api} record={item}>打开原文</ArticleLink>}
                             <button
                               type="button"
                               className="lit-btn lit-btn-sm"
@@ -859,7 +862,7 @@ export function CitationsTab({
                                 onJumpToSearch(item.doi || item.title)
                               }
                             >
-                              在 Search 中检索
+                              检索此文
                             </button>
                           </div>
                         </td>

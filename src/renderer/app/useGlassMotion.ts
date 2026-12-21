@@ -3,7 +3,7 @@ import { useEffect } from "react";
 // One delegated pointer handler, independent from React renders and never attached
 // to data tables, charts or the editors' canvases.
 const targets=[
-  ".sidebar-new-conversation>button",".rail-view",".conversation-shortcuts button",".window-toolbar-controls",
+  ".launch-icon",".sidebar-new-conversation>button",".rail-view",".conversation-shortcuts button",".window-toolbar-controls",
   ".window-chat-project",".window-toolbar .workspace-assistant-toggle",".guide-start form",
   ".conversation-composer>form",".workspace-ai-dock-composer-form",".lit-search-row",".result-tile",
 ].join(",");

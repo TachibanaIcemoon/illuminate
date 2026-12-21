@@ -47,8 +47,11 @@ export async function updateChecks({run,mock,click,wait,has,win}) {
   let status={phase:"latest",autoCheck:true,channel:"alpha",kind:"portable"};
   const emit=(patch)=>{status={...status,...patch};win.webContents.send("update:changed",status,false);};
   const events=[];
+  let finishInstall;
+  const installResponse=new Promise(resolve=>{finishInstall=resolve;});
   mock("update:action",async(_event,action)=>{
     events.push(action);
+    if(action==="install")return installResponse;
     if(action==="download")emit({phase:"downloading",progress:42});
     if(action==="cancel")emit({phase:"available",progress:undefined});
     return status;
@@ -64,7 +67,11 @@ export async function updateChecks({run,mock,click,wait,has,win}) {
   await byLabel("下载更新");await has("progress");
   emit({phase:"ready",progress:100});await wait(()=>run(()=>document.querySelector(".sidebar-update").textContent.includes("重启")),"ready");
   await byLabel("重启并更新");await wait(async()=>events.includes("install"),"install action sent");
+  const stale={...status};
   emit({phase:"latest",version:undefined});await wait(()=>run(()=>!document.querySelector(".sidebar-update")),"badge removed");
+  finishInstall(stale);
+  await pause(350);
+  assert(!await run(()=>!!document.querySelector(".sidebar-update")),"Delayed install acknowledgement must not restore the old badge");
   assert.deepEqual(events,["download","cancel","download","install"]);
   console.log("PASS conditional update badge, details, progress, cancel, ready and explicit restart request");
 }

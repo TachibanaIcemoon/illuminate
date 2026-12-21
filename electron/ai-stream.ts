@@ -8,6 +8,7 @@ export async function readAIStream(
   provider: "claude" | "openai" | "deepseek" | "ollama",
   onProgress: (progress: AIProgress) => void,
   signal: AbortSignal,
+  onUsage?:(usage:unknown)=>void,
 ): Promise<string> {
   if (!response.body) throw new Error("AI 服务未返回可读取的响应流。");
   const reader = response.body.getReader();
@@ -34,6 +35,7 @@ export async function readAIStream(
       throw new Error("AI 响应流格式无效，回复未完成。");
     if (value.error || event === "error" || value.type === "error")
       throw new Error("AI 服务在生成过程中返回错误，回复未完成，请重试。");
+    onUsage?.(value.usage ?? record(value.message)?.usage);
     if (provider === "claude") {
       const type = value.type ?? event;
       const delta = record(value.delta), block = record(value.content_block);

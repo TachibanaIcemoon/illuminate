@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Field } from "./controls";
-import { clone, uid, type ChemicalDrawing } from "./types";
+import { uid, type ChemicalDrawing } from "./types";
 import { arrangeReaction, connected, valence, limit } from "./editing";
 import type { DrawingSelection } from "./DrawingCanvas";
 import { groupTemplates, insertGroup, insertTemplate, repairOverlaps, ringTemplates } from "./drawingAutomation";

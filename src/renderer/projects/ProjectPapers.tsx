@@ -23,8 +23,7 @@ export function ProjectPapers({projectID,onPaper,onSearch}:{projectID:string;onP
       setJobs([...saved.values()]);
     };
     void api.listDownloads().then(tasks=>{if(!received)update(tasks);}).catch(()=>undefined);
-    const off=api.onDownloadEvent(event=>{received=true;update(event.tasks);});
-    return ()=>{live=false;off();};
+    return ()=>{live=false;};
   },[api,projectID]);
   if(!api || !jobs.length)return null;
   async function preview(task:LiteratureDownloadTask){

@@ -1,3 +1,6 @@
+import {ProjectHome} from "./ProjectHome";
+import type { ResearchController } from "../research/useResearchConversations";
+import { ProjectProgress } from "../research/ProjectProgress";
 import {
   useCallback,
   useEffect,
@@ -40,6 +43,7 @@ import {
   type ProjectFile,
   type WorkspaceProject,
 } from "./types";
+import {showReadingRoom} from "../reading/roomRoute";
 import type { ProjectController } from "./useProjects";
 import "./projects.css";
 
@@ -48,6 +52,7 @@ export type ProjectEditorRequest =
   | { kind: "rename" | "archive"; project: WorkspaceProject };
 
 export interface ProjectsWorkspaceProps {
+  research?: ResearchController;
   controller: ProjectController;
   folders: readonly PaperFolder[];
   papers: readonly Paper[];
@@ -132,6 +137,7 @@ function isLikelyTextBytes(bytes: Uint8Array, filename: string): boolean {
 }
 
 export function ProjectsWorkspace({
+  research,
   controller,
   folders,
   papers,
@@ -682,7 +688,7 @@ export function ProjectsWorkspace({
       project
         ? papers.filter(
             (paper) =>
-              paper.folderID && project.paperFolderIDs.includes(paper.folderID),
+              project.linkedPaperIDs?.includes(paper.id) || (paper.folderID && project.paperFolderIDs.includes(paper.folderID)),
           )
         : [],
     [papers, project],
@@ -1007,6 +1013,10 @@ export function ProjectsWorkspace({
 
             <details className="focus-details project-tools">
               <summary>文献文件夹与知识网络</summary>
+              <button type="button" className="button secondary-button project-knowledge-cta"
+                disabled={!!project.archivedAt} onClick={()=>showReadingRoom({projectID:project.id,view:"library",shelf:"project",ids:[]})}>
+                <Icon name="library" size={14}/>管理项目文献
+              </button>
               {folders.map((folder) => {
                 const count = folderPaperCounts.get(folder.id) ?? 0;
                 const linked = project.paperFolderIDs.includes(folder.id);
@@ -1041,7 +1051,7 @@ export function ProjectsWorkspace({
               })}
               {!folders.length && (
                 <p className="project-muted-hint">
-                  在「论文阅读」中创建文献文件夹后可在这里关联。
+                  可以按文件夹关联，也可以在文献工作台勾选单篇后点「关联」。
                 </p>
               )}
               <button
@@ -1058,6 +1068,10 @@ export function ProjectsWorkspace({
           </aside>
 
           <div className="project-assets-pane">
+            {research&&<ProjectHome key={"home-"+project.id} id={project.id} research={research} assets={assets} papers={linkedPapers} onPaper={onOpenPaper}
+              onChat={id=>{research.select(id);onNavigate("research");}}
+              onBatch={id=>onOpenAsset({id,namespace:"hplc",title:"HPLC",updatedAt:Date.now()},project.id)}/>}
+            {research&&<ProjectProgress key={project.id} projectID={project.id} controller={research}/> }
             {/* 本地文件夹连接面板与实时文件浏览器 */}
             <section
               className="project-local-folder-panel"
@@ -1645,7 +1659,7 @@ export function ProjectsWorkspace({
                     onClick={() => onOpenPaper(paper.id)}
                   >
                     <Icon name="document" size={16} />
-                    <span>{paper.title || paper.filename}</span>
+                    <span>{anonymizeText(paper.title || paper.filename)}</span>
                   </button>
                 ))}
               </section>

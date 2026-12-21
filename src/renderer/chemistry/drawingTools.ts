@@ -3,12 +3,11 @@ import {
   enumValue,
   knownKeys,
   toolObject,
-  type WorkspaceToolCall,
   type WorkspaceTools,
 } from "../ai/toolContracts";
 import type { DrawingSelection } from "./DrawingCanvas";
-import { addBond, addRing, arrangeReaction, checkEdit, removeObjects } from "./editing";
-import { atom, bond, clone, newDrawing, uid, validateDrawing, type ChemicalDrawing, type DrawAtom } from "./types";
+import { addBond, addRing, arrangeReaction, removeObjects } from "./editing";
+import { atom, bond, newDrawing, uid, validateDrawing, type ChemicalDrawing, type DrawAtom } from "./types";
 import { extendChain, groupObjects, groupTemplates, insertGroup, insertTemplate, repairOverlaps, ringTemplates } from "./drawingAutomation";
 import { executeDrawingPlan } from "./drawingPlan";
 import { importProjectDrawing, exportProjectDrawing } from "./drawingProjectFiles";

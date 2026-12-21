@@ -16,6 +16,7 @@ export interface ConversationFiles {
   automatic?: boolean;
 }
 export interface ScientificOutput {
+  mathPreview?:{layers:{path:string;color:string;dashed:boolean}[];dots:{x:number;y:number}[]};
   context: ConversationContext;
   title: string;
   caption: string;

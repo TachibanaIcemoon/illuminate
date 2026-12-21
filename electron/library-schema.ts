@@ -84,16 +84,6 @@ function idAt(value: unknown, path: string): string {
   }
 }
 
-function optionalString(
-  source: JSONObject,
-  key: string,
-  path: string,
-  maxLength?: number,
-): string | undefined {
-  const value = source[key];
-  return value === undefined ? undefined : stringAt(value, `${path}.${key}`, maxLength);
-}
-
 function parseMindNode(value: unknown, path: string, depth = 0): MindNode {
   if (depth > 64) {
     throw new LibraryValidationError(path, "导图嵌套过深");
@@ -210,6 +200,10 @@ function parsePaper(value: unknown, path: string): Paper {
   const parentPaperId = source.parentPaperId;
   const attachmentRole = source.attachmentRole;
   const supplementPaths = source.supplementPaths;
+  const { tags, readingState } = source;
+  if (readingState !== undefined && readingState !== "inbox" && readingState !== "reading" && readingState !== "done") {
+    throw new LibraryValidationError(`${path}.readingState`, "未知的阅读标记");
+  }
   return {
     id: idAt(source.id, `${path}.id`),
     filename,
@@ -218,6 +212,10 @@ function parsePaper(value: unknown, path: string): Paper {
     addedAt: finiteNumberAt(source.addedAt, `${path}.addedAt`),
     lastPage: integerAt(source.lastPage, `${path}.lastPage`),
     isFavorite: booleanAt(source.isFavorite, `${path}.isFavorite`),
+    ...(readingState === undefined ? {} : { readingState }),
+    ...(source.versionGroup===undefined?{}:{versionGroup:idAt(source.versionGroup,path+".versionGroup")}),
+    ...(tags === undefined ? {} : { tags: arrayAt(tags, `${path}.tags`, 40).map((tag, i) =>
+      stringAt(tag, `${path}.tags[${i}]`, 48)) }),
     bookmarks: arrayAt(source.bookmarks, `${path}.bookmarks`, 100_000).map(
       (bookmark, index) => integerAt(bookmark, `${path}.bookmarks[${index}]`),
     ),
@@ -270,6 +268,8 @@ function parseProvider(value: unknown, path: string): Provider {
 function parseProviderConfiguration(value: unknown, path: string): ProviderConfiguration {
   const source = objectAt(value, path);
   return {
+    ...(typeof source.contextTokens === "number" && [8192,16384,32768,65536,131072,262144].includes(source.contextTokens)
+      ? {contextTokens:source.contextTokens} : {}),
     baseURL: stringAt(source.baseURL, `${path}.baseURL`, 4_096),
     model: stringAt(source.model, `${path}.model`, 1_024),
   };

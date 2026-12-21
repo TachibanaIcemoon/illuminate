@@ -20,8 +20,11 @@ describe("literature retrieval without a plan",()=>{
   it.each([question,"想查一些神经网络文献","我想研究催化反应，先帮我找文献","查找 HMF 氧化的实验条件相关文献",
     "只检索铜催化反应论文，不需要拟定实验方案","我想研究偶联反应，帮我检索文献，不需要设计实验",
     "请给我找关于催化反应实验设计的文献","find papers about experimental plans",
+    "我想找几篇 HMF 选择性氧化的综述","我想研究铜催化反应，先查查相关综述",
+    "帮我做一个关于催化反应的文献搜索","我想查几篇用 HPLC 测定反应产率的论文",
+    "请推荐几篇关于实验条件筛选的综述","我只想查几篇反应设计的文章","只查关于实验设计的论文",
     "查找关于实验设计的论文","find papers about catalytic reaction design"])("retrieves only for %s",topic=>{
-    expect(studyRequest(topic,empty)?.kind).toBe("search");
+    expect(studyRequest(topic,empty)).toMatchObject({kind:"search",retrieve:true});
   });
   it("keeps follow-up refinements on the same route until design is explicitly requested",()=>{
     for (const topic of ["继续","只看最近五年","再找几篇","只要有全文的","优先考虑综述","重新检索"]) {
@@ -30,6 +33,7 @@ describe("literature retrieval without a plan",()=>{
     expect(studyRequest("基于这些文献拟定实验方案",thread)).toMatchObject({kind:"study",retrieve:false});
     expect(studyRequest("参考第1篇文献设计实验",thread)).toMatchObject({kind:"study",included:[0]});
     expect(studyRequest("查找神经网络文献并帮我设计实验",empty)?.kind).toBe("study");
+    expect(studyRequest("找几篇铜催化反应的综述并帮我设计实验",empty)?.kind).toBe("study");
     expect(studyRequest("给我找关于催化反应实验设计的文献并拟定方案",empty)?.kind).toBe("study");
     expect(studyRequest("我想研究 HMF 氧化，给出实验设计",empty)?.kind).toBe("study");
   });
@@ -50,7 +54,7 @@ describe("literature retrieval without a plan",()=>{
     expect(exported).not.toMatch(/多余的|待确认|不应出现/);
     expect(exported).toContain("Neural networks");
   });
-  it("retains a primary response arriving after the 10-second backup threshold",async()=>{
+  it("waits for a slow unified search without launching a second billable request",async()=>{
     vi.useFakeTimers();
     try {
       const search=vi.fn(()=>new Promise(resolve=>setTimeout(()=>resolve({
@@ -63,8 +67,8 @@ describe("literature retrieval without a plan",()=>{
       await vi.advanceTimersByTimeAsync(15505);
       const result=await promise;
       expect(search).toHaveBeenCalledTimes(1);
-      expect(backup).toHaveBeenCalledTimes(1);
-      expect(result.sources).toHaveLength(2);
+      expect(backup).not.toHaveBeenCalled();
+      expect(result.sources).toHaveLength(1);
       expect(result.sources[0]).toMatchObject({recordId:"p",pdfHint:true,isPreprint:true});
       expect(result.notices).not.toContain("PaperSearch 未及时返回，已尝试备用检索。");
     }finally{vi.useRealTimers();}

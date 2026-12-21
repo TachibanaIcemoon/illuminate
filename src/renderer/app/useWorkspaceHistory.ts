@@ -55,6 +55,7 @@ export function useWorkspaceHistory(
     restore(next);
   };
   return {
+    restore,
     canGoBack: ready && history.index > 0,
     canGoForward: ready && history.index >= 0 && history.index < history.locations.length - 1,
     back: () => go(-1),

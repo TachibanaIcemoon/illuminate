@@ -1,3 +1,5 @@
+import {TaskTrigger} from "../desk/DeskPanel";
+import type {ResearchDesk} from "../desk/engine";
 import { UpdateButton } from "./SoftwareUpdate";
 import type { UpdateStatus } from "../../shared/softwareUpdate";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
@@ -21,6 +23,11 @@ import { Icon } from "./Icon";
 import { WORKSPACE_TITLES, type WorkspaceID } from "./libraryState";
 
 export interface SidebarProps {
+  docked?:boolean;
+  visible?:boolean;
+  onClose?():void;
+  onDismiss?():void;
+  desk?:ResearchDesk;
   updateState?:UpdateStatus;
   onOpenUpdates?():void;
   workspace: WorkspaceID;
@@ -59,6 +66,8 @@ export interface SidebarProps {
 }
 
 export function Sidebar({
+  docked, visible=true, onClose, onDismiss,
+  desk,
   updateState,onOpenUpdates,
   workspace,
   compact,
@@ -90,13 +99,9 @@ export function Sidebar({
   onSelectConversation,
   onEditConversation,
 }: SidebarProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const [inlineOpen, setInlineOpen] = useState(false);
-  const [popupOpen, setPopupOpen] = useState(false);
-  const toolboxOpen = compact ? popupOpen : inlineOpen;
-  useEffect(() => { setPopupOpen(false); }, [compact]);
+  const [launch, setLaunch] = useState<"keys" | "pointer" | null>(null);
+  useEffect(() => {if(!visible)setLaunch(null)},[visible]);
   const blindReview = useSyncExternalStore(
     subscribeBlindReviewState,
     getBlindReviewState,
@@ -141,37 +146,16 @@ export function Sidebar({
         ? displayText(activeFolder.name)
         : WORKSPACE_TITLES[workspace];
 
-  function dismissPopup() {
-    if (panel.current?.matches(":popover-open")) panel.current.hidePopover();
-  }
-
-  function toggleInline() {
-    if (!inlineOpen && scrollRef.current) scrollRef.current.scrollTop = 0;
-    setInlineOpen(value => !value);
-  }
-
   function handleNavigationKeys(event: KeyboardEvent<HTMLElement>) {
     const target = event.target;
     if (!(target instanceof HTMLButtonElement) || event.altKey || event.metaKey || event.ctrlKey) return;
-    const inTools = panel.current?.contains(target);
-    const onTrigger = target === trigger.current;
-    if ((event.key === "Escape" || (event.key === "ArrowLeft" && onTrigger)) && toolboxOpen) {
+    if (target === trigger.current && (event.key === "ArrowRight" || event.key === "ArrowDown")) {
       event.preventDefault();
-      if (compact) dismissPopup();
-      else setInlineOpen(false);
-      trigger.current?.focus();
-      return;
-    }
-    if (onTrigger && (event.key === "ArrowRight" || event.key === "ArrowDown")) {
-      event.preventDefault();
-      if (!toolboxOpen) target.click();
-      requestAnimationFrame(() => panel.current?.querySelector<HTMLButtonElement>("[data-tool]")?.focus());
+      setLaunch("keys");
       return;
     }
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      const group = target.closest(".sidebar-level2-group");
-      const toggle = group?.querySelector<HTMLButtonElement>("[data-skill-toggle]") ??
-        target.closest(".sidebar-category")?.querySelector<HTMLButtonElement>("[data-category-toggle]");
+      const toggle = target.closest(".sidebar-category")?.querySelector<HTMLButtonElement>("[data-category-toggle]");
       const expand = event.key === "ArrowRight";
       if (toggle && toggle.getAttribute("aria-expanded") !== String(expand)) {
         event.preventDefault();
@@ -181,7 +165,7 @@ export function Sidebar({
       return;
     }
     if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-    const list = compact && inTools ? panel.current! : event.currentTarget;
+    const list = event.currentTarget;
     const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>("button:enabled"))
       .filter(item => !item.closest("[inert]") && item.getClientRects().length);
     const i = buttons.indexOf(target);
@@ -193,93 +177,98 @@ export function Sidebar({
   }
 
   return (
-    <aside
-      className="sidebar glass-surface"
-      id="main-navigation"
-      aria-label="主导航"
-    >
-      <div
-        className="brand-lockup"
-        title={workspaceTitle}
+    <>
+      <aside
+        className="sidebar glass-surface"
+        id="main-navigation"
+        data-edge-panel={docked?"navigation":undefined}
+        inert={!visible}
+        aria-label="主导航"
       >
-        <BrandMark
-          variant={!compact && workspace === "research" ? "lockup" : "icon"}
-          size={compact ? 24 : 34}
-        />
-        {!compact && workspace !== "research" && (
-          <strong className="workspace-title">{workspaceTitle}</strong>
-        )}
-      </div>
-
-      <div className="sidebar-new-conversation">
-        <button
-          type="button"
-          className="button primary-button"
-          aria-label="新对话"
-          title="新对话"
-          disabled={!projectsReady}
-          onClick={() => onNewConversation()}
+        <div
+          className="brand-lockup"
+          title={workspaceTitle}
         >
-          <Icon name="compose" size={17} />
-          <span className="nav-label">新对话</span>
+          <BrandMark
+            variant={!compact && workspace === "research" ? "lockup" : "icon"}
+            size={compact ? 24 : 34}
+          />
+          {!compact && workspace !== "research" && (
+            <strong className="workspace-title">{workspaceTitle}</strong>
+          )}
+          {docked&&<button type="button" className="icon-button edge-close" aria-label="关闭主导航" onClick={onClose}>
+            <Icon name="close" size={15}/>
+          </button>}
+        </div>
 
-        </button>
-      </div>
-      {isPreview && <div className="preview-badge">浏览器预览</div>}
+        <div className="sidebar-new-conversation">
+          <button
+            type="button"
+            className="button primary-button"
+            aria-label="新对话"
+            title="新对话"
+            disabled={!projectsReady}
+            onClick={() => onNewConversation()}
+          >
+            <Icon name="compose" size={17} />
+            <span className="nav-label">新对话</span>
 
-      <nav className="sidebar-navigation" onKeyDown={handleNavigationKeys} aria-label="侧栏">
-        <div className="sidebar-find">
-          <button type="button" className="sidebar-nav-item" aria-label="搜索对话和工具"
-            title="搜索对话和工具" onClick={onQuickFind}>
-            <Icon name="search" size={17} />
-            <span className="nav-label">搜索</span>
-
-          </button>
-          <button type="button" ref={trigger} className="sidebar-nav-item toolbox-trigger"
-            aria-label={toolboxOpen ? "收起工具箱" : "打开工具箱"} title={compact ? "工具箱" : undefined}
-            aria-expanded={toolboxOpen} aria-controls="sidebar-tools"
-            popoverTarget={compact ? "sidebar-tools" : undefined}
-            onClick={compact ? undefined : toggleInline}>
-            <Icon name="grid" size={17} />
-            <span className="nav-label">工具箱</span>
-            <Icon name="chevron" size={13} className="nav-label sidebar-chevron" />
           </button>
         </div>
-        <div className="sidebar-scroll" ref={scrollRef} data-toolbox-open={inlineOpen}>
-          <div key={compact ? "popup" : "inline"} ref={panel} id="sidebar-tools"
-            className="sidebar-tools" role="group" aria-label="工具箱"
-            popover={compact ? "auto" : undefined} data-open={toolboxOpen}
-            onToggle={event => { if (compact) setPopupOpen(event.currentTarget.matches(":popover-open")); }}
-            inert={!compact && !inlineOpen} aria-hidden={!compact && !inlineOpen ? true : undefined}>
-            <SidebarToolbox workspace={workspace} folders={folders} activeFolderID={activeFolderID}
-              activeSkillSubpages={activeSkillSubpages} activeLiteratureTab={activeLiteratureTab}
-              onTool={onTool} onPick={dismissPopup} displayText={displayText} onNavigate={onNavigate}
-              onSelectLiteratureTab={onSelectLiteratureTab} onSelectSkillRoute={onSelectSkillRoute}
-              onCreateFolder={onCreateFolder} onEditFolder={onEditFolder} />
+        {isPreview && <div className="preview-badge">浏览器预览</div>}
+
+        <nav className="sidebar-navigation" onKeyDown={handleNavigationKeys} aria-label="侧栏">
+          <div className="sidebar-find">
+            <button type="button" className="sidebar-nav-item" aria-label="搜索对话和工具"
+              title="搜索对话、文献、项目和工具" onClick={onQuickFind}>
+              <Icon name="search" size={17} />
+              <span className="nav-label">搜索</span>
+
+            </button>
+            {desk&&<TaskTrigger desk={desk} project={effectiveSelectedProjectID}/>}
+            <button type="button" ref={trigger} className="sidebar-nav-item toolbox-trigger"
+              aria-label={launch ? "收起工具箱" : "打开工具箱"} title={compact ? "工具箱" : undefined}
+              aria-haspopup="dialog" aria-expanded={!!launch} aria-controls="sidebar-tools"
+              onClick={()=>setLaunch(value=>value?null:"pointer")}>
+              <Icon name="grid" size={17} />
+              <span className="nav-label">工具箱</span>
+            </button>
           </div>
-          <SidebarLibrary projects={activeProjects} histories={histories} workspace={workspace} compact={compact}
-            displayText={displayText} displayPath={displayPath} projectOverview={projectOverview}
-            selectedProjectID={effectiveSelectedProjectID} selectedConversationID={selectedConversationID}
-            busyConversationID={busyConversationID} projectsReady={projectsReady} onNewConversation={onNewConversation}
-            onExpandCompact={onExpandCompact} onEditProject={onEditProject} onCreateProject={onCreateProject}
-            onSelectProject={onSelectProject} onNavigate={onNavigate} onSelectConversation={onSelectConversation}
-            onEditConversation={onEditConversation}/>
-        </div>
-      </nav>
-      <div className="sidebar-footer">
-        <button
-          type="button"
-          className="sidebar-nav-item"
-          onClick={onOpenSettings}
-          title="设置"
-          aria-label="设置"
-        >
-          <Icon name="settings" />
-          <span className="nav-label">设置</span>
+          <div className="sidebar-scroll">
+            <SidebarLibrary projects={activeProjects} histories={histories} workspace={workspace} compact={compact}
+              displayText={displayText} displayPath={displayPath} projectOverview={projectOverview}
+              selectedProjectID={effectiveSelectedProjectID} selectedConversationID={selectedConversationID}
+              busyConversationID={busyConversationID} projectsReady={projectsReady} onNewConversation={onNewConversation}
+              onExpandCompact={onExpandCompact} onEditProject={onEditProject} onCreateProject={onCreateProject}
+              onSelectProject={onSelectProject} onNavigate={onNavigate} onSelectConversation={onSelectConversation}
+              onEditConversation={onEditConversation}/>
+          </div>
+        </nav>
+        <div className="sidebar-footer">
+          <button
+            type="button"
+            className="sidebar-nav-item"
+            onClick={onOpenSettings}
+            title="设置"
+            aria-label="设置"
+          >
+            <Icon name="settings" />
+            <span className="nav-label">设置</span>
 
-        </button>
-        {onOpenUpdates && <UpdateButton state={updateState} open={onOpenUpdates} compact={compact}/>}
-      </div>
-    </aside>
+          </button>
+          {onOpenUpdates && <UpdateButton state={updateState} open={onOpenUpdates} compact={compact}/>}
+        </div>
+      </aside>
+    <SidebarToolbox
+      workspace={workspace} selectedProjectID={effectiveSelectedProjectID}
+      folders={folders} activeFolderID={activeFolderID}
+      activeSkillSubpages={activeSkillSubpages} activeLiteratureTab={activeLiteratureTab}
+      onTool={onTool} onPick={()=>{setLaunch(null);onDismiss?.()}}
+      open={visible&&launch!==null} keyboard={launch==="keys"} close={()=>setLaunch(null)}
+      displayText={displayText} onNavigate={onNavigate}
+      onSelectLiteratureTab={onSelectLiteratureTab} onSelectSkillRoute={onSelectSkillRoute}
+      onCreateFolder={onCreateFolder} onEditFolder={onEditFolder}
+    />
+    </>
   );
 }

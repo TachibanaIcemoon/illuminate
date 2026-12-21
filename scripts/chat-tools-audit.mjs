@@ -41,9 +41,7 @@ export async function auditFixtures({run,mock,directory,dialog}) {
     "literature:search": {records,sourcesUsed:["crossref"]},
     "literature:verify-dois": {found:records,lookupFailed:[],notFound:[]},
     "literature:snippets": {items:[{paper:records[0],text:"QA probe",source:"abstract"}]},
-    "literature:metrics": {configured:true,rows:[{journal:"QA",status:"not_found"}]},
     "literature:citations": {references:[records[1]],citations:[]},
-    "literature:enqueue-download": [{...records[0],taskId:"qa",status:"queued",supplements:[]}],
     "literature:open-in-preview": {paperId:paper.id,record:records[0]},
     "citation:search": papers,
     "research:search": records,
@@ -72,11 +70,11 @@ export async function audit(env) {
     read_paper:"提取已导入的 Probe analysis 这篇论文的正文",read_knowledge:"读取本地知识网络",
     citation_search:"在知识网络里匹配 QA probe",citation_expand:"展开 "+doi+" 的引文网络",
     citation_compare:"比较 "+doi+" 与 10.9999/qaprobe1 的引用路径",read_citation_network:"读出上次保存的引文网络",
-    search_literature:"用公开学术索引查询 QA probe",paper_search_query:"用多源文献服务查询 QA probe 并核验 DOI",
+    search_literature:"用公开学术索引查询 QA probe",paper_search_query:"用联网文献服务查询 QA probe 并核验 DOI",
     paper_verify_doi:"核验 DOI "+doi,paper_search_snippets:"寻找 probe 对应的正文片段",
-    paper_journal_metrics:"查询 QA 期刊的分区",paper_citations:"列出 "+doi+" 的参考文献",
-    paper_download:"下载 DOI "+doi+" 的全文",paper_open_in_preview:"请在阅读器里打开 QA probe 0",
-    analyze_data:"统计 series 的数据表",analyze_spectrum:"对拉曼光谱做寻峰",spectrum_interpretation:"解读拉曼谱图",
+    paper_citations:"列出 "+doi+" 的参考文献",
+    paper_open_in_preview:"请在阅读器里打开 QA probe 0",
+    calculate_math:"使用计算器验证三次函数在一点五处的切线斜率",analyze_data:"统计 series 的数据表",analyze_spectrum:"对拉曼光谱做寻峰",spectrum_interpretation:"解读拉曼谱图",
     analyze_molecule:"统计分子轨迹 RMSD",analyze_volume:"分析电子密度网格沿 Z 轴的平面平均",
     reactio_draw:"新建一份甲醇的二维图稿",reactio_import:"导入 drawing.cdxml 图稿",
     modeling_tool:"检查三维建模能力",list_models:"列出已有三维模型",
@@ -107,7 +105,19 @@ export async function audit(env) {
       call = undefined;
       return JSON.stringify(request);
     }
-    receipt = history.at(-1).content;
+    const result = history.at(-1).content;
+    if(result.startsWith("工具 read_paper 返回实际结果") && result.includes("ref=")){
+      const ref=/ref=([a-zA-Z0-9-]+)/.exec(result)[1];
+      return JSON.stringify({action:"tool",tool:"read_tool_result",arguments:{ref,query:"PROBE"}});
+    }
+    if(result.startsWith("工具 read_tool_result ") && history.at(-3)?.content.startsWith("工具 read_paper ")){
+      assert.match(result,/^工具 read_tool_result 返回实际结果/);
+      assert.match(result,/PROBE/);
+      passed.add("read_tool_result");
+      receipt=history.at(-3).content;
+      return "QA 已复查论文回执";
+    }
+    receipt = result;
     return "QA 已收到回执";
   });
   const test = async (tool,args={},question="核对资料",assertion,expected=tool) => {
@@ -194,9 +204,7 @@ export async function audit(env) {
   await test("paper_search_query",{query:"QA probe"});
   await test("paper_verify_doi",{dois:[doi]});
   await test("paper_search_snippets",{query:"probe"});
-  await test("paper_journal_metrics",{journals:["QA"]});
   await test("paper_citations",{doi});
-  await test("paper_download",{items:[{doi}]},"下载这篇论文",/queued/);
   for (const path of ["series.csv","Raman.csv","molecule.xyz","density.cube","drawing.cdxml"]) await test("analyze_project_file",{path},"分析 "+path);
   const assets = await test("list_project_assets");
   const rows=Array.isArray(assets)?assets:assets.entries ?? assets.firstValues ?? [];
@@ -207,6 +215,7 @@ export async function audit(env) {
   await test("inspect_asset",{namespace:"notes",id:key("notes")},"查看笔记",/QA saved/);
   await test("inspect_asset",{namespace:"citation-network",id:graph.network?.id},"查看引用网络");
   await test("analyze_data",{id:key("analysis"),mode:"statistics",x:0,ys:[1]});
+  await test("calculate_math",{action:"slope",expressions:["x^3 - 3*x"],at:1.5},"用计算器求三次函数切线斜率",/3\.75/);
   await test("analyze_spectrum",{id:key("spectroscopy"),spectrumIndex:0});
   await test("spectrum_interpretation",{id:key("spectroscopy"),spectrumIndex:0});
   await test("analyze_molecule",{id:key("molecules"),mode:"trajectory"});
@@ -251,7 +260,10 @@ export async function audit(env) {
   await test("paper_open_in_preview",{recordId},"打开论文");
   const missing=[...catalog].filter(tool=>!passed.has(tool));
   console.log("CHAT TOOL AUDIT",passed.size,"passed",catalog.size,"advertised",missing,"missing",failures,"failed");
-  assert(catalog.size>=61);
+  assert(catalog.has("calculate_math")&&catalog.size>=61);
+  for(const tool of ["search_literature","paper_search_query","paper_verify_doi","paper_citations","paper_search_snippets","paper_open_in_preview"])
+    assert(catalog.has(tool)&&passed.has(tool),tool);
+  for(const removed of ["paper_download","paper_journal_metrics"])assert(!catalog.has(removed),removed);
   assert.deepEqual(missing,[]);
   assert.deepEqual([...passed].filter(tool=>!catalog.has(tool)),[]);
   assert.deepEqual(failures,[]);

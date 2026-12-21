@@ -319,7 +319,7 @@
   .research-activity-heading { grid-template-columns: minmax(0, 1fr); gap: 7px; }
 }
 
-@container research-activity (max-width: 780px) {
+@container research-activity (max-width: 1000px) {
   .research-activity-layout { grid-template-columns: minmax(0, 1fr); }
   .research-activity-history, .research-skill-tag:has(select) code { display: none; }
   .research-history-switch { display: block; }

@@ -30,6 +30,7 @@ const channels = {
   citationSearch: "citation:search",
   citationExpand: "citation:expand",
   researchGithubReadme: "research:github-readme",
+  sideWindow:"app:prepare-assistant-window",
   appVersion: "app:version",
   appView: "app:view-action",
   updateStatus: "update:status",
@@ -37,6 +38,8 @@ const channels = {
   updateChanged: "update:changed",
   appShowMenu: "app:show-menu",
   atomicPerform: "atomic:perform",
+  calculatorCompute: "calculator:compute",
+  calculatorCancel: "calculator:cancel",
   atomicCapabilities: "atomic:capabilities",
   atomicCancel: "atomic:cancel",
   wavefunctionStatus: "wavefunction:status",
@@ -47,61 +50,28 @@ const channels = {
 } as const;
 
 const literatureChannelMap = {
+  deepLookup:"literature:deep-lookup",
+  webPreferences: "literature:web-preferences",
+  setWebEngine: "literature:set-web-engine",
+  openArticle: "literature:open-article",
+  cancelSearch: "literature:cancel-search",
   campusStatus: "literature:campus-status",
   campusLogin: "literature:campus-login",
   campusLogout: "literature:campus-logout",
-  saveCampusAccount: "literature:save-campus-account",
-  enableCampusAccount: "literature:enable-campus-account",
-  bindFudanUIS: "literature:bind-fudan-uis",
   forgetCampusAccount: "literature:forget-campus-account",
-  signInCampusAccount: "literature:sign-in-campus-account",
-  pickCampusLoginPage: "literature:pick-campus-login-page",
   revealTaskFile: "literature:reveal-task-file",
-  environment: "literature:environment",
-  saveAdapterSettings: "literature:save-adapter-settings",
-  pickDownloadDirectory: "literature:pick-download-directory",
-  pickCliExecutable: "literature:pick-cli-executable",
-  setConfigKey: "literature:set-config-key",
-  unsetConfigKey: "literature:unset-config-key",
-  testConfigKey: "literature:test-config-key",
-  checkUpdates: "literature:check-updates",
-  installOrUpdateCli: "literature:install-or-update-cli",
-  installSchoolExtension: "literature:install-school-extension",
-  configureSchool: "literature:configure-school",
-  listCarsiSchools: "literature:list-carsi-schools",
-  testSchoolLogin: "literature:test-school-login",
-  openExternalSettings: "literature:open-external-settings",
-  failuresReport: "literature:failures-report",
   listRecords: "literature:list-records",
   searchHistory: "literature:search-history",
   clearSearchHistory: "literature:clear-search-history",
   search: "literature:search",
   verifyDois: "literature:verify-dois",
   snippets: "literature:snippets",
-  metrics: "literature:metrics",
   citations: "literature:citations",
-  enqueueDownload: "literature:enqueue-download",
-  cancelDownload: "literature:cancel-download",
-  retryDownload: "literature:retry-download",
   listDownloads: "literature:list-downloads",
-  onDownloadEvent: "literature:download-event",
-  discoverOaSupplements: "literature:discover-oa-supplements",
-  downloadOaSupplement: "literature:download-oa-supplement",
   attachSupplements: "literature:attach-supplements",
   revealFile: "literature:reveal-file",
   openInPreview: "literature:open-in-preview",
-  zoteroStatus: "literature:zotero-status",
-  zoteroOpen: "literature:zotero-open",
-  zoteroAllow: "literature:zotero-allow",
-  zoteroCollectionsAndTags: "literature:zotero-collections-tags",
-  zoteroItems: "literature:zotero-items",
-  zoteroItemDetail: "literature:zotero-item-detail",
-  zoteroDuplicates: "literature:zotero-duplicates",
-  zoteroExport: "literature:zotero-export",
-  zoteroPreviewSave: "literature:zotero-preview-save",
-  zoteroCommitSave: "literature:zotero-commit-save",
-  zoteroPreviewEdit: "literature:zotero-preview-edit",
-  zoteroCommitEdit: "literature:zotero-commit-edit",
+
 } as const satisfies typeof literatureChannels;
 
 const unifiedSkillsChannelMap = {
@@ -147,65 +117,42 @@ const api: IlluminateAPI = {
       ipcRenderer.invoke(unifiedSkillsChannelMap.migrateLegacyProjectData, projectId),
   },
   literature: {
-    environment: (options) => ipcRenderer.invoke(literatureChannelMap.environment, options),
+    deepLookup:request=>ipcRenderer.invoke(literatureChannelMap.deepLookup,request),
+    webPreferences:()=>ipcRenderer.invoke(literatureChannelMap.webPreferences),
+    setWebEngine:engine=>ipcRenderer.invoke(literatureChannelMap.setWebEngine,engine),
+    openArticle:(target,direct)=>ipcRenderer.invoke(literatureChannelMap.openArticle,target,direct),
+    cancelSearch:id=>ipcRenderer.invoke(literatureChannelMap.cancelSearch,id),
     campusStatus: () => ipcRenderer.invoke(literatureChannelMap.campusStatus),
     campusLogin: (profile, doi) => ipcRenderer.invoke(literatureChannelMap.campusLogin, profile, doi),
     campusLogout: () => ipcRenderer.invoke(literatureChannelMap.campusLogout),
-    saveCampusAccount: (input) => ipcRenderer.invoke(literatureChannelMap.saveCampusAccount, input),
-    enableCampusAccount: (enabled) => ipcRenderer.invoke(literatureChannelMap.enableCampusAccount, enabled),
-    bindFudanUIS: () => ipcRenderer.invoke(literatureChannelMap.bindFudanUIS),
     forgetCampusAccount: () => ipcRenderer.invoke(literatureChannelMap.forgetCampusAccount),
-    signInCampusAccount: () => ipcRenderer.invoke(literatureChannelMap.signInCampusAccount),
-    pickCampusLoginPage: portal => ipcRenderer.invoke(literatureChannelMap.pickCampusLoginPage, portal),
     revealTaskFile: id => ipcRenderer.invoke(literatureChannelMap.revealTaskFile,id),
-    saveAdapterSettings: (patch) => ipcRenderer.invoke(literatureChannelMap.saveAdapterSettings, patch),
-    pickDownloadDirectory: () => ipcRenderer.invoke(literatureChannelMap.pickDownloadDirectory),
-    pickCliExecutable: () => ipcRenderer.invoke(literatureChannelMap.pickCliExecutable),
-    setConfigKey: (key, value) => ipcRenderer.invoke(literatureChannelMap.setConfigKey, key, value),
-    unsetConfigKey: (key) => ipcRenderer.invoke(literatureChannelMap.unsetConfigKey, key),
-    testConfigKey: (key) => ipcRenderer.invoke(literatureChannelMap.testConfigKey, key),
-    checkUpdates: () => ipcRenderer.invoke(literatureChannelMap.checkUpdates),
-    installOrUpdateCli: (action) => ipcRenderer.invoke(literatureChannelMap.installOrUpdateCli, action),
-    installSchoolExtension: (options) => ipcRenderer.invoke(literatureChannelMap.installSchoolExtension, options),
-    configureSchool: (request) => ipcRenderer.invoke(literatureChannelMap.configureSchool, request),
-    listCarsiSchools: (keyword) => ipcRenderer.invoke(literatureChannelMap.listCarsiSchools, keyword),
-    testSchoolLogin: (doi) => ipcRenderer.invoke(literatureChannelMap.testSchoolLogin, doi),
-    openExternalSettings: (page) => ipcRenderer.invoke(literatureChannelMap.openExternalSettings, page),
-    failuresReport: () => ipcRenderer.invoke(literatureChannelMap.failuresReport),
     listRecords: () => ipcRenderer.invoke(literatureChannelMap.listRecords),
     searchHistory: () => ipcRenderer.invoke(literatureChannelMap.searchHistory),
     clearSearchHistory: () => ipcRenderer.invoke(literatureChannelMap.clearSearchHistory),
     search: (request) => ipcRenderer.invoke(literatureChannelMap.search, request),
     verifyDois: (dois) => ipcRenderer.invoke(literatureChannelMap.verifyDois, dois),
     snippets: (request) => ipcRenderer.invoke(literatureChannelMap.snippets, request),
-    metrics: (request) => ipcRenderer.invoke(literatureChannelMap.metrics, request),
     citations: (request) => ipcRenderer.invoke(literatureChannelMap.citations, request),
-    enqueueDownload: (request) => ipcRenderer.invoke(literatureChannelMap.enqueueDownload, request),
-    cancelDownload: (taskId) => ipcRenderer.invoke(literatureChannelMap.cancelDownload, taskId),
-    retryDownload: (taskId, useEntitledAccess) => ipcRenderer.invoke(literatureChannelMap.retryDownload, taskId, useEntitledAccess),
     listDownloads: () => ipcRenderer.invoke(literatureChannelMap.listDownloads),
-    onDownloadEvent: (listener) => {
-      const callback = (_event: Electron.IpcRendererEvent, detail: Parameters<typeof listener>[0]) => listener(detail);
-      ipcRenderer.on(literatureChannelMap.onDownloadEvent, callback);
-      return () => ipcRenderer.removeListener(literatureChannelMap.onDownloadEvent, callback);
-    },
-    discoverOaSupplements: (recordId) => ipcRenderer.invoke(literatureChannelMap.discoverOaSupplements, recordId),
-    downloadOaSupplement: (request) => ipcRenderer.invoke(literatureChannelMap.downloadOaSupplement, request),
     attachSupplements: (request) => ipcRenderer.invoke(literatureChannelMap.attachSupplements, request),
     revealFile: (filePath) => ipcRenderer.invoke(literatureChannelMap.revealFile, filePath),
     openInPreview: (request) => ipcRenderer.invoke(literatureChannelMap.openInPreview, request),
-    zoteroStatus: () => ipcRenderer.invoke(literatureChannelMap.zoteroStatus),
-    zoteroOpen: () => ipcRenderer.invoke(literatureChannelMap.zoteroOpen),
-    zoteroAllow: () => ipcRenderer.invoke(literatureChannelMap.zoteroAllow),
-    zoteroCollectionsAndTags: () => ipcRenderer.invoke(literatureChannelMap.zoteroCollectionsAndTags),
-    zoteroItems: (options) => ipcRenderer.invoke(literatureChannelMap.zoteroItems, options),
-    zoteroItemDetail: (item) => ipcRenderer.invoke(literatureChannelMap.zoteroItemDetail, item),
-    zoteroDuplicates: (collection) => ipcRenderer.invoke(literatureChannelMap.zoteroDuplicates, collection),
-    zoteroExport: (request) => ipcRenderer.invoke(literatureChannelMap.zoteroExport, request),
-    zoteroPreviewSave: (request) => ipcRenderer.invoke(literatureChannelMap.zoteroPreviewSave, request),
-    zoteroCommitSave: (approvalToken) => ipcRenderer.invoke(literatureChannelMap.zoteroCommitSave, approvalToken),
-    zoteroPreviewEdit: (request) => ipcRenderer.invoke(literatureChannelMap.zoteroPreviewEdit, request),
-    zoteroCommitEdit: (approvalToken) => ipcRenderer.invoke(literatureChannelMap.zoteroCommitEdit, approvalToken),
+
+  },
+  extensions:{
+    list:project=>ipcRenderer.invoke("extensions:list",project),
+    add:(project,example,args)=>ipcRenderer.invoke("extensions:add",project,example,args),
+    manage:(project,id,action)=>ipcRenderer.invoke("extensions:manage",project,id,action),
+    enable:(project,id,key,enabled)=>ipcRenderer.invoke("extensions:enable",project,id,key,enabled),
+    execute:request=>ipcRenderer.invoke("extensions:execute",request),
+    cancel:(project,id)=>ipcRenderer.invoke("extensions:cancel",project,id),
+    saveExample:()=>ipcRenderer.invoke("extensions:save-example"),
+    onChange:listener=>{
+      const receive=(_event:Electron.IpcRendererEvent,project:string)=>listener(project);
+      ipcRenderer.on("extensions:changed",receive);
+      return ()=>ipcRenderer.removeListener("extensions:changed",receive);
+    },
   },
   terminal: {
     profiles: () => ipcRenderer.invoke("terminal:profiles"),
@@ -237,8 +184,8 @@ const api: IlluminateAPI = {
   hplc: {
     list: () => ipcRenderer.invoke("hplc:list"),
     get: (id) => ipcRenderer.invoke("hplc:get", id),
-    pick: (mode) => ipcRenderer.invoke("hplc:pick", mode),
-    drop: (files) => ipcRenderer.invoke("hplc:drop", files),
+    pick: (mode, projectID) => ipcRenderer.invoke("hplc:pick", mode, projectID),
+    drop: (files, projectID) => ipcRenderer.invoke("hplc:drop", files, projectID),
     onProgress: (listener) => {
       const callback = (_event: Electron.IpcRendererEvent, progress: Parameters<typeof listener>[0]) => listener(progress);
       ipcRenderer.on("hplc:progress", callback);
@@ -279,11 +226,17 @@ const api: IlluminateAPI = {
     searchLocal: (projectID, request) => ipcRenderer.invoke("project-files:search-local", projectID, request),
     readLocalChunk: (projectID, path, offset, revision) => ipcRenderer.invoke("project-files:read-local-chunk", projectID, path, offset, revision),
     prepareLocalChange: (projectID, change) => ipcRenderer.invoke("project-files:prepare-change", projectID, change),
+    recentTextEdits: projectID => ipcRenderer.invoke("project-files:recent-text-edits",projectID),
+    undoTextEdit: (projectID,id) => ipcRenderer.invoke("project-files:undo-text-edit",projectID,id),
     resolveLocalChange: (projectID, ticket, apply) => ipcRenderer.invoke("project-files:resolve-change", projectID, ticket, apply),
   },
   ocr: {
     recognize: (request) => ipcRenderer.invoke("ocr:recognize", request),
     cancel: (jobID) => ipcRenderer.invoke("ocr:cancel", jobID),
+  },
+  calculator: {
+    compute: (request) => ipcRenderer.invoke(channels.calculatorCompute, request),
+    cancel: (jobID) => ipcRenderer.invoke(channels.calculatorCancel, jobID),
   },
   atomic: {
     perform: (request) => ipcRenderer.invoke(channels.atomicPerform, request),
@@ -325,7 +278,7 @@ const api: IlluminateAPI = {
     save: (preferences) => ipcRenderer.invoke(channels.settingsSave, preferences),
   },
   ai: {
-    generate: async (system, messages, maxTokens, onProgress, responseFormat) => {
+    generate: async (system, messages, maxTokens, onProgress, responseFormat, scope, onUsage) => {
       const requestID = crypto.randomUUID();
       const listener = (_event: Electron.IpcRendererEvent, id: string, progress: AIProgress) => {
         if (id === requestID && progress && (progress.type === "text" || progress.type === "reasoning") && typeof progress.delta === "string")
@@ -333,15 +286,18 @@ const api: IlluminateAPI = {
       };
       if (onProgress) ipcRenderer.on(channels.aiProgress, listener);
       try {
-        return await ipcRenderer.invoke(channels.aiGenerate, system, messages, maxTokens, onProgress ? requestID : undefined, responseFormat);
+        const result=await ipcRenderer.invoke(channels.aiGenerate,system,messages,maxTokens,onProgress?requestID:undefined,responseFormat,scope,!!onUsage);
+        if(typeof result==="string")return result;
+        if(result.usage)onUsage?.(result.usage);
+        return result.text;
       } finally {
         if (onProgress) ipcRenderer.removeListener(channels.aiProgress, listener);
       }
     },
-    cancel: () => ipcRenderer.invoke(channels.aiCancel),
+    cancel: scope => ipcRenderer.invoke(channels.aiCancel,scope),
   },
   research: {
-    search: (topic) => ipcRenderer.invoke(channels.researchSearch, topic),
+    search: (topic,n,id) => ipcRenderer.invoke(channels.researchSearch,topic,n,id),
     githubReadme: (url) => ipcRenderer.invoke(channels.researchGithubReadme, url),
   },
   citations: {
@@ -350,6 +306,7 @@ const api: IlluminateAPI = {
   },
   app: {
     platform: process.platform,
+    prepareAssistantWindow:()=>ipcRenderer.invoke(channels.sideWindow),
     version: () => ipcRenderer.invoke(channels.appVersion),
     view: action=>ipcRenderer.invoke(channels.appView,action),
     updateStatus: () => ipcRenderer.invoke(channels.updateStatus),

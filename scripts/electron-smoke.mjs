@@ -589,8 +589,24 @@ function withTimeout(promise, milliseconds, message) {
   ]);
 }
 
+async function openPaperAssistant(window) {
+  await runRenderer(window, `
+    document.querySelector('.workspace-assistant-toggle[aria-expanded="false"]')?.click();
+    return true;
+  `);
+  await waitForRenderer(window, "paper assistant selector", `Boolean(
+    window.__illuminateSmoke.exact(".workspace-ai-dock-mode-switch button", "论文导读与笔记"))`);
+  await runRenderer(window,`
+    window.__illuminateSmoke.exact(".workspace-ai-dock-mode-switch button", "论文导读与笔记").click();
+    return true;
+  `);
+  await waitForRenderer(window,"paper assistant tabs",`
+    Boolean(document.querySelector('.workspace-ai-dock-paper-slot [role="tab"][data-tab="notes"]'))`);
+}
+
 async function exerciseFirstLaunch(window) {
   await runRenderer(window, `
+    document.querySelector('[data-edge-trigger="shelf"][aria-expanded="false"]')?.click();
     const button = document.querySelector('button[title^="导入 PDF"]');
     if (!button) throw new Error("Import button missing.");
     button.click();
@@ -636,13 +652,7 @@ async function exerciseFirstLaunch(window) {
     document.querySelector('button[aria-pressed="true"]') && document.querySelector('button[title="取消收藏"]')
   `);
 
-  await runRenderer(window, `
-    if (!document.querySelector('[role="tab"][data-tab="notes"]')) {
-      [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("论文导读与笔记"))?.click();
-    }
-    return true;
-  `);
-  await waitForRenderer(window, "paper assistant tabs", `Boolean(document.querySelector('[role="tab"][data-tab="notes"]'))`);
+  await openPaperAssistant(window);
   await runRenderer(window, `
     document.querySelector('[role="tab"][data-tab="notes"]')?.click();
     return true;
@@ -709,6 +719,7 @@ async function exerciseFirstLaunch(window) {
   await waitForRenderer(window, "closed verified settings", `!document.querySelector('dialog[aria-labelledby="settings-title"]')`);
   await assertRendererVisible(window, "main window after saved settings verification");
 
+  await openPaperAssistant(window);
   await runRenderer(window, `
     document.querySelector('[role="tab"][data-tab="overview"]')?.click();
     return true;
@@ -770,6 +781,7 @@ async function exerciseFirstLaunch(window) {
 
 async function openSettings(window, label) {
   await runRenderer(window, `
+    document.querySelector('[data-edge-trigger="navigation"][aria-expanded="false"]')?.click();
     const settings = document.querySelector('button[title^="设置"]');
     if (!settings) throw new Error("Settings button missing.");
     settings.click();
@@ -817,13 +829,7 @@ async function verifyRestart(window) {
   await waitForRenderer(window, "restored favorite and bookmark", `
     document.querySelector('button[title="取消收藏"]') && document.querySelector('button[aria-pressed="true"]')
   `);
-  await runRenderer(window, `
-    if (!document.querySelector('[role="tab"][data-tab="notes"]')) {
-      [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("论文导读与笔记"))?.click();
-    }
-    return true;
-  `);
-  await waitForRenderer(window, "paper assistant tabs on restart", `Boolean(document.querySelector('[role="tab"][data-tab="notes"]'))`);
+  await openPaperAssistant(window);
   await runRenderer(window, `document.querySelector('[role="tab"][data-tab="notes"]')?.click(); return true;`);
   await waitForRenderer(window, "restored notes", `document.querySelector("#paper-notes")?.value.includes("SMOKE_NOTES_OK")`);
   await runRenderer(window, `document.querySelector('[role="tab"][data-tab="overview"]')?.click(); return true;`);

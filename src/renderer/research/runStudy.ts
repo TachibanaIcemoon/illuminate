@@ -5,7 +5,7 @@ import { askModel } from "./agentReply";
 import { hmfVersion, matchesHmfPilot, pilotSteps, pilotRecipe, pilotConditions, pilotReadout } from "./hmfPilot";
 import { targetIn } from "./studyOptimization";
 import { reviewBatch, starterSteps } from "./studyDesign";
-import { createBrief, recipeSchema, type ScreeningRecipe } from "./screening";
+import { amendAmounts, createBrief, formulationGuide, recipeSchema, type ScreeningRecipe } from "./screening";
 import type { StudyRecord, StudyRequest } from "./studyRoute";
 import { findStudySources, type StudyAPI, type StudyProgress } from "./studySearch";
 
@@ -26,14 +26,14 @@ const line = z.string().trim().min(1).max(480);
 const synthesis = z.object({
   recipe: recipeSchema.optional().catch(undefined),
   summary: line,
-  steps: z.array(line).max(8),
-  pending: z.array(line).max(5),
-  findings: z.array(z.object({ source: z.number().int().positive(), text: line })).max(12).default([]),
+  steps: z.array(line).max(8).default([]),
+  pending: z.array(line).max(5).default([]),
+  findings: z.array(z.object({ source: z.number().int().positive(), text: line })).default([]),
   ranking: z.array(z.object({
     source: z.number().int().positive(),
     relevance: z.enum(["direct", "related", "background"]),
     reason: z.string().trim().min(1).max(130),
-  })).max(12).optional().catch(undefined),
+  })).optional().catch(undefined),
   proposal: z.object({
     baseline: line, controls: line, readout: line, decision: line,
     bounds: z.string().trim().max(130).optional(),
@@ -50,7 +50,8 @@ const system = [
   '若 mode 为 study 且没有 pilot，额外返回 proposal 对象 {"baseline":"最小可行基线及依据","controls":"具体对照、采样及重复","readout":"检测与评价指标","decision":"哪些结果支持继续、调整或停止","bounds":"可选的建议筛选范围"}。已有条件和范围必须保留。先给可执行的第一版，不以索取更多信息代替方案。未验证的条件写明为建议，不得冒充文献原值。依据不足时给出对照与取样安排，写明必须先核实的条件。不得编造测得的结果。研究建议需经实验人员审核，不执行仪器操作。',
   "如有 pilot 则已提供本实验室待验证的小试草案，只在 summary 和 findings 中评估证据与限制，不要另给一套冲突的条件。无直接先例也不能把类比写成已证实。",
   '本轮先检索再提议条件，矩阵由用户确认后单独生成。必须另给 recipe 对象 {"reactants":"具体反应物及投料建议","catalyst":"催化剂，若不需要则说明","target":"目标产物名称","fixed":"溶剂和其他固定条件","variables":"本轮变量与范围","count":8,"readout":"分析方法和优化目标","rationale":"建议的证据和假设"}。字段内容用简短自然语言，不要重复字段名。',
-  "按实际体系推荐 2–48 组，用户指定的组数、条件、禁用项优先。variables 最多四个变量，用逗号分开。范围写成变量名、上下限、单位，分类写成“溶剂选 A、B”或“催化剂选 A、B”，固定项不要写入范围。明确哪些是待核实建议。确实缺失时写待补充，不用无关示例，不可把拟定值说成文献实测数据。不要在确认前编排分组矩阵。",
+  formulationGuide,
+  "按实际体系推荐 2–48 组，用户指定的组数、条件、禁用项优先。variables 一般选 1–4 项变量，最多八项，用逗号分开。范围写成变量名、上下限、单位，分类写成“溶剂选 A、B”或“催化剂选 A、B”，固定项不要写入范围。明确哪些是待核实建议。确实缺失时写待补充，不用无关示例，不可把拟定值说成文献实测数据。不要在确认前编排分组矩阵。",
 ].join("\n");
 
 // Search has a different contract. No experiment data or pending questions
@@ -84,7 +85,7 @@ export async function runStudy(options: {
   provided?: string;
   language?: string;
 }) {
-  const { request, projectId, api, signal, progress, batchID } = options;
+  const { request, api, signal, progress, batchID } = options;
   const { goal, kind } = request;
   signal.throwIfAborted();
   if (kind === "review") {
@@ -101,6 +102,11 @@ export async function runStudy(options: {
   );
   signal.throwIfAborted();
   progress(kind === "study" ? "核对已给条件，编排探究流程" : "整理题录与摘要");
+  if(kind==="study"&&!request.retrieve&&request.previous?.brief&&request.instruction){
+    const brief=amendAmounts(request.previous.brief,request.instruction);
+    if(brief)return {study:{...request.previous,goal,brief,sources,query,notices,localOnly:request.localOnly,saved:false},
+      content:"已按组分更新用量，其他条件沿用原草案。请核对后生成矩阵。",usedAI:false};
+  }
   const pilot = (request.localOnly || (!request.retrieve && !request.previous) || request.previous?.pilot) && quickPilot(request);
   let recipe: ScreeningRecipe | undefined;
   const target = kind==="study" ? targetIn(goal) : undefined;
@@ -109,7 +115,7 @@ export async function runStudy(options: {
     steps: kind === "study" ? starterSteps(goal) : [],
     pending: kind !== "study" ? [] :
       target ? ["已记录目标产物 " + target + "。可选填设备允许的条件范围，生成独立的筛选表。"] :
-      ["若要按产率比较，请指定目标产物。温度和时间范围可稍后补充。"],
+      ["若要按产率比较，请指定目标产物。各组分的浓度与用量范围可在确认前补充。"],
   };
   const hasOnlyAnalogs = notices.some(n => /类比/.test(n));
   const abstractCount = sources.filter(s => s.abstract?.trim()).length;
@@ -126,10 +132,15 @@ export async function runStudy(options: {
       : "尚无可核对的文献支持，以下为待验证的设计思路。";
   let usedAI = false;
   signal.throwIfAborted();
-  if (!request.localOnly && (kind === "study" || sources.length)) {
+  // Preserve all records in the card and export. Limit only model input by text budget.
+  let remaining=22000;
+  const end=sources.findIndex(p=>(remaining-=p.title.length+(p.abstract?.length??0)+90)<0);
+  const forModel=end<0?sources:sources.slice(0,end);
+  if(forModel.length<sources.length)notices.push("列出全部 "+sources.length+" 篇，摘要分析覆盖前 "+forModel.length+" 篇。");
+  if (!request.localOnly && (kind === "study" || forModel.length)) {
     progress(kind === "study" ? "结合检索证据分析可行性和实验步骤" : "对比文献线索");
     const input = JSON.stringify({ mode: kind, goal, language: options.language === "en" ? "English" : "简体中文",
-      sources: sources.map((p,i) => ({ source: i+1, title: p.title, year: p.year, abstract: p.abstract, matched: p.matched })),
+      sources: forModel.map((p,i) => ({ source: i+1, title: p.title, year: p.year, abstract: p.abstract, matched: p.matched })),
       previousPlan:kind==="study" && !request.included ? request.previous?.steps : undefined,
       previousProposal:kind==="study" && !request.included ? request.previous?.brief?.text ?? request.previous?.proposal : undefined,
       userDocumentExcerpt: options.provided?.slice(0,9500),
@@ -140,7 +151,7 @@ export async function runStudy(options: {
       const raw = JSON.parse(answer.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, "").replace(/\s*\x60\x60\x60$/, ""));
       const result = kind==="search" ? {...searchSummary.parse(raw),steps:[],pending:[],proposal:undefined,recipe:undefined} : synthesis.parse(raw);
       if (/10\.\d{4,9}\/|https?:\/\/|\[\d+\]/i.test(JSON.stringify(result))) throw new Error("未核对的引用");
-      if (result.findings.some(f => !sources[f.source-1])) throw new Error("引用超出范围");
+      if (result.findings.some(f => !forModel[f.source-1])) throw new Error("引用超出范围");
       if (kind === "study" && !pilot && !result.recipe && !result.proposal && result.steps.length < 3) throw new Error("缺少研究流程");
       if (kind!=="search" || !/(?:请|需要(?:你|用户)?|能否).{0,10}(?:确认|补充|明确|提供|指定)|(?:拟定|制定|设计)(?:首轮)?实验方案|[?？]$/.test(result.summary))
         content = result.summary;
@@ -204,5 +215,7 @@ export async function runStudy(options: {
     study.brief=createBrief(study,recipe);
     study.rationale=recipe?.rationale;
   }
+  const shortfall=notices.find(n=>n.startsWith("目标 ")&&n.includes("实际找到"));
+  if(kind==="search"&&shortfall)content=shortfall+" "+content;
   return { content, study, usedAI };
 }

@@ -176,6 +176,8 @@ export interface HplcAudit {
 
 export interface HplcBatch {
   schema: 1;
+  /** Existing, unscoped batches retain their original shape. */
+  projectID?: string;
   id: string;
   name: string;
   createdAt: string;
@@ -192,6 +194,8 @@ export interface HplcBatch {
 
 export interface HplcBatchSummary {
   id: string;
+  projectID?: string;
+  revision?: number;
   name: string;
   createdAt: string;
   samples: number;

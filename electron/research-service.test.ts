@@ -2,47 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { fetchGitHubReadme, searchResearchPapers } from "./research-service.js";
 
 describe("research service", () => {
-  it("maps Semantic Scholar results and requests the expected fields", async () => {
-    const fetchMock = vi.fn(
-      async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) =>
-        new Response(
-          JSON.stringify({
-            data: [
-              {
-                paperId: "paper-1",
-                title: "  A useful paper  ",
-                abstract: "Abstract",
-                year: 2025,
-                url: "https://www.semanticscholar.org/paper/paper-1",
-              },
-            ],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-    );
-    await expect(searchResearchPapers("molecular spectra", fetchMock)).resolves.toEqual([
-      {
-        paperId: "paper-1",
-        title: "A useful paper",
-        abstract: "Abstract",
-        year: 2025,
-        url: "https://www.semanticscholar.org/paper/paper-1",
-      },
-    ]);
-    const endpoint = new URL(String(fetchMock.mock.calls[0]?.[0]));
-    expect(endpoint.hostname).toBe("api.semanticscholar.org");
-    expect(endpoint.searchParams.get("query")).toBe("molecular spectra");
-    expect(endpoint.searchParams.get("limit")).toBe("8");
-    expect(endpoint.searchParams.get("fields")).toContain("paperId");
+  it("uses the same web workflow for read-only searches",async()=>{
+    const papers=await searchResearchPapers("example",async input=>String(input).includes("openalex")?
+      Response.json({results:[{id:"https://openalex.org/W1",doi:"10.1234/example",title:"Example paper"}]}):new Response(""));
+    expect(papers).toMatchObject([{title:"Example paper",url:"https://doi.org/10.1234/example"}]);
   });
-
-  it("reports an empty Semantic Scholar result", async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ data: [] }), { status: 200 }),
-    );
-    await expect(searchResearchPapers("no result", fetchMock)).rejects.toThrow(/没有检索到/);
-  });
-
   it("fetches a raw GitHub README and returns a canonical repository URL", async () => {
     const fetchMock = vi.fn(
       async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) =>

@@ -22,15 +22,16 @@ interface StepOptions {
   system: string;
   history: AIGenerateMessage[];
   question: string;
+  maxTokens?:number;
   signal: AbortSignal;
   progress: (value:AIProgress)=>void;
   status: (message:string)=>void;
 }
 
 /** Retries stop at the inference boundary. No tool or previous action is replayed. */
-export async function conversationStep({ai,system,history,question,signal,progress,status}:StepOptions):Promise<Step> {
+export async function conversationStep({ai,system,history,question,maxTokens=6000,signal,progress,status}:StepOptions):Promise<Step> {
   let received=false;
-  const request=()=>waitForOperation(ai.generate(system,history,6000,delta=>{
+  const request=()=>waitForOperation(ai.generate(system,history,maxTokens,delta=>{
     if (signal.aborted) return;
     if (delta.delta) received=true;
     progress(delta);
@@ -62,7 +63,7 @@ export async function conversationStep({ai,system,history,question,signal,progre
     '如需工具，只提交下一步 {"action":"tool","tool":"名称","arguments":{}}。不要同时提交多个操作，等待执行回执。',
     '若无需操作，返回 {"action":"answer","answer":"给用户的具体答复"}。未收到回执的操作禁止宣称成功。',
     "绘制同一分子的二维图及三维模型只需提交 reactio_draw。不要添加前言、后记或 Markdown 围栏。",
-  ].join("\n"),history,6000,undefined,"json"),signal);
+  ].join("\n"),history,maxTokens,undefined,"json"),signal);
   signal.throwIfAborted();
   const corrected=parseToolCall(repair);
   if(corrected)return routed(corrected);

@@ -27,10 +27,15 @@ export async function workspaceChecks({run,mock,has,click,done,fresh,wait,win,ta
     },selector):undefined;
     await writeFile(join(evidence,name+".png"),(await win.webContents.capturePage(box)).toPNG());
   };
-  const choose=async(label,value)=>run((label,value)=>{
-    const el=document.querySelector('select[aria-label="'+label+'"]');
-    el.value=value; el.dispatchEvent(new Event("change",{bubbles:true}));
-  },label,value);
+  const choose=async(label,value)=>{
+    const selector='select[aria-label="'+label+'"]:enabled';
+    await has(selector);
+    await run((selector,value)=>{
+      const el=document.querySelector(selector);
+      el.value=value; el.dispatchEvent(new Event("change",{bubbles:true}));
+    },selector,value);
+    await wait(()=>run((selector,value)=>document.querySelector(selector)?.value===value,selector,value),"permission selected");
+  };
   const actions=[];
   const messages=[];
   const queue=(tool,args)=>actions.push({action:"tool",tool,arguments:args});
@@ -92,12 +97,23 @@ export async function workspaceChecks({run,mock,has,click,done,fresh,wait,win,ta
   assert.equal(await readFile(note,"utf8"),"# 周报\n\n已复核\n");
   await click(".blind-review-toolbar-pill");
   await has('.blind-review-toolbar-pill[aria-pressed="false"]');
+  await click(".desk-launch");
+  await has(".desk-top nav");
+  await run(()=>[...document.querySelectorAll(".desk-top nav button")].find(button=>button.textContent.trim()==="用量与操作")?.click());
+  await has(".desk-top nav [aria-current=page]");
+  assert.equal(await run(()=>document.querySelector(".desk-top nav [aria-current=page]").textContent.trim()),"用量与操作");
+  await click(".desk-change summary");
+  assert.match(await run(()=>document.querySelector(".desk-change").innerText),/待复核/);
+  await click(".desk-change button");await click(".desk-change .desk-primary");
+  await wait(async()=>(await readFile(note,"utf8"))==="# 周报\n\n待复核\n","restored text on disk");
+  await click('[aria-label="关闭任务中心"]');
+  console.log("PASS reviewed edit undone in activity panel");
   console.log("PASS blind review masks the displayed profile path without changing the target");
   queue("write_project_file",{path:"未保存.txt",content:"测试"});
   await send("创建文件未保存.txt");await has(approval);await click(cancel);await done(4);
   await assert.rejects(stat(join(folder,"未保存.txt")),{code:"ENOENT"});
   assert.match(await run(()=>document.querySelector(".conversation-message:last-child").innerText),/已取消/);
-  queue("edit_project_file",{path:"结果/周报.md",oldText:"已复核",newText:"不应生效"});
+  queue("edit_project_file",{path:"结果/周报.md",oldText:"待复核",newText:"不应生效"});
   await send("修改周报.md 的复核状态");
   await has(approval);
   await writeFile(note,"外部修改，保留此版本\n");
@@ -128,6 +144,7 @@ export async function workspaceChecks({run,mock,has,click,done,fresh,wait,win,ta
   await has(".output-card");
   assert.match(await run(()=>document.querySelector(".output-card").innerText),/30/);
   await click(".output-card button");await has(".numeric-main");
+  await click('[data-edge-trigger=assistant][aria-expanded=false]');
   await has('.workspace-ai-dock [aria-label="浏览工作文件夹"]');
   queue("create_project_directory",{path:"下一轮"});
   await send("创建工作区目录下一轮",true);
@@ -154,7 +171,7 @@ export async function workspaceChecks({run,mock,has,click,done,fresh,wait,win,ta
   await has('.file-chip[aria-label="对话附件"]');
   await click(".conversation-composer button[type=submit]:enabled");await done(1);
   assert.match(await run(()=>document.querySelector(".output-card")?.innerText??""),/30/);
-  await click(".composer-workspace .local-folder-trigger");await has(".local-item");
+  await click(".composer-workspace .local-folder-trigger:enabled");await has(".local-item");
   await click(".local-unbind");await has('.composer-workspace [aria-label="选择工作文件夹"]');
   assert.equal(await readFile(note,"utf8"),"外部修改，保留此版本\n");
   assert.equal(await readFile(join(folder,"数据","测量.csv"),"utf8"),data);

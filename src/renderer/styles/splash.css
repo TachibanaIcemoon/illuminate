@@ -43,18 +43,16 @@
 }
 
 .splash-transition .brand-symbol {
-  animation: splash-turn var(--splash-duration) cubic-bezier(.22, 1, .36, 1) both;
+  animation: splash-turn var(--splash-duration) cubic-bezier(.28, .7, .34, 1) both;
 }
 
 .splash-transition .brand-wing {
-  animation: splash-gather var(--splash-duration) cubic-bezier(.22, 1, .36, 1) both;
+  animation: splash-gather var(--splash-duration) cubic-bezier(.28, .7, .34, 1) both;
 }
 
 .splash-transition .brand-source {
-  /* Fade independently so the star crosses its normal size without braking. */
-  animation:
-    splash-illuminate var(--splash-duration) ease-in-out both,
-    splash-expand var(--splash-duration) cubic-bezier(.9, .005, .94, 0) both;
+  /* Keep the source at its native SVG size during assembly. */
+  animation: splash-expand var(--splash-duration) cubic-bezier(.78, 0, .87, .009) both;
 }
 
 .splash-transition ~ .window-toolbar {
@@ -74,32 +72,27 @@
   animation: splash-return 230ms 1770ms ease-out both;
 }
 
-/* Finish turning before the light appears. Keep the star on its axes as it expands. */
+/* The entire mark fades in together. At 600 ms it matches the static SVG. */
 @keyframes splash-turn {
-  0% { transform: rotate(-52deg); }
-  22%, 100% { transform: rotate(0); }
+  0% { opacity: 0; transform: rotate(-48deg); }
+  30%, 100% { opacity: 1; transform: rotate(0); }
 }
 
 @keyframes splash-gather {
-  0% { opacity: 0; transform: translate(52px, -52px) scale(.58); }
-  22%, 36% { opacity: 1; transform: translate(0, 0) scale(1); animation-timing-function: ease-in; }
-  64%, 100% { opacity: 0; transform: translate(16px, -16px) scale(1.12); }
+  0% { transform: translate(44px, -44px) scale(.65); }
+  30%, 34% { opacity: 1; transform: translate(0, 0) scale(1); animation-timing-function: ease-in; }
+  54%, 100% { opacity: 0; transform: translate(0, 0) scale(1); }
 }
 
 @keyframes splash-name {
-  0%, 10% { opacity: 0; transform: translateY(10px); }
-  38% { opacity: 1; transform: translateY(0); animation-timing-function: ease-in; }
-  58%, 100% { opacity: 0; transform: translateY(-5px); }
+  0%, 6% { opacity: 0; transform: translateY(10px); }
+  30% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(.52, 0, .8, 1); }
+  48%, 100% { opacity: 0; transform: translateY(-5px); }
 }
 
-@keyframes splash-illuminate {
-  0%, 24% { opacity: 0; }
-  30%, 100% { opacity: 1; }
-}
-
-/* One continuous zoom from the aligned cutout to the full viewport. */
+/* One uninterrupted expansion, starting exactly as the last rotation settles. */
 @keyframes splash-expand {
-  0%, 24% { transform: scale(.5); }
+  0%, 30% { transform: scale(1); }
   72%, 100% { transform: scale(160); }
 }
 

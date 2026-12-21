@@ -3,6 +3,7 @@ import type { Provider, ProviderConfiguration } from "../src/shared/models.js";
 import { readAIStream } from "./ai-stream.js";
 
 export interface AIGenerationOptions {
+  onUsage?:(value:unknown)=>void;
   provider: Provider;
   configuration: ProviderConfiguration;
   apiKey: string;
@@ -195,7 +196,7 @@ export async function generateAIResponse(options: AIGenerationOptions): Promise<
       throw new Error("AI 返回内容过大。 ");
     }
     if (response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")) {
-      return await readAIStream(response, provider, options.onProgress ?? (() => undefined), controller.signal);
+      return await readAIStream(response, provider, options.onProgress ?? (() => undefined), controller.signal, options.onUsage);
     }
     const text = await response.text();
     if (Buffer.byteLength(text, "utf8") > 4 * 1024 * 1024) {
@@ -208,6 +209,7 @@ export async function generateAIResponse(options: AIGenerationOptions): Promise<
       throw new Error("AI 返回了无法解析的数据。 ");
     }
     const root = asRecord(value);
+    options.onUsage?.(root?.usage);
     const stopReason = provider === "claude" ? root?.stop_reason
       : Array.isArray(root?.choices) ? asRecord(root.choices[0])?.finish_reason : undefined;
     if (typeof stopReason === "string" && !(provider === "claude" ? ["end_turn", "stop_sequence"] : ["stop"]).includes(stopReason))

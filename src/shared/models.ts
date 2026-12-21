@@ -51,6 +51,9 @@ export interface Paper {
   addedAt: SwiftReferenceDateSeconds;
   lastPage: number;
   isFavorite: boolean;
+  /** Optional library annotations. Older version 2 indexes do not carry these. */
+  tags?: string[];
+  readingState?: "inbox" | "reading" | "done";
   bookmarks: number[];
   analysis?: Analysis;
   messages: ChatMessage[];
@@ -64,6 +67,7 @@ export interface Paper {
   literatureRecordId?: string;
   parentPaperId?: string;
   attachmentRole?: "main" | "supplement";
+  versionGroup?: string;
   supplementPaths?: string[];
 }
 
@@ -73,6 +77,8 @@ export interface PaperFolder {
 }
 
 export interface ProviderConfiguration {
+  /** Optional working window in tokens, including the answer. */
+  contextTokens?: number;
   baseURL: string;
   model: string;
 }

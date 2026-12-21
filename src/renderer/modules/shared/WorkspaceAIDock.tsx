@@ -1,8 +1,19 @@
+import {ResearchMarkdown} from "../../literature/ArticleLink";
+import {createPortal} from "react-dom";
+import {useAssistantWindow} from "./useAssistantWindow";
+import {usePersonalMode} from "../../personal/context";
+import {panelLimit} from "../../components/panelLayout";
+import {ReadingLaunch} from "../../reading/ReadingLaunch";
+import {StudyReply} from "../../research/StudyReply";
+import {BatchOffer} from "../../research/BatchOffer";
+import {ConversationContextButton,MessageActions} from "../../desk/ChatActions";
 import { shortcutMatches } from "../../app/shortcuts";
 import { VoiceInput } from "../../components/VoiceInput";
 import {
+  Activity,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -40,7 +51,7 @@ import {
   skillDraft,
   type ConversationSkill,
 } from "../../research/conversationSkills";
-import { StudyCard } from "../../research/StudyCard";
+import { MovedHistory, StudyCard } from "../../research/StudyCard";
 import { WorkspaceFolder } from "../../research/WorkspaceFolder";
 import { isToolMarkup } from "../../ai/researchToolCalls";
 import { OutputCards } from "../../research/OutputCards";
@@ -68,7 +79,7 @@ import "./workspace-ai-dock.css";
 export const MIN_AI_DOCK_WIDTH = 300;
 export const MAX_AI_DOCK_WIDTH = 660;
 export const DEFAULT_AI_DOCK_WIDTH = 370;
-export const COLLAPSED_AI_DOCK_WIDTH = 38;
+export const COLLAPSED_AI_DOCK_WIDTH = 0;
 const DOCK_WIDTH_STORAGE_KEY = "illuminate:ai-dock-width";
 
 export type WorkspaceAIDockMode = "chat" | "paper";
@@ -148,6 +159,7 @@ export function defaultDockContextForWorkspace(options: {
 const assetKinds: Record<string, ConversationContext["kind"]> = {
   [CITATION_NAMESPACE]: "knowledge",
   analysis: "data",
+  calculator: "calculator",
   spectroscopy: "spectrum",
   drawing: "drawing",
   modeling: "modeling",
@@ -165,6 +177,7 @@ export interface WorkspaceAIDockProps {
   activeFolderID?: string;
   activeFolderName?: string;
   open: boolean;
+  onReturn?:()=>void;
   onToggle: () => void;
   controller: ResearchController;
   projects: ProjectController;
@@ -195,6 +208,7 @@ export interface WorkspaceAIDockProps {
   /** Optional slot for existing PDF reading assistant (overview, mindmap, review, notes) */
   paperAssistant?: ReactNode;
   defaultWidth?: number;
+  both?: boolean;
   onWidthChange?: (width: number) => void;
 }
 
@@ -203,8 +217,8 @@ export function WorkspaceAIDock({
   continuation,
   activeFolderID,
   activeFolderName,
-  open,
-  onToggle,
+  open:inside,
+  onToggle,onReturn,
   controller,
   projects,
   papers,
@@ -223,9 +237,22 @@ export function WorkspaceAIDock({
   onOpenResearchRun,
   paperAssistant,
   defaultWidth = DEFAULT_AI_DOCK_WIDTH,
+  both=false,
   onWidthChange,
 }: WorkspaceAIDockProps) {
+  const floating=useAssistantWindow(projects.selectedID,inside,onToggle,onReturn??(()=>{}));
+  const open=inside||!!floating.root;
   const [width, setWidth] = useState<number>(() => readPersistedAIDockWidth(defaultWidth));
+  const [windowWidth,setWindowWidth]=useState(()=>typeof window==="undefined"?1440:window.innerWidth);
+  const maximum=Math.min(MAX_AI_DOCK_WIDTH,panelLimit(windowWidth,both,"right"));
+  const displayedWidth=Math.min(width,maximum);
+  useLayoutEffect(()=>{
+    const resize=()=>setWindowWidth(window.innerWidth);
+    window.addEventListener("resize",resize);
+    return ()=>window.removeEventListener("resize",resize);
+  },[]);
+  // Keep the mounted editor and scroll position when the glass panel is dismissed.
+  const [visited,setVisited]=useState(open);
   const [resizing, setResizing] = useState(false);
   const [dockMode, setDockMode] = useState<WorkspaceAIDockMode>("chat");
   const [scopedConvMap, setScopedConvMap] = useState<Record<string, string>>({});
@@ -246,6 +273,16 @@ export function WorkspaceAIDock({
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const skillListRef = useRef<HTMLDivElement>(null);
   const sendingRef = useRef(false);
+  useEffect(()=>{
+    if(open)setVisited(true);
+    else {
+      setShowSkills(false);
+      setDragOver(false);
+      setResizing(false);
+      dragOriginRef.current=null;
+      delete document.body.dataset.aiDockResizing;
+    }
+  },[open]);
 
   const projectID = projects.selectedID;
   const selectedProject = projects.projects.find((item) => item.id === projectID);
@@ -274,7 +311,10 @@ export function WorkspaceAIDock({
     [workspace, projectID, projectName, activeContext, activeFolderID, resolvedFolderName],
   );
 
-  const scopeKey = `${projectID}:${workspace}:${activeFolderID ?? ""}`;
+  // A calculator page is an editable document. Keep its draft and target together
+  // when the user opens another calculation without leaving the workspace.
+  const pageScope=workspace==="calculator"&&activeContext?.kind==="calculator"?activeContext.sourceID:activeFolderID;
+  const scopeKey = `${projectID}:${workspace}:${pageScope ?? ""}`;
 
   const projectConversations = useMemo(
     () => controller.conversations.filter((conv) => conv.projectID === projectID),
@@ -299,11 +339,12 @@ export function WorkspaceAIDock({
   const boundOutput = useRef<number | undefined>(undefined);
   useEffect(()=>{
     if (!continuation) return;
+    if(workspace==="calculator"&&continuation.sourceID!==pageScope)return;
     setDockMode("chat");
     setShowContextControls(false);
     setScopedConvMap(prev=>({...prev, [scopeKey]:continuation.id}));
     wasNearBottomRef.current=true;
-  },[continuation,scopeKey]);
+  },[continuation,scopeKey,pageScope,workspace]);
   useEffect(()=>{
     if (!continuation?.sourceID || continuation.id!==activeConversation?.id ||
         continuation.sourceID!==activeContext?.sourceID || controller.busy ||
@@ -322,17 +363,15 @@ export function WorkspaceAIDock({
     }
   }, [paperAssistant, dockMode]);
 
-  // Sync CSS custom property & callback for outer layout consumers
-  useEffect(() => {
-    const effective = open ? width : COLLAPSED_AI_DOCK_WIDTH;
-    if (typeof document !== "undefined") {
-      document.documentElement.style.setProperty(
-        "--workspace-ai-dock-width",
-        `${effective}px`,
-      );
-    }
-    onWidthChange?.(effective);
-  }, [open, width, onWidthChange]);
+  // Keep the last full width while the grid closes. The column itself animates to zero.
+  useLayoutEffect(()=>{
+    const root=document.documentElement;
+    root.style.setProperty("--workspace-ai-dock-width",displayedWidth+"px");
+    return ()=>{root.style.removeProperty("--workspace-ai-dock-width");};
+  },[displayedWidth]);
+  useEffect(()=>{
+    onWidthChange?.(open ? displayedWidth : COLLAPSED_AI_DOCK_WIDTH);
+  },[open,displayedWidth,onWidthChange]);
 
   useEffect(() => {
     return () => {
@@ -447,6 +486,7 @@ export function WorkspaceAIDock({
 
   // Auto-scroll messages
   useEffect(() => {
+    if(!open)return;
     const el = scrollRef.current;
     if (!el) return;
     const nearBottom =
@@ -457,6 +497,7 @@ export function WorkspaceAIDock({
       wasNearBottomRef.current = true;
     }
   }, [
+    open,
     activeConversation?.id,
     activeConversation?.messages.length,
     activeConversation?.messages.at(-1)?.content,
@@ -589,6 +630,7 @@ export function WorkspaceAIDock({
       ? batch=>sendMessage("",batch) : undefined);
   };
 
+  const personal=usePersonalMode(projectID,mode,open);
   const sendMessage = (explicitText?: string, automatic?:ConversationFiles) => {
     const textToSend = explicitText ?? draft;
     const invocation = parseConversationSkill(textToSend);
@@ -602,6 +644,14 @@ export function WorkspaceAIDock({
       try {
         setShowSkills(false);
         setDismissedSlash(true);
+        if(!files&&invocation?.skill.id==="deepresearch"){
+          if(mode!=="workspace")throw Error("请切换至可读写模式后打开深度调研。");
+          await controller.openDeepResearch(projectID,invocation.topic);
+          updateDraft("");return;
+        }
+        if (!files && explicitText===undefined && personal?.projectID===projectID && personal.fromChat(textToSend,{
+          threadID:activeConversation?.id,mode,source:boundContext,consumed:()=>updateDraft("")
+        }))return;
         if (isDirect && invocation) {
           onOpenSkill?.(invocation.skill, projectID, boundContext);
           updateDraft("");
@@ -616,7 +666,7 @@ export function WorkspaceAIDock({
             await controller.setMode(convID, scratchMode);
           }
         }
-        await controller.send(convID,textToSend,files);
+        await controller.send(convID,textToSend,files,undefined,undefined,"workspace");
         attachments.clear();
       } finally {
         sendingRef.current = false;
@@ -629,7 +679,7 @@ export function WorkspaceAIDock({
     if (event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    dragOriginRef.current = { startX: event.clientX, startWidth: width };
+    dragOriginRef.current = { startX: event.clientX, startWidth: displayedWidth };
     setResizing(true);
     if (typeof document !== "undefined") {
       document.body.dataset.aiDockResizing = "true";
@@ -641,7 +691,7 @@ export function WorkspaceAIDock({
     if (!origin) return;
     // Dock is anchored on the right: moving pointer left increases width
     const delta = origin.startX - event.clientX;
-    const nextWidth = clampAIDockWidth(origin.startWidth + delta);
+    const nextWidth = Math.min(maximum,clampAIDockWidth(origin.startWidth + delta));
     setWidth(nextWidth);
   };
 
@@ -660,10 +710,10 @@ export function WorkspaceAIDock({
 
   const handleResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     let next: number | undefined;
-    if (event.key === "ArrowLeft") next = clampAIDockWidth(width + 18);
-    else if (event.key === "ArrowRight") next = clampAIDockWidth(width - 18);
+    if (event.key === "ArrowLeft") next = Math.min(maximum,clampAIDockWidth(displayedWidth + 18));
+    else if (event.key === "ArrowRight") next = clampAIDockWidth(displayedWidth - 18);
     else if (event.key === "Home") next = MIN_AI_DOCK_WIDTH;
-    else if (event.key === "End") next = MAX_AI_DOCK_WIDTH;
+    else if (event.key === "End") next = maximum;
     if (next !== undefined) {
       event.preventDefault();
       setWidth(next);
@@ -671,19 +721,22 @@ export function WorkspaceAIDock({
     }
   };
 
-  if (!open) return null;
+  if (!open && !visited) return null;
 
   const contextMismatch =
     Boolean(activeConversation?.messages.length) &&
     contextKey(boundContext) !== contextKey(recommendedContext);
 
-  return (
+  const content=(
     <aside
       className="workspace-ai-dock"
-      data-open="true"
+      id="workspace-assistant"
+      data-edge-panel="assistant"
+      inert={!open}
+      data-open={open}
       data-resizing={resizing || undefined}
       aria-label={`AI 助手 · ${meta.badge}`}
-      style={{ "--dock-width": `${width}px` } as CSSProperties}
+      style={{ "--dock-width": displayedWidth+"px" } as CSSProperties}
       onDragOver={(event) => {
         if (dockMode === "chat" && event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
@@ -707,8 +760,8 @@ export function WorkspaceAIDock({
         aria-orientation="vertical"
         aria-label="拖动调整右侧 AI 对话框宽度"
         aria-valuemin={MIN_AI_DOCK_WIDTH}
-        aria-valuemax={MAX_AI_DOCK_WIDTH}
-        aria-valuenow={width}
+        aria-valuemax={maximum}
+        aria-valuenow={displayedWidth}
         title="左右拖动调整 AI 对话框宽度（双击恢复默认宽度）"
         onPointerDown={handleResizePointerDown}
         onPointerMove={handleResizePointerMove}
@@ -743,6 +796,11 @@ export function WorkspaceAIDock({
         </div>
 
         <div className="workspace-ai-dock-header-actions">
+          {onReturn&&<button type="button" className="icon-button" title={floating.root?"放回主窗口":"在独立窗口打开 AI 助手"}
+            aria-label={floating.root?"放回主窗口":"在独立窗口打开 AI 助手"} onClick={()=>{
+              if(floating.root)floating.close(true);
+              else void floating.detach().catch(e=>setIssue(e instanceof Error?e.message:"无法打开助手"));
+            }}><Icon name={floating.root?"panel":"expand"} size={15}/></button>}
           {dockMode === "chat" && (
             <>
               <button
@@ -778,11 +836,11 @@ export function WorkspaceAIDock({
           <button
             type="button"
             className="icon-button"
-            onClick={onToggle}
+            onClick={()=>floating.root?floating.close():onToggle()}
             title="收起右侧 AI 助手"
             aria-label="收起右侧 AI 助手"
           >
-            <Icon name="panel" size={15} />
+            <Icon name="close" size={15} />
           </button>
         </div>
       </header>
@@ -816,9 +874,10 @@ export function WorkspaceAIDock({
         </div>
       )}
 
-      {dockMode === "paper" && paperAssistant ? (
+      {paperAssistant&&<Activity mode={dockMode==="paper"?"visible":"hidden"}>
         <div className="workspace-ai-dock-paper-slot">{paperAssistant}</div>
-      ) : (
+      </Activity>}
+      {(dockMode !== "paper" || !paperAssistant) && (
         <>
           <div className="workspace-ai-dock-session-bar">
             <select
@@ -841,6 +900,7 @@ export function WorkspaceAIDock({
                 </option>
               ))}
             </select>
+            {!!activeConversation?.messages.length&&controller.desk&&<ConversationContextButton controller={controller} thread={activeConversation} run={runSafely}/>}
             <button
               type="button"
               className="workspace-ai-dock-mini-btn"
@@ -970,16 +1030,20 @@ export function WorkspaceAIDock({
             }}
           >
             {activeConversation?.messages.length ? (
-              activeConversation.messages.map((message) => (
-                <DockMessageCard
+              activeConversation.messages.map((message,index) => (
+                message.sourceProjectID&&message.sourceProjectID!==activeConversation.projectID
+                  ? <MovedHistory key={message.id} message={message} dock/>
+                  : <DockMessageCard
+                  actions={controller.desk&&<MessageActions controller={controller} thread={activeConversation} index={index}
+                    run={runSafely} onFork={id=>setScopedConvMap(prev=>({...prev,[scopeKey]:id}))}/>}
                   key={message.id}
                   message={message}
-                  studyCard={<><OutputCards message={message} projectID={message.sourceProjectID ?? projectID} onNavigate={onNavigate}/>
+                  studyCard={<>{message.reading&&<ReadingLaunch controller={controller} message={message} thread={activeConversation}/>}{message.studyQuery&&<StudyReply message={message} thread={activeConversation} controller={controller}/>}{message.batchPreview&&<BatchOffer controller={controller} thread={activeConversation} message={message}/>}<OutputCards message={message} projectID={message.sourceProjectID ?? projectID} onNavigate={onNavigate}/>
                     {message.study && <StudyCard message={message} thread={activeConversation} controller={controller}
                     compact
                     onDetail={()=>onNavigate("research-runs",message.id,"study",projectID)}
                     onOpenPaper={id=>onNavigate("library",id,undefined,projectID)}
-                    onDownloads={tab=>onNavigate("literature",undefined,tab??"downloads",projectID)}
+                    onDownloads={tab=>onNavigate("literature",undefined,"search",projectID)}
                     onSave={activeConversation.mode === "workspace"
                       ? () => controller.saveStudy(activeConversation.id, message.id) : undefined} />}</>}
                   status={controller.status}
@@ -1143,13 +1207,14 @@ export function WorkspaceAIDock({
 
               {attachments.preview}
               <div className="workspace-ai-dock-toolbar">
-                <VoiceInput input={composerRef} scope={scopeKey + ":" + (activeConversation?.id ?? "")}
-                  voiceKey={preferences.voiceKey} voiceEngine={preferences.voiceEngine} onChange={updateDraft}/>
+                {open&&<VoiceInput input={composerRef} scope={scopeKey + ":" + (activeConversation?.id ?? "")}
+                  voiceKey={preferences.voiceKey} voiceEngine={preferences.voiceEngine} onChange={updateDraft}/>}
                 <button
                   type="button"
                   className="composer-action"
                   aria-expanded={pickerOpen}
                   title="选择或插入技能命令"
+                  aria-label="选择或插入技能命令"
                   onClick={() => {
                     setDismissedSlash(true);
                     setShowContextControls(false);
@@ -1216,10 +1281,11 @@ export function WorkspaceAIDock({
       )}
     </aside>
   );
+  return floating.root?createPortal(content,floating.root):content;
 }
 
 function DockMessageCard({
-  studyCard,
+  actions,studyCard,
   message,
   status,
   projectID,
@@ -1229,6 +1295,7 @@ function DockMessageCard({
   onOpenCitation,
   onOpenHplcBatch,
 }: {
+  actions?:ReactNode;
   studyCard?: ReactNode;
   message: ResearchMessage;
   status: string;
@@ -1243,7 +1310,7 @@ function DockMessageCard({
   const drawing = message.drawing;
 
   return (
-    <article className="workspace-ai-dock-message" data-role={message.role}>
+    <article className="workspace-ai-dock-message" data-record-id={message.id} data-role={message.role}>
       <header>
         <strong>{message.role === "user" ? "你" : APP_NAME}</strong>
         {skill && <code title={skill.command}>{skill.title}</code>}
@@ -1259,11 +1326,13 @@ function DockMessageCard({
       </header>
 
       {Boolean(message.tools?.length) && (
+        <details className="desk-tools" open={message.state==="running"||message.tools?.some(t=>t.state==="failed")}>
+          <summary>工具调用 · {message.tools?.length}</summary>
         <div className="research-tools">
           {message.tools!.map((tool) => (
             <ToolActivityView key={tool.id} tool={tool} projectID={projectID} />
           ))}
-        </div>
+        </div></details>
       )}
 
       {message.reasoning && (
@@ -1273,7 +1342,7 @@ function DockMessageCard({
         </details>
       )}
 
-      {message.content && !(message.state==="failed" && isToolMarkup(message.content)) && <MarkdownText text={message.content} />}
+      {!message.studyQuery && message.content && !(message.state==="failed" && isToolMarkup(message.content)) && <ResearchMarkdown text={message.content} citations={message.citations} />}
       {studyCard}
 
       {message.hplcBatchResult && (
@@ -1342,6 +1411,7 @@ function DockMessageCard({
           {message.issue}
         </p>
       )}
+      {message.state!=="running"&&actions}
     </article>
   );
 }

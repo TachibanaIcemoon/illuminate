@@ -14,11 +14,15 @@ export function WindowToolbar({
   onToggleBlindReview,
   project,
   actions,
+  panelControls,
+  assistantControl,
 }: {
   compact: boolean;
+  panelControls?: ReactNode;
+  assistantControl?: ReactNode;
   canGoBack: boolean;
   canGoForward: boolean;
-  onToggleNavigation(): void;
+  onToggleNavigation?(): void;
   onBack(): void;
   onForward(): void;
   onShowMenu?: (request: WindowMenuRequest) => void;
@@ -32,7 +36,8 @@ export function WindowToolbar({
   return (
     <header className="window-toolbar" data-compact={compact} aria-label="窗口工具栏">
       <div className="window-toolbar-controls">
-        <button
+        {panelControls}
+        {onToggleNavigation && <button
           type="button"
           className="icon-button"
           title={navigationLabel}
@@ -42,7 +47,7 @@ export function WindowToolbar({
           onClick={onToggleNavigation}
         >
           <Icon name="panel" size={17} />
-        </button>
+        </button>}
         <button type="button" className="icon-button window-back" title="后退" aria-label="后退"
           disabled={!canGoBack} onClick={onBack}>
           <Icon name="chevron" size={16} />
@@ -78,7 +83,7 @@ export function WindowToolbar({
         </nav>
       )}
       {project}
-      {(onToggleBlindReview || actions) && (
+      {(onToggleBlindReview || actions || assistantControl) && (
         <div className="window-toolbar-actions" role="group" aria-label="当前工作区操作">
           {onToggleBlindReview && (
             <button
@@ -120,6 +125,7 @@ export function WindowToolbar({
             </button>
           )}
           {actions}
+          {assistantControl}
         </div>
       )}
     </header>

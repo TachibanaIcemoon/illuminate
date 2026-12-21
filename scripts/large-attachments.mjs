@@ -97,6 +97,7 @@ export async function largeAttachments({run,mock,has,click,done,fresh,wait,win,t
   await click(".output-card button");
   await inspect(640);
   console.log("PASS main drop",one,"192 atoms x 640 frames, last frame");
+  await click('[data-edge-trigger=assistant][aria-expanded=false]');
   await has(".workspace-ai-dock-composer-form");
   const batch = await run(attach,"batch");
   assert(batch.count>1000 && batch.MiB>256);

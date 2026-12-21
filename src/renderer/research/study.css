@@ -244,3 +244,60 @@
 .output-card pre { max-height: 280px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.7 var(--font-ui); }
 .output-chart { flex:none; width: min(34%,190px); }
 .workspace-ai-dock .output-chart { display:none; }
+.study-library .search-reading {
+  display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0;
+  margin:10px 0 7px;padding:6px;background:color-mix(in srgb,var(--system-blue-soft) 55%,transparent);
+  border:1px solid var(--line);border-radius:14px;
+}
+.study-library .search-reading button {
+  border:1px solid transparent;border-radius:9px;
+  font-size:12px;font-weight:550;color:var(--system-blue-strong);background:var(--surface);
+  line-height:1.5;min-height:30px;padding:4px 10px;display:inline-flex;gap:6px;align-items:center;cursor:pointer;
+}
+.study-library .search-reading .search-reading-count {padding-left:6px;margin-right:auto;background:none;}
+.study-library .search-reading button:hover:enabled {border-color:var(--line-strong);box-shadow:0 2px 7px #022b6b0c;}
+.study-library .paper-state button:has(>svg) {display:inline-flex;align-items:center;gap:4px;}
+
+.study-library {min-width:0;}
+.study-library > .study-sources {border-block:1px solid var(--line); padding:0; min-width:0;}
+.study-library > .study-sources[open] {padding-bottom:10px;}
+/* Chat, the result pane and the experiment journey share this disclosure.
+   Keep native markers inside individual abstracts. */
+.study-library > .study-sources > summary {
+  display:flex; align-items:flex-start; gap:8px; list-style:none; cursor:pointer;
+  min-height:40px; padding:9px 0; margin:0; line-height:22px;
+  color:var(--ink); font-size:14px; font-weight:620;
+}
+.study-library > .study-sources > summary::marker {content:"";}
+.study-library > .study-sources > summary::-webkit-details-marker {display:none;}
+.study-library > .study-sources > summary > svg {flex:none; margin-top:3px; color:var(--system-blue-strong);}
+.study-source-heading {flex:1; min-width:0; display:flex; align-items:center; flex-wrap:wrap; gap:1px 10px;}
+.study-source-title {display:inline-flex; align-items:center; gap:7px; white-space:nowrap;}
+.study-source-count {
+  padding:1px 7px; border-radius:10px; font-size:12px; line-height:18px;
+  font-weight:560; font-variant-numeric:tabular-nums;
+  background:var(--system-blue-soft); color:var(--system-blue-strong);
+}
+.study-library .study-source-heading small {font-size:12px; line-height:18px; color:var(--muted); font-weight:450;}
+.study-library > .study-sources > summary > svg:last-child {color:var(--muted);}
+.study-library > .study-sources > summary:hover,
+.study-library > .study-sources > summary:hover > svg:last-child {color:var(--system-blue-strong);}
+.study-library > .study-sources[open] > summary > svg:last-child {transform:rotate(90deg);}
+.study-library .study-query {
+  display:grid; grid-template-columns:max-content minmax(0,1fr); gap:10px;
+  padding:0 0 6px; line-height:1.6; margin:0; overflow-wrap:anywhere;
+}
+.study-library .study-query > span:first-child {color:var(--muted);}
+@media (prefers-reduced-motion:no-preference) {
+  .study-library > .study-sources > summary > svg:last-child {transition:transform .16s ease-out;}
+}
+.study-library .evidence-list {display:grid;gap:2px;margin:0 0 6px;}
+.study-library .evidence-list button {width:100%;display:flex;align-items:center;gap:8px;background:none;border:0;border-radius:10px;
+  text-align:left;padding:6px; font-size:13px; min-width:0;color:var(--ink);}
+.study-library .evidence-list button:hover {background:var(--hover);}
+.study-library .evidence-list b {display:grid;place-items:center;font-size:11px;line-height:20px;color:var(--system-blue-strong);
+  background:var(--system-blue-soft);border-radius:6px;width:20px;height:20px;flex:none;}
+.study-library .evidence-list span {flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.study-library .evidence-list :is(small,svg) {color:var(--muted);}
+.study-library .study-paper > div {min-width:0;}
+.study-library .study-paper {overflow-wrap:anywhere;}

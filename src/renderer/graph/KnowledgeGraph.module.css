@@ -1,18 +1,24 @@
 .root {
-  --graph-paper: #f7f9fc;
-  --graph-canvas: #eef2f7;
-  --graph-ink: #17202a;
-  --graph-secondary: #5e6875;
-  --graph-border: #c9d2dd;
-  --graph-control: rgba(255, 255, 255, 0.9);
+  --graph-paper: #f5f9ff;
+  --graph-canvas: radial-gradient(ellipse at 20% 32%, #d8ebff88, transparent 48%),
+    radial-gradient(ellipse at 76% 70%, #d9f4fc88, transparent 45%),
+    linear-gradient(150deg, #f8fbff, #f3f7ff 57%, #f5fbff);
+  --graph-ink: #0d2447;
+  --graph-secondary: #496381;
+  --graph-border: #d2e1f5;
+  --graph-control: rgba(255, 255, 255, 0.84);
   --graph-control-hover: #e8eef6;
   --graph-selection: #1769e0;
   --graph-label: rgba(255, 255, 255, 0.94);
   --graph-danger: #b42318;
-  --graph-shadow: 0 8px 24px rgba(34, 51, 72, 0.12);
+  --graph-shadow: 0 5px 20px rgba(30, 73, 134, 0.08), 0 1px 2px rgba(30, 73, 134, 0.04);
+  position: relative;
+  container: graph / inline-size;
+  color-scheme: light;
   display: flex;
+  flex: 1;
   min-width: 0;
-  min-height: 360px;
+  min-height: 0;
   height: 100%;
   flex-direction: column;
   overflow: hidden;
@@ -22,44 +28,53 @@
 }
 
 .root[data-theme="dark"] {
-  --graph-paper: #20242a;
-  --graph-canvas: #252a31;
-  --graph-ink: #e8edf3;
-  --graph-secondary: #a5afbc;
-  --graph-border: #4b5562;
-  --graph-control: rgba(47, 53, 61, 0.94);
-  --graph-control-hover: #3b434d;
-  --graph-selection: #63a7ff;
-  --graph-label: rgba(49, 55, 64, 0.96);
+  color-scheme: dark;
+  --graph-paper: #0a1428;
+  --graph-canvas: radial-gradient(ellipse at 21% 25%, #133267a8, transparent 54%),
+    radial-gradient(ellipse at 75% 74%, #10365199, transparent 45%), #081224;
+  --graph-ink: #f1f6ff;
+  --graph-secondary: #b1c7e4;
+  --graph-border: #2a446a;
+  --graph-control: rgba(15, 32, 58, 0.91);
+  --graph-control-hover: #1d3760;
+  --graph-selection: #7bbcff;
+  --graph-label: rgba(16, 36, 64, 0.94);
   --graph-danger: #ff9b91;
   --graph-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
 }
 
 .toolbar {
+  position: absolute;
+  inset: 13px 15px auto 15px;
   z-index: 4;
   display: flex;
-  min-height: 52px;
-  flex: 0 0 auto;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--graph-border) 72%, transparent);
-  background: var(--graph-paper);
+  gap: 12px;
+  pointer-events: none;
+}
+
+.toolbar > :not(.toolbarSpacer) { pointer-events: auto; }
+.toolbar :is(input[type="search"], .modeSwitch, select, input[type="number"]) {
+  box-shadow: var(--graph-shadow);
+  background: var(--graph-control);
+  border-color: var(--graph-border);
+  border-radius: 11px;
 }
 
 .searchField {
   position: relative;
   display: flex;
-  min-width: 150px;
-  max-width: 320px;
-  flex: 1 1 220px;
+  min-width: 82px;
+  max-width: 226px;
+  flex: 1 1 190px;
   align-items: center;
 }
 
 .searchField input {
   width: 100%;
-  height: 32px;
-  padding: 0 30px 0 32px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px 0 34px;
   border: 1px solid var(--graph-border);
   border-radius: 8px;
   outline: none;
@@ -88,8 +103,6 @@
   z-index: 1;
   left: 10px;
   color: var(--graph-secondary);
-  font-size: 18px;
-  line-height: 1;
   pointer-events: none;
 }
 
@@ -148,7 +161,7 @@
 }
 
 .limitField input {
-  width: 48px;
+  width: 55px;
   height: 28px;
   box-sizing: border-box;
   padding: 0 4px;
@@ -164,6 +177,15 @@
 }
 
 .count {
+  position: absolute;
+  bottom: 20px;
+  left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  line-height: 22px;
+  padding: 0;
+  cursor: help;
   color: var(--graph-secondary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -192,7 +214,7 @@
 
 .modeSwitch button {
   min-width: 36px;
-  height: 25px;
+  height: 28px;
   padding: 0 8px;
   border: 0;
   border-radius: 5px;
@@ -205,9 +227,8 @@
 }
 
 .modeSwitch button[aria-pressed="true"] {
-  color: var(--graph-ink);
-  background: var(--graph-control);
-  box-shadow: 0 1px 4px rgba(31, 48, 67, 0.12);
+  color: var(--graph-selection);
+  background: color-mix(in srgb, var(--graph-selection) 12%, transparent);
 }
 
 .appearanceField {
@@ -220,8 +241,8 @@
 }
 
 .appearanceField select {
-  height: 30px;
-  padding: 0 24px 0 8px;
+  height: 34px;
+  padding: 0 7px;
   border: 1px solid var(--graph-border);
   border-radius: 7px;
   outline: none;
@@ -236,7 +257,7 @@
   min-height: 0;
   flex: 1 1 auto;
   overflow: hidden;
-  background: var(--graph-paper);
+  background: var(--graph-canvas);
 }
 
 .canvasHost {
@@ -272,7 +293,7 @@
 }
 
 .flatEdge {
-  stroke-width: 1;
+  stroke-width: 1.35;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
@@ -306,14 +327,18 @@
 .leaderLayer line {
   stroke: color-mix(in srgb, var(--graph-secondary) 55%, transparent);
   stroke-width: 0.75;
+  stroke-dasharray: 3 3;
   vector-effect: non-scaling-stroke;
 }
 
 .nodeLabel {
   position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+  font-family: inherit;
   box-sizing: border-box;
   overflow: hidden;
-  padding: 4px 9px;
+  padding: 4px 7px;
   border: 1px solid color-mix(in srgb, var(--graph-border) 86%, transparent);
   border-radius: 13px;
   color: var(--graph-ink);
@@ -333,8 +358,21 @@
 }
 
 .nodeLabel.normal {
-  opacity: 0.93;
+  padding-inline: 4px;
+  border-color: transparent;
+  font-weight: 600;
+  color: var(--graph-ink);
+  background: color-mix(in srgb, var(--graph-paper) 75%, transparent);
+  text-shadow: 0 0 4px var(--graph-paper);
+  box-shadow: none;
 }
+
+.nodeLabel:is(:hover,:focus-visible) {
+  color: var(--graph-selection);
+  border-color: var(--graph-border);
+  background: var(--graph-control);
+}
+.switchLabel:has(input:disabled) { opacity: .55; cursor: default; }
 
 .nodeLabel.neighbor {
   border-color: color-mix(in srgb, var(--graph-selection) 34%, var(--graph-border));
@@ -355,18 +393,17 @@
 .controlDock {
   position: absolute;
   z-index: 3;
-  bottom: 14px;
-  left: 50%;
+  bottom: 13px;
+  right: 15px;
   display: flex;
   min-height: 38px;
   align-items: center;
-  gap: 12px;
-  padding: 0 13px;
+  gap: 4px;
+  padding: 4px 6px;
   border: 1px solid color-mix(in srgb, var(--graph-border) 74%, transparent);
   border-radius: 12px;
   background: var(--graph-control);
   box-shadow: var(--graph-shadow);
-  transform: translateX(-50%);
   backdrop-filter: blur(16px);
 }
 
@@ -374,6 +411,28 @@
   flex: 0 0 auto;
 }
 
+.controlDock select {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font-size: 12px;
+  padding: 4px;
+  cursor: pointer;
+}
+.controlDock select option { background: var(--graph-paper); color: var(--graph-ink); }
+.controlDock button {
+  display: inline-flex;
+  place-content: center;
+  align-items: center;
+  gap: 5px;
+  min-width: 26px;
+  height: 28px;
+  white-space: nowrap;
+}
+.controlDock button[aria-pressed="true"] {
+  background: var(--graph-control-hover);
+  color: var(--graph-selection);
+}
 .controlDock button,
 .noResults button {
   padding: 5px 7px;
@@ -398,11 +457,6 @@
 
 .controlDock button:disabled:hover {
   background: transparent;
-}
-
-.disabledControl {
-  opacity: 0.55;
-  cursor: default;
 }
 
 .zoomControls {
@@ -433,11 +487,11 @@
 .selectionSummary {
   position: absolute;
   z-index: 2;
-  top: 14px;
-  right: 14px;
+  top: 60px;
+  right: 15px;
   display: flex;
   width: min(280px, calc(100% - 28px));
-  max-height: min(360px, calc(100% - 92px));
+  max-height: min(360px, calc(100% - 130px));
   box-sizing: border-box;
   flex-direction: column;
   gap: 5px;
@@ -451,15 +505,37 @@
   backdrop-filter: blur(16px);
 }
 
+.selectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.selectionHead button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 4px;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+}
+.selectionHead button:hover { background: var(--graph-control-hover); }
+.selectionSummary small { color: var(--graph-secondary); font-size: 11px; }
 .selectionSummary strong {
   overflow: hidden;
   color: var(--graph-selection);
   font-size: 13px;
   font-weight: 600;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
+.aliases {display:block;color:var(--graph-selection);font-size:12px;line-height:1.5;
+  overflow:auto;max-height:4.5em;overflow-wrap:anywhere;user-select:text;}
 .selectionDefinition {
   display: -webkit-box;
   overflow: hidden;
@@ -590,48 +666,37 @@
   white-space: nowrap;
 }
 
-@media (max-width: 620px) {
-  .toolbar {
-    flex-wrap: wrap;
-  }
-
-  .searchField {
-    max-width: none;
-    flex-basis: calc(100% - 96px);
-  }
-
-  .toolbarSpacer {
-    display: none;
-  }
-
-  .appearanceField {
-    margin-left: auto;
-  }
-
-  .controlDock {
-    max-width: calc(100% - 20px);
-    gap: 7px;
-    padding-inline: 9px;
-  }
-
-  .selectionSummary {
-    top: 10px;
-    right: 10px;
-    left: 10px;
-    width: auto;
-  }
+@container graph (max-width: 679px) {
+  .selectionSummary {max-height:min(182px,32%);overflow:auto;overscroll-behavior:contain;}
+  .selectionSummary > * {flex:none;}
+}
+@container graph (max-width: 670px) {
+  .toolbar { gap: 7px; inset: 10px 10px auto; }
+  .toolbarSpacer { flex: 1 1 0; }
+  .appearanceField select { padding: 0 4px; }
+  .controlDock { right: 10px; bottom: 10px; gap: 1px; }
+  .controlDock button span { display: none; }
+  .count { left: 12px; bottom: 18px; font-size: 11px; }
+  .limitNotice { position: absolute; bottom: 18px; }
 }
 
-@media (max-width: 440px) {
-  .controlDock .switchLabel > span:last-child {
-    display: none;
-  }
-
-  .appearanceField > span {
-    display: none;
-  }
+@container graph (max-width: 480px) {
+  .toolbar { flex-wrap: wrap; gap: 6px; }
+  .searchField { max-width: none; flex-basis: calc(100% - 162px); }
+  .switchLabel { gap: 4px; }
+  .toolbarSpacer { display: none; }
+  .modeSwitch { margin-right: auto; }
+  .count { left: 10px; top: 55px; bottom: auto; justify-content: center; right: 10px; pointer-events: none; }
+  .count svg, .count span:nth-of-type(n+2), .limitNotice { display: none; }
+  .controlDock { right: 50%; bottom: 10px; transform: translateX(50%); padding-inline: 3px; }
+  .selectionSummary { top: 92px; right: 10px; }
 }
-
+@container graph (max-width: 330px) {
+  .count { display: none; }
+  .toolbar { gap: 4px; }
+  .controlDock { gap: 0; }
+  .controlDock button { padding-inline: 3px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .root *,
   .root *::before,

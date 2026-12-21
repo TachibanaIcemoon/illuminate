@@ -115,7 +115,7 @@ afterEach(() => {
 });
 
 describe("Unified SkillRegistry & 3-Level Navigation Auto-Generation", () => {
-  it("1. pre-registers canonical Explore (exact 4), Data (exact 5, NO standalone HPLC), and Experiment Subskills (exact 3)", () => {
+  it("1. registers Explore, Data including Calculator, and Experiment subskills without standalone HPLC", () => {
     const groups = skillRegistry.getNavigationGroups();
 
     expect(groups.explore.map((s) => s.id)).toEqual([
@@ -130,6 +130,7 @@ describe("Unified SkillRegistry & 3-Level Navigation Auto-Generation", () => {
       "spectrum",
       "structure",
       "wavefunction",
+      "calculator",
     ]);
     expect(groups.data.some((s) => s.id === "hplc")).toBe(false);
 
@@ -163,11 +164,7 @@ describe("Unified SkillRegistry & 3-Level Navigation Auto-Generation", () => {
     expect(literature.children.map((c) => c.id)).toEqual([
       "search",
       "fulltext",
-      "metrics",
       "citations",
-      "downloads",
-      "zotero",
-      "settings",
     ]);
 
     expect(preview.children.map((c) => c.id)).toEqual([
@@ -184,6 +181,7 @@ describe("Unified SkillRegistry & 3-Level Navigation Auto-Generation", () => {
       "data",
       "structure",
       "wavefunction",
+      "calculator",
     ]) {
       expect(skillRegistry.get(simpleId)?.children).toEqual([]);
     }
@@ -203,6 +201,7 @@ describe("Unified SkillRegistry & 3-Level Navigation Auto-Generation", () => {
       "spectrum",
       "structure",
       "wavefunction",
+      "calculator",
     ]);
     expect(registry.get("spectrum")?.version).toBe("1.2.0");
   });
@@ -674,6 +673,7 @@ describe("3-Level Routing, URL + localStorage Persistence, and Registry-Driven S
     expect(html).toContain('data-skill-button="spectrum"');
     expect(html).toContain('data-skill-button="structure"');
     expect(html).toContain('data-skill-button="wavefunction"');
+    expect(html).toContain('data-skill-button="calculator"');
 
     // No standalone HPLC L2 button in Sidebar!
     expect(html).not.toContain('data-skill-button="hplc"');

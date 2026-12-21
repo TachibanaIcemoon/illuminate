@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { app, BrowserWindow, nativeTheme, shell } from "electron";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -74,6 +75,13 @@ function openExternalLink(
   }
 }
 
+const permissions=new WeakMap<BrowserWindow,{token:string;expiry:number}>();
+export function prepareAssistantWindow(owner:BrowserWindow){
+  const token="illuminate-side-"+randomUUID();
+  permissions.set(owner,{token,expiry:Date.now()+4000});
+  return token;
+}
+
 export async function createMainWindow({
   isDataPreview,
   compiledDirectory,
@@ -107,9 +115,26 @@ export async function createMainWindow({
       webviewTag: false,
     },
   });
-  window.webContents.setWindowOpenHandler(({ url }) => {
+  window.webContents.setWindowOpenHandler(({ url,frameName,postBody }) => {
+    const permission=permissions.get(window);
+    if(permission&&permission.token===frameName){
+      permissions.delete(window);
+      if(!postBody&&permission.expiry>Date.now()&&url==="about:blank"&&getMainWindow()===window)
+        return {action:"allow",outlivesOpener:false,overrideBrowserWindowOptions:{
+          title:"illuminate · AI 助手",width:442,height:760,minWidth:376,minHeight:520,
+          autoHideMenuBar:true,backgroundColor:initialColors.background,icon:resolveBrandIcon(appPath),
+          webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}
+        }};
+      return {action:"deny"};
+    }
     openExternalLink(url, showMenuError);
     return { action: "deny" };
+  });
+  window.webContents.on("did-create-window",(child)=>{
+    child.setMenu(null);
+    child.webContents.setWindowOpenHandler(({url})=>{openExternalLink(url,showMenuError);return {action:"deny"};});
+    child.webContents.on("will-navigate",(e,url)=>{e.preventDefault();openExternalLink(url,showMenuError);});
+    child.webContents.on("will-attach-webview",e=>e.preventDefault());
   });
   window.webContents.on("will-navigate", (event, url) => {
     if (url !== window.webContents.getURL()) {

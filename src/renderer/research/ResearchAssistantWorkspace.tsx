@@ -1,3 +1,16 @@
+import {ResearchMarkdown} from "../literature/ArticleLink";
+import {usePersonalMode} from "../personal/context";
+import {builtins,parseToolIntent} from "../personal/definitions";
+import {LaunchIcon} from "../components/LaunchIcon";
+import {ConversationLight} from "./ConversationLight";
+import {showReadingRoom} from "../reading/roomRoute";
+import {ReadingLaunch} from "../reading/ReadingLaunch";
+import {shareText} from "./shareText";
+import {StudyReply} from "./StudyReply";
+import {BatchOffer} from "./BatchOffer";
+import { sameThread } from "./studyProgress";
+import { ReceiptText } from "../desk/ReceiptText";
+import {ConversationContextButton,MessageActions} from "../desk/ChatActions";
 import { shortcutMatches } from "../app/shortcuts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CITATION_NAMESPACE } from "../../shared/citations";
@@ -24,7 +37,7 @@ import {
   skillDraft, type ConversationSkill,
 } from "./conversationSkills";
 import { HplcConversationCard } from "./HplcConversationCard";
-import { StudyCard } from "./StudyCard";
+import { MovedHistory, StudyCard } from "./StudyCard";
 import { OutputCards } from "./OutputCards";
 import { previewWorkspacePath, WorkspaceFolder } from "./WorkspaceFolder";
 import { planStructureRequest } from "./reactioDrawingTool";
@@ -75,6 +88,7 @@ export function ResearchAssistantWorkspace({
   onOpenSettings, onOpenSkills, onOpenSkill,
 }: Props) {
   const [showReports, setShowReports] = useState(false);
+  const [runMode, setRunMode] = useState<"chat"|"agent"|"persistent"|"deepresearch">("chat");
   const [issue, setIssue] = useState("");
   const [newSource, setNewSource] = useState<ConversationContext>();
   const [newMode, setNewMode] = useState<ResearchAgentMode>("workspace");
@@ -95,26 +109,38 @@ export function ResearchAssistantWorkspace({
   const skillListRef = useRef<HTMLDivElement>(null);
   const sending = useRef(false);
   const selected = controller.selected;
+  const focus = selected && sameThread(selected,controller.studyFocus) ? controller.studyFocus : undefined;
+  const focusMessage = focus && selected?.messages.find(m=>m.id===focus.messageID);
   const hasMessages = Boolean(selected?.messages.length);
   const context = selected ? selected.context : newSource;
   const draft = selected?.draft ?? newDraft;
   const mode = selected?.mode ?? newMode;
   const projectID = selected?.projectID ?? projects.selectedID;
+  const personal=usePersonalMode(projectID,mode);
+  const [basic,setBasic]=useState(false);
+  const [moreIndex,setMoreIndex]=useState(0);
+  const pins=personal?.favorites??[];
+  const start=pins.length>4&&!basic&&moreIndex<pins.length?moreIndex:0;
   const selectedProject = projects.projects.find((item) => item.id === projectID);
   const projectUnavailable = !selectedProject || !!selectedProject.archivedAt;
   const busyHere = !!selected && controller.busyConversationID === selected.id;
   const draftInvocation = parseConversationSkill(draft);
   const attachments=useChatFiles(projectID+":"+(selected?.id??"new"),setIssue,
     controller.busy || externalBusy || projectUnavailable || !controller.ready);
-  const direct = !!draftInvocation && !attachments.pending && isLocalSkillInvocation(draftInvocation);
+  const deepMode=runMode==="deepresearch"&&mode==="workspace"&&!attachments.pending;
+  const taskMode=runMode!=="deepresearch"&&controller.desk && mode==="workspace" && !attachments.pending && runMode!=="chat" ? runMode : undefined;
+  const direct = !taskMode && !!draftInvocation && !attachments.pending && isLocalSkillInvocation(draftInvocation);
   const canSubmit = controller.ready && !projectUnavailable && !controller.busy && !externalBusy;
   const canSend = !attachments.reading && (!!draft.trim() || !!attachments.pending) &&
     (direct || (canSubmit && (desktopAvailable || (!!attachments.pending && !!resolveHplcClient(hplcAPI)))));
   const slash = /^\/[^\s]*$/.test(draft) && !dismissedSlash;
-  const pickerOpen = showSkills || slash;
-  const skillOptions = searchConversationSkills(slash ? draft : "");
-  const safeSkillIndex = skillOptions.length
-    ? Math.min(activeSkillIndex, skillOptions.length - 1)
+  const named=slash&&personal&&parseToolIntent(draft,personal.tools)?.kind==="use";
+  const pickerOpen = showSkills || slash&&!named;
+  const customSkills=personal?.tools.filter(t=>!slash||t.title.toLowerCase().includes(draft.slice(1).toLowerCase()))??[];
+  const skillOptions = searchConversationSkills(slash ? draft : "").filter(s=>!controller.desk?.book(projectID)?.chatDisabled?.includes(s.id));
+  const optionCount=skillOptions.length+customSkills.length;
+  const safeSkillIndex = optionCount
+    ? Math.min(activeSkillIndex, optionCount - 1)
     : 0;
 
   useEffect(() => {
@@ -241,6 +267,19 @@ export function ResearchAssistantWorkspace({
     selected?.messages.at(-1)?.hplcBatchResult,
   ]);
 
+  useEffect(()=>{
+    if(!focus)return;
+    setShowReports(false);
+    const frame=requestAnimationFrame(()=>{
+      const box=scroll.current;
+      const article=box?.querySelector<HTMLElement>("[data-study-focus=true]");
+      if(!box||!article)return;
+      box.scrollTop+=article.getBoundingClientRect().top-box.getBoundingClientRect().top-12;
+      wasNearBottom.current=false;
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[focus?.token]);
+
   const sources = useMemo(() => {
     const list: { label: string; context?: ConversationContext; key: string }[] = [
       { label: "不绑定具体资料", key: "general" },
@@ -301,6 +340,19 @@ export function ResearchAssistantWorkspace({
     composer.current?.focus();
   };
 
+  const insertPersonal=(title:string)=>{
+    const args=slash?"":draft.trim();
+    setShowSkills(false);
+    setDismissedSlash(true);
+    updateDraft("/"+title+" "+args);
+    composer.current?.focus();
+  };
+  const chooseOption=()=>{
+    const skill=skillOptions[safeSkillIndex];
+    const custom=customSkills[safeSkillIndex-skillOptions.length];
+    if(skill)insertSkill(skill);
+    else if(custom)insertPersonal(custom.title);
+  };
   const send = (automatic?: ConversationFiles) => {
     if ((automatic ? !canSubmit : !canSend) || sending.current) return;
     sending.current = true;
@@ -309,7 +361,15 @@ export function ResearchAssistantWorkspace({
       try {
         setShowSkills(false);
         setDismissedSlash(true);
+        if(!files&&(deepMode||draftInvocation?.skill.id==="deepresearch")){
+          if(mode!=="workspace")throw Error("请切换至可读写模式后打开深度调研。");
+          await controller.openDeepResearch(projectID,draftInvocation?.skill.id==="deepresearch"?draftInvocation.topic:draft.trim());
+          updateDraft("");setRunMode("chat");
+          return;
+        }
+        if(!files&&personal?.fromChat(draft,{threadID:selected?.id,source:context,mode,consumed:()=>updateDraft("")}))return;
         if (!selected && direct && draftInvocation) {
+          if((await controller.desk.load(projectID)).chatDisabled?.includes(draftInvocation.skill.id))throw Error("当前项目已停用此对话技能，可在「技能 → 浏览全部」重新启用。");
           onOpenSkill(draftInvocation.skill, projectID, context);
           onNewDraft("");
           return;
@@ -324,7 +384,9 @@ export function ResearchAssistantWorkspace({
         if (!direct && !hasMessages && composer.current?.form) {
           firstSend.current = { id, top: composer.current.form.getBoundingClientRect().top };
         }
-        await controller.send(id, draft, files);
+        await controller.send(id, draft, files,undefined,files?undefined:taskMode);
+        if(taskMode&&!files)setRunMode("chat");
+
         attachments.clear();
       } finally {
         sending.current = false;
@@ -363,6 +425,7 @@ export function ResearchAssistantWorkspace({
             {selected?.messages.length ? <p>{context ? contextKindTitle(context.kind) + " · " + context.title : selectedProject?.name}</p> : null}
           </div>
           <div className="conversation-actions">
+            {!!selected?.messages.length&&controller.desk&&<ConversationContextButton controller={controller} thread={selected} run={run}/>}
             {reports.length > 0 && (
               <button type="button" className="button secondary-button compact-button" onClick={() => setShowReports(!showReports)}>
                 {showReports ? "返回对话" : "调研报告"}
@@ -375,7 +438,7 @@ export function ResearchAssistantWorkspace({
                 <button type="button" className="icon-button" title="重命名对话" aria-label="重命名对话" disabled={busyHere}
                   onClick={() => setEditor({ kind: "rename", conversation: selected })}><Icon name="note" size={16} /></button>
                 <button type="button" className="button secondary-button compact-button"
-                  onClick={() => downloadText(selected.title + ".md", conversationMarkdown(selected))}>导出</button>
+                  onClick={() => downloadText((selected.messages.some(m=>m.sourceProjectID&&m.sourceProjectID!==selected.projectID)?"当前项目对话":shareText(selected.title)) + ".md", conversationMarkdown(selected))}>导出</button>
                 <button type="button" className="icon-button" title="删除对话" aria-label="删除对话" disabled={busyHere}
                   onClick={() => setEditor({ kind: "archive", conversation: selected })}><Icon name="close" size={16} /></button>
               </>
@@ -383,6 +446,12 @@ export function ResearchAssistantWorkspace({
           </div>
         </header>
       ) : null}
+
+      {focus&&<div className="study-focus-strip">
+        <Icon name="flask" size={14}/>
+        <span>{focusMessage?.study?"已定位 · "+anonymizeText(focusMessage.study.goal.split("\n")[0]):"实验来源已失效"}</span>
+        <button type="button" onClick={controller.releaseStudy}>退出定位</button>
+      </div>}
 
       {(issue || controller.error) && (
         <div className="research-inline-error" role="alert">
@@ -400,7 +469,8 @@ export function ResearchAssistantWorkspace({
           onResearch={(topic) => { setShowReports(false); return onResearch(topic); }}
           onRemove={onRemoveReport} />
       ) : (
-        <div className="conversation-main" data-empty={!hasMessages}>
+        <div className="conversation-main" data-empty={!hasMessages} data-composing={!!draft.trim()||!!attachments.pending}>
+          {!hasMessages&&<ConversationLight/>}
           {!!selected?.originContexts?.length && (
             <div className="conversation-origins">
               此前来源：
@@ -422,17 +492,22 @@ export function ResearchAssistantWorkspace({
             }}
           >
             {selected?.messages.length ? selected.messages.map((message,index) => (
-              <ConversationEntry key={message.id} message={message} status={controller.status} onOpenResearchRun={onOpenResearchRun}
+              message.sourceProjectID&&message.sourceProjectID!==selected.projectID
+                ? <MovedHistory key={message.id} message={message}/>
+                : <ConversationEntry key={message.id} message={message}
+                actions={controller.desk&&<MessageActions controller={controller} thread={selected} index={index} run={run}/>}
+                focused={message.id===focus?.messageID}
+                boundary={selected.contextStart===index&&index>0} status={controller.status} onOpenResearchRun={onOpenResearchRun}
                 retryDrawing={message.state==="failed" && !message.tools?.length && !message.drawing &&
                   selected.messages[index-1]?.role==="user" && planStructureRequest(selected.messages[index-1].content) &&
                   mode==="workspace" && canSubmit && !draft && !attachments.pending
                   ? ()=>void run(()=>controller.send(selected.id,selected.messages[index-1].content)) : undefined}
                 projectID={message.sourceProjectID ?? projectID}
                 hplcAPI={hplcAPI}
-                studyCard={<><OutputCards message={message} projectID={message.sourceProjectID ?? projectID} onNavigate={onNavigate}/>
+                studyCard={<>{message.reading&&<ReadingLaunch controller={controller} message={message} thread={selected}/>}{message.studyQuery&&<StudyReply message={message} thread={selected} controller={controller}/>}{message.batchPreview&&<BatchOffer controller={controller} thread={selected} message={message}/>}<OutputCards message={message} projectID={message.sourceProjectID ?? projectID} onNavigate={onNavigate}/>
                   {message.study && <StudyCard message={message} thread={selected} controller={controller}
                   onDetail={()=>onNavigate("research-runs",message.id,"study",projectID)}
-                  onDownloads={tab=>onNavigate("literature",undefined,tab??"downloads",projectID)}
+                  onDownloads={tab=>onNavigate("literature",undefined,"search",projectID)}
                   onSave={mode === "workspace" && !projectUnavailable ? () => controller.saveStudy(selected.id, message.id) : undefined}
                   onContinue={selected.messages.at(-1) === message && !draft.trim() && !controller.busy ? offerPrompt : undefined}
                   onAttach={selected.messages.at(-1) === message && mode === "workspace" && !controller.busy && !draftInvocation
@@ -454,7 +529,7 @@ export function ResearchAssistantWorkspace({
             <form className="glass-surface" onSubmit={(event) => { event.preventDefault(); send(); }}>
               <textarea
                 ref={composer} rows={1} maxLength={30_000} value={draft} aria-label="研究消息"
-                placeholder={attachments.pending ? "补充要求（可选）" : hasMessages ? "继续提问…" : "描述研究目标，或拖入论文、谱图和实验数据…"}
+                placeholder={deepMode?"输入调研问题，发送后在深度调研页选择范围…":taskMode?"描述任务和完成标准，发送后先核对计划…":attachments.pending ? "补充要求（可选）" : hasMessages ? "继续提问…" : "描述任务，或拖入文件、论文和实验数据…"}
                 onChange={(event) => {
                   setDismissedSlash(false);
                   updateDraft(event.target.value);
@@ -466,29 +541,29 @@ export function ResearchAssistantWorkspace({
                     setDismissedSlash(true);
                     return;
                   }
-                  if (pickerOpen && skillOptions.length > 0) {
+                  if (pickerOpen && optionCount > 0) {
                     if (event.key === "ArrowDown") {
                       event.preventDefault();
-                      setActiveSkillIndex((prev) => (prev + 1) % skillOptions.length);
+                      setActiveSkillIndex((prev) => (prev + 1) % optionCount);
                       return;
                     }
                     if (event.key === "ArrowUp") {
                       event.preventDefault();
                       setActiveSkillIndex(
-                        (prev) => (prev - 1 + skillOptions.length) % skillOptions.length,
+                        (prev) => (prev - 1 + optionCount) % optionCount,
                       );
                       return;
                     }
                     if (event.key === "Tab") {
                       event.preventDefault();
-                      insertSkill(skillOptions[safeSkillIndex]);
+                      chooseOption();
                       return;
                     }
                   }
                   if (shortcutMatches("send",event.nativeEvent,true)) {
                     event.preventDefault();
-                    if (((slash && !draftInvocation) || showSkills) && skillOptions[safeSkillIndex]) {
-                      insertSkill(skillOptions[safeSkillIndex]);
+                    if (((slash && !draftInvocation && !named) || showSkills) && optionCount>0) {
+                      chooseOption();
                     } else {
                       send();
                     }
@@ -497,7 +572,7 @@ export function ResearchAssistantWorkspace({
               />
               {pickerOpen && (
                 <section className="conversation-skill-picker" aria-label="技能菜单">
-                  <header><strong>技能</strong><button type="button" onClick={onOpenSkills}>浏览全部</button></header>
+                  <header><strong>技能</strong>{personal&&<button type="button" onClick={()=>{setShowSkills(false);setDismissedSlash(true);personal.create(slash?undefined:draft);}}>新建工具</button>}<button type="button" onClick={onOpenSkills}>浏览全部</button></header>
                   <div className="conversation-skill-list" ref={skillListRef} role="listbox">
                     {skillOptions.map((skill, index) => (
                       <button
@@ -520,7 +595,13 @@ export function ResearchAssistantWorkspace({
                         <code>{skill.command}</code>
                       </button>
                     ))}
-                    {!skillOptions.length && <p>没有匹配的技能。</p>}
+                    {customSkills.map((t,index)=><button type="button" key={t.id} role="option" data-skill-index={index+skillOptions.length}
+                      aria-selected={index+skillOptions.length===safeSkillIndex}
+                      style={index+skillOptions.length===safeSkillIndex?{background:"var(--hover)"}:undefined}
+                      onMouseEnter={()=>setActiveSkillIndex(index+skillOptions.length)}
+                      onClick={()=>insertPersonal(t.title)}>
+                      <Icon name="grid" size={17}/><span><strong>{t.title}</strong><small>自建工具</small></span><code>/{t.title}</code></button>)}
+                    {!skillOptions.length && !customSkills.length && <p>没有匹配的技能。</p>}
                   </div>
                 </section>
               )}
@@ -549,7 +630,7 @@ export function ResearchAssistantWorkspace({
                 {busyHere ? (
                   <button type="button" className="button danger-button" onClick={() => void controller.stop()}>停止回复</button>
                 ) : (
-                  <button type="submit" className="button primary-button chat-send" disabled={!canSend} title="发送（Enter）" aria-label="发送"><Icon name="send" size={19}/></button>
+                  <button type="submit" className="button primary-button chat-send" disabled={!canSend} title="发送" aria-label="发送"><Icon name="send" size={19}/></button>
                 )}
               </div>
               {attachments.preview}
@@ -601,15 +682,47 @@ export function ResearchAssistantWorkspace({
                 </select>
                 <Icon name="chevron" size={12}/>
               </label>
+              {controller.desk&&!projectUnavailable&&<>
+                <label className="local-permission run-choice" data-task={!!taskMode||deepMode} title="深度调研将在独立页面核对问题与来源。Agent 和持续执行会先列出计划。">
+                  <Icon name="tasks" size={14}/>
+                  <select aria-label="执行模式" value={deepMode?"deepresearch":taskMode??"chat"} disabled={!canSubmit||!!attachments.pending||mode!=="workspace"}
+                    onChange={event=>setRunMode(event.currentTarget.value as typeof runMode)}>
+                    <option value="chat">普通对话</option>
+                    <option value="agent">Agent</option>
+                    <option value="persistent">持续执行</option>
+                    <option value="deepresearch">深度调研</option>
+                  </select>
+                  <Icon name="chevron" size={12}/>
+                </label>
+                <button type="button" className="desk-link" onClick={()=>controller.desk.open(projectID,"memory")}><Icon name="note" size={14}/>项目记忆</button>
+                <button type="button" className="desk-link" hidden={deepMode} disabled={!canSubmit||!!attachments.pending||mode!=="workspace"}
+                  onClick={()=>void run(()=>controller.desk.draft(projectID,draft,context?.kind==="paper"?[context.sourceID]:[],selected?.id,undefined,taskMode))}><Icon name="tasks" size={14}/>规划任务</button>
+              </>}
             </div>
             {!desktopAvailable && <p className="research-composer-note">桌面版可配置模型并运行研究技能。</p>}
             {!hasMessages && <div className="conversation-shortcuts" aria-label="快捷操作"
               data-hidden={!!draft.trim() || !!attachments.pending || pickerOpen}
               inert={!!draft.trim() || !!attachments.pending || pickerOpen}>
+              {personal&&pins.length>0&&!basic?<>
+                {pins.slice(start,start+4).map(id=>{
+                  const custom=personal.tools.find(t=>t.id===id);
+                  const t=custom??builtins.find(t=>t.id===id);
+                  return t&&<button type="button" disabled={projectUnavailable} className="personal-ui home-pin" key={id} title={t.title}
+                    onClick={()=>custom?personal.use(custom,{threadID:selected?.id,mode,source:context}):id==="reading"?showReadingRoom({projectID,view:"library",readOnly:mode==="readOnly"}):personal.openBuiltin(id)}>
+                    <LaunchIcon id={custom?.icon??id} icon="grid"/><span>{t.title}</span></button>
+                })}
+                {pins.length>4&&<button type="button" aria-label="下一组常用工具" title="下一组常用工具" onClick={()=>setMoreIndex(start+4>=pins.length?0:start+4)}><Icon name="more" size={16}/></button>}
+                <button type="button" title="显示默认快捷操作" aria-label="显示默认快捷操作" onClick={()=>setBasic(true)}><Icon name="grid" size={16}/></button>
+              </>:<>
               <button type="button" onClick={()=>offerPrompt("帮我查找文献，主题是")}><Icon name="library" size={16}/>查找文献</button>
               <button type="button" onClick={()=>offerPrompt("我想探究")}><Icon name="flask" size={16}/>设计实验</button>
               <button type="button" disabled={!canSubmit} onClick={()=>attachments.open()}><Icon name="chart" size={16}/>分析数据</button>
               <button type="button" onClick={()=>offerPrompt("帮我画出")}><Icon name="molecule" size={16}/>绘制结构</button>
+              <button type="button" className="home-library" title="文献工作台 · 整理、阅读与数据对照" disabled={projectUnavailable}
+                onClick={()=>showReadingRoom({projectID,view:"library",readOnly:mode==="readOnly"})}>
+                <Icon name="book" size={16}/>文献库</button>
+              {!!pins.length&&<button type="button" title="显示常用工具" aria-label="显示常用工具" onClick={()=>setBasic(false)}><Icon name="star" filled size={16}/></button>}
+              </>}
             </div>}
           </div>
         </div>
@@ -640,9 +753,12 @@ export function ResearchAssistantWorkspace({
 }
 
 function ConversationEntry({
-  retryDrawing,
+  actions,boundary,focused,retryDrawing,
   message, status, projectID, hplcAPI, onOpenResearchRun, onOpenDrawing, onOpenCitation, onOpenHplcBatch, studyCard,
 }: {
+  actions?:React.ReactNode;
+  boundary?:boolean;
+  focused?:boolean;
   retryDrawing?:()=>void;
   message: ResearchMessage; status: string; onOpenResearchRun(id: string): void;
   studyCard?: React.ReactNode;
@@ -655,7 +771,9 @@ function ConversationEntry({
   const skill = message.skillID ? findConversationSkill(message.skillID) : undefined;
   const drawing = message.drawing;
   return (
-    <article className="conversation-message" data-role={message.role}>
+    <>
+    {boundary&&<div className="desk-boundary">从这里开始新上下文</div>}
+    <article className="conversation-message" data-record-id={message.id} data-role={message.role} data-study-focus={focused||undefined}>
       <header>
         {message.role==="assistant" && <BrandMark size={19} variant="icon"/>}
         <strong>{message.role === "user" ? "你" : APP_NAME}</strong>
@@ -667,18 +785,20 @@ function ConversationEntry({
         </time>
       </header>
       {!!message.tools?.length && (
+        <details className="desk-tools" open={message.state==="running"||message.tools.some(t=>t.state==="failed")}>
+          <summary>工具调用 · {message.tools.length}</summary>
         <div className="research-tools">
           {message.tools.map((tool) => (
             <ToolActivityView key={tool.id} tool={tool} projectID={projectID} />
           ))}
-        </div>
+        </div></details>
       )}
       {message.reasoning && (
         <details className="numeric-tool-result">
           <summary>模型返回的思考摘要</summary><MarkdownText text={message.reasoning} />
         </details>
       )}
-      {message.content && !(message.state==="failed" && isToolMarkup(message.content)) && <MarkdownText text={message.content} />}
+      {!message.studyQuery && !(message.jobID&&/^已(?:拆分|创建研究计划)/.test(message.content)) && message.content && !(message.state==="failed" && isToolMarkup(message.content)) && <ResearchMarkdown text={message.content} citations={message.citations} />}
       {studyCard}
       {message.hplcBatchResult && (
         <HplcConversationCard
@@ -714,7 +834,8 @@ function ConversationEntry({
         {retryDrawing && message.issue.includes("工具调用格式") ? "上次的绘图指令格式有误，未执行。" : message.issue}
       </p>}
       {retryDrawing && <button type="button" className="button secondary-button compact-button" onClick={retryDrawing}>重新绘制</button>}
-    </article>
+      {message.state!=="running"&&actions}
+    </article></>
   );
 }
 
@@ -877,10 +998,7 @@ export function ToolActivityView({ tool,projectID }: { tool: ResearchToolActivit
           {{ complete: "完成", running: "执行中", interrupted: "已停止", failed: "失败" }[tool.state]}
         </small>
       </summary>
-      <pre>
-        {tool.arguments}
-        {tool.result ? "\n\n" + tool.result : ""}
-      </pre>
+      <ReceiptText tool={tool}/>
     </details>
   );
 }

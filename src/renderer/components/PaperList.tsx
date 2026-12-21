@@ -1,9 +1,14 @@
 import type { Paper, PaperFolder } from "../../shared/models";
-import { useState } from "react";
+import { useState,useSyncExternalStore } from "react";
+import {anonymizeText as mask,getBlindReviewState,subscribeBlindReviewState} from "../../shared/anonymize";
 import { Icon } from "./Icon";
 import { formatPaperDate } from "./libraryState";
+import { stateOf, statusNames } from "../reading/catalog";
+import "../reading/shelf.css";
 
 interface PaperListProps {
+  visible?:boolean;
+  onClose?():void;
   title: string;
   papers: readonly Paper[];
   query: string;
@@ -12,6 +17,7 @@ interface PaperListProps {
   onQueryChange: (query: string) => void;
   onSelectPaper: (paperID: string) => void;
   onToggleFavorite: (paperID: string) => void;
+  onManage?: () => void;
   onImport: () => void;
   /** When provided, `.pdf` files dropped on the list are handed to the desktop importer. */
   onDropPDFs?: (files: File[]) => void;
@@ -22,6 +28,7 @@ interface PaperListProps {
 }
 
 export function PaperList({
+  visible=true, onClose,
   title,
   papers,
   query,
@@ -31,12 +38,14 @@ export function PaperList({
   onSelectPaper,
   onToggleFavorite,
   onImport,
+  onManage,
   onDropPDFs,
   folders = [],
   onMovePaper,
   onRenamePaper,
   onRemovePaper,
 }: PaperListProps) {
+  useSyncExternalStore(subscribeBlindReviewState,getBlindReviewState,getBlindReviewState);
   const selectedPaper = papers.find((paper) => paper.id === selectedPaperID);
   const [dragging, setDragging] = useState(false);
   const hasFiles = (event: React.DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
@@ -60,14 +69,16 @@ export function PaperList({
     },
   } : {};
   return (
-    <section className="paper-list-pane" aria-labelledby="paper-list-title" data-dragging={dragging || undefined}
+    <section id="workspace-shelf" data-edge-panel="shelf" inert={!visible}
+      className="paper-list-pane" aria-labelledby="paper-list-title" data-dragging={dragging || undefined}
       style={dragging ? { outline: "2px dashed var(--accent, #4f8cff)", outlineOffset: -4 } : undefined}
       {...dropHandlers}>
       <header className="pane-header paper-list-header">
         <div>
-          <h1 id="paper-list-title">{title}</h1>
+          <h1 id="paper-list-title">{mask(title)}</h1>
           <span className="pane-count">{papers.length} 篇</span>
         </div>
+        <div className="shelf-actions">
         <button
           className="icon-button"
           onClick={onImport}
@@ -77,16 +88,32 @@ export function PaperList({
           <Icon name="import" />
           <span className="sr-only">导入 PDF</span>
         </button>
+        {onClose && <button type="button" className="icon-button edge-close" aria-label="关闭论文列表" onClick={onClose}>
+          <Icon name="close" size={15}/>
+        </button>}
+        </div>
       </header>
 
+      {onManage&&<button type="button" className="paper-manage-open" onClick={onManage}>
+        <Icon name="grid" size={15}/>整理与对照<Icon name="chevron" size={13}/>
+      </button>}
       <label className="search-box" htmlFor="paper-search">
         <Icon name="search" size={16} />
         <input
           id="paper-search"
           type="search"
-          placeholder="搜索标题、笔记或概念"
+          placeholder="搜索标题、作者、DOI 或标签"
           value={query}
           onChange={(event) => onQueryChange(event.currentTarget.value)}
+          onKeyDown={event=>{
+            if(event.nativeEvent.isComposing||!papers.length)return;
+            if(event.key==="Enter"&&query.trim()){
+              event.preventDefault();onSelectPaper(papers[0].id);
+            }else if(event.key==="ArrowDown"){
+              event.preventDefault();
+              event.currentTarget.closest(".paper-list-pane")?.querySelector<HTMLElement>(".paper-row")?.focus();
+            }
+          }}
           autoComplete="off"
         />
         {query && (
@@ -139,7 +166,7 @@ export function PaperList({
             <select aria-label="移动论文到文件夹" value={selectedPaper.folderID ?? ""}
               onChange={(event) => onMovePaper?.(selectedPaper.id, event.target.value || undefined)}>
               <option value="">未分类</option>
-              {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+              {folders.map((folder) => <option key={folder.id} value={folder.id}>{mask(folder.name)}</option>)}
             </select>
           </label>
           <div>
@@ -168,6 +195,13 @@ function PaperRow({
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
+    if(event.key==="ArrowDown"||event.key==="ArrowUp"){
+      event.preventDefault();
+      const target=event.key==="ArrowDown"?event.currentTarget.nextElementSibling:event.currentTarget.previousElementSibling;
+      if(target instanceof HTMLElement)target.focus();
+      else if(event.key==="ArrowUp")document.getElementById("paper-search")?.focus();
+      return;
+    }
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       onSelect();
@@ -188,13 +222,17 @@ function PaperRow({
         <Icon name="document" size={20} />
       </div>
       <div className="paper-row-copy">
-        <strong>{paper.title || paper.filename}</strong>
-        <p>
-          {paper.pageCount} 页
-          <span aria-hidden="true"> · </span>
-          {paper.analysis ? "已分析" : "未分析"}
+        <strong title={mask(paper.title||paper.filename)}>{mask(paper.title||paper.filename)}</strong>
+        <p className="paper-byline" title={mask(paper.journal??paper.authors?.[0]??"")}>
+          {mask([paper.year, paper.journal || paper.authors?.[0] || (!paper.year ? formatPaperDate(paper.addedAt) : "")].filter(Boolean).join(" · "))}
         </p>
-        <p className="paper-row-date">{formatPaperDate(paper.addedAt)}</p>
+        <p className="paper-brief">
+          {paper.attachmentRole==="supplement" && <b>SI</b>}
+          <span>{paper.pageCount} 页</span>
+          <span>{paper.analysis ? "已分析" : "未分析"}</span>
+          <span data-status={stateOf(paper)}>{statusNames[stateOf(paper)]}</span>
+        </p>
+        {!!paper.tags?.length&&<p className="paper-byline paper-tags" title={mask(paper.tags.join("、"))}>#{mask(paper.tags.join("  #"))}</p>}
         {paper.lastPage > 0 && (
           <div
             className="reading-progress"

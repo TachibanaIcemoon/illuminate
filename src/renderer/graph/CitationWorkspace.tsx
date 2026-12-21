@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,7 +30,7 @@ import {
 } from "../components/KnowledgeWorkspace";
 import {
   KNOWLEDGE_NETWORK_SELECT_EVENT,
-  consumeKnowledgeNetworkSelection,
+  consumeKnowledgeNetworkSelection, peekKnowledgeNetworkSelection,
   type KnowledgeNetworkSelectionRequest,
 } from "../projects/types";
 import { useWorkspaceResearchSource } from "../research/workspaceSource";
@@ -128,16 +129,17 @@ function resolvePaperSelectionFromRequest(
   initialSelectedPaperIDs?: readonly string[],
   initialFolderID?: string,
   handoff?: KnowledgeNetworkSelectionRequest,
-): { ids: Set<string>; customized: boolean; preferredMode?: "concepts" | "citations" } {
+): { ids: Set<string>; customized: boolean; preferredMode?: "concepts" | "citations"; preventAutoGeneration?: boolean } {
   const validIDs = new Set(papers.map((paper) => paper.id));
   if (handoff) {
-    if (handoff.paperIDs && handoff.paperIDs.length > 0) {
+    if (handoff.paperIDs) {
       const matched = handoff.paperIDs.filter((id) => validIDs.has(id));
-      if (matched.length > 0) {
+      if (matched.length > 0 || !handoff.folderIDs?.length) {
         return {
           ids: new Set(matched),
           customized: true,
           preferredMode: handoff.mode,
+          preventAutoGeneration: handoff.autoAnalyze !== true,
         };
       }
     }
@@ -150,10 +152,11 @@ function resolvePaperSelectionFromRequest(
         ids: new Set(matched),
         customized: true,
         preferredMode: handoff.mode,
+        preventAutoGeneration: handoff.autoAnalyze !== true,
       };
     }
   }
-  if (initialSelectedPaperIDs && initialSelectedPaperIDs.length > 0) {
+  if (initialSelectedPaperIDs) {
     return {
       ids: new Set(initialSelectedPaperIDs.filter((id) => validIDs.has(id))),
       customized: true,
@@ -409,19 +412,26 @@ export function CitationWorkspace({
     ids: Set<string>;
     customized: boolean;
     preferredMode?: "concepts" | "citations";
+    preventAutoGeneration?: boolean;
   } | null>(null);
+  const pending=useRef<KnowledgeNetworkSelectionRequest|undefined>(undefined);
   if (!initialSelectionRef.current) {
+    pending.current=request ? undefined : peekKnowledgeNetworkSelection();
     initialSelectionRef.current = resolvePaperSelectionFromRequest(
       concepts.papers,
       initialSelectedPaperIDs,
       initialFolderID,
-      request ? undefined : consumeKnowledgeNetworkSelection(),
+      pending.current,
     );
   }
 
+  useEffect(()=>{
+    if(pending.current)consumeKnowledgeNetworkSelection(pending.current);
+  },[]);
   const [selectedPaperIDs, setSelectedPaperIDs] = useState<Set<string>>(
     () => initialSelectionRef.current!.ids,
   );
+  const [preventAutoGeneration,setPreventAutoGeneration] = useState(initialSelectionRef.current.preventAutoGeneration??true);
   const selectionCustomizedRef = useRef(initialSelectionRef.current.customized);
   const [selectorQuery, setSelectorQuery] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
@@ -434,6 +444,57 @@ export function CitationWorkspace({
     if (pref === "citations") return "explore";
     return "concepts";
   });
+
+  const root = useRef<HTMLElement>(null);
+  const [panel, setPanel] = useState<"scope" | "summary" | null>(null);
+  const [fullScreen, setFullScreen] = useState(false);
+  const scopeId = useId();
+  const summaryId = useId();
+  const returnFocus = useRef<HTMLButtonElement>(null);
+
+  const closePanel = () => {
+    setPanel(null);
+    returnFocus.current?.focus({ preventScroll: true });
+  };
+
+  useEffect(() => { setPanel(null); }, [mode]);
+
+  useEffect(() => {
+    if (!panel) return;
+    const container = root.current;
+    container?.querySelector<HTMLButtonElement>("[data-graph-close]")?.focus({ preventScroll: true });
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      closePanel();
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [panel]);
+
+  // Use the application's top layer so the graph can fill the window without
+  // requesting OS fullscreen or remounting the live WebGL scene.
+  useLayoutEffect(() => {
+    const host = root.current;
+    if (!fullScreen || !host) return;
+    const toggle = host.querySelector<HTMLButtonElement>(".citation-expand");
+    host.popover = "manual";
+    host.showPopover();
+    toggle?.focus({preventScroll:true});
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !host.querySelector("[data-graph-close]")) {
+        event.preventDefault();
+        setFullScreen(false);
+      }
+    };
+    window.addEventListener("keydown",onKey);
+    return () => {
+      window.removeEventListener("keydown",onKey);
+      if (host.matches(":popover-open")) host.hidePopover();
+      host.removeAttribute("popover");
+      toggle?.focus({preventScroll:true});
+    };
+  }, [fullScreen]);
 
   const [records, setRecords] = useState<CitationRecord[]>([]);
   const [ready, setReady] = useState(false);
@@ -481,7 +542,10 @@ export function CitationWorkspace({
         detail,
       );
       selectionCustomizedRef.current = true;
+      setPanel(null);
       setSelectedPaperIDs(resolved.ids);
+      setPreventAutoGeneration(detail.autoAnalyze!==true);
+      consumeKnowledgeNetworkSelection(detail);
       if (detail.mode === "citations") {
         setMode(
           resolved.ids.size >= 3
@@ -519,6 +583,8 @@ export function CitationWorkspace({
     [selectedPapers],
   );
 
+  const graphMode = mode === "concepts";
+  const hasConcepts = selectedPapers.some(paper => !!paper.analysis?.concepts.length);
   const record =
     mode === "explore"
       ? network
@@ -964,7 +1030,7 @@ export function CitationWorkspace({
           : `构建多文献联合引用网络 (${selectedPapers.length} 篇)`;
 
   return (
-    <section className="citation-workspace" aria-label="论文知识网络">
+    <section ref={root} className="citation-workspace" aria-label="论文知识网络" data-concepts={graphMode}>
       <header className="citation-toolbar">
         <div className="citation-primary-tabs" role="group" aria-label="知识网络分析模式">
           <button
@@ -1011,10 +1077,35 @@ export function CitationWorkspace({
         )}
 
         <div className="citation-actions">
-          <span className="citation-selection-pill">
+          {graphMode ? (
+            <div className="citation-graph-controls">
+              <button type="button" aria-expanded={panel === "scope"} aria-controls={scopeId}
+                title={`选择文献 · ${selectedPapers.length} 篇，${selectedFolderCount} 个文件夹`}
+                onClick={event => {
+                  returnFocus.current = event.currentTarget;
+                  setPanel(panel === "scope" ? null : "scope");
+                }}>
+                <Icon name="folder" size={16} />
+                <span>文献</span>
+                <b>{selectedPapers.length}</b>
+                {missingConceptIDs.length > 0 && (
+                  <small>{concepts.generating ? "提取中" : missingConceptIDs.length + " 待提取"}</small>
+                )}
+                <Icon name="chevron" size={12} style={{transform: "rotate(90deg)"}} />
+              </button>
+              <button type="button" aria-expanded={panel === "summary"} aria-controls={summaryId}
+                disabled={!hasConcepts} aria-label="分析摘要" title="分析摘要"
+                onClick={event => {
+                  returnFocus.current = event.currentTarget;
+                  setPanel(panel === "summary" ? null : "summary");
+                }}>
+                <Icon name="chart" size={16} /><span>分析摘要</span>
+              </button>
+            </div>
+          ) : <span className="citation-selection-pill">
             已选 <strong>{selectedPapers.length}</strong> 篇（
             <strong>{selectedFolderCount}</strong> 个文件夹）
-          </span>
+          </span>}
           {mode !== "concepts" && (
             <>
               <label className="citation-offline">
@@ -1055,6 +1146,18 @@ export function CitationWorkspace({
               )}
             </>
           )}
+          {(graphMode || fullScreen) && (
+            <button className="citation-expand" type="button" aria-pressed={fullScreen}
+              title={fullScreen ? "退出全屏" : "全屏查看"} aria-label={fullScreen ? "退出全屏" : "全屏查看"}
+              onClick={() => {
+                setPanel(null);
+                setFullScreen(value => !value);
+              }}>
+              {fullScreen
+                ? <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6"/></svg>
+                : <Icon name="expand" size={16} />}
+            </button>
+          )}
         </div>
       </header>
 
@@ -1079,22 +1182,27 @@ export function CitationWorkspace({
         className="citation-studio-body"
         data-inspector={Boolean(mode !== "concepts" && selected)}
       >
-        {/* 统一左侧：跨单文件夹/多文件夹 多文献选择器 */}
-        <aside
+        {graphMode && panel && (
+          <div className="citation-graph-dismiss" aria-hidden="true" onClick={closePanel} />
+        )}
+        {(!graphMode || panel === "scope") && <aside
+          id={scopeId}
           className="citation-folder-selector"
           aria-label="文件夹与多文献选择器"
         >
           <div className="citation-selector-summary">
             <div className="citation-selector-summary__head">
-              <strong>选择文献创建知识网络</strong>
+              <strong>{graphMode ? "选择文献" : "选择文献创建知识网络"}</strong>
               <span>
                 {selectedPapers.length}/{concepts.papers.length}
               </span>
+              {graphMode && <button type="button" className="citation-graph-close" data-graph-close
+                aria-label="关闭文献选择" onClick={closePanel}><Icon name="close" size={16}/></button>}
             </div>
-            <p className="citation-selector-summary__live">
+            {!graphMode && <p className="citation-selector-summary__live">
               已选 <b>{selectedPapers.length}</b> 篇文献（来自{" "}
               <b>{selectedFolderCount}</b> 个文件夹）
-            </p>
+            </p>}
             <div className="citation-selector-summary__btns">
               <button
                 type="button"
@@ -1252,6 +1360,7 @@ export function CitationWorkspace({
               }
               onClick={() => {
                 setMode("concepts");
+                if (graphMode && (!missingConceptIDs.length || !concepts.onGenerateConcepts)) closePanel();
                 if (
                   concepts.onGenerateConcepts &&
                   missingConceptIDs.length > 0 &&
@@ -1266,7 +1375,7 @@ export function CitationWorkspace({
                 ? "正在提取概念…"
                 : missingConceptIDs.length > 0 && concepts.onGenerateConcepts
                   ? `为所选文献提取/构建知识网络 (${missingConceptIDs.length}篇待提取)`
-                  : `查看所选文献概念知识网络 (${selectedPapers.length}篇)`}
+                  : graphMode ? "查看图谱" : `查看所选文献概念知识网络 (${selectedPapers.length}篇)`}
             </button>
 
             <button
@@ -1278,17 +1387,28 @@ export function CitationWorkspace({
               <Icon name="library" size={14} />
               {citationActionLabel}
             </button>
+            {graphMode && concepts.generating && concepts.onCancelGeneration && (
+              <button type="button" className="button secondary-button" onClick={concepts.onCancelGeneration}>取消提取</button>
+            )}
           </footer>
-        </aside>
+        </aside>}
 
         {/* 右侧主体：概念知识图谱 或 引用关联分析 */}
         {mode === "concepts" ? (
-          <div className="citation-concepts-host">
+          <div className="citation-concepts-host" inert={panel === "scope"}>
             <KnowledgeWorkspace
               {...concepts}
               selectedPaperIDs={selectedPaperIDs}
               onSelectedPaperIDsChange={handleSelectedPaperIDsChange}
               hideScopeSidebar
+              preventAutoGeneration={preventAutoGeneration}
+              summaryOpen={panel === "summary"}
+              summaryId={summaryId}
+              onCloseSummary={closePanel}
+              onShowScope={() => {
+                returnFocus.current = root.current?.querySelector<HTMLButtonElement>(".citation-graph-controls button") ?? null;
+                setPanel("scope");
+              }}
             />
           </div>
         ) : (

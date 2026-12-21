@@ -22,6 +22,7 @@ export type ExploreModuleID = "experiment" | "literature" | "draw" | "model";
 
 export type DataModuleID =
   | "preview"
+  | "calculator"
   | "data"
   | "spectrum"
   | "structure"

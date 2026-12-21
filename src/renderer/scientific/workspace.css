@@ -604,3 +604,5 @@
     min-height: 190px;
   }
 }
+.numeric-to-calculator {display:flex;flex-wrap:wrap;gap:7px;margin:7px 0 12px;}
+.numeric-to-calculator button {display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow-wrap:anywhere;}

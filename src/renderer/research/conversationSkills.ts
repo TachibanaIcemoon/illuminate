@@ -4,13 +4,16 @@ import { WORKSPACE_IDS, type WorkspaceID } from "../components/libraryState";
 import { LITERATURE_AGENT_TOOL_NAMES } from "./literatureAgentTools";
 import { researchSkill } from "./researchSkill";
 import type { ConversationContext, ResearchToolCall } from "./types";
+import { calculatorManifest } from "../../skills/data/calculator/manifest";
 
 export type ConversationSkillID =
+  | "calculator"
   | "experiment"
   | "design"
   | "separate"
   | "optimization"
   | "research"
+  | "deepresearch"
   | "project"
   | "literature"
   | "preview"
@@ -59,6 +62,7 @@ export const OPEN_SKILL_TOOLS: readonly string[] = [
   "save_note",
   ...LITERATURE_AGENT_TOOL_NAMES,
   "search_literature",
+  "read_tool_result",
   "read_paper",
   "read_docx",
   "ocr_scan",
@@ -68,6 +72,7 @@ export const OPEN_SKILL_TOOLS: readonly string[] = [
   "citation_compare",
   "read_citation_network",
   "analyze_data",
+  "calculate_math",
   "analyze_spectrum",
   "spectrum_interpretation",
   "analyze_molecule",
@@ -100,6 +105,7 @@ export const OPEN_SKILL_TOOLS: readonly string[] = [
 const OPEN_SKILL_TOOL_SET = new Set<string>(OPEN_SKILL_TOOLS);
 
 const OPEN_ASSET_NAMESPACES = new Set<string>([
+  "calculator",
   "analysis",
   "spectroscopy",
   "drawing",
@@ -116,6 +122,7 @@ const OPEN_ASSET_NAMESPACES = new Set<string>([
 ]);
 
 const workspaceAliases = new Map([
+  ["calc","calculator"],
   ["data","analysis"], ["model","modeling"], ["structure","molecules"], ["draw","drawing"],
   ["project","projects"], ["knowledge","concepts"], ["preview","library"], ["research","research-runs"],
   ["spectrum","spectroscopy"],
@@ -220,6 +227,17 @@ export const conversationSkills: readonly ConversationSkill[] = [
     aliases: ["bo", "edbo", "edboplus", "atlas", "贝叶斯优化", "条件优化", "多目标优化"],
   },
   {
+    id:"deepresearch",
+    command:"/deepresearch",
+    title:"Deep Research",
+    icon:"search",
+    description:"独立拆分调研问题，多轮查阅网页与论文、补查相反证据并生成带引文的报告。",
+    example:"图神经网络在小样本任务中有何优势和局限？",
+    workspace:"deepresearch",
+    tools:[],
+    aliases:["deep-research","deep research","深度调研","深度研究"],
+  },
+  {
     id: "research",
     command: researchSkill.command,
     title: "Research",
@@ -276,27 +294,22 @@ export const conversationSkills: readonly ConversationSkill[] = [
     title: "Literature",
     icon: "search",
     description:
-      "调用 PaperSearch 多源学术检索引擎查询论文、核验 DOI、检索正文片段、查期刊影响因子/分区、追踪引文并下载全文与 SI。",
+      "联网查找论文、核验 DOI、检索公开网页和 PDF 片段、追踪引文。点击论文标题前往原站。",
     example: "检索二苯甲酮光还原的最新高被引论文并核验 DOI",
     workspace: "literature",
     tools: [
       "paper_search_query",
       "paper_verify_doi",
       "paper_search_snippets",
-      "paper_journal_metrics",
       "paper_citations",
-      "paper_download",
       "paper_open_in_preview",
       "search_literature",
       "open_workspace",
     ],
     aliases: [
-      "papersearch",
-      "paper-search",
       "papers",
       "文献检索",
       "查文献",
-      "期刊分区",
     ],
   },
   {
@@ -344,6 +357,12 @@ export const conversationSkills: readonly ConversationSkill[] = [
     example: "Sources/扫描报告.pdf --pages 1-3",
     namespaces: ["files"],
     tools: ["ocr_scan"],
+  },
+  {
+    id:"calculator",command:"/calculator",title:"图形计算器",icon:"calculator",workspace:"calculator",
+    description:calculatorManifest.description,example:calculatorManifest.quickPrompts[0],
+    namespaces:["calculator","analysis"],tools:["calculate_math","list_project_assets","inspect_asset","open_workspace"],
+    aliases:["calc","math","数学","计算器","图形计算器","graphing calculator","desmos","数学计算器","科学计算","绘图计算器","函数绘图","解方程","数理方程","微积分","线性代数","矩阵运算","微分方程"],
   },
   {
     id: "data",
@@ -564,14 +583,18 @@ export const findConversationSkill = (
 };
 
 export const toolTitles: Partial<Record<ConversationSkillID | "knowledge", string>> = {
+  calculator:"图形计算器",
   experiment: "实验工作流", design: "实验设计", separate: "分离纯化", optimization: "条件优化",
-  research: "多智能体调研", reaction: "历史反应项目", literature: "文献检索", preview: "论文阅读",
+  deepresearch:"深度调研", research: "多智能体调研", reaction: "历史反应项目", literature: "文献检索", preview: "论文阅读",
   data: "数据分析", spectrum: "光谱与色谱", structure: "结构与轨迹", draw: "分子与反应式绘图",
   model: "三维建模", wavefunction: "波函数分析", terminal: "终端与文件传输",
   hplc: "HPLC 批量分析", knowledge: "知识网络", project: "项目与笔记", settings: "设置",
 };
 
 export function parseConversationSkill(text: string) {
+  const deep=text.trim().match(/^(?:请|帮我|给我|我想|用|做|进行|启动|开启|发起|一次|一份|做个|一下|使用|\s)*(?:深度调研|深度研究|\/?deep[ -]?research\b)(?:一下|一份|关于|模式)?[\s:：，,]*(.*)$/isu);
+  if(deep&&!/^(?:是什么|是啥|怎么用|和.{0,16}区别|有哪些功能|有什么用|是什么意思)/.test(deep[1].trim()))
+    return {skill:findConversationSkill("deepresearch")!,topic:deep[1].trim()};
   const open = /^(?:(?:请|麻烦)?(?:帮我|给我)?(?:打开|进入|切换到|切到|带我去)|(?:please +)?(?:open|show|go to) +)\s*([^。！!]+?)(?:界面|页面|面板)?[。！!]?$/iu.exec(text.trim());
   if (open) {
     const label = open[1].replace(/\s/g, "").toLowerCase();
@@ -624,7 +647,7 @@ export function searchConversationSkills(query: string) {
  * Open tool interface ("放开接口"):
  * Any registered skill or open tool in `OPEN_SKILL_TOOLS` (or declared on `skill.tools`)
  * is permitted so natural-language conversations and cross-skill multi-tool workflows
- * can chain analysis, project/folder, Experiment/Design/Separate/Optimization, Literature PaperSearch, Preview reader, Spectrum/HPLC, terminal, and navigation tools freely.
+ * can chain analysis, project/folder, Experiment/Design/Separate/Optimization, Literature, Preview reader, Spectrum/HPLC, terminal, and navigation tools freely.
  * Unregistered or hallucinated tool names/targets are still rejected cleanly.
  */
 export function checkSkillToolAccess(
@@ -659,7 +682,7 @@ export function skillSourceMatches(
 ): boolean {
   const sourceKind = source.kind as string;
   if (
-    skill.id === "research" ||
+    skill.id === "research" || skill.id === "deepresearch" ||
     skill.id === "project" ||
     skill.id === "experiment" ||
     source.kind === "project"

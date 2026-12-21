@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,6 +39,12 @@ if (publicRelease) {
 // A fresh source checkout contains the pinned archive, not the ignored
 // executables. Never let a local preview silently omit the scientific tools.
 await access(resourcePath("atomic-runtime/python.exe"));
+const calculatorResources = [
+  "extensions/host.mjs", "extensions/example.illuminate.mjs",
+  "atomic-modeling/calculator_worker.py",
+  ...["numpy", "sympy", "scipy"].map(name => "atomic-runtime/Lib/site-packages/" + name + "/__init__.py"),
+];
+await Promise.all(calculatorResources.map(file => access(resourcePath(file))));
 await run(process.execPath,[join(root,"scripts","restore-speech.mjs")],root,"Verify bundled SenseVoice model");
 const speech = require("../resources/speech-models/manifest.json");
 const nativeDir = resourcePath("wavefunction-engine");
@@ -96,6 +103,11 @@ try {
     access(join(portable, build.productName + ".exe")),
     access(join(portable, "resources", "app.asar")),
     access(join(portable, "resources", "atomic-runtime", "python.exe")),
+    ...calculatorResources.map(async file => {
+      if (await sha256(resourcePath(file)) !== await sha256(join(portable, "resources", file))) {
+        throw new Error("Packaged calculator resource mismatch: " + file);
+      }
+    }),
     ...["sherpa-onnx.node", "onnxruntime.dll", "onnxruntime_providers_shared.dll", "sherpa-onnx-c-api.dll"].map(file =>
       access(join(portable, "resources", "app.asar.unpacked", "node_modules", "sherpa-onnx-win-x64", file))),
     ...["README.md","manifest.json","funasr-license.txt","onnxruntime-license.txt","sherpa-license.txt"].map(file =>
@@ -120,6 +132,18 @@ try {
     const bundled=listPackage(asar).map(file=>file.replaceAll("\\","/").replace(/^\/+/, ""));
     const blocked=/(?:^|\/)(?:\.env(?:\..*)?|\.qa|\.git|hplc-workbooks|cookies|login data|credentials\.v\d+\.json|school-account\.v\d+\.bin|[^/]+\.(?:xlsx?|docx|rar|pfx|key|wav|log))$/i;
     if([...owned,...bundled].some(file=>blocked.test(file)))throw Error("Unexpected private data or attachment in public release.");
+    // Optional native ssh2 accelerators built by node-gyp can embed paths in PE debug
+    // records as well as UTF-16 build logs. The ssh2 JS/Node crypto fallback is bundled.
+    if([...owned,...bundled].some(file=>/(?:^|\/)ssh2\/lib\/protocol\/crypto\/build(?:\/|$)|\.(?:tlog|recipe|lastbuildstate|vcxproj|ipdb|iobj|pdb)$/i.test(file)))
+      throw Error("Local compiler artifacts in public payload.");
+    const markers=[root,homedir()].filter(path=>path.length>4).flatMap(path=>
+      [...new Set([path,path.toUpperCase(),path.toLowerCase()])].flatMap(name=>
+        [name,name.replaceAll("\\","/"),name.replaceAll("\\","\\\\")].flatMap(value=>
+          [Buffer.from(value,"utf8"),Buffer.from(value,"utf16le")])) );
+    for(const name of owned.filter(file=>/\.(?:asar|node|dll|exe|pyd|js|json|ini|txt|config|xml|md|ps1|py)$/i.test(file))) {
+      const contents=await readFile(join(portable,name));
+      if(markers.some(m=>contents.includes(m)))throw Error("Build path embedded in "+name);
+    }
     for(const file of bundled.filter(n=>/^(dist|dist-electron)\/.*\.(js|cjs|html|json|css)$/.test(n))){
       const body=extractFile(asar,join(...file.split("/"))).toString("utf8");
       if(/wxid_|[\\/]Desktop[\\/]PROJECTS[\\/]|github_pat_|sk-[a-zA-Z0-9_]{25,}/i.test(body))

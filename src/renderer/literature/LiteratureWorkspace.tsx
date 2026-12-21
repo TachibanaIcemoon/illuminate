@@ -1,46 +1,16 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import {
-  anonymizePath,
-  anonymizeText,
-  getBlindReviewState,
-  subscribeBlindReviewState,
-} from "../../shared/anonymize";
-import type { IlluminateAPI } from "../../shared/ipc";
-import { useSelectionMotion } from "../app/useSelectionMotion";
-import {
-  LITERATURE_TAB_IDS,
-  PAPERSEARCH_TESTED_VERSION,
-  type LiteratureAPI,
-  type LiteratureDownloadTask,
-  type LiteratureSearchHistoryEntry,
-  type LiteratureSupplementItem,
-  type LiteratureTabID,
-  type PaperSearchEnvironmentStatus,
-  type UnifiedLiteratureRecord,
-} from "../../shared/literature/types";
-import type { Paper, PaperFolder, Preferences } from "../../shared/models";
-import { Icon, type IconName } from "../components/Icon";
-import { CitationsTab } from "./CitationsTab";
-import {
-  LITERATURE_NAV_EVENT,
-  normalizeLiteratureDoi,
-  type LiteratureNavEventDetail,
-} from "./deepseekPlanner";
-import { DownloadsTab } from "./DownloadsTab";
-import { CampusBar, useCampus, type PaperProject } from "./CampusAccess";
-import { FullTextTab } from "./FullTextTab";
+import {useEffect,useRef,useState} from "react";
+import type {IlluminateAPI} from "../../shared/ipc";
+import type {Paper,PaperFolder,Preferences} from "../../shared/models";
+import type {LiteratureAPI,LiteratureTabID,LiteratureSearchHistoryEntry,UnifiedLiteratureRecord as RecordRow} from "../../shared/literature/types";
+import {paperURL,paperCount,requestedPaperCount,withoutPaperCount} from "../../shared/literature/intent";
+import {anonymizeText} from "../../shared/anonymize";
+import {Icon} from "../components/Icon";
+import {ArticleLink} from "./ArticleLink";
+import {openCampusSettings,type PaperProject} from "./CampusAccess";
+import {CitationsTab} from "./CitationsTab";
+import {LITERATURE_NAV_EVENT,buildDeterministicFallbackPlan,planLiteratureQueryWithDeepSeek,type LiteratureNavEventDetail} from "./deepseekPlanner";
 import "./literature.css";
-import { LiteratureSettingsTab } from "./LiteratureSettingsTab";
-import { MetricsTab } from "./MetricsTab";
-import { SearchTab } from "./SearchTab";
-import { ZoteroTab } from "./ZoteroTab";
+import "./web-literature.css";
 
 export interface LiteratureWorkspaceProps {
   destination?:PaperProject;
@@ -58,1189 +28,159 @@ export interface LiteratureWorkspaceProps {
   onOpenAppSettings?: () => void;
 }
 
-const TAB_META: ReadonlyArray<{
-  id: LiteratureTabID;
-  label: string;
-  zhHint: string;
-  icon: IconName;
-}> = [
-  { id: "search", label: "Search", zhHint: "多源检索", icon: "search" },
-  { id: "fulltext", label: "Full Text", zhHint: "正文片段", icon: "document" },
-  { id: "metrics", label: "Metrics", zhHint: "期刊指标", icon: "chart" },
-  { id: "citations", label: "Citations", zhHint: "引文网络", icon: "network" },
-  { id: "downloads", label: "Downloads", zhHint: "全文与 SI", icon: "import" },
-  { id: "zotero", label: "Zotero", zhHint: "文献协同", icon: "library" },
-  { id: "settings", label: "Settings", zhHint: "引擎配置", icon: "settings" },
-];
 
-type ExtendedPaper = Paper & {
-  doi?: string;
-  literatureRecordId?: string;
-  attachmentRole?: "main" | "supplement";
-  parentPaperId?: string;
-};
-
-export function LiteratureWorkspace({
-  destination:initialDestination={projectID:"default-workspace"},
-  projectChoices,openProject,createProject,
-  api,
-  ai,
-  papers,
-  folders,
-  activeTab: controlledTab,
-  onTabChange,
-  onOpenInPreview,
-  onOpenAppSettings,
-}: LiteratureWorkspaceProps) {
-  const blindReview = useSyncExternalStore(
-    subscribeBlindReviewState,
-    getBlindReviewState,
-    getBlindReviewState,
-  );
-  const scrubText = (text: string) => anonymizeText(text, blindReview);
-  const scrubPath = (p: string) => anonymizePath(p, blindReview);
-
-  const [internalTab, setInternalTab] = useState<LiteratureTabID>(
-    controlledTab ?? "search",
-  );
-
-  useEffect(() => {
-    if (controlledTab && LITERATURE_TAB_IDS.includes(controlledTab)) {
-      setInternalTab(controlledTab);
-    }
-  }, [controlledTab]);
-
-  const currentTab: LiteratureTabID = controlledTab ?? internalTab;
-  const selectionRef = useSelectionMotion("x");
-
-  const selectTab = useCallback(
-    (next: LiteratureTabID) => {
-      setInternalTab(next);
-      onTabChange?.(next);
-    },
-    [onTabChange],
-  );
-
-  // Shared Literature state
-  const [environment, setEnvironment] = useState<PaperSearchEnvironmentStatus>();
-  const [records, setRecords] = useState<UnifiedLiteratureRecord[]>([]);
-  const [downloads, setDownloads] = useState<LiteratureDownloadTask[]>([]);
-  const campus=useCampus(api);
-  const choices=projectChoices?.filter(p=>!p.archivedAt)??[];
-  const [chosen,setChosen]=useState<string>();
-  const target=choices.find(p=>p.id===chosen)??choices.find(p=>p.id===initialDestination.projectID);
-  const projectID=target?.id??initialDestination.projectID;
-  const projectName=target?.name??initialDestination.projectName;
-  useEffect(()=>setChosen(undefined),[initialDestination.projectID]);
-  const useCampusAccess=campus.enabled&&campus.usable;
-  const useEntitledAccess=campus.usable?useCampusAccess:Boolean(environment?.school.enabled);
-  useEffect(()=>{pendingAutoPreviewIdsRef.current.clear();setTargetPreviewFolderId("");},[projectID]);
-  const [history, setHistory] = useState<LiteratureSearchHistoryEntry[]>([]);
-  const [selectedRecordId, setSelectedRecordId] = useState<string>();
-  const [targetPreviewFolderId, setTargetPreviewFolderId] = useState<string>("");
-  const previewFolderID=targetPreviewFolderId||target?.paperFolderIDs?.find(id=>folders.some(f=>f.id===id));
-  const destination:PaperProject={projectID,projectName,previewFolderID,
-    local:target?!!target.localFolderPath:initialDestination.local,openProject};
-  const [savingAccess,setSavingAccess]=useState(false);
-  const updateAccess=async(patch:Partial<import("../../shared/literature/types").LiteratureAdapterSettings>)=>{
-    if(!api || savingAccess)return;
-    setSavingAccess(true);
-    try {
-      const adapterSettings=await api.saveAdapterSettings(patch);
-      setEnvironment(previous=>previous?{...previous,adapterSettings}:previous);
-    }catch{setGlobalError("文献设置未能保存，请重试。");}
-    finally{setSavingAccess(false);}
-  };
-  const [globalError, setGlobalError] = useState<string>();
-  const [drawerBusy, setDrawerBusy] = useState(false);
-
-  // Cross-tab navigation requests
-  const navSeqRef = useRef(0);
-  const [searchNavReq, setSearchNavReq] = useState<{
-    seq: number;
-    query?: string;
-    doi?: string;
-  }>();
-  const [fullTextNavReq, setFullTextNavReq] = useState<{
-    seq: number;
-    query: string;
-  }>();
-  const [metricsNavReq, setMetricsNavReq] = useState<{
-    seq: number;
-    journals: string[];
-    dois?: string[];
-  }>();
-  const [citationNavReq, setCitationNavReq] = useState<{
-    seq: number;
-    doi?: string;
-    paperId?: string;
-    arxivId?: string;
-    title?: string;
-  }>();
-  const [settingsFocusReq, setSettingsFocusReq] = useState<{
-    seq: number;
-    section?: string;
-  }>();
-
-  // Tracks record IDs / DOIs waiting to auto-open in Preview upon download completion
-  const pendingAutoPreviewIdsRef = useRef<Set<string>>(new Set());
-
-  const mergeRecordsList = useCallback(
-    (incoming: readonly UnifiedLiteratureRecord[]) => {
-      if (incoming.length === 0) return;
-      setRecords((prev) => {
-        const map = new Map(prev.map((r) => [r.id, r]));
-        const doiToId = new Map<string, string>();
-        for (const r of prev) {
-          const norm = normalizeLiteratureDoi(r.doi);
-          if (norm) doiToId.set(norm, r.id);
-        }
-
-        for (const item of incoming) {
-          const norm = normalizeLiteratureDoi(item.doi);
-          const existingId = map.has(item.id)
-            ? item.id
-            : norm
-              ? doiToId.get(norm)
-              : undefined;
-          if (existingId) {
-            map.set(existingId, item);
-          } else {
-            map.set(item.id, item);
-            if (norm) doiToId.set(norm, item.id);
-          }
-        }
-        return Array.from(map.values());
-      });
-    },
-    [],
-  );
-
-  const refreshEnvironment = useCallback(
-    async (validateKeys = false) => {
-      if (!api) return;
-      try {
-        const env = await api.environment({ validateKeys });
-        setEnvironment(env);
-      } catch (err) {
-        setGlobalError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [api],
-  );
-
-  const refreshHistory = useCallback(async () => {
-    if (!api) return;
-    try {
-      const h = await api.searchHistory();
-      setHistory(h);
-    } catch {
-      // non-fatal
-    }
-  }, [api]);
-
-  const refreshDownloadsAndRecords = useCallback(async () => {
-    if (!api) return;
-    try {
-      const [recs, tasks] = await Promise.all([
-        api.listRecords(),
-        api.listDownloads(),
-      ]);
-      setRecords(recs);
-      setDownloads(tasks);
-    } catch {
-      // non-fatal
-    }
-  }, [api]);
-
-  // Initial load
-  useEffect(() => {
-    if (!api) return;
-    void refreshEnvironment(false);
-    void refreshDownloadsAndRecords();
-    void refreshHistory();
-  }, [api, refreshDownloadsAndRecords, refreshEnvironment, refreshHistory]);
-
-  // Listen to live download progress events & trigger 1-click auto Open in Preview
-  useEffect(() => {
-    if (!api) return;
-    const unsubscribe = api.onDownloadEvent((event) => {
-      setDownloads(event.tasks);
-      if (event.record) {
-        mergeRecordsList([event.record]);
-      }
-      const completedTask = event.task;
-      if (
-        completedTask && (!completedTask.projectID || completedTask.projectID===projectID) &&
-        (completedTask.status === "succeeded" || completedTask.status === "partial") &&
-        completedTask.pdfPath
-      ) {
-        const normDoi = normalizeLiteratureDoi(completedTask.doi);
-        const wantsAutoOpen =
-          pendingAutoPreviewIdsRef.current.has(completedTask.recordId) ||
-          (normDoi && pendingAutoPreviewIdsRef.current.has(normDoi));
-
-        if (wantsAutoOpen) {
-          pendingAutoPreviewIdsRef.current.delete(completedTask.recordId);
-          if (normDoi) pendingAutoPreviewIdsRef.current.delete(normDoi);
-          void api
-            .openInPreview({
-              recordId: completedTask.recordId,
-              taskId:completedTask.taskId,projectID:completedTask.projectID,
-              target: "main",
-              folderId: targetPreviewFolderId || undefined,
-            })
-            .then((res) => {
-              mergeRecordsList([res.record]);
-              onOpenInPreview(
-                res.paperId,
-                targetPreviewFolderId || undefined,
-              );
-            })
-            .catch((err) => {
-              setGlobalError(err instanceof Error ? err.message : String(err));
-            });
-        }
-      }
-    });
-    return unsubscribe;
-  }, [api, mergeRecordsList, onOpenInPreview, targetPreviewFolderId, projectID]);
-
-  // Listen to global `LITERATURE_NAV_EVENT` ("illuminate:literature-navigate")
-  useEffect(() => {
-    const handler = (rawEvent: Event) => {
-      const custom = rawEvent as CustomEvent<LiteratureNavEventDetail>;
-      const detail = custom.detail ?? {};
-      const nextTab =
-        detail.tab && LITERATURE_TAB_IDS.includes(detail.tab)
-          ? detail.tab
-          : "search";
-      selectTab(nextTab);
-
-      navSeqRef.current += 1;
-      const seq = navSeqRef.current;
-
-      if (nextTab === "search" && (detail.query || detail.doi)) {
-        setSearchNavReq({ seq, query: detail.query, doi: detail.doi });
-      } else if (nextTab === "fulltext" && (detail.query || detail.doi)) {
-        setFullTextNavReq({ seq, query: detail.query || detail.doi || "" });
-      } else if (nextTab === "citations" && (detail.doi || detail.query)) {
-        setCitationNavReq({
-          seq,
-          doi: detail.doi || detail.query,
-        });
-      } else if (nextTab === "metrics" && (detail.query || detail.doi)) {
-        setMetricsNavReq({
-          seq,
-          journals: detail.query ? [detail.query] : [],
-          dois: detail.doi ? [detail.doi] : undefined,
-        });
-      } else if (nextTab === "settings" && detail.settingsSection) {
-        setSettingsFocusReq({ seq, section: detail.settingsSection });
-      }
-    };
-
-    window.addEventListener(LITERATURE_NAV_EVENT, handler);
-    return () => window.removeEventListener(LITERATURE_NAV_EVENT, handler);
-  }, [selectTab]);
-
-  // Zero-duplication Preview linkage lookup
-  const findLinkedPreviewPaper = useCallback(
-    (record: UnifiedLiteratureRecord): Paper | undefined => {
-      if (record.previewPaperId) {
-        const byPreviewId = papers.find((p) => p.id === record.previewPaperId);
-        if (byPreviewId) return byPreviewId;
-      }
-      const normDoi = normalizeLiteratureDoi(record.doi);
-      for (const p of papers as readonly ExtendedPaper[]) {
-        if (
-          p.attachmentRole !== "supplement" &&
-          p.literatureRecordId &&
-          p.literatureRecordId === record.id
-        ) {
-          return p;
-        }
-        if (
-          p.attachmentRole !== "supplement" &&
-          normDoi &&
-          p.doi &&
-          normalizeLiteratureDoi(p.doi) === normDoi
-        ) {
-          return p;
-        }
-      }
-      return undefined;
-    },
-    [papers],
-  );
-
-  const handleOpenRecordInPreview = useCallback(
-    async (record: UnifiedLiteratureRecord,task?: LiteratureDownloadTask) => {
-      setGlobalError(undefined);
-      const existing = findLinkedPreviewPaper(record);
-      if (!api) {
-        if (existing) {
-          onOpenInPreview(existing.id, existing.folderID);
-        } else {
-          setGlobalError("浏览器界面预览模式下无法导入本地 PDF 到 Preview。");
-        }
-        return;
-      }
-
-      if (!task?.pdfPath && !record.pdfPath && existing) {
-        onOpenInPreview(existing.id, existing.folderID);
-        return;
-      }
-
-      try {
-        const res = await api.openInPreview({
-          recordId: record.id,
-          target: "main",
-          ...(task?.projectID ? {taskId:task.taskId,projectID:task.projectID} : {}),
-          folderId: targetPreviewFolderId || existing?.folderID || undefined,
-        });
-        mergeRecordsList([res.record]);
-        onOpenInPreview(
-          res.paperId,
-          targetPreviewFolderId || existing?.folderID || undefined,
-        );
-      } catch (err) {
-        if (!task && existing) {
-          onOpenInPreview(existing.id, existing.folderID);
-          return;
-        }
-        setGlobalError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [api, findLinkedPreviewPaper, mergeRecordsList, onOpenInPreview, targetPreviewFolderId],
-  );
-
-  const handleOpenSupplementInPreview = useCallback(
-    async (
-      record: UnifiedLiteratureRecord,
-      supplement: LiteratureSupplementItem,
-    ) => {
-      setGlobalError(undefined);
-      if (supplement.previewPaperId) {
-        const existingSi = papers.find((p) => p.id === supplement.previewPaperId);
-        if (existingSi && !api) {
-          onOpenInPreview(existingSi.id, existingSi.folderID);
-          return;
-        }
-      }
-      if (!api) return;
-      try {
-        const res = await api.openInPreview({
-          recordId: record.id,
-          target: "supplement",
-          supplementId: supplement.id,
-          folderId: targetPreviewFolderId || undefined,
-        });
-        mergeRecordsList([res.record]);
-        onOpenInPreview(res.paperId, targetPreviewFolderId || undefined);
-      } catch (err) {
-        setGlobalError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [api, mergeRecordsList, onOpenInPreview, papers, targetPreviewFolderId],
-  );
-
-  const handleDownloadRecord = useCallback(
-    async (record: UnifiedLiteratureRecord, openInPreviewAfter = false) => {
-      if (!api) return;
-      setGlobalError(undefined);
-      if (openInPreviewAfter) {
-        pendingAutoPreviewIdsRef.current.add(record.id);
-        const normDoi = normalizeLiteratureDoi(record.doi);
-        if (normDoi) pendingAutoPreviewIdsRef.current.add(normDoi);
-      }
-      try {
-        const tasks = await api.enqueueDownload({
-          items: [
-            {
-              recordId: record.id,
-              doi: record.doi || undefined,
-              paperId: record.paperId,
-              cnkiId: record.cnkiId,
-              source: record.sources[0],
-              title: record.title,
-              journal: record.journal,
-              year: record.year,
-            },
-          ],
-          includeSupplements: true,
-          discoverOpenAccessSupplements:
-            environment?.adapterSettings.discoverOaSupplements ?? true,
-          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,previewFolderID,autoImportToPreview:true,
-          useSciHub: environment?.adapterSettings.useSciHubFallback ?? false,
-        });
-        setDownloads((prev) => {
-          const map = new Map(prev.map((t) => [t.taskId, t]));
-          for (const t of tasks) map.set(t.taskId, t);
-          return Array.from(map.values());
-        });
-        if (!openInPreviewAfter) {
-          selectTab("downloads");
-        }
-      } catch (err) {
-        pendingAutoPreviewIdsRef.current.delete(record.id);
-        setGlobalError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [api, environment, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess,previewFolderID],
-  );
-
-  const handleBatchDownloadRecords = useCallback(
-    async (batch: UnifiedLiteratureRecord[]) => {
-      if (!api || batch.length === 0) return;
-      setGlobalError(undefined);
-      try {
-        const tasks = await api.enqueueDownload({
-          items: batch.map((record) => ({
-            recordId: record.id,
-            doi: record.doi || undefined,
-            paperId: record.paperId,
-            cnkiId: record.cnkiId,
-            source: record.sources[0],
-            title: record.title,
-            journal: record.journal,
-            year: record.year,
-          })),
-          includeSupplements: true,
-          discoverOpenAccessSupplements:
-            environment?.adapterSettings.discoverOaSupplements ?? true,
-          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,previewFolderID,autoImportToPreview:true,
-          useSciHub: environment?.adapterSettings.useSciHubFallback ?? false,
-        });
-        setDownloads((prev) => {
-          const map = new Map(prev.map((t) => [t.taskId, t]));
-          for (const t of tasks) map.set(t.taskId, t);
-          return Array.from(map.values());
-        });
-        selectTab("downloads");
-      } catch (err) {
-        setGlobalError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [api, environment, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess,previewFolderID],
-  );
-
-  const handleQueueDoisFromZotero = useCallback(
-    async (dois: string[]) => {
-      if (!api || dois.length === 0) return;
-      setGlobalError(undefined);
-      try {
-        await api.enqueueDownload({
-          items: dois.map((doi) => ({ doi })),
-          includeSupplements: true,
-          discoverOpenAccessSupplements: true,
-          projectID, projectName, useEntitledAccess, useCampus:useCampusAccess,previewFolderID,autoImportToPreview:true,
-        });
-        await refreshDownloadsAndRecords();
-        selectTab("downloads");
-      } catch (err) {
-        setGlobalError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [api, environment, refreshDownloadsAndRecords, selectTab, projectID,projectName,useCampusAccess,useEntitledAccess,previewFolderID],
-  );
-
-  const jumpToSearch = useCallback(
-    (queryOrDoi: string) => {
-      navSeqRef.current += 1;
-      const norm = normalizeLiteratureDoi(queryOrDoi);
-      setSearchNavReq({
-        seq: navSeqRef.current,
-        query: norm ? undefined : queryOrDoi,
-        doi: norm || undefined,
-      });
-      selectTab("search");
-    },
-    [selectTab],
-  );
-
-  const jumpToFullText = useCallback(
-    (query: string) => {
-      navSeqRef.current += 1;
-      setFullTextNavReq({ seq: navSeqRef.current, query });
-      selectTab("fulltext");
-    },
-    [selectTab],
-  );
-
-  const jumpToMetrics = useCallback(
-    (journals: string[], dois?: string[]) => {
-      navSeqRef.current += 1;
-      setMetricsNavReq({ seq: navSeqRef.current, journals, dois });
-      selectTab("metrics");
-    },
-    [selectTab],
-  );
-
-  const jumpToCitations = useCallback(
-    (record: UnifiedLiteratureRecord) => {
-      navSeqRef.current += 1;
-      setCitationNavReq({
-        seq: navSeqRef.current,
-        doi: record.doi || undefined,
-        arxivId: record.arxivId,
-        paperId: record.paperId,
-        title: record.title,
-      });
-      selectTab("citations");
-    },
-    [selectTab],
-  );
-
-  const jumpToSettings = useCallback(
-    (section?: string) => {
-      navSeqRef.current += 1;
-      setSettingsFocusReq({ seq: navSeqRef.current, section });
-      selectTab("settings");
-    },
-    [selectTab],
-  );
-
-  const activeDownloadQueueCount = useMemo(
-    () =>
-      downloads.filter((t) => (!t.projectID || t.projectID===projectID) && (t.status === "queued" || t.status === "running"))
-        .length,
-    [downloads,projectID],
-  );
-
-  const selectedRecord = useMemo(
-    () =>
-      selectedRecordId
-        ? records.find((r) => r.id === selectedRecordId)
-        : undefined,
-    [records, selectedRecordId],
-  );
-
-  const cliReady = Boolean(environment?.installed);
-  const cliVersionLabel = environment?.version || PAPERSEARCH_TESTED_VERSION;
-
-  return (
-    <div className="lit-workspace" data-testid="literature-workspace">
-      {/* Top Liquid-Glass Navigation Header */}
-      <header
-        className="lit-header glass-surface"
-        aria-label="Literature 学术文献平台导航栏"
-      >
-        <h1 className="focus-page-name">{TAB_META.find((tab) => tab.id === currentTab)?.zhHint}</h1>
-        <nav className="lit-tabs" role="tablist" aria-label="Literature 功能模块">
-          {TAB_META.map((tab) => {
-            const isActive = currentTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                ref={isActive ? selectionRef : undefined}
-                data-active={isActive}
-                className="lit-tab-btn"
-                onClick={() => selectTab(tab.id)}
-              >
-                <Icon name={tab.icon} size={14} />
-                <span title={tab.label}>{tab.zhHint}</span>
-                {tab.id === "downloads" && activeDownloadQueueCount > 0 && (
-                  <span
-                    className="lit-tab-badge"
-                    aria-label={`活跃下载任务 ${activeDownloadQueueCount} 个`}
-                  >
-                    {activeDownloadQueueCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="lit-header-right">
-          {activeDownloadQueueCount > 0 && (
-            <button type="button" className="lit-btn lit-btn-sm focus-downloads" onClick={() => selectTab("downloads")}>
-              下载中 · {activeDownloadQueueCount}
-            </button>
-          )}
-          {blindReview.enabled && (
-            <span className="lit-badge" data-tone="blue" title="已自动脱敏本地路径与高校机构名称">
-              盲审脱敏保护中
-            </span>
-          )}
-
-          {api&&cliReady ? <select className="lit-engine-picker" aria-label="文献检索引擎"
-            disabled={savingAccess} title="选择检索、DOI 核验和引文数据来源"
-            value={environment?.adapterSettings.catalogMode??"auto"}
-            onChange={e=>void updateAccess({catalogMode:e.currentTarget.value==="federated"?"federated":"auto"})}>
-              <option value="auto">PaperSearch v{cliVersionLabel}</option>
-              <option value="federated">内置五源</option>
-          </select> : <button className="lit-cli-pill" type="button" onClick={()=>jumpToSettings("cli")}>
-            {api?"内置五源":"浏览器预览"}</button>}
-
-          {api && (
-            <button
-              type="button"
-              className="icon-button"
-              title="刷新环境与文献同步状态"
-              aria-label="刷新环境与文献同步状态"
-              onClick={() => {
-                void refreshEnvironment(false);
-                void refreshDownloadsAndRecords();
-              }}
-            >
-              <Icon name="refresh" size={15} />
-            </button>
-          )}
-        </div>
-      </header>
-
-      {/* Main Scrollable Sub-Feature View */}
-      <div className="lit-body">
-        {(currentTab==="search" || currentTab==="downloads" || currentTab==="settings") &&
-          <CampusBar campus={campus} project={destination} choices={choices} choose={setChosen} create={createProject}
-            autoImport={environment?.adapterSettings.autoImportToPreview!==false}
-            toggleImport={api&&environment?enabled=>void updateAccess({autoImportToPreview:enabled}):undefined}
-            saving={savingAccess}/>}
-        {!api && (
-          <div className="lit-banner" data-tone="info" role="status">
-            <div className="lit-banner-copy">
-              <Icon name="library" size={16} />
-              <div>
-                <strong>浏览器界面预览模式：</strong>
-                <span>
-                  浏览器预览支持浏览 Literature 各模块和离线拆解检索式。跨库检索、期刊指标、引文追踪、PDF/SI 下载与 Zotero 协同请使用已连接 PaperSearch CLI 的 illuminate Windows 桌面版。
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {globalError && (
-          <div className="lit-banner" data-tone="warning" role="alert">
-            <div className="lit-banner-copy">
-              <Icon name="warning" size={16} />
-              <span>{scrubText(globalError)}</span>
-            </div>
-            <button
-              type="button"
-              className="lit-btn lit-btn-sm"
-              onClick={() => setGlobalError(undefined)}
-            >
-              关闭提示
-            </button>
-          </div>
-        )}
-
-        {/* Preserve the search form, result set and selection while visiting a record or download. */}
-        <SearchTab
-          active={currentTab === "search"}
-          targetProjectName={projectName}
-          api={api}
-          ai={ai}
-          environment={environment}
-          records={records}
-          papers={papers}
-          history={history}
-          externalRequest={currentTab === "search" ? searchNavReq : undefined}
-          findLinkedPreviewPaper={findLinkedPreviewPaper}
-          onRecordsMerged={mergeRecordsList}
-          onRefreshHistory={() => void refreshHistory()}
-          onSelectRecord={(rec) => setSelectedRecordId(rec.id)}
-          onDownloadRecord={handleDownloadRecord}
-          onBatchDownload={handleBatchDownloadRecords}
-          onOpenInPreview={handleOpenRecordInPreview}
-          onJumpToCitations={jumpToCitations}
-          onJumpToMetrics={jumpToMetrics}
-          onJumpToFullText={jumpToFullText}
-          onJumpToSettings={jumpToSettings}
-        />
-
-        {currentTab === "fulltext" && (
-          <FullTextTab
-            api={api}
-            ai={ai}
-            environment={environment}
-            records={records}
-            papers={papers}
-            externalQuery={fullTextNavReq}
-            findLinkedPreviewPaper={findLinkedPreviewPaper}
-            onOpenPaperIdInPreview={(paperId) => onOpenInPreview(paperId)}
-            onOpenRecordInPreview={handleOpenRecordInPreview}
-            onSelectRecord={(rec) => setSelectedRecordId(rec.id)}
-            onJumpToSearch={jumpToSearch}
-            onJumpToSettings={jumpToSettings}
-          />
-        )}
-
-        {currentTab === "metrics" && (
-          <MetricsTab
-            api={api}
-            environment={environment}
-            records={records}
-            externalRequest={metricsNavReq}
-            onJumpToSettings={jumpToSettings}
-          />
-        )}
-
-        {currentTab === "citations" && (
-          <CitationsTab
-            api={api}
-            records={records}
-            externalTarget={citationNavReq}
-            onJumpToSearch={jumpToSearch}
-          />
-        )}
-
-        {currentTab === "downloads" && (
-          <DownloadsTab
-            api={api}
-            campus={campus}
-            destination={destination}
-            environment={environment}
-            records={records}
-            tasks={downloads}
-            papers={papers}
-            findLinkedPreviewPaper={findLinkedPreviewPaper}
-            onTasksUpdated={() => void refreshDownloadsAndRecords()}
-            onRecordUpdated={(updated) => mergeRecordsList([updated])}
-            onOpenRecordInPreview={handleOpenRecordInPreview}
-            onOpenSupplementInPreview={handleOpenSupplementInPreview}
-            onSelectRecord={(rec) => setSelectedRecordId(rec.id)}
-            onJumpToSettings={jumpToSettings}
-          />
-        )}
-
-        {currentTab === "zotero" && (
-          <ZoteroTab
-            api={api}
-            environment={environment}
-            records={records}
-            onQueueDoisToDownloads={handleQueueDoisFromZotero}
-            onRefreshEnvironment={() => void refreshEnvironment(false)}
-          />
-        )}
-
-        {currentTab === "settings" && (
-          <LiteratureSettingsTab
-            api={api}
-            environment={environment}
-            focusSection={settingsFocusReq}
-            onRefreshEnvironment={refreshEnvironment}
-            onOpenAppSettings={onOpenAppSettings}
-          />
-        )}
-      </div>
-
-      {/* Sleek Paper Detail Drawer (accessible from any tab) */}
-      {selectedRecord && (
-        <div
-          className="lit-drawer-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="文献元数据与全文补充材料详情"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setSelectedRecordId(undefined);
-            }
-          }}
-        >
-          <aside className="lit-drawer">
-            <header className="lit-drawer-head">
-              <div style={{ minWidth: 0 }}>
-                <div className="lit-chip-row" style={{ marginBottom: 6 }}>
-                  {selectedRecord.verified?.doubtful ? (
-                    <span className="lit-badge" data-tone="warning">
-                      元数据待复核
-                    </span>
-                  ) : selectedRecord.verified?.doiVerified ? (
-                    <span className="lit-badge" data-tone="green">
-                      <Icon name="check" size={11} />
-                      DOI 权威核验通过
-                    </span>
-                  ) : selectedRecord.doi ? (
-                    <span className="lit-badge">DOI 待核验</span>
-                  ) : (
-                    <span className="lit-badge">无 DOI</span>
-                  )}
-
-                  {selectedRecord.isPreprint && (
-                    <span className="lit-badge" data-tone="warning">
-                      Preprint
-                    </span>
-                  )}
-
-                  {typeof selectedRecord.citationCount === "number" && (
-                    <span className="lit-badge" data-tone="blue">
-                      被引 {selectedRecord.citationCount}
-                    </span>
-                  )}
-                </div>
-
-                <h2
-                  style={{
-                    margin: 0,
-                    fontSize: 15.5,
-                    fontWeight: 660,
-                    lineHeight: 1.38,
-                  }}
-                >
-                  {scrubText(selectedRecord.title)}
-                </h2>
-              </div>
-
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => setSelectedRecordId(undefined)}
-                aria-label="关闭文献详情"
-              >
-                <Icon name="close" size={16} />
-              </button>
-            </header>
-
-            <div className="lit-drawer-body">
-              <div className="lit-card-subtle" style={{ fontSize: 12.5, lineHeight: 1.65 }}>
-                {selectedRecord.authors.length > 0 && (
-                  <div>
-                    <strong>作者：</strong>
-                    {scrubText(selectedRecord.authors.join(", "))}
-                  </div>
-                )}
-                {selectedRecord.journal && (
-                  <div>
-                    <strong>期刊/会议：</strong>
-                    {scrubText(selectedRecord.journal)}
-                    {selectedRecord.year ? ` (${selectedRecord.year})` : ""}
-                    {selectedRecord.volume ? ` · Vol. ${selectedRecord.volume}` : ""}
-                    {selectedRecord.issue ? ` (${selectedRecord.issue})` : ""}
-                    {selectedRecord.pages ? `: ${selectedRecord.pages}` : ""}
-                  </div>
-                )}
-                {selectedRecord.doi && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <span>
-                      <strong>DOI：</strong>
-                      <code className="lit-mono">{selectedRecord.doi}</code>
-                    </span>
-                    {api && !selectedRecord.verified?.doiVerified && (
-                      <button
-                        type="button"
-                        className="lit-btn lit-btn-sm"
-                        disabled={drawerBusy}
-                        onClick={() => {
-                          setDrawerBusy(true);
-                          void api
-                            .verifyDois([selectedRecord.doi])
-                            .then((res) => mergeRecordsList(res.found))
-                            .finally(() => setDrawerBusy(false));
-                        }}
-                      >
-                        立即核验 DOI
-                      </button>
-                    )}
-                  </div>
-                )}
-                {selectedRecord.verified?.note && (
-                  <div style={{ color: "var(--warning)" }}>
-                    <strong>核验备注：</strong>
-                    {scrubText(selectedRecord.verified.note)}
-                  </div>
-                )}
-                <div>
-                  <strong>聚合数据源：</strong>
-                  {selectedRecord.sources.join(", ") || "local"}
-                </div>
-              </div>
-
-              {/* Metrics summary badge block */}
-              {selectedRecord.metrics && (
-                <div className="lit-chip-row">
-                  {selectedRecord.metrics.impactFactor && (
-                    <span className="lit-badge" data-tone="blue">
-                      IF: {selectedRecord.metrics.impactFactor}
-                    </span>
-                  )}
-                  {selectedRecord.metrics.impactFactor5y && (
-                    <span className="lit-badge" data-tone="blue">
-                      5Y-IF: {selectedRecord.metrics.impactFactor5y}
-                    </span>
-                  )}
-                  {selectedRecord.metrics.jcrQuartile && (
-                    <span className="lit-badge" data-tone="blue">
-                      JCR {selectedRecord.metrics.jcrQuartile}
-                    </span>
-                  )}
-                  {selectedRecord.metrics.casUpgraded && (
-                    <span className="lit-badge" data-tone="blue">
-                      中科院 {selectedRecord.metrics.casUpgraded}
-                    </span>
-                  )}
-                  {selectedRecord.metrics.xrZone && (
-                    <span className="lit-badge">
-                      新锐 {selectedRecord.metrics.xrZone}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Abstract */}
-              <div>
-                <strong style={{ fontSize: 12.5 }}>摘要 (Abstract)</strong>
-                <p
-                  style={{
-                    margin: "5px 0 0",
-                    color: "var(--graphite)",
-                    fontSize: 12.5,
-                    lineHeight: 1.65,
-                    whiteSpace: "pre-wrap",
-                  }}
-                >
-                  {selectedRecord.abstract
-                    ? scrubText(selectedRecord.abstract)
-                    : "该条目未提供摘要文本。"}
-                </p>
-              </div>
-
-              {/* Target Preview Folder Selector */}
-              {folders.length > 0 && (
-                <div className="lit-field">
-                  <label>导入 / 打开至 Preview 目标文件夹（可选）</label>
-                  <select
-                    className="lit-select"
-                    value={targetPreviewFolderId}
-                    onChange={(e) => setTargetPreviewFolderId(e.target.value)}
-                  >
-                    <option value="">默认根目录（PDF 阅读器全部文献）</option>
-                    {folders.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {scrubText(f.name)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* Linked Main PDF & Supporting Information List */}
-              <div className="lit-card-subtle">
-                <div className="lit-section-head">
-                  <strong style={{ fontSize: 12.5 }}>
-                    全文 PDF 与 Supporting Information (SI) 附件清单
-                  </strong>
-                  {api && (
-                    <div className="lit-chip-row">
-                      <button
-                        type="button"
-                        className="lit-btn lit-btn-sm"
-                        disabled={drawerBusy}
-                        onClick={() => {
-                          setDrawerBusy(true);
-                          void api
-                            .discoverOaSupplements(selectedRecord.id)
-                            .then((supps) => {
-                              if (supps.length > 0) {
-                                mergeRecordsList([
-                                  { ...selectedRecord, supplements: supps },
-                                ]);
-                              }
-                            })
-                            .finally(() => setDrawerBusy(false));
-                        }}
-                      >
-                        探测 OA SI
-                      </button>
-                      <button
-                        type="button"
-                        className="lit-btn lit-btn-sm"
-                        disabled={drawerBusy}
-                        onClick={() => {
-                          setDrawerBusy(true);
-                          void api
-                            .attachSupplements({
-                              recordId: selectedRecord.id,
-                              importPdfToPreview: true,
-                            })
-                            .then((updated) => mergeRecordsList([updated]))
-                            .finally(() => setDrawerBusy(false));
-                        }}
-                      >
-                        关联本地 SI…
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="lit-si-list" style={{ marginTop: 8 }}>
-                  <div className="lit-si-row">
-                    <div>
-                      <strong>[主论文 PDF]</strong>{" "}
-                      <span className="lit-mono" style={{ color: "var(--graphite)" }}>
-                        {selectedRecord.pdfPath
-                          ? scrubPath(selectedRecord.pdfPath)
-                          : findLinkedPreviewPaper(selectedRecord)
-                            ? "已存在于 Preview 本地资料库"
-                            : "尚未下载"}
-                      </span>
-                    </div>
-                    {selectedRecord.pdfPath && api && (
-                      <button
-                        type="button"
-                        className="lit-btn lit-btn-sm"
-                        onClick={() => void api.revealFile(selectedRecord.pdfPath!)}
-                      >
-                        定位文件
-                      </button>
-                    )}
-                  </div>
-
-                  {selectedRecord.supplements.map((si) => {
-                    const isPdfSi =
-                      /\.pdf$/i.test(si.filename) ||
-                      si.mimeType === "application/pdf";
-                    return (
-                      <div key={si.id} className="lit-si-row">
-                        <div>
-                          <strong>[SI] {scrubText(si.label || si.filename)}</strong>
-                          <div
-                            className="lit-mono"
-                            style={{ fontSize: 11, color: "var(--graphite)" }}
-                          >
-                            {si.path ? scrubPath(si.path) : si.status}
-                          </div>
-                        </div>
-                        <div className="lit-chip-row">
-                          {si.status === "available" && api && (
-                            <button
-                              type="button"
-                              className="lit-btn lit-btn-sm lit-btn-soft"
-                              disabled={drawerBusy}
-                              onClick={() => {
-                                setDrawerBusy(true);
-                                void api
-                                  .downloadOaSupplement({
-                                    recordId: selectedRecord.id,
-                                    supplementId: si.id,
-                                  })
-                                  .then((updated) => mergeRecordsList([updated]))
-                                  .finally(() => setDrawerBusy(false));
-                              }}
-                            >
-                              下载 SI
-                            </button>
-                          )}
-                          {si.path && api && (
-                            <button
-                              type="button"
-                              className="lit-btn lit-btn-sm"
-                              onClick={() => void api.revealFile(si.path!)}
-                            >
-                              打开位置
-                            </button>
-                          )}
-                          {si.path && isPdfSi && (
-                            <button
-                              type="button"
-                              className="lit-btn lit-btn-sm lit-btn-primary"
-                              onClick={() => {
-                                setSelectedRecordId(undefined);
-                                void handleOpenSupplementInPreview(
-                                  selectedRecord,
-                                  si,
-                                );
-                              }}
-                            >
-                              Open SI in Preview
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <footer className="lit-drawer-foot">
-              <button
-                type="button"
-                className="lit-btn lit-btn-sm"
-                disabled={!api}
-                onClick={() => {
-                  void handleDownloadRecord(selectedRecord, false);
-                  setSelectedRecordId(undefined);
-                }}
-              >
-                <Icon name="import" size={13} />
-                下载全文与 SI
-              </button>
-
-              {(selectedRecord.doi ||
-                selectedRecord.arxivId ||
-                selectedRecord.paperId) && (
-                <button
-                  type="button"
-                  className="lit-btn lit-btn-sm"
-                  onClick={() => {
-                    const target = selectedRecord;
-                    setSelectedRecordId(undefined);
-                    jumpToCitations(target);
-                  }}
-                >
-                  <Icon name="network" size={13} />
-                  查引文
-                </button>
-              )}
-
-              {selectedRecord.journal && (
-                <button
-                  type="button"
-                  className="lit-btn lit-btn-sm"
-                  onClick={() => {
-                    const j = selectedRecord.journal;
-                    const d = selectedRecord.doi;
-                    setSelectedRecordId(undefined);
-                    jumpToMetrics([j], d ? [d] : undefined);
-                  }}
-                >
-                  <Icon name="chart" size={13} />
-                  查期刊指标
-                </button>
-              )}
-
-              {selectedRecord.pdfPath ||
-              findLinkedPreviewPaper(selectedRecord) ? (
-                <button
-                  type="button"
-                  className="lit-btn lit-btn-sm lit-btn-primary"
-                  onClick={() => {
-                    const rec = selectedRecord;
-                    setSelectedRecordId(undefined);
-                    void handleOpenRecordInPreview(rec);
-                  }}
-                >
-                  <Icon name="library" size={13} />
-                  Open in Preview
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="lit-btn lit-btn-sm lit-btn-primary"
-                  disabled={!api}
-                  onClick={() => {
-                    const rec = selectedRecord;
-                    setSelectedRecordId(undefined);
-                    void handleDownloadRecord(rec, true);
-                  }}
-                >
-                  <Icon name="library" size={13} />
-                  下载并打开 Preview
-                </button>
-              )}
-            </footer>
-          </aside>
-        </div>
-      )}
-    </div>
-  );
+const tabs=[["search","search","文献检索"],["fulltext","document","原文片段"],["citations","network","引文追踪"]] as const;
+type Result=RecordRow&{section?:string};
+function exportReferences(records:Result[]) {
+  const entry=(key:string,v:string|number|undefined)=>v?key+"  - "+String(v).replace(/[\r\n]+/g," "):"";
+  const data=records.map(r=>["TY  - JOUR",entry("TI",r.title),...r.authors.map(a=>entry("AU",a)),entry("PY",r.year),
+    entry("JO",r.journal),entry("DO",r.doi),entry("UR",paperURL(r)),!r.section&&entry("AB",r.abstract),"ER  - "]
+    .filter(Boolean).join("\r\n")).join("\r\n\r\n");
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([data],{type:"application/x-research-info-systems;charset=utf-8"}));
+  a.download="illuminate-"+records.length+".ris";a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
-
+export function LiteratureWorkspace({api,ai,onOpenInPreview,activeTab,onTabChange}:LiteratureWorkspaceProps){
+  const [local,setLocal]=useState<LiteratureTabID>("search");
+  const active=activeTab??local;
+  const tab=tabs.some(t=>t[0]===active)?active:"search";
+  const [target,setTarget]=useState<{seq:number;doi?:string;title?:string;paperId?:string}>();
+  const [history,setHistory]=useState<LiteratureSearchHistoryEntry[]>([]);
+  const [index,setIndex]=useState<Result[]>([]);
+  const [query,setQuery]=useState("");
+  const [amount,setAmount]=useState("");
+  const [rows,setRows]=useState<Result[]>([]);
+  const [message,setMessage]=useState("");
+  const [warnings,setWarnings]=useState<string[]>([]);
+  const [running,setRunning]=useState(false);
+  const [status,setStatus]=useState("");
+  const [connected,setConnected]=useState(false);
+  const [sort,setSort]=useState<"relevance"|"date"|"citations">("relevance");
+  const current=useRef<string|undefined>(undefined);
+  const input=useRef<HTMLInputElement>(null);
+  function choose(next:LiteratureTabID){setLocal(next);onTabChange?.(next);}
+  function stop(){
+    const id=current.current;current.current=undefined;
+    if(id)void api?.cancelSearch?.(id).catch(()=>undefined);
+    setRunning(false);
+  }
+  function refresh(){
+    if(!api)return;
+    void api.searchHistory().then(setHistory).catch(()=>undefined);
+    void api.listRecords().then(setIndex).catch(()=>undefined);
+    void api.campusStatus?.().then(s=>setConnected(["ready","verified"].includes(s.phase))).catch(()=>undefined);
+  }
+  useEffect(()=>{
+    refresh();
+    const navigate=(e:Event)=>{
+      const detail=(e as CustomEvent<LiteratureNavEventDetail>).detail;
+      if(detail.tab==="settings"){openCampusSettings();return;}
+      if(detail.tab==="citations")setTarget({seq:Date.now(),doi:detail.doi});
+      if(detail.query||detail.doi){setQuery(detail.query||detail.doi||"");setAmount("");}
+      choose(detail.tab??"search");
+    };
+    window.addEventListener("illuminate:campus-session",refresh);
+    window.addEventListener(LITERATURE_NAV_EVENT,navigate);
+    return ()=>{
+      if(current.current)void api?.cancelSearch?.(current.current).catch(()=>undefined);
+      current.current=undefined;
+      window.removeEventListener("illuminate:campus-session",refresh);
+      window.removeEventListener(LITERATURE_NAV_EVENT,navigate);
+    };
+  },[api]);
+  function fill(text:string){
+    setQuery(text);setAmount("");choose("search");
+    requestAnimationFrame(()=>input.current?.focus());
+  }
+  async function run(){
+    if(!api||!query.trim()||running)return;
+    const requestId=crypto.randomUUID();
+    current.current=requestId;setRunning(true);setWarnings([]);setMessage("");setRows([]);
+    try{
+      const n=paperCount(query,amount?Number(amount):undefined);
+      const topic=withoutPaperCount(query);
+      if(!topic)throw Error("请填写研究主题。");
+      const plan=buildDeterministicFallbackPlan(topic);
+      let term=plan.effectiveQuery;
+      if(/[\u4e00-\u9fff]/.test(topic)&&ai&&!/^10\.\d+\//.test(term)){
+        setStatus("提取关键词");
+        const refined=await planLiteratureQueryWithDeepSeek(ai,topic);
+        if(current.current!==requestId)return;
+        term=refined.effectiveQuery||term;
+      }
+      setStatus("正在检索 · "+term);
+      if(tab==="fulltext"){
+        const result=await api.snippets({query:term,year:plan.year,limit:n,requestId});
+        if(current.current!==requestId)return;
+        setRows(result.items.map(({id,paper:p,text,section,contentKind})=>({
+          id,doi:p.doi??"",title:p.title,authors:p.authors,year:p.year,journal:p.journal??"",url:p.url,abstract:text,
+          sources:[],section:section||(contentKind==="title"?"仅有题名":"摘要"),createdAt:"",updatedAt:"",supplements:[],
+          downloadStatus:"none",previewPaperId:p.inPreviewPaperId
+        })));
+        setMessage(result.total+" 篇 · "+result.bodyCount+" 条原文片段");
+        setWarnings(result.message?[result.message]:[]);
+      }else{
+        const r=await api.search({query:term,maxResults:n,year:plan.year,sortBy:sort==="relevance"?plan.sortBy:sort,requestId});
+        if(current.current!==requestId)return;
+        setRows(r.records);
+        setMessage([r.records.length+" 篇",r.effectiveQuery,r.sourcesUsed.join(" · ")].filter(Boolean).join("  ·  "));
+        setWarnings(r.warnings);
+        refresh();
+      }
+    }catch(e){if(current.current===requestId)setWarnings([e instanceof Error?e.message.replace(/^Error invoking remote method .*?Error: /,""):"暂时无法检索。"]);}
+    finally{if(current.current===requestId){current.current=undefined;setRunning(false);}}
+  }
+  const empty=!running&&!message&&!warnings.length;
+  return <div className="lit-workspace web-literature" data-testid="literature-workspace">
+    <header className="lit-header glass-surface">
+      <nav className="lit-tabs" role="tablist" aria-label="文献工具">
+        {tabs.map(([id,icon,label])=><button key={id} type="button" role="tab" aria-selected={tab===id}
+          data-active={tab===id} className="lit-tab-btn" onClick={()=>{
+            if(id!==tab){stop();setMessage("");setWarnings([]);setRows([]);choose(id);}
+          }}><Icon name={icon} size={15}/>{label}</button>)}
+      </nav>
+      <button className="web-vpn" type="button" onClick={openCampusSettings} data-ready={connected}>
+        <Icon name="shield" size={15}/>WebVPN{connected?" · 已启用":""}</button>
+    </header>
+    {tab==="citations"?<div className="lit-body"><CitationsTab api={api} records={index} externalTarget={target} onJumpToSearch={fill}/></div>:
+    <section className="web-body" data-empty={empty}>
+      <div className="web-wrap">
+        {empty&&<h2>{tab==="search"?"查找文献":"检索原文片段"}</h2>}
+        <form className="web-search" onSubmit={e=>{e.preventDefault();void run();}}>
+          <Icon name="search" size={20}/>
+          <input ref={input} aria-label="文献检索词" value={query} disabled={running}
+            placeholder={tab==="search"?"输入关键词、DOI 或自然语言，例如“找 20 篇关于机器学习的论文”":"输入要在公开网页或 PDF 中查找的内容"}
+            onChange={e=>{setQuery(e.target.value);setAmount("");}}/>
+          <label><input type="number" min="1" step="1" aria-label="检索篇数" value={amount}
+            placeholder={String(requestedPaperCount(query)??12)} disabled={running} onChange={e=>setAmount(e.target.value)}/> 篇</label>
+          {running?<button key="stop" className="button secondary-button" type="button" onClick={stop}>停止</button>:
+            <button key="search" className="button primary-button" type="submit" disabled={!api||!query.trim()}>检索</button>}
+        </form>
+        <div className="web-options">
+          <span role="status">{running?status:message||(!api?"请在桌面版中联网检索":"")}</span>
+          {!empty&&rows.length>0&&<button type="button" onClick={()=>exportReferences(rows)} title="可导入 Zotero">导出 RIS</button>}
+          {tab==="search"&&<select aria-label="检索排序" value={sort} disabled={running} onChange={e=>{
+            setSort(e.target.value as typeof sort);setRows([]);setMessage("");setWarnings([]);
+          }}><option value="relevance">相关性优先</option><option value="date">最新优先</option><option value="citations">高被引优先</option></select>}
+        </div>
+        {!!warnings.length&&<div role="status" className="web-warnings">{warnings.join(" ")}</div>}
+        {empty&&history.length>0&&<div className="web-history">
+          <div><span>最近检索</span><button type="button" onClick={()=>void api?.clearSearchHistory().then(()=>setHistory([]))}>清空</button></div>
+          {history.slice(0,6).map(h=><button type="button" key={h.id} onClick={()=>fill(h.query)}>{anonymizeText(h.query)}</button>)}
+        </div>}
+        <ol className="web-results">{rows.map((r,i)=><li key={r.id+i}>
+          <span>{i+1}</span><article>
+            <h3><ArticleLink api={api} record={r}>{anonymizeText(r.title)}</ArticleLink></h3>
+            <div>{[r.year,r.journal,r.authors.slice(0,3).join(", "),r.doi,r.isPreprint&&"预印本"].filter(Boolean).join(" · ")}</div>
+            {r.section?<p><b>{r.section}　</b>{anonymizeText(r.abstract)}</p>:r.abstract&&<details>
+              <summary>摘要</summary><p>{anonymizeText(r.abstract)}</p></details>}
+            {r.previewPaperId&&<button type="button" onClick={()=>onOpenInPreview(r.previewPaperId!)}>阅读本地 PDF</button>}
+            {r.doi&&!r.section&&<button type="button" onClick={()=>{setTarget({seq:Date.now(),doi:r.doi,title:r.title});choose("citations");}}>追踪引文</button>}
+          </article>
+        </li>)}</ol>
+      </div>
+    </section>}
+  </div>;
+}
 export default LiteratureWorkspace;

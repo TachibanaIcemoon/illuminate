@@ -497,3 +497,15 @@
   border: 1px solid color-mix(in srgb, var(--opt-blue) 28%, var(--line));
   background: color-mix(in srgb, var(--opt-blue-soft) 45%, var(--surface));
 }
+.opt-inline-form.opt-factor-form {
+  display:grid;
+  grid-template-columns:repeat(auto-fit, minmax(min(118px,100%), 1fr));
+  gap:10px;
+  padding:14px;
+  border:1px solid var(--line);
+  border-radius:13px;
+}
+.opt-factor-form .opt-field {min-width:0;}
+.opt-factor-form :is(.opt-select,.opt-input) {width:100%;min-width:0;min-height:33px;}
+.opt-factor-form .opt-btn {min-height:33px;grid-column:-2/-1;}
+.opt-factor-form [role=alert] {grid-column:1/-1;color:var(--warning);line-height:1.6;}

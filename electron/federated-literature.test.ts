@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { publisherPdf } from "./campus-download.js";
-import { federatedSearchPapers, lookupCitationsFederated, searchSnippetsFederated, verifyDoisFederated } from "./federated-literature.js";
+import { lookupPaperCitations, verifyPaperDois } from "./paper-metadata.js";
+import {searchWebPapers} from "./web-literature.js";
 
 const doi = "10.9999/test-hplc";
 const title = "HPLC methods for chromatography";
@@ -33,30 +34,6 @@ function network() {
 }
 
 describe("native literature sources",()=>{
-  it("deduplicates five feeds and preserves provenance, the abstract and arXiv version",async()=>{
-    const net=network();
-    const result=await federatedSearchPapers({query:"HPLC"},net);
-    expect(result.failedSources).toEqual([]);
-    expect(result.rawTotal).toBe(5);
-    expect(result.records).toHaveLength(2);
-    expect(result.records[0].sources.sort()).toEqual(["crossref","europepmc","openalex","pubmed"]);
-    expect(result.records[0]).toMatchObject({doi,abstract:"HPLC chromatography",pmid:"775"});
-    expect(result.records[1]).toMatchObject({arxivId:"2401.12345v1",isPreprint:true});
-    expect(JSON.stringify(result.records)).not.toMatch(/ticket=|127\.0\.0\.1/);
-    expect(net.requests).toHaveLength(6);
-  });
-  it("honors source selection, year, journal and author filters and survives a partial outage",async()=>{
-    const net=network();
-    const limited:typeof fetch=async(url,init)=>String(url).includes("arxiv")?new Response("",{status:429}):net.fetchImpl(url,init);
-    const request={query:"HPLC",year:"2024",author:"Lin",journal:"analysis",sources:["openalex","arxiv"]};
-    const result=await federatedSearchPapers(request,{fetchImpl:limited});
-    expect(result.errors).toEqual({arxiv:"HTTP 429"});
-    expect(result.records).toHaveLength(1);
-    expect(net.requests.map(u=>u.hostname)).toEqual(["api.openalex.org"]);
-    expect((await federatedSearchPapers({...request,year:"2023"},net)).records).toEqual([]);
-    await expect(federatedSearchPapers({...request,sources:["arxiv"]},{fetchImpl:limited})).rejects.toThrow("429");
-    await expect(federatedSearchPapers({...request,year:"2024-2010"},net)).rejects.toThrow("年份");
-  });
   it("matches DOI by value, not order, distinguishing a missing identifier and an unavailable registry",async()=>{
     const fetchImpl:typeof fetch=async input=>{
       const u=new URL(String(input));
@@ -64,27 +41,22 @@ describe("native literature sources",()=>{
       if(u.hostname==="www.ebi.ac.uk")return Response.json({resultList:{result:[]}});
       return new Response("",{status:u.pathname.endsWith("missing")?404:503});
     };
-    const result=await verifyDoisFederated(["10.9999/missing",doi,doi.toUpperCase(),"10.9999/busy"],{fetchImpl});
+    const result=await verifyPaperDois(["10.9999/missing",doi,doi.toUpperCase(),"10.9999/busy"],{fetchImpl});
     expect(result.found.map(i=>i.doi)).toEqual([doi]);
     expect(result.found[0].verified?.verifiedSources).toEqual(["openalex"]);
     expect(result.notFound).toEqual(["10.9999/missing"]);
     expect(result.lookupFailed).toEqual(["10.9999/busy"]);
   });
-  it("does not call a title or abstract a full-text hit",async()=>{
-    const hits=await searchSnippetsFederated({query:"HPLC"},network());
-    expect(hits).toMatchObject({bodyCount:0,titleCount:1,abstractCount:1});
-    expect(hits.items.map(x=>x.contentKind)).toEqual(["abstract","title"]);
-  });
   it("reports the Crossref citation count without inventing papers",async()=>{
     const fetchImpl:typeof fetch=async input=>String(input).includes("openalex")?new Response("",{status:503}):
       Response.json({message:{DOI:doi,title:[title],"is-referenced-by-count":9,reference:[{DOI:"10.9999/ref"}]}});
-    const result=await lookupCitationsFederated({doi,relation:"both"},{fetchImpl});
+    const result=await lookupPaperCitations({doi,relation:"both"},{fetchImpl});
     expect(result.citations).toMatchObject({provider:"crossref",total:9,papers:[]});
     expect(result.references?.papers[0].doi).toBe("10.9999/ref");
   });
   it("does not start a search after cancellation",async()=>{
     const fetchImpl=vi.fn(network().fetchImpl);
-    await expect(federatedSearchPapers({query:"HPLC"},{fetchImpl,signal:AbortSignal.abort()})).rejects.toHaveProperty("name","AbortError");
+    await expect(searchWebPapers({query:"HPLC"},{fetchImpl,signal:AbortSignal.abort()})).rejects.toHaveProperty("name","AbortError");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
   it("limits publisher PDF hints to known publisher and DOI pairs",()=>{

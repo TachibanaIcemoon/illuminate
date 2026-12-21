@@ -1,3 +1,4 @@
+import { paperCount, withoutPaperCount } from "../../shared/literature/intent";
 import type { IlluminateAPI } from "../../shared/ipc";
 import { researchSquareVersion } from "../../shared/literature/articleProvider";
 import type { UnifiedLiteratureRecord } from "../../shared/literature/types";
@@ -28,7 +29,7 @@ function asSource(p: UnifiedLiteratureRecord): StudySource {
   return {
     title: p.title, abstract: p.abstract, doi: p.doi, year: p.year, url: p.url,
     recordId: p.id, paperId: p.paperId, journal: p.journal, localId: p.previewPaperId,
-    via: p.sources?.join(" / ") || "PaperSearch", verified: p.verified?.doiVerified === true && !p.verified.doubtful,
+    via: p.sources?.join(" / ") || "联网检索", verified: p.verified?.doiVerified === true && !p.verified.doubtful,
     pdfHint: arxiv || researchSquare || /^10\.21105\/joss\./i.test(p.doi??"") ||
       !!(p.pdfUrl && /^https:\/\/(?!doi\.org\/)/i.test(p.pdfUrl) && /(?:\.pdf(?:$|[?#])|\/pdf\/)/i.test(p.pdfUrl)),
     isPreprint:arxiv || researchSquare || p.isPreprint,
@@ -54,7 +55,7 @@ export function uniqueSources(sources: StudySource[]): StudySource[] {
     if (!match) out.push(item);
     item.doi ||= doi || undefined;
     if (item.doi) item.doi = normalizeLiteratureDoi(item.doi) || undefined;
-    item.url = item.doi ? "https://doi.org/" + item.doi : visibleUrl(item.url || source.url);
+    item.url = visibleUrl(item.url || source.url) || (item.doi ? "https://doi.org/" + item.doi : undefined);
     if ((source.abstract?.length ?? 0) > (item.abstract?.length ?? 0)) {
       item.abstract = source.abstract;
       item.via = [...new Set((item.via+" / "+source.via).split(" / "))].join(" / ");
@@ -85,15 +86,6 @@ export function searchTerms(goal: string): string {
   return buildDeterministicFallbackPlan(focus).effectiveQuery.slice(0, 240);
 }
 
-async function limited<T>(work: Promise<T>, signal: AbortSignal, ms: number) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await waitForOperation(Promise.race([work, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("检索超时")), ms);
-    })]), signal);
-  } finally { clearTimeout(timer); }
-}
-
 export async function findStudySources(
   request: StudyRequest, api: StudyAPI, papers: readonly Paper[], readOnly: boolean,
   signal: AbortSignal, progress: StudyProgress,
@@ -109,11 +101,15 @@ export async function findStudySources(
     query: request.previous?.query, sources: (request.previous?.sources ?? []).map(s => ({ ...s })),
     notices: request.previous?.notices.filter(n => /类比|检索范围|项目已关联|在线检索|DOI|本地题录/.test(n)) ?? [],
   };
-  const goal = request.goal;
-  let query = request.query || searchTerms(goal);
+  const latest=request.previous&&request.goal.startsWith(request.previous.goal+"\n")?request.goal.slice(request.previous.goal.length):request.goal;
+  const want=paperCount(latest,request.count);
+  const goal=withoutPaperCount(request.goal);
+  const more=!!request.previous&&/再(?:查|找|搜|来)|另外|不重复|继续搜/.test(latest);
+  const excluded=more?request.previous!.sources.flatMap(p=>[p.doi,p.url,p.recordId].filter((v):v is string=>!!v)):[];
+  let query = request.query || (more&&withoutPaperCount(latest).length<=6&&request.previous?.query) || searchTerms(goal);
   const plan = buildDeterministicFallbackPlan(goal);
   const doiMode = /^10\.\d+\//.test(query);
-  if (!request.query && !request.localOnly && !doiMode && !/5-hydroxymethylfurfural/i.test(query) && /[\u4e00-\u9fff]/.test(goal)) {
+  if (!request.query && !more && !request.localOnly && !doiMode && !/5-hydroxymethylfurfural/i.test(query) && /[\u4e00-\u9fff]/.test(goal)) {
     progress("提取检索关键词");
     const planned = await waitForOperation(planLiteratureQueryWithDeepSeek(api.ai, goal.slice(0, 1100)), signal);
     if (!planned.usedFallback && planned.effectiveQuery) query = planned.effectiveQuery.slice(0, 240);
@@ -129,114 +125,40 @@ export async function findStudySources(
     ...localCatalog,
   ];
   const sourcePapers = rankStudySources(goal, query, uniqueSources(pool).filter(inYears));
-  if (request.localOnly || !query) {
-    notices.push(request.localOnly ? "仅匹配本地题录，未调用网络或在线模型。" : "请补充检索关键词。");
-    return { query, sources: sourcePapers.slice(0,8), notices };
+  if(request.localOnly||!query){
+    notices.push(request.localOnly?"仅匹配本地题录，未调用网络或在线模型。":"请补充检索关键词。");
+    return {query,sources:sourcePapers.slice(0,want),notices};
   }
-  const results: StudySource[] = [];
-  const queries = [query];
-  let completed = false;
-  let fallbackStarted = false;
-  const fallback=async()=>{
-    if (!api.research?.search || fallbackStarted) return;
-    fallbackStarted=true;
-    progress("交叉检索 · " + query);
-    try {
-      const alternatives = await limited(api.research.search(query), signal, 12_000);
-      completed = true;
-      return alternatives.map(p => ({ ...p, via: "学术检索" }));
-    } catch { signal.throwIfAborted(); }
-  };
-  // The full Literature API writes to its search history. Read-only conversations use the stateless bridge.
-  if (doiMode && !readOnly && api.literature?.verifyDois) {
-    progress("按 DOI 直接核验论文");
-    try {
-      const response=await limited(api.literature.verifyDois([query]),signal,18_000);
-      results.push(...response.found.filter(p=>normalizeLiteratureDoi(p.doi)===query).map(asSource));
-      completed=!!results.length || response.notFound.includes(query);
-      if (response.lookupFailed.length) notices.push("本次 DOI 检索服务未完成核验。");
-    } catch {
-      signal.throwIfAborted();
-      notices.push("DOI 核验暂未返回，已尝试备用检索。");
+  const results:StudySource[]=[];
+  const requestId=crypto.randomUUID();
+  const cancel=()=>{void api.literature?.cancelSearch?.(requestId).catch(()=>undefined);};
+  signal.addEventListener("abort",cancel,{once:true});
+  try{
+    progress(doiMode?"核对 DOI":"联网检索 · 目标 "+want+" 篇");
+    if(api.literature?.search){
+      const found=await waitForOperation(api.literature.search({requestId,query,year:plan.year,maxResults:want,
+        sortBy:plan.sortBy,readOnly,exclude:excluded}),signal);
+      results.push(...found.records.map(asSource));
+      notices.push(...(found.warnings??[]).filter(w=>!w.startsWith("目标 ")));
+    }else if(api.research?.search){
+      const other=await waitForOperation(api.research.search(query,want,requestId),signal);
+      results.push(...other.map(p=>({...p,via:"联网检索"})));
     }
-  } else if (!readOnly && api.literature?.search) {
-    progress("检索文献 · " + query);
-    try {
-      const primary = api.literature.search({
-        query, mode: doiMode ? "doi" : "keyword", maxResults: 24, verifyDois: false,
-        sources: ["openalex", "europepmc", "arxiv", "pubmed", "crossref"], year: plan.year, sortBy: plan.sortBy,
-      });
-      let found;
-      try {
-        found=await limited(primary,signal,10_000);
-      } catch (error) {
-        signal.throwIfAborted();
-        if (!(error instanceof Error) || error.message!=="检索超时") throw error;
-        // Do not abandon the original search when the backup starts. Reuse
-        // its promise, not a second history-writing CLI request.
-        const [late,backup]=await Promise.all([
-          limited(primary,signal,15_000).catch(()=>undefined),fallback(),
-        ]);
-        signal.throwIfAborted();
-        if (backup) results.push(...backup);
-        if (!late) throw error;
-        found=late;
-      }
-      completed ||= found.records.length > 0 || !!found.sourcesUsed?.length;
-      // Prefer the persisted source and record ID when merging equal DOIs.
-      results.unshift(...found.records.map(asSource));
-      if (found.failedSources?.length) notices.push("部分来源没有响应，检索范围有限。");
-    } catch {
-      signal.throwIfAborted();
-      notices.push("文献源未及时返回，已尝试备用检索。");
-    }
-  }
-  const specific = /5-hydroxymethylfurfural/i.test(query) && /ABNO|copper/i.test(query);
-  const exact = (p: StudySource) => {
-    const text = p.title + " " + (p.abstract ?? "");
-    return hmfTitle.test(text) && (!/ABNO/i.test(query) || /ABNO/i.test(text)) &&
-      (!/copper/i.test(query) || /copper|铜|\bCu\b/i.test(text));
-  };
-  if (!rankStudySources(goal, query, uniqueSources(results)).length) {
-    const backup=await fallback();
-    if (backup) results.push(...backup);
-  }
-  if (specific && !results.some(exact) && api.research?.search) {
-    const broader = "5-hydroxymethylfurfural selective oxidation";
-    queries.push(broader);
-    progress("未命中完整体系，补查底物氧化研究");
-    try {
-        const related = await limited(api.research.search(broader), signal, 12_000);
-      completed = true;
-      results.push(...related.map(p => ({ ...p, via: "扩展检索" })));
-    } catch { signal.throwIfAborted(); }
-  }
+  }catch(error){
+    signal.throwIfAborted();
+    notices.push(error instanceof Error?error.message.replace(/^Error invoking remote method .*?Error: /,""):"在线检索未完成。");
+  }finally{signal.removeEventListener("abort",cancel);}
   signal.throwIfAborted();
-  // ACS supporting-information records can outrank the article. Only use an article
-  // returned by the DOI service, never assume that a guessed parent exists.
-  if (!doiMode && !readOnly && api.literature?.verifyDois) {
-    const candidates = [...new Set(rankStudySources(goal, query, results.filter(r => !!r.title && !/^ChemInform Abstract:/i.test(r.title)))
-      .map(p => normalizeLiteratureDoi(p.doi || p.url?.match(/doi\.org\/(.+)/i)?.[1]) || normalizeLiteratureDoi(p.paperId))
-      .filter(d => /^10\.\d{4,9}\//.test(d)).map(d => d.replace(supplement, "")))]
-      .filter(d => !sourcePapers.some(p => p.doi === d && p.verified)).slice(0, 3);
-    if (candidates.length) {
-      progress("核对原文 DOI，排除重复题录和补充材料");
-      try {
-        const verified = await limited(api.literature.verifyDois(candidates), signal, 12_000);
-        if (verified.lookupFailed?.length || verified.notFound?.length) notices.push("部分 DOI 未完成核验。");
-        results.unshift(...verified.found.filter(p => candidates.includes(normalizeLiteratureDoi(p.doi))).map(asSource));
-      } catch {
-        signal.throwIfAborted();
-        notices.push("部分 DOI 未完成核验。");
-      }
-    }
-  }
-  // Score the complete, merged pool, including project papers. Do not reserve the first
-  // slots for local results or for any one reaction family.
-  const ordered = rankStudySources(goal, query, uniqueSources([...sourcePapers, ...results]).filter(inYears));
-  const candidates = ordered.slice(0, 12);
-  if (specific && candidates.length && !candidates.some(exact))
-    notices.push("这些题录中未找到同时提及底物和指定催化体系的记录，只适合作为类比线索。");
-  if (!candidates.some(s => !s.localId && s.via !== "本地文献清单")) notices.push(completed ? "本次在线检索未发现可列出的匹配题录。" : "在线检索未完成，无法据此判断是否有相关论文。");
-  return { query: queries.join(" / "), sources: candidates, notices };
+  const external=uniqueSources(results).filter(inYears);
+  const ranked=plan.sortBy==="relevance"?rankStudySources(goal,query,external):[];
+  const online=uniqueSources([...ranked,...external]);
+  const candidates=uniqueSources([...online,...sourcePapers]).filter(s=>![s.doi,s.url,s.recordId].some(id=>id&&excluded.includes(id)))
+    .slice(0,doiMode?1:want);
+  if(!doiMode&&candidates.length<want)notices.push("目标 "+want+" 篇，实际找到 "+candidates.length+" 篇不重复的匹配文献。");
+  if(!online.length)notices.push("本次在线检索未发现可列出的匹配题录。");
+  if(/5-hydroxymethylfurfural/i.test(query)&&/ABNO|copper/i.test(query)&&candidates.length&&!candidates.some(p=>{
+    const text=p.title+" "+(p.abstract??"");
+    return hmfTitle.test(text)&&(!/ABNO/i.test(query)||/ABNO/i.test(text))&&(!/copper/i.test(query)||/copper|铜|\bCu\b/i.test(text));
+  }))notices.push("这些题录中未找到同时提及底物和指定催化体系的记录，只适合作为类比线索。");
+  return {query,sources:candidates,notices};
 }

@@ -1,3 +1,4 @@
+import { useWorkspaceShelf } from "../components/EdgePanels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DOCUMENTS_CHANGED_EVENT } from "../workbench/persistence";
 import { useWorkspaceResearchSource } from "../research/workspaceSource";
@@ -7,14 +8,11 @@ import { downloadPlotText, safeExportStem } from "../molecule/plotExports";
 import { readScientificFile } from "./parsers";
 import {
   analyzeTable,
-  defaultHeatmap,
   diagnostics,
   heatmap,
   histogram,
-  numericColumns,
   optionalBound,
   tableCSV,
-  type HeatmapSettings,
 } from "./math";
 import {
   makeID,
@@ -27,8 +25,6 @@ import {
 } from "./types";
 import { useWorkspaceRecords } from "./useWorkspaceRecords";
 import {
-  BoundInputs,
-  ColumnSelect,
   SourceActions,
   TablePreview,
   WorkspaceLibrary,
@@ -65,6 +61,7 @@ function ScientificWorkspaceContent({
 }: ScientificWorkspaceProps) {
   const library = useWorkspaceRecords<DataRecord>("analysis", projectID),
     selected = library.selected;
+  const shelf=useWorkspaceShelf("data");
   const [toolsOpen, setToolsOpen] = useState(false);
   useWorkspaceResearchSource("data", selected?.id, selected?.title, "analysis");
   const inputRef = useRef<HTMLInputElement>(null),
@@ -288,6 +285,24 @@ function ScientificWorkspaceContent({
     calculation.distribution?.csv ??
     calculation.map?.csv ??
     (table ? tableCSV(table) : "");
+  const [sendingSeries,setSendingSeries]=useState(false);
+  async function openCalculator(y:number) {
+    if(!selected||!table||sendingSeries)return;
+    setSendingSeries(true);library.setError("");
+    try{
+      const [{selectedPairs,overlay},{blank,calculatorNamespace,renamed},{storePage}]=await Promise.all([
+        import("../calculator/observations"),import("../calculator/document"),import("../calculator/session"),
+      ]);
+      if(liveSelection.current!==selected.id)throw Error("数据表已切换，请重新选择范围。");
+      const data=selectedPairs(selected,table,settings.x,y,optionalBound(settings.lower),optionalBound(settings.upper));
+      const sheet=overlay(blank(library.project),data);
+      const page=await storePage(renamed({...sheet,fit:settings.fit},table.columns[y]+" · "+selected.title));
+      if(liveSelection.current===selected.id)window.dispatchEvent(new CustomEvent("illuminate:open-workspace-document",{
+        detail:{namespace:calculatorNamespace,id:page.current.id,projectID:library.project},
+      }));
+    }catch(e){library.setError(messageOf(e))}
+    finally{setSendingSeries(false)}
+  }
   return (
     <div
       className={`numeric-workspace numeric-drop-target ${className}`}
@@ -357,12 +372,12 @@ function ScientificWorkspaceContent({
           {library.error}
         </p>
       )}
-      <div className="numeric-layout" data-library={library.records.length > 0} data-tools={toolsOpen}>
-        <WorkspaceLibrary
+      <div className="numeric-layout" data-library={!shelf.floating && library.records.length > 0} data-tools={toolsOpen}>
+        {shelf.render(<WorkspaceLibrary
           title="数据文件"
           records={library.records}
           selectedID={library.selectedID}
-          onSelect={library.select}
+          onSelect={id=>{library.select(id);shelf.dismiss?.();}}
           onRemove={(id) =>
             void library
               .remove(id)
@@ -374,7 +389,7 @@ function ScientificWorkspaceContent({
           onSearch={setSearch}
           busy={importing}
           loading={library.loading}
-        />
+        />)}
         <main className="numeric-main">
           {paste && (
             <div className="numeric-paste">
@@ -487,6 +502,15 @@ function ScientificWorkspaceContent({
                   />
                 )}
                 {calculation.analysis && (
+                  <div className="numeric-to-calculator">
+                    {settings.ys.map(y=><button type="button" key={y} disabled={sendingSeries||settings.x===y}
+                      title="将当前 X、Y 选区作为独立副本带入计算器，可继续叠加公式"
+                      onClick={()=>void openCalculator(y)}>
+                      <Icon name="calculator" size={15}/>在计算器中叠加{settings.ys.length>1?" · "+table.columns[y]:""}
+                    </button>)}
+                  </div>
+                )}
+                {calculation.analysis && (
                   <div className="numeric-table-wrap">
                     <table className="numeric-table">
                       <thead>
@@ -577,6 +601,7 @@ function ScientificWorkspaceContent({
                 </p>
               )}
               <WorkspaceAssistant
+                projectID={projectID}
                 ai={ai}
                 context={context}
                 scope={`${library.key}:${selected?.id ?? "empty"}`}

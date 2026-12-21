@@ -41,7 +41,16 @@ export interface LocalChunk {
   bytes: Uint8Array;
 }
 
+export interface RecentTextEdit {
+  id: string;
+  path: string;
+  time: number;
+  before: string;
+  after: string;
+}
 export interface LocalWorkspaceAPI {
+  recentTextEdits?(projectID: string): Promise<RecentTextEdit[]>;
+  undoTextEdit?(projectID: string, id: string): Promise<void>;
   searchLocal(projectID: string, request: LocalSearch): Promise<LocalMatches>;
   readLocalChunk(projectID: string, path: string, offset: number, revision?: string): Promise<LocalChunk>;
   prepareLocalChange(projectID: string, change: LocalChange): Promise<LocalPreview>;

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { ContextWindow } from "../ai/ContextWindow";
 import type { AIGenerateMessage } from "../../shared/ipc";
 import { MarkdownText } from "../components/MarkdownText";
 import { messageOf, type ScientificWorkspaceProps } from "./types";
@@ -11,13 +12,14 @@ import {
 export function WorkspaceAssistant({
   ai,
   context,
-  scope,
+  scope,projectID,
   title,
   tools,
 }: {
   ai?: ScientificWorkspaceProps["ai"];
   context: string;
   scope: string;
+  projectID?:string;
   title: string;
   tools?: WorkspaceTools;
 }) {
@@ -35,6 +37,7 @@ export function WorkspaceAssistant({
   } | null>(null);
   const currentScope = useRef(scope);
   currentScope.current = scope;
+  const windowSize = useContext(ContextWindow);
   const currentContext = useRef(context);
   currentContext.current = context;
   const currentTools = useRef(tools);
@@ -82,6 +85,8 @@ export function WorkspaceAssistant({
         { role: "user", content: request },
       ];
       const response = await runWorkspaceConversation({
+        windowSize,
+        projectID:projectID??"default-workspace",stop:()=>{if(current())stop();},
         ai,
         context: () => currentContext.current,
         messages: transcript,

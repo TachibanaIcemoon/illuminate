@@ -29,8 +29,8 @@ describe.skipIf(process.platform !== "win32")(
       await rm(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     }, 30000);
 
-    it.skipIf(executableAvailable)("reports the missing release runtime", async () => {
-      const service = new WavefunctionEngineService(resources, join(temporaryDirectory, "missing-runtime"));
+    it("reports the missing release runtime", async () => {
+      const service = new WavefunctionEngineService(join(temporaryDirectory, "empty-resources"), join(temporaryDirectory, "missing-runtime"));
       const status = await service.status();
       expect(status.multiwfn.available).toBe(false);
       expect(status.multiwfn.reason).toBeTruthy();

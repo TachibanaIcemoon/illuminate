@@ -9,7 +9,7 @@ export function StudyWorkspace({ thread, messageID, controller, onReturn, onPape
   thread?: ResearchConversation; messageID:string; controller:ResearchController;
   onReturn:()=>void; onPaper:(id:string)=>void; onDownloads:(tab?:"settings")=>void; onContinue:(value:string)=>void;
 }) {
-  const messages=thread?.messages.filter(m=>m.study && m.state==="complete") ?? [];
+  const messages=thread?.messages.filter(m=>(!m.sourceProjectID||m.sourceProjectID===thread.projectID)&&m.study && m.state==="complete") ?? [];
   const [selected,setSelected]=useState(messageID);
   const [follow,setFollow]=useState(()=>messages.at(-1)?.id===messageID);
   useEffect(()=>{setSelected(messageID);setFollow(messages.at(-1)?.id===messageID)},[messageID]);

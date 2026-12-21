@@ -22,6 +22,7 @@ function MiniPlot({series}: {series: NonNullable<ScientificOutput["series"]>}) {
 
 const icons: Partial<Record<ScientificOutput["context"]["kind"],IconName>>={
   file:"document",data:"chart",spectrum:"spectrum",molecule:"molecule",modeling:"cube",wavefunction:"wave",
+  calculator:"calculator",
 };
 
 export function OutputCards({message,projectID,onNavigate}:{
@@ -44,7 +45,7 @@ export function OutputCards({message,projectID,onNavigate}:{
       <Icon name={link.page==="experiment"?"flask":link.page==="terminal"?"terminal":link.page==="modeling"?"cube":"document"}/>
       <span><strong>{link.label}</strong></span><Icon name="chevron" size={15}/>
     </button>)}
-    {message.outputs?.map(({context,title,caption,facts,series,summary})=><div key={context.sourceID} className="output-card">
+    {message.outputs?.map(({context,title,caption,facts,series,summary,mathPreview},index)=><div key={context.sourceID+":"+index} className="output-card">
       <button className="result-tile" type="button" onClick={()=>{
         if (context.kind==="file") onNavigate("research-runs",context.sourceID,"file-preview",projectID);
         else onNavigate(workspaceForContext(context),context.sourceID,context.namespace,projectID);
@@ -52,6 +53,12 @@ export function OutputCards({message,projectID,onNavigate}:{
         <Icon name={icons[context.kind] ?? "document"}/>
         <span><strong>{title}</strong><small>{caption}</small></span>
         {series && <MiniPlot series={series}/>}
+        {mathPreview&&<svg className="output-chart" role="img" aria-label="计算结果预览" viewBox="0 0 176 54">
+          <path d="M0 27H176 M88 0V54" stroke="var(--line)" strokeWidth={1}/>
+          {mathPreview.layers.map((layer,i)=><path key={i} d={layer.path} stroke={layer.color}
+            strokeDasharray={layer.dashed?"5 3":undefined} fill="none" strokeWidth={1.8}/>)}
+          {mathPreview.dots.map((p,i)=><circle key={i} cx={p.x} cy={p.y} r={2} fill="var(--system-blue-strong)"/>)}
+        </svg>}
         <span>打开结果</span><Icon name="chevron" size={15}/>
       </button>
       {!!facts?.length && <dl>{facts.map(({name,value},i)=><div key={i}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}

@@ -60,6 +60,8 @@ export function registerProjectFileHandlers({ getMainWindow, services }: IPCHand
   ipcMain.handle(projectFileChannels.readLocalChunk, trusted((id: string, path: string, offset: number, revision?: string) =>
     local().readChunk(id,path,offset,revision)));
   ipcMain.handle(projectFileChannels.prepareLocalChange, trusted((id: string, change: LocalChange) => local().prepare(id,change)));
+  ipcMain.handle(projectFileChannels.recentTextEdits, trusted((id:string)=>local().recent(id)));
+  ipcMain.handle(projectFileChannels.undoTextEdit, trusted((id:string,key:string)=>local().undo(id,key)));
   ipcMain.handle(projectFileChannels.resolveLocalChange, trusted((id: string, ticket: string, apply: boolean) =>
     local().resolve(id,ticket,apply)));
 }

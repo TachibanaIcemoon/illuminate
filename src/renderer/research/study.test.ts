@@ -66,11 +66,11 @@ describe("evidence and plan", () => {
     expect(sources[0].via).toBe("b");
     expect(sources[1].url).toBeUndefined();
   });
-  it("falls back to stateless search without claiming verified full text", async () => {
-    const search = vi.fn();
-    const api = {literature:{search},research:{search:async()=>[{ title:"Acetone conversion" }]}} as unknown as StudyAPI;
+  it("uses stateless mode without claiming verified full text", async () => {
+    const search=vi.fn(async()=>({records:[{title:"Acetone conversion",sources:["journal"]}]}));
+    const api={literature:{search}} as unknown as StudyAPI;
     const result = await findStudySources(studyRequest("find papers about acetone",empty)!, api,[],true,signal,vi.fn());
-    expect(search).not.toHaveBeenCalled();
+    expect(search).toHaveBeenCalledWith(expect.objectContaining({readOnly:true,maxResults:12}));
     expect(result.sources.some(s => s.title==="Acetone conversion")).toBe(true);
     expect(result.sources.every(s=>!s.abstract)).toBe(true);
   });

@@ -1,4 +1,4 @@
-import { createElement, lazy, Suspense, type ComponentType } from "react";
+import { createElement, lazy, Suspense } from "react";
 import type { IlluminateAPI } from "../../../shared/ipc";
 import type {
   LiteratureAPI,

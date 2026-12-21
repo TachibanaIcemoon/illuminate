@@ -1,3 +1,5 @@
+import {anonymizeText} from "../../shared/anonymize";
+import { currentExperiment, sameThread } from "./studyProgress";
 import { useState, type FormEvent } from "react";
 import { Icon } from "../components/Icon";
 import { downloadText } from "../utils/download";
@@ -10,6 +12,17 @@ import type { ResearchController } from "./useResearchConversations";
 import { StudyJourney } from "./StudyJourney";
 import { trialDesign } from "./studyRounds";
 import "./study.css";
+
+/** Moved messages stay readable in history but cannot operate on files from a different project. */
+export function MovedHistory({message,dock=false}:{message:ResearchMessage;dock?:boolean}){
+  return <article className={dock?"workspace-ai-dock-message":"conversation-message"} data-role={message.role} data-moved="true">
+    <details className="previous-project-message">
+      <summary>{message.role==="user"?"原项目提问":"原项目答复"} · 仅供回顾</summary>
+      <p>对话已移动。原项目记录保留，不参与当前项目的分析、回填或导出。</p>
+      <div>{anonymizeText(message.content)}</div>
+    </details>
+  </article>;
+}
 
 export function StudyCard({ message, thread, controller, onSave, onAttach, onContinue, onOpenPaper, onDownloads, onDetail, full, compact }: {
   message: ResearchMessage;
@@ -45,7 +58,8 @@ export function StudyCard({ message, thread, controller, onSave, onAttach, onCon
   };
   const guided = !!study.brief || !!study.rounds || (kind==="review" && thread && !!trialDesign(thread.messages)?.plan.brief);
   if(thread && controller && kind!=="search" && (guided || message.state==="running")) {
-    const historical=message.state==="complete" && thread.messages.findLast(m=>m.study && m.study.kind!=="search" && m.state==="complete")?.id!==message.id;
+    const focused=sameThread(thread,controller.studyFocus)&&message.id===controller.studyFocus?.messageID;
+    const historical=message.state==="complete" && currentExperiment(thread,controller.studyFocus).findLast(m=>m.study && m.study.kind!=="search" && m.state==="complete")?.id!==message.id;
     const title=study.rounds?.conclusion?"阶段报告":study.rounds?"第 "+study.rounds.round+" 轮记录":
       study.matrix?"首轮实验矩阵":kind==="review"?"实验复核":"研究方案";
     return <section className="study-card journey-card" data-kind={kind} aria-label={title}>
@@ -55,9 +69,9 @@ export function StudyCard({ message, thread, controller, onSave, onAttach, onCon
           [sources.length?sources.length+" 篇候选文献":"",study.matrix?study.matrix.rows.length+" 组条件":"",study.brief&&!study.matrix?(historical?"历史草案":"待确认"):""].filter(Boolean).join(" · ")}</small></span>
         <span>查看详情</span><Icon name="chevron" size={15}/>
       </button>}
-      {((!compact&&!historical) || !onDetail || message.state!=="complete") && <StudyJourney key={message.id} thread={thread} controller={controller}
+      {((!compact&&(!historical||focused)) || !onDetail || message.state!=="complete") && <StudyJourney key={message.id} thread={thread} controller={controller}
         message={message} full={full} compact={compact} onSave={onSave}>
-        {(!!sources.length || query) && <StudyPapers study={study} destination={destination} onOpenPaper={onOpenPaper} onDownloads={onDownloads}
+        {(!!sources.length || query) && <StudyPapers study={study} destination={destination} projectPapers={controller?.desk?.papers(destination.projectID)} onOpenPaper={onOpenPaper} onDownloads={onDownloads}
           onDraft={onContinue} writable={!!onSave && message.state==="complete"} />}
         {!!notices.length && <details className="study-notices">
           <summary>查看依据与限制</summary>{notices.map((note,i)=><p key={i}>{note}</p>)}
@@ -73,14 +87,14 @@ export function StudyCard({ message, thread, controller, onSave, onAttach, onCon
         : [sources.length ? sources.length+" 篇候选文献" : "", matrix ? matrix.rows.length+" 组条件" : showPilot ? "首轮小试" : steps.length ? steps.length+" 个步骤" : ""].filter(Boolean).join(" · ")}</small></span>
       <span>查看详情</span><Icon name="chevron" size={15} />
     </button>}
-    {(!compact || !onDetail || message.state !== "complete") && <>
+    {(kind==="search" || !compact || !onDetail || message.state !== "complete") && <>
     {showPilot && <HmfPilotCard supplemental={!study.pilot} />}
     {study.rounds && <RoundResults state={study.rounds} full={full} onContinue={onContinue}/>}
     {notices.length > 0 && <details className="study-notices">
       <summary>{notices.some(n => /本地规则|模型连接/.test(n)) ? "本地整理 · 查看依据与限制" : "查看检索与分析说明"}</summary>
       {notices.map((line,i) => <p key={i}>{line}</p>)}
     </details>}
-    {(!!sources.length || query) && <StudyPapers study={study} destination={destination} onOpenPaper={onOpenPaper} onDownloads={onDownloads} onDraft={kind==="study"?onContinue:undefined}
+    {(!!sources.length || query) && <StudyPapers study={study} destination={destination} projectPapers={controller?.desk?.papers(destination.projectID)} onOpenPaper={onOpenPaper} onDownloads={onDownloads} onDraft={kind==="study"?onContinue:undefined}
       writable={!!onSave && message.state === "complete"} />}
     {study.proposal && <div className="study-proposal">
       <strong>首轮方案 <small>AI 草案 · 待审核</small></strong>

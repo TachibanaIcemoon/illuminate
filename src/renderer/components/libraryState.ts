@@ -7,6 +7,7 @@ export type WorkspaceID =
   | "hplc"
   | "terminal"
   | "research-runs"
+  | "deepresearch"
   | "literature"
   | "library"
   | "favorites"
@@ -14,6 +15,7 @@ export type WorkspaceID =
   | "research"
   | "molecules"
   | "analysis"
+  | "calculator"
   | "spectroscopy"
   | "drawing"
   | "modeling"
@@ -27,6 +29,7 @@ export const WORKSPACE_TITLES: Record<WorkspaceID, string> = {
   hplc: "HPLC",
   terminal: "终端",
   "research-runs": "Research",
+  deepresearch: "Deep Research",
   literature: "Literature",
   library: "Preview",
   favorites: "收藏",
@@ -34,6 +37,7 @@ export const WORKSPACE_TITLES: Record<WorkspaceID, string> = {
   research: "对话",
   molecules: "Structure",
   analysis: "Data",
+  calculator: "图形计算器",
   spectroscopy: "Spectrum",
   drawing: "Draw",
   modeling: "Model",
@@ -48,6 +52,7 @@ export const WORKSPACE_IDS: readonly WorkspaceID[] = [
   "hplc",
   "terminal",
   "research-runs",
+  "deepresearch",
   "literature",
   "library",
   "favorites",
@@ -55,6 +60,7 @@ export const WORKSPACE_IDS: readonly WorkspaceID[] = [
   "research",
   "molecules",
   "analysis",
+  "calculator",
   "spectroscopy",
   "drawing",
   "modeling",
@@ -118,6 +124,8 @@ export function filterPapers(
         extended.doi ?? "",
         extended.journal ?? "",
         extended.authors?.join(" ") ?? "",
+        paper.tags?.join(" ") ?? "",
+        paper.year ? String(paper.year) : "",
       ].join(" "),
     );
 
@@ -165,4 +173,22 @@ export function formatPaperDate(timestamp: number, locale = "zh-CN"): string {
     month: "short",
     day: "numeric",
   }).format(swiftTimestampToDate(timestamp));
+}
+
+/** Keep edits made while literature downloads were in flight. The importer may have
+ * attached a DOI, companion files or a project folder to an already open paper. */
+export function reconcileDownload(current:Paper|undefined,incoming:Paper) {
+  if(!current||current.id!==incoming.id)return incoming;
+  if(!incoming.literatureRecordId&&!incoming.parentPaperId&&!incoming.supplementPaths?.length)return current;
+  const merged={...current};
+  if(!current.doi&&incoming.doi)merged.doi=incoming.doi;
+  if(!current.year&&incoming.year)merged.year=incoming.year;
+  if(!current.journal&&incoming.journal)merged.journal=incoming.journal;
+  if(!current.authors?.length&&incoming.authors?.length)merged.authors=incoming.authors;
+  if(!current.literatureRecordId&&incoming.literatureRecordId)merged.literatureRecordId=incoming.literatureRecordId;
+  if(!current.folderID&&incoming.folderID)merged.folderID=incoming.folderID;
+  if(incoming.attachmentRole)merged.attachmentRole=incoming.attachmentRole;
+  if(incoming.parentPaperId)merged.parentPaperId=incoming.parentPaperId;
+  if(incoming.supplementPaths?.length)merged.supplementPaths=incoming.supplementPaths;
+  return merged;
 }

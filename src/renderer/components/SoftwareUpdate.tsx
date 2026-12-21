@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { channelFor, hasUpdate, type UpdateAction, type UpdateStatus } from "../../shared/softwareUpdate";
 import type { Preferences } from "../../shared/models";
 import { Icon } from "./Icon";
@@ -6,19 +6,29 @@ import "./shortcut-settings.css";
 
 export function useSoftwareUpdate(open:()=>void) {
   const [state,setState]=useState<UpdateStatus>();
+  const revision=useRef(0);
   const app=typeof window==="undefined"?undefined:window.illuminate?.app;
   useEffect(()=>{
-    let current=true;
-    const off=app?.onUpdate?.((next,show)=>{current=false;setState(next);if(show)open();});
-    void app?.updateStatus?.().then(value=>{if(current)setState(value);}).catch(()=>undefined);
-    return ()=>{current=false;off?.();};
+    const request=++revision.current;
+    const off=app?.onUpdate?.((next,show)=>{
+      revision.current++;
+      setState(next);
+      if(show)open();
+    });
+    void app?.updateStatus?.().then(value=>{
+      if(revision.current===request)setState(value);
+    }).catch(()=>undefined);
+    return ()=>{revision.current++;off?.();};
   },[app,open]);
   const act=async(action:UpdateAction)=>{
+    // The main process may already have published a newer status before
+    // this invocation resolves. Do not roll progress or the badge back.
+    const request=++revision.current;
     try {
       const value=await app?.updateAction?.(action);
-      if(value)setState(value);
+      if(value&&revision.current===request)setState(value);
     } catch {
-      setState(old=>old&&({...old,error:"无法完成此次更新操作，请重试。"}));
+      if(revision.current===request)setState(old=>old&&({...old,error:"无法完成此次更新操作，请重试。"}));
     }
   };
   return {state,act};

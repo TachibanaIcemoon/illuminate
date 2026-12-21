@@ -6,6 +6,9 @@ import { downloadText } from "../utils/download";
 import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import { VoiceInput } from "./VoiceInput";
+import { flushReadingNote } from "../reading/ReadingContext";
+import { requestPage } from "../desk/evidence";
+import { paperPageHints } from "../reading/passages";
 import { MarkdownText } from "./MarkdownText";
 import type { PaperChatProgress } from "../app/usePaperTasks";
 
@@ -51,6 +54,7 @@ const tabs: Array<{ id: AssistantTab; label: string }> = [
   { id: "notes", label: "笔记" },
 ];
 
+const primary=["overview","chat","notes"];
 const toolPresets: Array<{
   key: AssistantToolKey;
   label: string;
@@ -124,6 +128,20 @@ export function AssistantPane({
   }, [onSaveNotes]);
 
   useEffect(() => {
+    const commitBeforeAppend=(event:Event)=>{
+      const id=(event as CustomEvent<string>).detail;
+      if (id!==activePaperID || noteDraftsRef.current[id]===undefined)return;
+      flushNotes(id);
+      const next={...noteDraftsRef.current};
+      delete next[id];
+      noteDraftsRef.current=next;
+      setNoteDrafts(next);
+    };
+    window.addEventListener(flushReadingNote,commitBeforeAppend);
+    return ()=>window.removeEventListener(flushReadingNote,commitBeforeAppend);
+  },[activePaperID,flushNotes]);
+
+  useEffect(() => {
     const flushAllNotes = () => {
       for (const paperID of Object.keys(noteDraftsRef.current)) flushNotes(paperID);
     };
@@ -135,24 +153,8 @@ export function AssistantPane({
   }, [flushNotes]);
 
   useEffect(() => {
-    if (tab === "chat") chatEndRef.current?.scrollIntoView({ block: "end" });
-  }, [paper?.messages.length, sending, tab, streaming?.text]);
-
-  if (!open) {
-    return (
-      <aside className="assistant-pane collapsed" aria-label="研究助手已收起">
-        <button
-          className="assistant-rail-button"
-          onClick={onToggle}
-          title="显示助手"
-          type="button"
-        >
-          <Icon name="spark" />
-          <span>助手</span>
-        </button>
-      </aside>
-    );
-  }
+    if (open && tab === "chat") chatEndRef.current?.scrollIntoView({ block: "end" });
+  }, [paper?.messages.length, sending, tab, streaming?.text,open]);
 
   const setNotes = (value: string) => {
     if (!activePaperID || !paper) return;
@@ -213,7 +215,7 @@ export function AssistantPane({
       </header>
 
       <div className="assistant-tabs" role="tablist" aria-label="助手内容">
-        {tabs.map((item) => (
+        {tabs.filter(item=>primary.includes(item.id)).map((item) => (
           <button
             id={`assistant-tab-${item.id}`}
             key={item.id}
@@ -222,7 +224,7 @@ export function AssistantPane({
             aria-selected={tab === item.id}
             data-active={tab === item.id}
             data-tab={item.id}
-            tabIndex={tab === item.id ? 0 : -1}
+            tabIndex={tab === item.id || !primary.includes(tab)&&item.id==='overview' ? 0 : -1}
             onClick={() => setTab(item.id)}
             onKeyDown={handleTabKeyDown}
             type="button"
@@ -230,6 +232,12 @@ export function AssistantPane({
             {item.label}
           </button>
         ))}
+        <select className="desk-more" id={!primary.includes(tab)?"assistant-tab-"+tab:undefined}
+          aria-label="更多论文工具" value={primary.includes(tab)?"":tab} data-active={!primary.includes(tab)}
+          onChange={e=>setTab(e.target.value as AssistantTab)}>
+          <option disabled value="">更多</option>
+          {tabs.filter(item=>!primary.includes(item.id)).map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
       </div>
 
       <div
@@ -269,6 +277,7 @@ export function AssistantPane({
           />
         ) : tab === "chat" ? (
           <ChatPanel
+            open={open}
             voiceKey={voiceKey}
             voiceEngine={voiceEngine}
             paper={paper}
@@ -403,6 +412,7 @@ function AnalysisTextPanel({ title, text, empty }: { title: string; text?: strin
 }
 
 function ChatPanel({
+  open,
   voiceKey,
   voiceEngine,
   paper,
@@ -415,6 +425,7 @@ function ChatPanel({
   setQuestion,
   onSendQuestion,
 }: {
+  open:boolean;
   voiceKey?: string;
   voiceEngine?: VoiceEngine;
   paper: Paper;
@@ -441,7 +452,10 @@ function ChatPanel({
             <article className="chat-message" data-role={message.role} key={message.id}>
               <strong>{message.role === "user" ? "你" : "助手"}</strong>
               {message.role === "assistant" && message.reasoning && <details className="numeric-tool-result"><summary>模型返回的思考摘要</summary><MarkdownText text={message.reasoning} /></details>}
-              {message.role === "assistant" ? <MarkdownText text={message.content} /> : <p>{message.content}</p>}
+              {message.role === "assistant" ? <>
+                  <MarkdownText text={message.content} />
+                  <PageLinks paper={paper} text={message.content}/>
+                </> : <p>{message.content}</p>}
             </article>
           ))
         ) : (
@@ -483,7 +497,7 @@ function ChatPanel({
         />
         <div>
           <span />
-          <VoiceInput input={input} scope={paper.id} voiceKey={voiceKey} voiceEngine={voiceEngine} onChange={setQuestion}/>
+          {open&&<VoiceInput input={input} scope={paper.id} voiceKey={voiceKey} voiceEngine={voiceEngine} onChange={setQuestion}/>}
           <button className="button primary-button" disabled={!question.trim() || sending || busy || !desktopAvailable} type="submit">
             {sending ? "生成中" : "发送"}
           </button>
@@ -746,4 +760,14 @@ function exportReport(paper: Paper, key: string, content: string): void {
 
 function markdownTitle(title: string): string {
   return title.replace(/[\r\n]+/g, " ").replace(/^#+\s*/, "").trim() || "未命名论文";
+}
+
+
+function PageLinks({paper,text}:{paper:Paper;text:string}) {
+  const pages=paperPageHints(text,paper.pageCount);
+  return !pages.length ? null : <div className="reader-page-hints" aria-label="模型提供的页码线索">
+    <small>核对原文</small>
+    {pages.map(n=><button type="button" key={n} title="模型标注的页码，需回看原文核对"
+      onClick={()=>requestPage(paper.id,n)}>第 {n} 页 ↗</button>)}
+  </div>;
 }

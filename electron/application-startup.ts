@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { CredentialVault } from "./credential-vault.js";
 import { LibraryStore } from "./library-store.js";
 import { AtomicModelingService } from "./atomic-modeling-service.js";
+import { CalculatorService } from "./calculator-service.js";
 import { WavefunctionEngineService } from "./wavefunction-engine.js";
 import { ReactionStore } from "./reaction-store.js";
 import { UnifiedExperimentStore } from "./unified-experiment-store.js";
@@ -22,6 +23,7 @@ export interface ApplicationServices {
   store: LibraryStore;
   vault: CredentialVault;
   atomic: AtomicModelingService;
+  calculator: CalculatorService;
   wavefunction: WavefunctionEngineService;
   literature?: import("./literature-store.js").LiteratureStore;
   campus?: import("./campus-session.js").CampusSession;
@@ -113,6 +115,7 @@ export async function initializeApplicationServices({
   const resourcesRoot = app.isPackaged ? process.resourcesPath
     : appPath.endsWith(".asar") ? dirname(appPath) : join(appPath, "resources");
   const atomic = new AtomicModelingService(resourcesRoot);
+  const calculator = new CalculatorService(resourcesRoot);
   const wavefunction = new WavefunctionEngineService(
     join(resourcesRoot, "wavefunction-engine"),
     dataRoot,
@@ -124,15 +127,13 @@ export async function initializeApplicationServices({
   const hplcWorkbookPath = join(workbookDirectory, HPLC_STATISTICS_WORKBOOK_NAME);
   const { LiteratureStore } = await import("./literature-store.js");
   const { CampusSession } = await import("./campus-session.js");
-  const { CampusAccounts } = await import("./campus-accounts.js");
-  const campusAccounts=new CampusAccounts(dataRoot,{
-    available: async()=>process.platform==="win32" && safeStorage.isAsyncEncryptionAvailable(),
-    encrypt: value=>safeStorage.encryptStringAsync(value),
-    decrypt: async bytes=>(await safeStorage.decryptStringAsync(bytes)).result,
-  });
-  await campusAccounts.initialize();
-  const campus=new CampusSession(campusAccounts);
-  const literature = new LiteratureStore(dataRoot, store, undefined, campus);
+  const campus=new CampusSession(join(dataRoot,"school-account.v1.bin"));
+  const literature = new LiteratureStore(dataRoot,store,{key:async()=>{
+    const {preferences}=await store.load();
+    const config=preferences.configurations.openai;
+    if(config&&config.baseURL.replace(/\/+$/,"")!=="https://api.openai.com/v1")return "";
+    return vault.read("openai");
+  }});
   const reaction = new ReactionStore(dataRoot);
   const unifiedExperiments = new UnifiedExperimentStore(dataRoot, {
     reactionStore: reaction,
@@ -143,6 +144,7 @@ export async function initializeApplicationServices({
     store,
     vault,
     atomic,
+    calculator,
     wavefunction,
     literature,
     campus,

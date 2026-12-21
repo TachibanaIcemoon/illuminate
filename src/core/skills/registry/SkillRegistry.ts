@@ -1,4 +1,5 @@
 import { dataManifest } from "../../../skills/data/data/manifest";
+import { calculatorManifest } from "../../../skills/data/calculator/manifest";
 import { previewManifest } from "../../../skills/data/preview/manifest";
 import { structureManifest } from "../../../skills/data/structure/manifest";
 import { wavefunctionManifest } from "../../../skills/data/wavefunction/manifest";
@@ -332,12 +333,13 @@ export const CANONICAL_DEFAULT_MANIFESTS: readonly SkillManifest[] = [
   literatureManifest,
   drawManifest,
   modelManifest,
-  // Data (exact 5 in canonical display order — standalone HPLC merged into Spectrum)
+  // Data includes the calculator; HPLC remains a Spectrum subpage.
   previewManifest,
   dataManifest,
   DEFAULT_SPECTRUM_MANIFEST,
   structureManifest,
   wavefunctionManifest,
+  calculatorManifest,
   // Experiment Subskills (3)
   DEFAULT_DESIGN_MANIFEST,
   DEFAULT_SEPARATE_MANIFEST,

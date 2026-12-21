@@ -6,15 +6,14 @@ export const resultLabels = {
 export type ResultKey = keyof typeof resultLabels;
 export type Readings = Partial<Record<ResultKey, number>>;
 
-// Only the active matrix in each conversation has editable measurements.
+// A chat can hold several independent experiments. Keep each entry form separate.
 // Keep these strings out of saved conversations, model prompts and numeric analysis.
 export function createReadingDrafts() {
-  const drafts = new Map<string, {sourceID:string; values:Record<string,string>}>();
+  const drafts = new Map<string, Map<string,Record<string,string>>>();
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach(fn => fn());
   const get = (threadID:string, sourceID:string) => {
-    const draft = drafts.get(threadID);
-    return draft?.sourceID === sourceID ? draft.values : undefined;
+    return drafts.get(threadID)?.get(sourceID);
   };
   return {
     get,
@@ -26,12 +25,33 @@ export function createReadingDrafts() {
       const values = {...get(threadID, sourceID)};
       if (value !== "") values[field] = value;
       else delete values[field];
-      if (Object.keys(values).length) drafts.set(threadID, {sourceID, values});
+      const cache=drafts.get(threadID)??new Map();
+      if(Object.keys(values).length)cache.set(sourceID,values);
+      else cache.delete(sourceID);
+      if(cache.size)drafts.set(threadID,cache);
       else drafts.delete(threadID);
       notify();
     },
-    clear(threadID:string) {
-      if (drafts.delete(threadID)) notify();
+    advance(threadID:string,from:string,to:string,observed:SampleReading[]) {
+      // A partial HPLC or chat update must not throw away other unsent values.
+      const cache=drafts.get(threadID);
+      const previous=cache?.get(from);
+      if(!cache||!previous||from===to)return;
+      const values={...previous};
+      for(const row of observed)for(const key of Object.keys(row.metrics) as ResultKey[]){
+        if(row.metrics[key]!==undefined)delete values[row.id+key];
+      }
+      cache.delete(from);
+      if(Object.keys(values).length)cache.set(to,{...values,...cache.get(to)});
+      if(!cache.size)drafts.delete(threadID);
+      notify();
+    },
+    clear(threadID:string,sourceID?:string) {
+      const cache=drafts.get(threadID);
+      if(!cache)return;
+      if(sourceID && !cache.delete(sourceID))return;
+      if(!sourceID||!cache.size)drafts.delete(threadID);
+      notify();
     },
   };
 }
@@ -138,10 +158,11 @@ export function readTrialTable(rows: readonly (readonly string[])[], matrix: Stu
     if (run) {
       // Refuse a spreadsheet bearing an edited set point or a changed unit.
       matrix.columns.forEach((column,index)=>{
-        const name=column.split(" (")[0], unit=column.split(" (")[1]?.replace(")","").toLowerCase();
+        const normalized=column.normalize("NFKC");
+        const name=normalized.replace(/ \([^()]+\)$/,""), unit=normalized.slice(name.length).trim().slice(1,-1).toLowerCase();
         const position=headings.findIndex(h=>h.startsWith(name) && (!h.slice(name.length) || /^[\s(]/.test(h.slice(name.length))));
         if (position<0) return;
-        const units=headings[position].match(/\((.+)\)/)?.[1]?.toLowerCase();
+        const units=headings[position].slice(name.length).trim().match(/^\(([^()]+)\)$/)?.[1]?.toLowerCase();
         const value=row[position]?.trim();
         const expected = run.settings[index];
         if (!value || units && units!==unit || (Number.isFinite(Number(expected)) ? Number(value)!==Number(expected) : value!==expected))

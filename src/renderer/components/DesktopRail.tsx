@@ -1,3 +1,4 @@
+import { panelLimit } from "./panelLayout";
 import { useLayoutEffect, useRef } from "react";
 import type { WorkspaceProject } from "../projects/types";
 import { readSelection, writeSelection } from "../projects/types";
@@ -37,7 +38,16 @@ interface RailDrag {
 
 // Keep the handle and the two panes on the same grid edge. A drag only
 // changes layout once per frame and does not persist intermediate widths.
-export function RailDivider({compact}:{compact:boolean}) {
+export function RailDivider({compact,docked=false,shelf=false,visible=true,both=false}:{
+  compact:boolean;docked?:boolean;shelf?:boolean;visible?:boolean;both?:boolean;
+}) {
+  const key=shelf?"shelf-width":"sidebar-width";
+  const property=shelf?"--user-shelf":"--user-rail";
+  const clamp=(width:number,viewport:number)=>{
+    const limit=docked?panelLimit(viewport,both,"left"):Infinity;
+    return shelf ? Math.round(Math.max(262,Math.min(490,limit,width)))
+      : Math.min(limit,clampRail(width,viewport));
+  };
   const bar = useRef<HTMLDivElement>(null);
   const drag = useRef<RailDrag | null>(null);
   const saved = useRef<number | undefined>(undefined);
@@ -46,12 +56,13 @@ export function RailDivider({compact}:{compact:boolean}) {
     const shell = node.parentElement;
     if (!shell) return;
     const viewport = window.innerWidth;
-    const pixels = width === undefined ? undefined : clampRail(width, viewport);
-    if (pixels === undefined || node.hidden) shell.style.removeProperty("--user-rail");
-    else shell.style.setProperty("--user-rail", pixels + "px");
-    const auto = viewport <= 1120 ? 221 : Math.min(276, Math.max(232, viewport * .18));
+    const pixels = width === undefined ? undefined : clamp(width, viewport);
+    if (pixels === undefined || node.hidden) shell.style.removeProperty(property);
+    else shell.style.setProperty(property, pixels + "px");
+    const auto = shelf ? Math.min(342,Math.max(298,viewport*.23))
+      : viewport <= 1120 ? 221 : Math.min(276, Math.max(232, viewport * .18));
     node.setAttribute("aria-valuenow", String(pixels ?? Math.round(auto)));
-    node.setAttribute("aria-valuemax", String(clampRail(1000, viewport)));
+    node.setAttribute("aria-valuemax", String(clamp(1000, viewport)));
   }
 
   function apply(node:HTMLDivElement, width?:number) {
@@ -65,9 +76,9 @@ export function RailDivider({compact}:{compact:boolean}) {
   }
 
   function commit(node:HTMLDivElement, width?:number) {
-    saved.current = width === undefined ? undefined : clampRail(width, window.innerWidth);
+    saved.current = width === undefined ? undefined : clamp(width, window.innerWidth);
     apply(node, saved.current);
-    writeSelection("sidebar-width", saved.current === undefined ? undefined : String(saved.current));
+    writeSelection(key, saved.current === undefined ? undefined : String(saved.current));
   }
 
   function finish(node:HTMLDivElement, save:boolean) {
@@ -85,7 +96,7 @@ export function RailDivider({compact}:{compact:boolean}) {
     const node = bar.current;
     const shell = node?.parentElement;
     if (!node || !shell || compact) return;
-    saved.current = Number(readSelection("sidebar-width")) || undefined;
+    saved.current = Number(readSelection(key)) || undefined;
     const cancel = () => finish(node, false);
     const update = () => {
       cancel();
@@ -98,12 +109,13 @@ export function RailDivider({compact}:{compact:boolean}) {
       window.removeEventListener("resize", update);
       window.removeEventListener("blur", cancel);
       cancel();
-      shell.style.removeProperty("--user-rail");
+      shell.style.removeProperty(property);
     };
-  },[compact]);
+  },[compact,shelf,docked,both]);
 
-  return <div ref={bar} className="rail-divider" role="separator" aria-label="调整侧栏宽度" title="拖动调整侧栏宽度，双击恢复"
-    aria-orientation="vertical" aria-valuemin={218} tabIndex={compact?-1:0} hidden={compact}
+  return <div ref={bar} className="rail-divider" role="separator" aria-label={shelf?"调整资料列表宽度":"调整侧栏宽度"} title="拖动调整宽度，双击恢复"
+    data-edge-panel={docked?(shelf?"shelf":"navigation"):undefined} inert={!visible}
+    aria-orientation="vertical" aria-valuemin={shelf?262:218} tabIndex={compact||!visible?-1:0} hidden={compact}
     onDoubleClick={e=>commit(e.currentTarget)}
     onPointerDown={e=>{
       if (e.button !== 0 || !e.isPrimary || drag.current) return;
@@ -120,7 +132,7 @@ export function RailDivider({compact}:{compact:boolean}) {
     onPointerMove={e=>{
       const state = drag.current;
       if (!state || state.pointer !== e.pointerId) return;
-      const to = clampRail(state.from + e.clientX - state.x, window.innerWidth);
+      const to = clamp(state.from + e.clientX - state.x, window.innerWidth);
       if (to === state.to) return;
       state.to = to;
       const node = e.currentTarget;
@@ -132,7 +144,7 @@ export function RailDivider({compact}:{compact:boolean}) {
     onPointerUp={e=>{
       const state = drag.current;
       if (!state || state.pointer !== e.pointerId) return;
-      state.to = clampRail(state.from + e.clientX - state.x, window.innerWidth);
+      state.to = clamp(state.from + e.clientX - state.x, window.innerWidth);
       finish(e.currentTarget, true);
     }}
     onPointerCancel={e=>{if (drag.current?.pointer === e.pointerId) finish(e.currentTarget, false);}}

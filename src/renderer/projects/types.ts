@@ -13,6 +13,8 @@ export interface WorkspaceProject {
   createdAt: number;
   updatedAt: number;
   paperFolderIDs: string[];
+  /** Direct references are independent of a paper's folder. Older projects have none. */
+  linkedPaperIDs?:string[];
   localFolderPath?: string;
   archivedAt?: number;
 }
@@ -69,28 +71,34 @@ export function requestKnowledgeNetworkSelection(
   return detail;
 }
 
-export function consumeKnowledgeNetworkSelection():
+/** Rendering a lazy graph can be retried before commit. Do not consume its selection in render. */
+export function peekKnowledgeNetworkSelection():KnowledgeNetworkSelectionRequest|undefined{
+  if(pendingKnowledgeSelection&&Date.now()-pendingKnowledgeSelection.requestedAt<60_000)return pendingKnowledgeSelection;
+  if(typeof window==="undefined")return;
+  try{
+    const raw=window.sessionStorage.getItem(projectStorageKey("pending-knowledge-selection"));
+    if(!raw)return;
+    const value=JSON.parse(raw) as KnowledgeNetworkSelectionRequest;
+    const age=Date.now()-value.requestedAt;
+    if(!Number.isFinite(age)||age<0||age>=60_000)return;
+    for(const ids of [value.paperIDs,value.folderIDs]){
+      if(ids!==undefined&&(!Array.isArray(ids)||!ids.every(id=>typeof id==="string")))return;
+    }
+    return value;
+  }catch{return;}
+}
+
+export function consumeKnowledgeNetworkSelection(expected?:KnowledgeNetworkSelectionRequest):
   | KnowledgeNetworkSelectionRequest
   | undefined {
-  let result = pendingKnowledgeSelection;
+  const result=peekKnowledgeNetworkSelection();
+  if(expected&&JSON.stringify(result)!==JSON.stringify(expected))return;
   pendingKnowledgeSelection = undefined;
   if (typeof window !== "undefined") {
     try {
-      const key = projectStorageKey("pending-knowledge-selection");
-      const raw = window.sessionStorage.getItem(key);
-      window.sessionStorage.removeItem(key);
-      if (!result && raw) {
-        const parsed = JSON.parse(raw) as KnowledgeNetworkSelectionRequest;
-        if (
-          parsed &&
-          typeof parsed.requestedAt === "number" &&
-          Date.now() - parsed.requestedAt < 60_000
-        ) {
-          result = parsed;
-        }
-      }
+      window.sessionStorage.removeItem(projectStorageKey("pending-knowledge-selection"));
     } catch {
-      /* Ignore malformed or blocked sessionStorage. */
+      /* Ignore blocked sessionStorage. */
     }
   }
   return result;
@@ -135,6 +143,8 @@ export const workspaceForNamespace = (namespace: string): string | undefined =>
     "citation-network": "concepts",
     modeling: "modeling",
     analysis: "analysis",
+    calculator: "calculator",
+    "calculator-templates":"calculator",
     scientific: "analysis",
     datasets: "analysis",
     spectroscopy: "spectroscopy",
@@ -143,6 +153,7 @@ export const workspaceForNamespace = (namespace: string): string | undefined =>
     wavefunctions: "wavefunction",
     hplc: "hplc",
     conversations: "research",
+    "deep-research":"deepresearch",
     files: "projects",
     notes: "projects",
   })[namespace];
@@ -156,6 +167,8 @@ export const namespaceTitle = (namespace: string): string =>
     "citation-network": "引用网络",
     modeling: "三维建模",
     analysis: "数据分析",
+    calculator: "数学计算",
+    "calculator-templates":"数学模板",
     scientific: "数据分析",
     datasets: "数据分析",
     spectroscopy: "谱图分析",
@@ -164,6 +177,7 @@ export const namespaceTitle = (namespace: string): string =>
     wavefunctions: "波函数分析",
     hplc: "HPLC 批次",
     conversations: "研究对话",
+    "deep-research":"深度调研",
     files: "导入文件",
     notes: "研究笔记",
   })[namespace] ?? namespace;

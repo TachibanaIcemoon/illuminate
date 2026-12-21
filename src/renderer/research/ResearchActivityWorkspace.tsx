@@ -1,3 +1,4 @@
+import { useWorkspaceShelf } from "../components/EdgePanels";
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { MarkdownText } from "../components/MarkdownText";
@@ -32,6 +33,7 @@ export function ResearchActivityWorkspace({
   const entries = conversations.flatMap((conversation) => conversation.messages.flatMap((message) =>
     message.researchRun ? [{ conversation, message, run: message.researchRun }] : []))
     .sort((a, b) => b.run.startedAt - a.run.startedAt);
+  const shelf=useWorkspaceShelf("history",entries.length>1);
   const entry = entries.find(({ message }) => message.id === selectedRunID)
     ?? entries.find(({ message }) => message.id === activeRunID)
     ?? entries[0];
@@ -75,17 +77,17 @@ export function ResearchActivityWorkspace({
           </div>
         </div>
       ) : (
-        <div className="research-activity-layout" data-history={entries.length > 1}>
-          {entries.length > 1 && <nav className="research-activity-history" aria-label="调研运行记录">
+        <div className="research-activity-layout" data-history={!shelf.floating && entries.length > 1}>
+          {entries.length > 1 && shelf.render(<nav className="research-activity-history" aria-label="调研运行记录">
             <h2>调研记录</h2>
             {entries.map(({ message, run: item }) => (
               <button key={message.id} type="button" aria-current={message.id === entry.message.id ? "true" : undefined}
-                onClick={() => onSelect(message.id)} title={item.topic}>
+                onClick={() => {onSelect(message.id);shelf.dismiss?.();}} title={item.topic}>
                 <strong>{item.topic}</strong>
                 <span>{researchRunLabels[item.state]} · {dateLabel(item.startedAt)}</span>
               </button>
             ))}
-          </nav>}
+          </nav>)}
           <div className="research-activity-detail" key={entry.message.id}>
             <header className="research-activity-heading">
               <div>

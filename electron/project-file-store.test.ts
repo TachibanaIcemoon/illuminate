@@ -234,6 +234,28 @@ describe("local agent filesystem", () => {
     expect(await readFile(file,"utf8")).toBe("changed");
   });
 
+  it("undo is scoped, checks the latest revision, restores exact bytes and expires after use",async()=>{
+    const {dir,workspace}=await setup();
+    const file=join(dir,"qa.csv"),before="\ufeffa,b\r\nX,5\r\n";
+    await writeFile(file,before);
+    const apply=async()=>{
+      const t=await workspace.prepare("project",{kind:"edit",path:"qa.csv",oldText:"X,5",newText:"X,6"});
+      const receipt=await workspace.resolve("project",t.ticket,true);
+      expect(receipt).not.toHaveProperty("id");
+      return (await workspace.recent("project"))[0];
+    };
+    const entry=await apply();
+    expect(entry.before).toBe("X,5");
+    await expect(workspace.undo("other",entry.id)).rejects.toThrow();
+    await workspace.undo("project",entry.id);
+    expect(await readFile(file,"utf8")).toBe(before);
+    await expect(workspace.undo("project",entry.id)).rejects.toThrow();
+    const recent=await apply();
+    await writeFile(file,"other edit");
+    await expect(workspace.undo("project",recent.id)).rejects.toThrow(/变化/);
+    expect(await readFile(file,"utf8")).toBe("other edit");
+  });
+
   it("does not overwrite new entries, reuse cancelled proposals or follow a re-bound root",async()=>{
     const {dir,workspace,root,store}=await setup();
     const a=await workspace.prepare("project",{kind:"mkdir",path:"实验组"});

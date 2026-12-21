@@ -1,3 +1,4 @@
+import {agentKernel} from "../../core/agents/runtime/kernel";
 import { describe, expect, it, vi } from "vitest";
 import { defaultAnalysis } from "./analysisSettings";
 import { prepareAnalysisTool } from "./analysisTools";
@@ -209,7 +210,7 @@ describe("workspace assistant actions execute fixed numerical tools", () => {
     const results: unknown[] = [];
     const answer = await runWorkspaceConversation({
       ai: { generate, cancel: vi.fn() },
-      context: () => "真实x/y数据",
+      projectID:"journal-spectral",context: () => "真实x/y数据",
       messages: [{ role: "user", content: "画散点并拟合" }],
       signal: new AbortController().signal,
       tools: {
@@ -228,6 +229,9 @@ describe("workspace assistant actions execute fixed numerical tools", () => {
     expect(results).toMatchObject([{ tool: "analyze_data", ok: true }]);
     expect(generate).toHaveBeenCalledTimes(2);
     expect(answer).toContain("实际结果");
+    const trace=agentKernel.list("journal-spectral")[0];
+    expect(trace.state).toMatchObject({status:"complete",path:"workspace",requests:2,actions:1});
+    expect(JSON.stringify(trace)).not.toContain("真实x/y数据");
     expect(generate.mock.calls[1][1].at(-1).content).toContain("OLS斜率2");
   });
   it("cancels waiting AI and pending spectrum computation without later tool commits", async () => {

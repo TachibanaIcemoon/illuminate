@@ -1,4 +1,5 @@
 import type { LiteratureTabID } from "../../shared/literature/types";
+import { calculatorManifest } from "../../skills/data/calculator/manifest";
 import type { IconName } from "../components/Icon";
 import type { WorkspaceID } from "../components/libraryState";
 import type {
@@ -24,7 +25,7 @@ export const LEVEL1_CATEGORIES: readonly Level1CategoryDefinition[] = [
     icon: "flask",
     mode: "dropdown",
     description:
-      "多智能体实验研究总控（Experiment）、多源学术文献检索（Literature）、二维化学绘图（Draw）与三维原子建模（Model）。",
+      "多智能体实验研究总控（Experiment）、联网学术文献检索（Literature）、二维化学绘图（Draw）与三维原子建模（Model）。",
   },
   {
     id: "data",
@@ -54,7 +55,7 @@ export const LITERATURE_SUBMODULES: ReadonlyArray<{
   {
     id: "search",
     label: "Search",
-    subtitle: "多源文献检索与 DOI 核验",
+    subtitle: "联网文献检索与 DOI 核验",
     icon: "search",
   },
   {
@@ -64,34 +65,10 @@ export const LITERATURE_SUBMODULES: ReadonlyArray<{
     icon: "document",
   },
   {
-    id: "metrics",
-    label: "Metrics",
-    subtitle: "期刊影响因子与分区对比",
-    icon: "chart",
-  },
-  {
     id: "citations",
     label: "Citations",
     subtitle: "参考文献与施引文献追踪",
     icon: "network",
-  },
-  {
-    id: "downloads",
-    label: "Downloads",
-    subtitle: "全文 PDF 与补充材料 SI 下载",
-    icon: "import",
-  },
-  {
-    id: "zotero",
-    label: "Zotero",
-    subtitle: "本地 Zotero 文献库协同",
-    icon: "library",
-  },
-  {
-    id: "settings",
-    label: "Literature Settings",
-    subtitle: "PaperSearch 环境、密钥与学校认证",
-    icon: "settings",
   },
 ] as const;
 
@@ -123,7 +100,7 @@ export const LITERATURE_PLATFORM_MODULE: SkillModuleDefinition = {
   label: "Literature",
   badge: "Literature",
   description:
-    "基于 PaperSearch 的多源学术文献检索、正文片段、期刊指标、引文追踪、全文/SI 下载与 Zotero 管理平台。",
+    "联网检索文献、核对 DOI、查找原文片段与追踪引文，支持 WebVPN 访问原站。",
   workspace: "literature",
   icon: "search",
   isSkill: true,
@@ -280,6 +257,11 @@ export const DATA_MODULES: readonly SkillModuleDefinition[] = [
       "列出当前项目已保存的波函数与体数据文件",
     ],
   },
+  {
+    id:"calculator",category:"data",title:"图形计算器",label:"图形计算器",badge:"图形计算器",
+    description:calculatorManifest.description,workspace:"calculator",icon:"calculator",
+    isSkill:true,skillID:"calculator",command:"/calculator",quickPrompts:calculatorManifest.quickPrompts!,
+  },
 ] as const;
 
 export const PREVIEW_KNOWLEDGE_ITEM: NonSkillModuleDefinition = {
@@ -397,6 +379,14 @@ const FAVORITES_META: WorkspaceModuleMeta = {
 
 // /research is reachable from chat and the toolbox, but is not a second
 // Experiment entry in the main sidebar.
+export const DEEP_RESEARCH_MODULE: SkillModuleDefinition = {
+  id:"deepresearch",category:"explore",title:"Deep Research",label:"深度调研",badge:"深度调研",
+  description:"从问题出发，多轮检索、核对原句、交叉比较并生成可追溯的报告。",
+  workspace:"deepresearch",icon:"search",isSkill:true,skillID:"deepresearch",command:"/deepresearch",
+  quickPrompts:["深度调研 图神经网络在小样本任务中的表现和局限","深度调研 不同储能技术的适用条件",
+    "深度调研 光催化材料耐久性评估的争议","深度调研 可重复性研究中的常见偏差"],
+};
+
 export const RESEARCH_RUNS_MODULE: SkillModuleDefinition = {
   id: "research",
   category: "explore",
@@ -464,7 +454,7 @@ const GENERAL_CHAT_META: WorkspaceModuleMeta = {
   quickPrompts: [
     "帮我研究 HMF 到 DFF 的选择性氧化并规划首轮 DoE 实验",
     "解析当前 Spectrum / HPLC 批次并生成主产物产率趋势曲线",
-    "使用 PaperSearch 检索公开文献、核验 DOI 或分析知识网络引用关系",
+    "联网检索公开文献、核验 DOI 或分析知识网络引用关系",
     "在终端中检查当前目录文件并汇报环境状态",
   ],
 };
@@ -510,6 +500,7 @@ export function categoryForWorkspace(
   if (
     workspace === "experiment" ||
     workspace === "research-runs" ||
+    workspace === "deepresearch" ||
     workspace === "reaction" ||
     workspace === "literature" ||
     workspace === "drawing" ||
@@ -522,6 +513,7 @@ export function categoryForWorkspace(
     workspace === "favorites" ||
     workspace === "concepts" ||
     workspace === "analysis" ||
+    workspace === "calculator" ||
     workspace === "spectroscopy" ||
     workspace === "hplc" ||
     workspace === "molecules" ||
@@ -545,6 +537,7 @@ export function moduleMetaForWorkspace(
   );
   if (skillModule) return toWorkspaceMeta(skillModule);
   if (workspace === "favorites") return FAVORITES_META;
+  if (workspace === "deepresearch") return toWorkspaceMeta(DEEP_RESEARCH_MODULE);
   if (workspace === "research-runs") return toWorkspaceMeta(RESEARCH_RUNS_MODULE);
   if (workspace === "reaction") return REACTION_META;
   if (workspace === "hplc") return LEGACY_HPLC_REDIRECT_META;

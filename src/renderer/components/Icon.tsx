@@ -1,10 +1,11 @@
 import type { SVGProps } from "react";
 
 export type IconName =
-  | "keyboard" | "more" | "plus" | "history" | "section-add" | "download" | "arrow-right" | "sliders" | "shield" | "logout"
+  | "tasks" | "keyboard" | "more" | "plus" | "history" | "section-add" | "download" | "arrow-right" | "sliders" | "shield" | "logout"
   | "home"
   | "flask"
   | "library"
+  | "bookmark"
   | "book"
   | "copy"
   | "paperclip"
@@ -38,6 +39,7 @@ export type IconName =
   | "chat"
   | "chat-add"
   | "chart"
+  | "calculator"
   | "spectrum"
   | "drawing"
   | "cube"
@@ -74,13 +76,16 @@ export function Icon({ name, size = 18, filled = false, ...props }: IconProps) {
 }
 
 const paths: Record<IconName, React.ReactNode> = {
+  calculator: <><path d="M3 15h18M8 3v18" opacity=".7"/><path d="M2 20C7 20 7 5 11 5s3 12 7 12q3 0 4-9" strokeWidth="2.2"/></>,
   more: <path d="M5 12h.05M12 12h.05M19 12h.05" strokeWidth="3"/>,
   plus: <path d="M12 4v16M4 12h16"/>,
   history: <><path d="M3 10a9 9 0 1 1 1.3 7M3 5v5h5"/><path d="M12 7v5l3 2"/></>,
   "section-add": <><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M3 14h8M3 19h6M18 13v8M14 17h8"/></>,
+  bookmark: <path d="M6 4a1.5 1.5 0 0 1 1.5-1.5h9A1.5 1.5 0 0 1 18 4v17l-6-4-6 4V4Z"/>,
   keyboard: <><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></>,
   download: <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>,
   "arrow-right": <path d="M4 12h16m-6-6 6 6-6 6"/>,
+  tasks: <><path d="m3 6 1.8 1.8L8 4.5M11 6h10M3 12l1.8 1.8L8 10.5M11 12h10M3 18l1.8 1.8L8 16.5M11 18h10"/></>,
   sliders: <><path d="M3 7h4m6 0h8M3 17h9m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></>,
   shield: <path d="m12 3 8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6l8-3Zm-3 9 2 2 4-4"/>,
   logout: <path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5m0-8h11l-4-4m4 4-4 4"/>,

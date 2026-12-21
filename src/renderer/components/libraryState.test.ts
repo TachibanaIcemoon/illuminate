@@ -8,6 +8,7 @@ import {
   mergeImportedPapers,
   normalizeWorkspaceID,
   reconcilePaperSelection,
+  reconcileDownload,
   swiftTimestampToDate,
   updatePaper,
 } from "./libraryState";
@@ -211,5 +212,19 @@ describe("paper collection helpers", () => {
     expect(swiftTimestampToDate(0).toISOString()).toBe(
       "2001-01-01T00:00:00.000Z",
     );
+  });
+});
+
+describe("literature download notifications",()=>{
+  it("accepts new bibliographic links without reverting live notes or a local reading state",()=>{
+    const local=paper({notes:"unsaved",tags:["draft"],readingState:"reading",lastPage:7,folderID:"my-folder"});
+    const fromDownload=paper({title:"replaced",notes:"old",lastPage:1,
+      folderID:"background",literatureRecordId:"record",authors:["A"],doi:"10.9999/test",supplementPaths:["a.pdf"]});
+    expect(reconcileDownload(local,fromDownload)).toMatchObject({
+      title:local.title,notes:"unsaved",tags:["draft"],readingState:"reading",lastPage:7,
+      folderID:"my-folder",doi:"10.9999/test",authors:["A"],supplementPaths:["a.pdf"],
+    });
+    expect(reconcileDownload(paper({}),fromDownload).folderID).toBe("background");
+    expect(local.doi).toBeUndefined();
   });
 });

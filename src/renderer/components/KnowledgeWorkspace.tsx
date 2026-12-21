@@ -9,6 +9,9 @@ import {
 } from "react";
 
 import type { Paper, PaperFolder } from "../../shared/models";
+import { Icon } from "./Icon";
+import { applyTermChoices, termCandidates } from "../graph/conceptAliases";
+import { TermReview } from "../graph/TermReview";
 import { KnowledgeGraph } from "../graph/KnowledgeGraph";
 import {
   calculateDegrees,
@@ -28,235 +31,14 @@ import {
 } from "../graph/knowledgeScope";
 import {
   KNOWLEDGE_NETWORK_SELECT_EVENT,
-  consumeKnowledgeNetworkSelection,
+  consumeKnowledgeNetworkSelection, peekKnowledgeNetworkSelection,
   type KnowledgeNetworkSelectionRequest,
 } from "../projects/types";
 import { readBrandedStorage } from "../workbench/brandStorage";
 import "./KnowledgeWorkspace.css";
 
+const NO_CHOICES: ReadonlyMap<string,string> = new Map();
 const AUTO_GENERATE_STORAGE_KEY = "illuminate.knowledge.auto-generate";
-const STYLE_ELEMENT_ID = "illuminate-knowledge-analysis-styles";
-
-const KNOWLEDGE_ANALYSIS_STYLES = `
-.knowledge-scope__summary-card {
-  display: grid;
-  gap: 7px;
-  padding: 9px 10px;
-  border-radius: 8px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-}
-.knowledge-scope__summary-text {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ink);
-  line-height: 1.4;
-}
-.knowledge-scope__quick-btns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.knowledge-scope__quick-btns button,
-.knowledge-scope__group-action {
-  padding: 2px 7px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--graphite);
-  font: inherit;
-  font-size: 10.5px;
-  font-weight: 580;
-  cursor: pointer;
-}
-.knowledge-scope__quick-btns button:hover:not(:disabled),
-.knowledge-scope__group-action:hover:not(:disabled) {
-  border-color: var(--system-blue);
-  color: var(--system-blue-strong);
-  background: var(--system-blue-soft);
-}
-.knowledge-scope__quick-btns button:disabled,
-.knowledge-scope__group-action:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.knowledge-scope__filter {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 6px 9px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  background: var(--paper);
-  color: var(--ink);
-  font: inherit;
-  font-size: 11.5px;
-}
-.knowledge-scope__group-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.knowledge-scope__group-head .knowledge-scope__row--group {
-  flex: 1 1 auto;
-}
-.knowledge-workspace--sidebar-hidden {
-  grid-template-columns: minmax(0, 1fr) !important;
-}
-.knowledge-workspace__main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-}
-.knowledge-analysis-panel {
-  flex: 0 0 auto;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-  padding: 9px 14px;
-  display: grid;
-  gap: 8px;
-}
-.knowledge-analysis-panel__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.knowledge-analysis-panel__kpis {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  font-size: 12px;
-}
-.knowledge-analysis-panel__kpis strong {
-  font-weight: 660;
-  color: var(--ink);
-}
-.knowledge-analysis-kpi {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  color: var(--graphite);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.knowledge-analysis-kpi b {
-  color: var(--ink);
-}
-.knowledge-analysis-panel__toggle {
-  padding: 3px 9px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  background: var(--paper);
-  color: var(--graphite);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 580;
-  cursor: pointer;
-}
-.knowledge-analysis-panel__toggle:hover {
-  border-color: var(--system-blue);
-  color: var(--system-blue-strong);
-}
-.knowledge-analysis-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 8px;
-}
-.knowledge-analysis-card {
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--paper);
-  display: grid;
-  gap: 5px;
-  align-content: start;
-}
-.knowledge-analysis-card h4 {
-  margin: 0;
-  font-size: 11.5px;
-  font-weight: 650;
-  color: var(--graphite);
-}
-.knowledge-analysis-card p {
-  margin: 0;
-  font-size: 11px;
-  color: var(--muted);
-  line-height: 1.45;
-}
-.knowledge-analysis-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.knowledge-analysis-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 2px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-.knowledge-analysis-chip:hover,
-.knowledge-analysis-chip[aria-pressed="true"] {
-  border-color: var(--system-blue);
-  background: var(--system-blue-soft);
-  color: var(--system-blue-strong);
-}
-.knowledge-analysis-chip span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.knowledge-analysis-chip small {
-  color: var(--muted);
-  font-size: 10px;
-  flex-shrink: 0;
-}
-.knowledge-analysis-groups {
-  display: grid;
-  gap: 4px;
-  max-height: 86px;
-  overflow: auto;
-}
-.knowledge-analysis-group-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 5px;
-  font-size: 11px;
-  line-height: 1.4;
-}
-.knowledge-analysis-group-row strong {
-  color: var(--ink);
-}
-.knowledge-analysis-group-row span {
-  color: var(--graphite);
-}
-`;
-
-function ensureKnowledgeAnalysisStyles(): void {
-  if (typeof document === "undefined" || !document.head) return;
-  if (document.getElementById(STYLE_ELEMENT_ID)) return;
-  const style = document.createElement("style");
-  style.id = STYLE_ELEMENT_ID;
-  style.textContent = KNOWLEDGE_ANALYSIS_STYLES;
-  document.head.appendChild(style);
-}
 
 export interface KnowledgeWorkspaceProps {
   papers: readonly Paper[];
@@ -272,6 +54,11 @@ export interface KnowledgeWorkspaceProps {
   initialSelectedPaperIDs?: readonly string[];
   initialFolderID?: string;
   hideScopeSidebar?: boolean;
+  preventAutoGeneration?: boolean;
+  summaryOpen?: boolean;
+  summaryId?: string;
+  onCloseSummary?: () => void;
+  onShowScope?: () => void;
 }
 
 interface ScopeCheckboxProps
@@ -514,9 +301,9 @@ function resolveInitialPaperIDs(
 ): { ids: Set<string>; customized: boolean } {
   const validIDs = new Set(papers.map((paper) => paper.id));
   if (handoff) {
-    if (handoff.paperIDs && handoff.paperIDs.length > 0) {
+    if (handoff.paperIDs) {
       const matched = handoff.paperIDs.filter((id) => validIDs.has(id));
-      if (matched.length > 0) return { ids: new Set(matched), customized: true };
+      if (matched.length > 0 || !handoff.folderIDs?.length) return { ids: new Set(matched), customized: true };
     }
     if (handoff.folderIDs && handoff.folderIDs.length > 0) {
       const folderSet = new Set(handoff.folderIDs);
@@ -526,7 +313,7 @@ function resolveInitialPaperIDs(
       return { ids: new Set(matched), customized: true };
     }
   }
-  if (initialSelectedPaperIDs && initialSelectedPaperIDs.length > 0) {
+  if (initialSelectedPaperIDs) {
     return {
       ids: new Set(initialSelectedPaperIDs.filter((id) => validIDs.has(id))),
       customized: true,
@@ -558,8 +345,9 @@ export function KnowledgeWorkspace({
   initialSelectedPaperIDs,
   initialFolderID,
   hideScopeSidebar = false,
+  preventAutoGeneration = false,
+  summaryOpen, summaryId, onCloseSummary, onShowScope,
 }: KnowledgeWorkspaceProps): React.JSX.Element {
-  ensureKnowledgeAnalysisStyles();
 
   const paperIDSignature = useMemo(
     () => papers.map((paper) => paper.id).sort().join("\u0000"),
@@ -568,15 +356,20 @@ export function KnowledgeWorkspace({
   const initialStateRef = useRef<{ ids: Set<string>; customized: boolean } | null>(
     null,
   );
+  const pending=useRef<KnowledgeNetworkSelectionRequest|undefined>(undefined);
   if (!initialStateRef.current) {
+    pending.current=controlledSelectedPaperIDs?undefined:peekKnowledgeNetworkSelection();
     initialStateRef.current = resolveInitialPaperIDs(
       papers,
       initialSelectedPaperIDs,
       initialFolderID,
-      controlledSelectedPaperIDs ? undefined : consumeKnowledgeNetworkSelection(),
+      pending.current,
     );
   }
 
+  useEffect(()=>{
+    if(pending.current)consumeKnowledgeNetworkSelection(pending.current);
+  },[]);
   const [internalSelectedPaperIDs, setInternalSelectedPaperIDs] = useState<
     Set<string>
   >(() => initialStateRef.current!.ids);
@@ -603,11 +396,16 @@ export function KnowledgeWorkspace({
   );
 
   const [scopeQuery, setScopeQuery] = useState("");
-  const [summaryExpanded, setSummaryExpanded] = useState(true);
+  const [showSummary, setShowSummary] = useState(false);
+  const summaryExpanded = summaryOpen ?? showSummary;
+  const closeSummary = () => {
+    setShowSummary(false);
+    onCloseSummary?.();
+  };
   const [selectedConceptName, setSelectedConceptName] = useState<string | null>(
     null,
   );
-  const [autoGenerate, setAutoGenerate] = useState(readAutoGeneratePreference);
+  const [autoGenerate, setAutoGenerate] = useState(()=>pending.current?.autoAnalyze??readAutoGeneratePreference());
   const [localGenerating, setLocalGenerating] = useState(false);
   const [generationError, setGenerationError] = useState<string | null>(null);
   const attemptedAutoSignatureRef = useRef<string | null>(null);
@@ -627,6 +425,8 @@ export function KnowledgeWorkspace({
       if (!detail) return;
       const resolved = resolveInitialPaperIDs(papers, undefined, undefined, detail);
       selectionCustomizedRef.current = true;
+      if(detail.autoAnalyze!==undefined)setAutoGenerate(detail.autoAnalyze);
+      consumeKnowledgeNetworkSelection(detail);
       setInternalSelectedPaperIDs(resolved.ids);
     };
     window.addEventListener(KNOWLEDGE_NETWORK_SELECT_EVENT, onSelectEvent);
@@ -660,9 +460,20 @@ export function KnowledgeWorkspace({
     () => selectedKnowledgePapers(papers, selectedPaperIDs),
     [papers, selectedPaperIDs],
   );
+  const groupsToReview=useMemo(()=>termCandidates(selectedPapers),[selectedPapers]);
+  const termScope=useMemo(()=>JSON.stringify([
+    selectedPapers.map(p=>p.id).sort(), groupsToReview.map(g=>[g.key,g.options.map(v=>v.name)])
+  ]),[selectedPapers,groupsToReview]);
+  const [terms,setTerms]=useState<{scope:string;choices:ReadonlyMap<string,string>}>();
+  const accepted=terms?.scope===termScope?terms.choices:NO_CHOICES;
+  useEffect(()=>{
+    setTerms(prev=>prev?.scope===termScope?prev:undefined);
+  },[termScope]);
+  const display=useMemo(()=>applyTermChoices(selectedPapers,groupsToReview,accepted),
+    [selectedPapers,groupsToReview,accepted]);
   const analysisSummary = useMemo(
-    () => analyzeSelectedPaperConcepts(selectedPapers, folders),
-    [selectedPapers, folders],
+    () => analyzeSelectedPaperConcepts(display.papers, folders),
+    [display.papers, folders],
   );
 
   const missingPaperIDs = useMemo(
@@ -682,12 +493,12 @@ export function KnowledgeWorkspace({
     [missingIDSignature, selectedPaperIDs],
   );
   const concepts = useMemo(
-    () => selectedPapers.flatMap((paper) => paper.analysis?.concepts ?? []),
-    [selectedPapers],
+    () => display.papers.flatMap((paper) => paper.analysis?.concepts ?? []),
+    [display.papers],
   );
   const sources = useMemo(
     () =>
-      selectedPapers.flatMap(
+      display.papers.flatMap(
         (paper) =>
           paper.analysis?.concepts.map((concept) => ({
             conceptName: concept.name,
@@ -695,7 +506,7 @@ export function KnowledgeWorkspace({
             paperTitle: paper.title,
           })) ?? [],
       ),
-    [selectedPapers],
+    [display.papers],
   );
   const allPaperIDs = useMemo(() => papers.map((paper) => paper.id), [papers]);
   const allSelectionState = scopeSelectionState(allPaperIDs, selectedPaperIDs);
@@ -751,7 +562,7 @@ export function KnowledgeWorkspace({
   useEffect(() => {
     if (
       !shouldAutomaticallyGenerate({
-        enabled: autoGenerate,
+        enabled: autoGenerate && !preventAutoGeneration,
         callbackAvailable: Boolean(onGenerateConcepts),
         missingCount: missingPaperIDs.length,
         generating: isGenerating,
@@ -763,6 +574,7 @@ export function KnowledgeWorkspace({
     void runGeneration("auto");
   }, [
     autoGenerate,
+    preventAutoGeneration,
     generationSignature,
     isGenerating,
     missingIDSignature,
@@ -781,6 +593,10 @@ export function KnowledgeWorkspace({
   };
 
   const pendingCount = missingPaperIDs.length;
+  const focusConcept = (name: string) => {
+    setSelectedConceptName(name);
+    closeSummary();
+  };
 
   return (
     <section
@@ -957,56 +773,29 @@ export function KnowledgeWorkspace({
       )}
 
       <div className="knowledge-workspace__main">
-        {selectedPapers.length > 0 && (
-          <section
-            className="knowledge-analysis-panel"
-            aria-label="所选文献概念知识网络分析摘要"
-          >
+        {summaryOpen === undefined && selectedPapers.length > 0 && !summaryExpanded && (
+          <button type="button" className="knowledge-summary-trigger" onClick={() => setShowSummary(true)}>
+            <Icon name="chart" size={15} /> 分析摘要
+          </button>
+        )}
+        {summaryExpanded && (
+          <section id={summaryId} className="knowledge-analysis-panel" aria-label="所选文献概念知识网络分析摘要">
             <div className="knowledge-analysis-panel__bar">
-              <div className="knowledge-analysis-panel__kpis">
-                <strong>知识网络分析摘要</strong>
-                <span className="knowledge-analysis-kpi">
-                  已选文献 <b>{analysisSummary.selectedPaperCount}</b> 篇（
-                  <b>{analysisSummary.selectedFolderCount}</b> 个文件夹）
-                </span>
-                <span className="knowledge-analysis-kpi">
-                  核心概念 <b>{analysisSummary.uniqueConceptCount}</b> 个
-                </span>
-                <span className="knowledge-analysis-kpi">
-                  共现关联 <b>{analysisSummary.edgeCount}</b> 条
-                </span>
-                {analysisSummary.crossFolderBridges.length > 0 && (
-                  <span className="knowledge-analysis-kpi">
-                    跨文件夹桥梁{" "}
-                    <b>{analysisSummary.crossFolderBridges.length}</b> 个
-                  </span>
-                )}
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                {hideScopeSidebar && onGenerateConcepts && pendingCount > 0 && (
-                  <button
-                    type="button"
-                    className="knowledge-analysis-panel__toggle"
-                    disabled={isGenerating}
-                    onClick={() => void runGeneration("manual")}
-                  >
-                    {isGenerating
-                      ? "正在提取概念…"
-                      : `为所选文献提取/构建知识网络（待补全 ${pendingCount} 篇）`}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="knowledge-analysis-panel__toggle"
-                  aria-expanded={summaryExpanded}
-                  onClick={() => setSummaryExpanded((value) => !value)}
-                >
-                  {summaryExpanded ? "收起分析摘要" : "展开分析摘要"}
-                </button>
-              </div>
+              <strong>分析摘要</strong>
+              <button type="button" data-graph-close className="citation-graph-close"
+                aria-label="收起分析摘要" onClick={closeSummary}><Icon name="close" size={16}/></button>
             </div>
-
-            {summaryExpanded && analysisSummary.uniqueConceptCount > 0 && (
+            <div className="knowledge-analysis-counts">
+              {analysisSummary.selectedPaperCount} 篇文献 · {analysisSummary.selectedFolderCount} 个文件夹
+              <br />{analysisSummary.uniqueConceptCount} 个概念 · {analysisSummary.edgeCount} 条关联
+              {analysisSummary.crossFolderBridges.length > 0 && <> · {analysisSummary.crossFolderBridges.length} 个跨文件夹桥梁</>}
+            </div>
+            <TermReview key={termScope} groups={groupsToReview} value={accepted}
+              change={choices=>{
+                setTerms({scope:termScope,choices});
+                setSelectedConceptName(null);
+              }}/>
+            {analysisSummary.uniqueConceptCount > 0 && (
               <div className="knowledge-analysis-grid">
                 <div className="knowledge-analysis-card">
                   <h4>
@@ -1022,11 +811,7 @@ export function KnowledgeWorkspace({
                           type="button"
                           className="knowledge-analysis-chip"
                           aria-pressed={selectedConceptName === item.name}
-                          onClick={() =>
-                            setSelectedConceptName((curr) =>
-                              curr === item.name ? null : item.name,
-                            )
-                          }
+                          onClick={() => focusConcept(item.name)}
                         >
                           <span>{item.name}</span>
                           <small>
@@ -1054,11 +839,7 @@ export function KnowledgeWorkspace({
                             className="knowledge-analysis-chip"
                             aria-pressed={selectedConceptName === bridge.name}
                             title={`连接文件夹：${bridge.folderNames.join(" ↔ ")}`}
-                            onClick={() =>
-                              setSelectedConceptName((curr) =>
-                                curr === bridge.name ? null : bridge.name,
-                              )
-                            }
+                            onClick={() => focusConcept(bridge.name)}
                           >
                             <span>{bridge.name}</span>
                             <small>{bridge.folderNames.length}文件夹</small>
@@ -1101,7 +882,7 @@ export function KnowledgeWorkspace({
                           type="button"
                           className="knowledge-analysis-chip"
                           aria-pressed={selectedConceptName === conn.source}
-                          onClick={() => setSelectedConceptName(conn.source)}
+                          onClick={() => focusConcept(conn.source)}
                         >
                           <span>
                             {conn.source} ↔ {conn.target}
@@ -1117,18 +898,37 @@ export function KnowledgeWorkspace({
           </section>
         )}
 
-        <div className="knowledge-workspace__graph" style={{ flex: "1 1 0" }}>
-          {selectedPapers.length === 0 ? (
+        <div className="knowledge-workspace__graph" inert={summaryExpanded}>
+          {hideScopeSidebar && (isGenerating || generationProgress || generationError ||
+              (pendingCount > 0 && !!onGenerateConcepts && concepts.length > 0)) && (
+            <div className="knowledge-progress" role="status">
+              <span>{generationError || generationProgress || (isGenerating ? "正在提取概念…" : "仅展示已有概念")}</span>
+              {isGenerating && onCancelGeneration && <button type="button" onClick={onCancelGeneration}>取消</button>}
+              {!isGenerating && pendingCount > 0 && onGenerateConcepts && (
+                <button type="button" title="发送未分析论文的候选原文给所配置的模型，可能计费" onClick={() => void runGeneration("manual")}>提取剩余 {pendingCount} 篇</button>
+              )}
+            </div>
+          )}
+          {!concepts.length ? (
             <div className="knowledge-workspace__empty">
-              <strong>请选择一篇或多篇文献</strong>
-              <span>
-                在左侧勾选单个文件夹或跨多个文件夹的一篇或多篇文献，即可构建合并知识网络并生成分析摘要。
-              </span>
+              <Icon name="network" size={34} />
+              <strong>{!papers.length ? "暂无文献" : !selectedPapers.length ? "选择文献查看图谱" : "尚未提取概念"}</strong>
+              {!papers.length ? <span>在「论文阅读」导入 PDF 后即可创建知识图谱。</span> : <>
+                <span>{selectedPapers.length ? "从勾选的论文中提取概念及其关联。" : "可以跨文件夹选择一篇或多篇论文。"}</span>
+                <div>
+                  {onShowScope && <button type="button" className="button secondary-button" onClick={onShowScope}>选择文献</button>}
+                  {hideScopeSidebar && !!onGenerateConcepts && pendingCount > 0 && (
+                    <button type="button" className="button primary-button" disabled={isGenerating}
+                      onClick={() => void runGeneration("manual")}>提取概念（{pendingCount} 篇）</button>
+                  )}
+                </div>
+              </>}
             </div>
           ) : (
             <KnowledgeGraph
               concepts={concepts}
               sources={sources}
+              aliases={display.aliases}
               selectedName={selectedConceptName}
               onSelect={setSelectedConceptName}
               onOpenPaper={onOpenPaper}

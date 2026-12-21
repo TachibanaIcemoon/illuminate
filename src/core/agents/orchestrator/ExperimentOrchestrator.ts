@@ -1,4 +1,5 @@
-import { runAgentGraph, type Outcome } from "../agentGraph";
+import {SingleFlight,workKey} from "../runtime/admission";
+import { runAgentGraph, turnLimits, type Outcome } from "../agentGraph";
 import { unifiedDataClient } from "../../data/unifiedDataClient";
 import { SkillRegistry, skillRegistry } from "../../skills/registry/SkillRegistry";
 import { SkillRuntime, skillRuntime } from "../../skills/runtime/SkillRuntime";
@@ -355,7 +356,7 @@ export class ExperimentOrchestrator {
   readonly dataClient: UnifiedSkillsIPC;
   readonly stepExecutor: AgentStepExecutor;
 
-  private readonly activeTasks = new Map<string, Promise<ResearchWorkflowTaskRecord>>();
+  private readonly activeTasks = new SingleFlight<ResearchWorkflowTaskRecord>();
   private readonly pausedTaskIds = new Set<string>();
   private readonly initialInputsByTask = new Map<
     string,
@@ -470,12 +471,20 @@ export class ExperimentOrchestrator {
         };
       });
     } else {
-      plannedSpecs = await planWorkflowStepsWithAIOrFallback({
-        goal,
-        snapshot,
-        experimentId,
-        ai: options.ai,
-      });
+      const adapter=options.ai;
+      if(adapter){
+        let result:PlannedAgentStepSpec[]|undefined;
+        await runAgentGraph(execution=>({
+          path:"experiment",stages:1,maxTurns:turnLimits.experiment,
+          prepare:()=>({decide:async()=>{
+            result=await planWorkflowStepsWithAIOrFallback({goal,snapshot,experimentId,
+              ai:{generate:(...args)=>execution.activity("model",()=>adapter.generate(...args))}
+            });
+            return "next" as const;
+          }})
+        }),{path:"experiment",identity:{projectID:projectId,owner:"experimentPlan",ownerID:crypto.randomUUID()},signal:options.signal});
+        plannedSpecs=result??decomposeGoalDeterministically({goal,snapshot,experimentId});
+      }else plannedSpecs=decomposeGoalDeterministically({goal,snapshot,experimentId});
       if (options.approvalGates) {
         const gateSet = new Set(options.approvalGates);
         plannedSpecs = plannedSpecs.map((spec) => ({
@@ -487,7 +496,7 @@ export class ExperimentOrchestrator {
 
     const taskId = `task-${crypto.randomUUID().slice(0, 8)}`;
     if (options.initialInputs) {
-      this.initialInputsByTask.set(taskId, options.initialInputs);
+      this.initialInputsByTask.set(workKey(projectId,taskId), options.initialInputs);
     }
 
     const steps: ExperimentWorkflowStep[] = plannedSpecs.map((spec, index) => {
@@ -547,19 +556,13 @@ export class ExperimentOrchestrator {
     projectId: string, taskId: string, options?: { ai?: OrchestratorAIAdapter; signal?: AbortSignal },
   ): Promise<ResearchWorkflowTaskRecord> {
     // Coalesce a double click or concurrent requests from chat and the workbench.
-    const key = JSON.stringify([projectId, taskId]);
-    const active = this.activeTasks.get(key);
-    if (active) return active;
-    const pending = this.dispatchTask(projectId, taskId, options);
-    this.activeTasks.set(key, pending);
-    try { return await pending; }
-    finally { this.activeTasks.delete(key); }
+    return this.activeTasks.run(workKey(projectId,taskId),()=>this.dispatchTask(projectId,taskId,options));
   }
 
   private async dispatchTask(
     projectId: string, taskId: string, options?: { ai?: OrchestratorAIAdapter; signal?: AbortSignal },
   ): Promise<ResearchWorkflowTaskRecord> {
-    this.pausedTaskIds.delete(taskId);
+    this.pausedTaskIds.delete(workKey(projectId,taskId));
     const snapshot = await this.dataClient.loadProjectSnapshot(projectId);
     const found = snapshot.tasks.find(t => t.taskId === taskId);
     if (!found) throw new Error("找不到研究工作流任务 (" + taskId + ")。");
@@ -569,7 +572,7 @@ export class ExperimentOrchestrator {
       task.updatedAt = new Date().toISOString();
       task = await this.persistTaskAndSyncExperiment(projectId, task);
     };
-    const paused = () => this.pausedTaskIds.has(taskId) || !!options?.signal?.aborted;
+    const paused = () => this.pausedTaskIds.has(workKey(projectId,taskId)) || !!options?.signal?.aborted;
     const park = async (index:number) => {
       task.status = "paused";
       task.currentStepIndex = index;
@@ -579,9 +582,9 @@ export class ExperimentOrchestrator {
     // The persisted scientific task is the sole checkpoint. Never replay an
     // upstream step or a step with a result that is awaiting approval.
     const first = task.steps.findIndex(s=>s.status !== "completed");
-    const seeds = this.initialInputsByTask.get(taskId);
-    await runAgentGraph(()=>({
-      path:"experiment", stages:task.steps.length, first:first<0?task.steps.length:first, maxTurns:1,
+    const seeds = this.initialInputsByTask.get(workKey(projectId,taskId));
+    await runAgentGraph(execution=>({
+      path:"experiment", stages:task.steps.length, first:first<0?task.steps.length:first, maxTurns:turnLimits.experiment,
       prepare: async i => {
         const step = task.steps[i];
         if (step.status === "completed") return "skip";
@@ -605,11 +608,19 @@ export class ExperimentOrchestrator {
         await persist();
         return {execute: async ():Promise<Outcome> => {
           if (paused()) { await park(i); return "stop"; }
-          const outcome = await this.stepExecutor.executeStep({
+          const adapter=options?.ai;
+          const outcome = await execution.activity("skill",async()=>{
+            if(paused())return;
+            return this.stepExecutor.executeStep({
+            onHandoff:direction=>execution.handoff(direction),
             taskId:task.taskId,stepId:step.stepId,agentId:step.agentId,
             skillId:built.skillId,action:built.action,inputPayload,
-            projectId,experimentId:task.experimentId,ai:options?.ai,
+            projectId,experimentId:task.experimentId,ai:adapter?{
+              generate:(...args)=>execution.activity("model",()=>adapter.generate(...args))
+            }:undefined,
           });
+          });
+          if(!outcome){await park(i);return "stop";}
           const review = step.requiresApproval && !step.approvedAt;
           task.steps[i] = {
             ...task.steps[i], status:review?"waiting_approval":"completed",
@@ -635,9 +646,15 @@ export class ExperimentOrchestrator {
         task.status = "completed";
         task.currentStepIndex = Math.max(0,task.steps.length-1);
         await persist();
-        this.initialInputsByTask.delete(taskId);
+        this.initialInputsByTask.delete(workKey(projectId,taskId));
       },
-    }));
+    }),{
+      path:"experiment",identity:{projectID:projectId,owner:"experiment",ownerID:taskId},
+      // An admitted specialist may commit its result. Stop at the next safe
+      // boundary so resuming cannot repeat a write whose result was received.
+      stop:async()=>{await this.pauseTask(projectId,taskId);},
+      completed:()=>task.status==="completed"?"complete":task.status==="waiting_approval"?"waiting_approval":task.status==="failed"?"failed":"paused",
+    });
     return task;
   }
 
@@ -645,7 +662,7 @@ export class ExperimentOrchestrator {
    * Pauses a running or waiting task without losing completed upstream steps.
    */
   async pauseTask(projectId: string, taskId: string): Promise<ResearchWorkflowTaskRecord> {
-    this.pausedTaskIds.add(taskId);
+    this.pausedTaskIds.add(workKey(projectId,taskId));
     const snapshot = await this.dataClient.loadProjectSnapshot(projectId);
     const found = snapshot.tasks.find((t) => t.taskId === taskId);
     if (!found) {
@@ -672,7 +689,7 @@ export class ExperimentOrchestrator {
     taskId: string,
     options?: { ai?: OrchestratorAIAdapter },
   ): Promise<ResearchWorkflowTaskRecord> {
-    this.pausedTaskIds.delete(taskId);
+    this.pausedTaskIds.delete(workKey(projectId,taskId));
     const snapshot = await this.dataClient.loadProjectSnapshot(projectId);
     const found = snapshot.tasks.find((t) => t.taskId === taskId);
     if (!found) {
@@ -692,7 +709,28 @@ export class ExperimentOrchestrator {
    * Human-in-the-Loop (HITL) approval gate: approves a `waiting_approval` step
    * (recording timestamp, reviewer note, and optional output refinement) and continues execution!
    */
-  async approveStep(
+  async approveStep(projectId:string,taskId:string,stepId?:string,approval?:{
+      note?:string;reviewer?:string;autoContinue?:boolean;ai?:OrchestratorAIAdapter;
+    }):Promise<ResearchWorkflowTaskRecord>{
+    let saved:ResearchWorkflowTaskRecord|undefined;
+    await runAgentGraph(execution=>({
+      path:"experiment",stages:1,maxTurns:turnLimits.experiment,prepare:()=>({execute:async()=>{
+        saved=await execution.activity("approval",()=>this.acceptReview(projectId,taskId,stepId,approval));
+        return "next" as const;
+      }})
+    }),{identity:{projectID:projectId,owner:"approval",ownerID:taskId},path:"experiment"});
+    // Only the call which committed this approval can continue the task.
+    if(!saved){
+      const existing=(await this.dataClient.loadProjectSnapshot(projectId)).tasks.find(t=>t.taskId===taskId);
+      if(!existing)throw Error("工作流任务不存在。");
+      return existing;
+    }
+    if(approval?.autoContinue!==false&&saved.status!=="completed"){
+      return this.runTask(projectId,taskId,{ai:approval?.ai});
+    }
+    return saved;
+  }
+  private async acceptReview(
     projectId: string,
     taskId: string,
     stepId?: string,
@@ -766,11 +804,7 @@ export class ExperimentOrchestrator {
     task.status = targetIdx === task.steps.length - 1 ? "completed" : "pending";
     task.updatedAt = now;
 
-    const saved = await this.persistTaskAndSyncExperiment(projectId, task);
-    if (approval?.autoContinue !== false && saved.status !== "completed") {
-      return this.runTask(projectId, taskId, { ai: approval?.ai });
-    }
-    return saved;
+    return this.persistTaskAndSyncExperiment(projectId,task);
   }
 
   /**
@@ -786,7 +820,7 @@ export class ExperimentOrchestrator {
       ai?: OrchestratorAIAdapter;
     },
   ): Promise<ResearchWorkflowTaskRecord> {
-    this.pausedTaskIds.delete(taskId);
+    this.pausedTaskIds.delete(workKey(projectId,taskId));
     const snapshot = await this.dataClient.loadProjectSnapshot(projectId);
     const found = snapshot.tasks.find((t) => t.taskId === taskId);
     if (!found) {

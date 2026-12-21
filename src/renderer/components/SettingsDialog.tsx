@@ -13,13 +13,14 @@ import {
 import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
 
+const ExtensionSettings = lazy(()=>import("./ExtensionSettings"));
 const TutorialPanel = lazy(() => import("../tutorials/TutorialPanel"));
 const CampusAccountPanel = lazy(() => import("../literature/CampusAccountPanel"));
 
 import { ShortcutSettings } from "./ShortcutSettings";
 import { SoftwareUpdate, type Updates } from "./SoftwareUpdate";
 import { shortcutMatches } from "../app/shortcuts";
-type SettingsTab = "general" | "models" | "campus" | "tutorials" | "data" | "shortcuts" | "updates";
+type SettingsTab = "extensions" | "general" | "models" | "campus" | "tutorials" | "data" | "shortcuts" | "updates";
 
 interface ConnectionTestStatus {
   kind: "success" | "error";
@@ -27,6 +28,7 @@ interface ConnectionTestStatus {
 }
 
 interface SettingsDialogProps {
+  project?:{id:string;name:string};
   updates?: Updates;
   initialTab?: SettingsTab;
   preferences: Preferences;
@@ -56,7 +58,7 @@ const providerModelPresets: Readonly<Record<Provider, readonly string[]>> = {
 };
 
 export function SettingsDialog({
-  initialTab = "general",
+  initialTab = "general",project,
   updates,
   preferences,
   paperCount,
@@ -73,6 +75,18 @@ export function SettingsDialog({
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [filterSettings,findSetting]=useState("");
+  const categories:[SettingsTab,string,Parameters<typeof SettingsTabButton>[0]["icon"],string][]=[
+    ["general","通用","settings","盲审 脱敏 隐私 主题 外观 助手 身份 字体 语言 阅读 偏好 颜色 深色 浅色"],
+    ["shortcuts","快捷键","keyboard","语音 输入 识别 空格 按键 录音 唤醒 键盘 听写 标签页 按住"],
+    ["models","AI 模型","spark","deepseek openai claude ollama 服务商 key api 密钥 连接 地址 推理"],
+    ["extensions","工具扩展","grid","MCP 服务 插件 工具 运行 脚本 Python Node.js stdio"],
+    ["campus","WebVPN","shield","大学 认证 高校 登录 机构 文献 下载 CARSI 校园 VPN 检索 联网 学校账号"],
+    ["tutorials","使用教程","book","帮助 示例 文档 操作 指南 快速入门"],
+    ["updates","软件更新","refresh","升级 安装 渠道 下载 新版 版本"],
+    ["data","资料库与关于","library","数据 路径 本地 存储 缓存 关于"]
+  ];
+  const visibleTabs=categories.filter(([,title,,terms])=>filterSettings.trim().toLowerCase().split(/\s+/).every(s=>(title+" "+terms).toLowerCase().includes(s)));
   const [draft, setDraft] = useState<Preferences>(() => clonePreferences(preferences));
   const [apiKey, setAPIKey] = useState("");
   const [saving, setSaving] = useState(false);
@@ -217,6 +231,7 @@ export function SettingsDialog({
     }
 
     const persistedConfig: ProviderConfiguration = {
+      ...(configuration.contextTokens ? {contextTokens:configuration.contextTokens} : {}),
       baseURL: trimmedBaseURL,
       model: trimmedModel,
     };
@@ -334,8 +349,11 @@ export function SettingsDialog({
         <header className="settings-header">
           <div>
             <h1 id="settings-title">设置</h1>
-            <p>{tab === "tutorials" ? "查看操作步骤、界面示例与常见问题。" : tab==="shortcuts" ? "自定义键位与语音输入。" : tab==="updates" ? "版本、下载与更新渠道。" : tab==="campus" ? "管理学校认证和论文下载。" : "管理阅读偏好、模型连接和本地资料库。"}</p>
+            <p className="settings-caption">{tab==="extensions"?"在当前项目中管理本地工具和脚本。":tab === "tutorials" ? "查看操作步骤、界面示例与常见问题。" : tab==="shortcuts" ? "自定义键位与语音输入。" : tab==="updates" ? "版本、下载与更新渠道。" : tab==="campus" ? "管理学校登录与文献检索。" : "管理阅读偏好、模型连接和本地资料库。"}</p>
           </div>
+          <label className="settings-filter"><Icon name="search" size={15}/><input type="search" value={filterSettings} placeholder="搜索设置" aria-label="搜索设置"
+            onChange={e=>findSetting(e.target.value)}
+            onKeyDown={e=>{if(e.key==="Enter"&&visibleTabs.length){e.preventDefault();setTab(visibleTabs[0][0]);findSetting("");}if(e.key==="Escape"&&filterSettings){e.preventDefault();e.stopPropagation();findSetting("");}}}/></label>
           <button
             className="icon-button"
             onClick={onClose}
@@ -349,41 +367,15 @@ export function SettingsDialog({
 
         <div className="settings-layout">
           <nav className="settings-tabs" aria-label="设置分类">
-            <SettingsTabButton
-              label="通用"
-              icon="settings"
-              active={tab === "general"}
-              onClick={() => setTab("general")}
-            />
-            <SettingsTabButton label="快捷键" icon="keyboard" active={tab==="shortcuts"} onClick={()=>setTab("shortcuts")}/>
-            <SettingsTabButton
-              label="AI 模型"
-              icon="spark"
-              active={tab === "models"}
-              onClick={() => setTab("models")}
-            />
-            <SettingsTabButton
-              label="学校账号"
-              icon="shield"
-              active={tab === "campus"}
-              onClick={() => setTab("campus")}
-            />
-            <SettingsTabButton
-              label="使用教程"
-              icon="book"
-              active={tab === "tutorials"}
-              onClick={() => setTab("tutorials")}
-            />
-            <SettingsTabButton label="软件更新" icon="refresh" active={tab==="updates"} onClick={()=>setTab("updates")}/>
-            <SettingsTabButton
-              label="资料库与关于"
-              icon="library"
-              active={tab === "data"}
-              onClick={() => setTab("data")}
-            />
+            {visibleTabs.map(([id,label,icon])=><SettingsTabButton key={id} label={label} icon={icon} active={tab===id} onClick={()=>{setTab(id);findSetting("")}}/>)}
+            {visibleTabs.length===0&&<small>未匹配到设置项</small>}
           </nav>
 
-          {tab === "campus" ? (
+          {tab==="extensions"?(
+            <Suspense fallback={<p className="settings-section">读取工具扩展…</p>}>
+              <ExtensionSettings key={project?.id} project={project}/>
+            </Suspense>
+          ):tab === "campus" ? (
             <Suspense fallback={<p className="settings-section" role="status">正在读取账号状态…</p>}>
               <CampusAccountPanel close={onClose}/>
             </Suspense>
@@ -720,6 +712,14 @@ function ModelSettings({
           />
         </label>
         <label>
+          <span>上下文窗口（含回复）</span>
+          <select aria-label="上下文窗口" value={configuration.contextTokens ?? ""}
+            onChange={event=>updateConfiguration({contextTokens:Number(event.currentTarget.value)||undefined})}>
+            <option value="">自动估算</option>
+            {[8,16,32,64,128,256].map(k=><option key={k} value={k*1024}>{k}K tokens</option>)}
+          </select>
+        </label>
+        <label>
           <span>{draft.provider === "ollama" ? "API Key（可选）" : "API Key"}</span>
           <input
             type="password"
@@ -838,7 +838,7 @@ function SettingsTabButton({
   onClick,
 }: {
   label: string;
-  icon: "settings" | "spark" | "library" | "book" | "shield" | "keyboard" | "refresh";
+  icon: "grid" | "settings" | "spark" | "library" | "book" | "shield" | "keyboard" | "refresh";
   active: boolean;
   onClick: () => void;
 }) {

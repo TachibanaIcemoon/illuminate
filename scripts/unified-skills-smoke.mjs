@@ -188,17 +188,19 @@ async function runElectronChild() {
 
   await revealToolbox(window);
   const toolboxGroups = await window.webContents.executeJavaScript(
-    '[...document.querySelectorAll(".toolbox-group h2")].map(el => el.textContent)', true,
+    '[...document.querySelectorAll("#sidebar-tools .launch-name")].map(el => el.textContent)', true,
   );
-  assert.deepEqual(toolboxGroups, ["研究与实验", "文献与资料", "分析与建模", "其他工具"]);
+  assert.equal(toolboxGroups[0],"图形计算器");
+  assert.equal(toolboxGroups.length,24);
+  assert(toolboxGroups.includes('深度调研'));
+  assert(toolboxGroups.includes("文献工作台"));
   const entries = await window.webContents.executeJavaScript(
     '[...document.querySelectorAll(".sidebar-tools [data-skill-id]")].map(el => el.dataset.skillId)', true,
   );
-  assert.deepEqual(entries, ["experiment", "literature", "preview", "data", "spectrum", "draw", "model", "structure", "wavefunction"]);
+  assert.deepEqual(entries.sort(), ["experiment", "literature", "preview", "calculator", "data", "spectrum", "draw", "model", "structure", "wavefunction"].sort());
   assert(!entries.includes("hplc"), "HPLC is a Spectrum shortcut, not a separate workspace");
 
   // Exercise the independent page disclosures, then verify labels fit in the sidebar.
-  await revealToolbox(window, "experiment");
   await window.webContents.executeJavaScript(
     `(() => {
       document.querySelector('[data-skill-button="experiment"]')?.click();
@@ -212,7 +214,7 @@ async function runElectronChild() {
     `Boolean(document.querySelector(".experiment-workspace"))`,
     15_000,
   );
-  await revealToolbox(window, "spectrum");
+  await revealToolbox(window);
   await window.webContents.executeJavaScript(`document.querySelector('[data-skill-button="spectrum"]').click()`, true);
   await waitForRenderer(
     window,
@@ -265,7 +267,8 @@ async function runElectronChild() {
     `Sidebar labels wrapped or truncated unexpectedly: ${JSON.stringify(l3AndOverflowAudit.wrappedLabels)}`,
   );
 
-  // 1.4 Test Collapse/Re-expand preserves active L3 subpage, AND Browser Reload restores route + highlight!
+  // Open the child page from the visible launchpad, not from a hidden button.
+  await revealToolbox(window,"spectrum");
   await window.webContents.executeJavaScript(
     `document.querySelector('[data-skill-id="spectrum"] [data-subpage-id="peak-integration"]')?.click()`,
     true,
@@ -278,14 +281,9 @@ async function runElectronChild() {
   );
 
   // Closing the child pages and toolbox must not change the active page.
-  await window.webContents.executeJavaScript(
-    `(() => {
-      document.querySelector('[data-skill-toggle="spectrum"]').click();
-      document.querySelector('.toolbox-trigger').click();
-      return true;
-    })()`,
-    true,
-  );
+  await revealToolbox(window, "spectrum");
+  await window.webContents.executeJavaScript(`document.querySelector('#tool-pages-spectrum [aria-label="收起子页面"]').click()`,true);
+  await window.webContents.executeJavaScript(`document.querySelector('.launch-close').click()`,true);
   await delay(150);
   const stillOnPeakIntegration = await window.webContents.executeJavaScript(
     `Boolean(document.querySelector('.spec-subpage-tab[data-active="true"]')?.textContent?.includes("峰积分与解卷积"))`,
@@ -424,6 +422,29 @@ async function runElectronChild() {
   await assertNoErrorBoundary(window, "Spectrum Peak Integration");
   const shot2SpectrumMocca = join(evidenceDir, "unified-skills-2-spectrum-mocca.png");
   await captureScreenshot(window, shot2SpectrumMocca);
+  await revealToolbox(window,"spectrum");
+  await window.webContents.executeJavaScript(
+    `document.querySelector('[data-skill-id="spectrum"] [data-subpage-id="chromatogram"]').click()`,true);
+  await waitForRenderer(window,"DAD setup",`Boolean(document.querySelector('[aria-label="当前查看样品"]'))`);
+  if (!await window.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label="DAD 纯度指数下限"]'))`,true)) {
+    await clickButtonContaining(window,"加载 2D DAD 峰纯度基准");
+  }
+  const threshold='[aria-label="DAD 纯度指数下限"]';
+  await waitForRenderer(window,"default index threshold",`document.querySelector('${threshold}')?.value==="0.985"`);
+  const editThreshold=async value=>window.webContents.executeJavaScript(`(()=>{
+    const field=document.querySelector('${threshold}');
+    window.__unifiedSmoke.setValue(field,"${value}");
+    field.dispatchEvent(new FocusEvent("focusout",{bubbles:true}));field.scrollIntoView({block:"center"});
+  })()`,true);
+  await editThreshold("0.992");
+  await waitForRenderer(window,"updated index threshold",`document.body.innerText.includes("低于 0.992")`);
+  await editThreshold("1.1");
+  await waitForRenderer(window,"reject invalid index",`document.querySelector('${threshold}').value==="0.992"&&document.body.innerText.includes("保留原值")`);
+  await editThreshold("0.985");
+  await waitForRenderer(window,"restored index",`document.body.innerText.includes("低于 0.985")`);
+  console.log("PASS DAD purity input, invalid threshold guard and original default");
+
+
 
   // =========================================================================
   // SUITE 3: Specialist Subskills (Design, Separate, Optimization) & Scientific Math
@@ -456,6 +477,7 @@ async function runElectronChild() {
   await captureScreenshot(window, shot3DesignDoe);
 
   // 3.2 Separate (/separate) — SMILES polarity, clean-room pixel TLC Rf + manual calibration, eluent uncertainty & flash column gradient
+  await revealToolbox(window,"experiment");
   await window.webContents.executeJavaScript(
     `document.querySelector('[data-skill-id="experiment"] [data-subpage-id="separate"]')?.click()`,
     true,
@@ -480,6 +502,7 @@ async function runElectronChild() {
   await captureScreenshot(window, shot4SeparateTlc);
 
   // 3.3 Optimization (/optimization) — Ingest Design + Spectrum (zero file re-upload!), run isolated Python SciPy ARD-GP / EDBO+ Adapter, Pareto & Human Approval
+  await revealToolbox(window,"experiment");
   await window.webContents.executeJavaScript(
     `document.querySelector('[data-skill-id="experiment"] [data-subpage-id="optimization"]')?.click()`,
     true,
@@ -501,6 +524,36 @@ async function runElectronChild() {
     ["builtin-gp", "edboplus", "atlas"],
     `Expected all 3 BO engine adapters probed, got ${JSON.stringify(probedEngines)}`,
   );
+
+  // Validate the control before loading the canonical benchmark. It uses a
+  // separate synthetic factor and never edits real experimental measurements.
+  await window.webContents.executeJavaScript(`document.querySelector('[data-testid="factor-settings"]').click()`,true);
+  await clickButtonContaining(window,"添加输入因子");
+  const factorInput=(label,value)=>window.webContents.executeJavaScript(`(()=>{
+    const el=document.querySelector('.opt-factor-form [aria-label="${label}"]');
+    window.__unifiedSmoke.setValue(el,"${value}");
+  })()`,true);
+  await factorInput("变量键名","testOffset");
+  await factorInput("新增因子类型","discrete");
+  await factorInput("因子下界","-1.25");await factorInput("因子上界","0");
+  await factorInput("因子单位","V");await factorInput("因子步长","0");
+  const acceptFactor=()=>window.webContents.executeJavaScript(`document.querySelector(".opt-factor-form .opt-btn").click()`,true);
+  await acceptFactor();
+  await waitForRenderer(window,"zero step rejected",`document.querySelector(".opt-factor-form [role=alert]")?.innerText.includes("正数")`);
+  await factorInput("因子步长","0.25");
+  await window.webContents.executeJavaScript(`document.querySelector(".opt-factor-form").scrollIntoView({block:"center"})`,true);
+  await captureScreenshot(window,join(evidenceDir,"factor-form.png"));
+  await acceptFactor();
+  await waitForRenderer(window,"zero bound and fractional step preserved in UI",`[...document.querySelectorAll(".opt-item-row")].some(el=>
+    el.innerText.includes("testOffset")&&el.innerText.includes("-1.25 – 0")&&el.innerText.includes("步长 0.25"))`,45000);
+  await delay(320);
+  const added=await window.webContents.executeJavaScript(`(async()=>{
+    const data=await window.illuminate.unifiedSkills.loadProjectSnapshot("default-workspace");
+    return data.campaigns.flatMap(c=>c.variables).find(v=>v.key==="testOffset");
+  })()`,true);
+  assert.deepEqual([added.min,added.max,added.step,added.unit],[-1.25,0,0.25,"V"]);
+  await window.webContents.executeJavaScript(`document.querySelector('[data-testid="factor-settings"]').click()`,true);
+  console.log("PASS numeric optimization factor bounds, zero upper endpoint, fractional step, unit and project persistence");
 
   // Import upstream Design matrix & Spectrum quantification results directly from shared project store (verifying zero file re-upload!)
   await clickButtonContaining(window, "导入实验矩阵");
@@ -567,6 +620,7 @@ async function runElectronChild() {
   // SUITE 4: Master Experiment Multi-Agent Orchestrator, HITL & Failure Retry
   // =========================================================================
 
+  await revealToolbox(window,"experiment");
   await window.webContents.executeJavaScript(
     `document.querySelector('[data-skill-id="experiment"] [data-subpage-id="overview"]')?.click()`,
     true,

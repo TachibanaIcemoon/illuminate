@@ -44,7 +44,7 @@ import { contextKindTitle, workspaceForContext, type ResearchConversation, type 
 const call = (tool: string, args: Record<string, unknown>): ResearchToolCall => ({ action: "tool", tool, arguments: args });
 
 describe("canonical 3-level module registry (4 Level-1 groups: 项目 / 探索 / 数据 / 终端)", () => {
-  it("defines the 4 Level-1 categories and consolidated Explore (4) & Data (5) skill modules without standalone HPLC", () => {
+  it("defines the 4 Level-1 categories, Explore and Data including the calculator without standalone HPLC", () => {
     expect(LEVEL1_CATEGORIES.map((item) => [item.id, item.label, item.mode])).toEqual([
       ["projects", "项目", "dropdown"],
       ["explore", "探索", "dropdown"],
@@ -63,6 +63,7 @@ describe("canonical 3-level module registry (4 Level-1 groups: 项目 / 探索 /
       ["Spectrum", "/spectrum", "spectroscopy"],
       ["Structure", "/structure", "molecules"],
       ["Wavefunction", "/wavefunction", "wavefunction"],
+      ["图形计算器", "/calculator", "calculator"],
     ]);
     expect(LITERATURE_PLATFORM_MODULE).toMatchObject({
       category: "explore",
@@ -93,7 +94,7 @@ describe("canonical 3-level module registry (4 Level-1 groups: 项目 / 探索 /
       command: "/terminal",
       isSkill: true,
     });
-    expect(ALL_SKILL_MODULES).toHaveLength(10);
+    expect(ALL_SKILL_MODULES).toHaveLength(EXPLORE_MODULES.length+DATA_MODULES.length+1);
   });
 
   it("maps workspaces and folder scope to categories, badges, and quick prompts", () => {
@@ -145,6 +146,7 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
         "literature",
         "preview",
         "data",
+        "calculator",
         "spectrum",
         "structure",
         "draw",
@@ -211,9 +213,7 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
       "paper_search_query",
       "paper_verify_doi",
       "paper_search_snippets",
-      "paper_journal_metrics",
       "paper_citations",
-      "paper_download",
       "paper_open_in_preview",
       "search_literature",
       "open_workspace",
@@ -249,7 +249,7 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     // Zero-hallucination DeepSeek guidance in OPEN_NATURAL_LANGUAGE_TOOL_SPEC
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_search_query");
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_verify_doi");
-    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("paper_journal_metrics");
+    expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).not.toMatch(/paper_download|paper_journal_metrics|PaperSearch/);
     expect(OPEN_NATURAL_LANGUAGE_TOOL_SPEC).toContain("严禁凭模型记忆编造");
 
     // Knowledge uses the Preview implementation with its own entry point.
@@ -292,7 +292,7 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     expect(searchConversationSkills("分子").map((skill) => skill.id)).toContain("structure");
   });
 
-  it("executes all 7 verified PaperSearch DeepSeek tools and navigates bidirectional Literature <-> Preview", async () => {
+  it("executes web literature tools and navigates bidirectional Literature <-> Preview", async () => {
     const sampleRecord: UnifiedLiteratureRecord = {
       id: "rec-photo-1",
       doi: "10.1021/jacs.5c01234",
@@ -373,26 +373,6 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
           },
         ],
       })),
-      metrics: vi.fn(async () => ({
-        configured: true,
-        requiresKey: "EASYSCHOLAR_KEY" as const,
-        queriedAt: "2026-12-09T10:02:00.000Z",
-        dataSource: "EasyScholar (JCR / CAS)",
-        dataYearNote: "2024 JCR / 2025 中科院升级版",
-        message: "ok",
-        rows: [
-          {
-            journal: "Journal of the American Chemical Society",
-            status: "found" as const,
-            impactFactor: "14.5",
-            jcrQuartile: "Q1",
-            casUpgraded: "1区 Top",
-            citationCount: 42,
-            dataSource: "EasyScholar",
-            dataYearNote: "2024 JCR / 2025 CAS",
-          },
-        ],
-      })),
       citations: vi.fn(async () => ({
         targetDoi: sampleRecord.doi,
         targetTitle: sampleRecord.title,
@@ -417,22 +397,6 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
           ],
         },
       })),
-      enqueueDownload: vi.fn(async () => [
-        {
-          taskId: "dl-1",
-          recordId: sampleRecord.id,
-          doi: sampleRecord.doi,
-          title: sampleRecord.title,
-          includeSupplements: true,
-          useEntitledAccess: false,
-          useSciHub: false,
-          status: "queued" as const,
-          stageLabel: "排队中",
-          supplements: [],
-          attempts: [],
-          createdAt: "2026-12-09T10:04:00.000Z",
-        },
-      ]),
       openInPreview: vi.fn(async () => ({
         paperId: "paper-preview-1",
         record: sampleRecord,
@@ -448,7 +412,7 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
       { id: "proj-1", name: "光化学项目", createdAt: 1, updatedAt: 1, paperFolderIDs: [] },
     ];
 
-    // 1. paper_search_query defaults verifyDois to true and appends verified citation
+    // 1. read-only paper queries append verified citations
     const searchOut = JSON.parse(
       await executeLiteratureAgentTool(
         call("paper_search_query", { query: "benzophenone photoreduction" }),
@@ -456,7 +420,7 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
       ),
     );
     expect(literatureAPI.search).toHaveBeenCalledWith(
-      expect.objectContaining({ query: "benzophenone photoreduction", verifyDois: true }),
+      expect.objectContaining({ query: "benzophenone photoreduction", readOnly: true }),
     );
     expect(searchOut.deduplicatedTotal).toBe(1);
     expect(searchOut.records[0].doiVerified).toBe(true);
@@ -482,19 +446,6 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     expect(snippetOut.bodyCount).toBe(1);
     expect(snippetOut.items[0].contentKind).toBe("body");
 
-    // 4. paper_journal_metrics
-    const metricsOut = JSON.parse(
-      await executeLiteratureAgentTool(
-        call("paper_journal_metrics", { journals: ["Journal of the American Chemical Society"] }),
-        { projectID: "proj-1", mode: "readOnly", literature: literatureAPI, signal },
-      ),
-    );
-    expect(metricsOut.rows[0]).toMatchObject({
-      impactFactor: "14.5",
-      jcrQuartile: "Q1",
-      casUpgraded: "1区 Top",
-    });
-
     // 5. paper_citations
     const citOut = JSON.parse(
       await executeLiteratureAgentTool(
@@ -504,40 +455,10 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     );
     expect(citOut.citations.total).toBe(1);
 
-    // 6. paper_download blocks readOnly mode and succeeds in workspace mode
-    await expect(
-      executeLiteratureAgentTool(
-        call("paper_download", { doi: sampleRecord.doi }),
-        { projectID: "proj-1", mode: "readOnly", literature: literatureAPI, signal },
-      ),
-    ).rejects.toThrow("工作区内修改");
-
-    const dlOut = JSON.parse(
-      await executeLiteratureAgentTool(
-        call("paper_download", { recordId: sampleRecord.id, includeSupplements: true }),
-        { projectID: "proj-1", mode: "workspace", literature: literatureAPI, signal },
-      ),
-    );
-    expect(dlOut.enqueuedCount).toBe(1);
-    const accountAPI:typeof literatureAPI={
-      ...literatureAPI,
-      campusStatus:vi.fn(async()=>({
-        phase:"signed-out" as const,profile:{portal:"https://school.example.edu/"},
-        account:{usernameHint:"masked-test-user",profile:{portal:"https://school.example.edu/"},
-          loginPage:"https://school.example.edu/login",enabled:true,submit:true}
-      })),
-    };
-    const direct=await executeLiteratureAgentTool(call("paper_download",{doi:sampleRecord.doi}),
-      {projectID:"proj-1",mode:"workspace",literature:accountAPI,signal});
-    expect(accountAPI.enqueueDownload).toHaveBeenLastCalledWith(expect.objectContaining({
-      projectID:"proj-1",useCampus:true,useEntitledAccess:true,useSciHub:false,
-    }));
-    expect(direct).not.toMatch(/masked-test-user|school\.example\.edu/);
-    await executeLiteratureAgentTool(call("paper_download",{doi:sampleRecord.doi,useEntitledAccess:false}),
-      {projectID:"proj-1",mode:"workspace",literature:accountAPI,signal});
-    expect(accountAPI.enqueueDownload).toHaveBeenLastCalledWith(expect.objectContaining({useEntitledAccess:false}));
-    expect(accountAPI.campusStatus).toHaveBeenCalledTimes(1);
-
+    for(const mode of ["readOnly","workspace"] as const) {
+      await expect(executeLiteratureAgentTool(call("paper_download",{doi:sampleRecord.doi}),
+        {projectID:"proj-1",mode,literature:literatureAPI,signal})).rejects.toThrow(/未知/);
+    }
     // 7. paper_open_in_preview & createResearchToolRunner integration
     const runner = createResearchToolRunner({
       conversation: {
@@ -597,7 +518,6 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
       expect.arrayContaining([
         "paper_search_query",
         "paper_verify_doi",
-        "paper_journal_metrics",
         "paper_open_in_preview",
         "analyze_data",
         "analyze_spectrum",

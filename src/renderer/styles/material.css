@@ -70,8 +70,8 @@
 }
 .illuminate-shell:has(> .rail-divider[data-drag]) {user-select:none;cursor:col-resize;}
 /* Keep direct manipulation in sync with the pointer, without easing the grid. */
-.illuminate-shell:not([data-page="research"]),
 .illuminate-shell:has(> .rail-divider[data-drag]),
+.illuminate-shell:has(> .workspace-ai-dock[data-resizing]),
 .illuminate-shell[data-rail-resize] {transition-property:none;}
 
 .window-toolbar .window-toolbar-controls,.window-chat-project {
@@ -113,8 +113,31 @@
 .illuminate-shell .rail-library .rail-chat time {font-size:11px;}
 .illuminate-shell .rail-library .rail-chat .folder-edit {right:4px;}
 
-/* The two off-centre reflections stay behind the empty composer and disappear
-   when a thread is opened. No continuous animation or background canvas. */
+/* Only a new conversation has the light contours. Keep the document pane flat. */
+.illuminate-shell .conversation-main[data-empty=true] {position:relative;isolation:isolate;}
+.illuminate-shell .conversation-light {display:none;}
+.illuminate-shell .conversation-main[data-empty=true] .conversation-start .illuminate-logo {width:55px;height:55px;}
+.illuminate-shell .conversation-main[data-empty=true] .conversation-start .brand-wordmark {font-size:38px;}
+.illuminate-shell .conversation-main[data-empty=true] .conversation-start {margin-bottom:20px;}
+.illuminate-shell .conversation-main[data-empty=true] .conversation-composer {padding-inline:max(24px,calc((100% - 750px)/2));}
+.illuminate-shell .conversation-main[data-empty=true] .conversation-composer textarea {padding:20px 22px 9px;font-size:16px;min-height:76px;}
+.illuminate-shell .conversation-main[data-empty=true] .conversation-composer .research-composer-toolbar {padding:7px 14px 13px;gap:5px;}
+.illuminate-shell .composer-workspace .desk-link {font-size:12px;padding:6px 8px;white-space:nowrap;}
+.illuminate-shell .local-permission + .desk-link {margin-inline-start:auto;}
+.illuminate-shell .conversation-main[data-empty=true] .conversation-shortcuts {margin-top:22px;gap:9px;}
+.illuminate-shell .conversation-shortcuts button {min-height:37px;white-space:nowrap;font-size:13px;gap:8px;padding-inline:14px;font-weight:510;}
+.illuminate-shell .conversation-shortcuts .home-library svg {color:var(--system-blue-strong);}
+.illuminate-shell .conversation-shortcuts .home-library {background:var(--system-blue-soft);color:var(--system-blue-strong);}
+.illuminate-shell .conversation-shortcuts button:hover:enabled {color:var(--system-blue-strong);background:var(--surface);box-shadow:var(--glass-shadow),0 6px 11px -5px #1366c423;}
+.illuminate-shell .conversation-shortcuts button:focus-visible {outline:2px solid var(--system-blue);outline-offset:3px;}
+@media(max-height:670px){
+  .illuminate-shell .conversation-main[data-empty=true] .conversation-start {margin-bottom:8px;}
+  .illuminate-shell .conversation-main[data-empty=true] .conversation-shortcuts {margin-top:10px;}
+}
+@media(max-width:1050px){
+  .illuminate-shell .conversation-main[data-empty=true] .conversation-shortcuts {gap:7px;}
+  .illuminate-shell .conversation-shortcuts button {padding-inline:10px;gap:6px;font-size:12px;}
+}
 @media (prefers-reduced-transparency:no-preference) and (forced-colors:none){
   .app-root {
     background:
@@ -125,11 +148,18 @@
   }
   .illuminate-shell .conversation-main[data-empty=true] {
     background:
-      radial-gradient(ellipse 72% 82% at 94% 116%,transparent 38%,light-dark(#c0e8ff3d,#1b80ac12) 64%,light-dark(#fcffffdb,#395b8e1a) 64.25%,transparent 64.6%),
-      radial-gradient(ellipse 82% 95% at -14% -18%,transparent 40%,light-dark(#d6e8ff5a,#17478d28) 69%,light-dark(#ffffffd4,#507ab91c) 69.25%,transparent 69.55%),
-      radial-gradient(ellipse 55% 40% at 60% 45%,light-dark(#daf3ffa3,#12508857),transparent),
-      radial-gradient(ellipse 56% 36% at 33% 56%,light-dark(#e7eeffba,#28497c56),transparent);
+      radial-gradient(ellipse 64% 67% at 12% -9%,light-dark(#dbefff9c,#163b735b),transparent),
+      radial-gradient(ellipse 64% 54% at 91% 103%,light-dark(#d6f2ffb3,#0638536e),transparent),
+      radial-gradient(ellipse 56% 34% at 58% 44%,light-dark(#dff7ffad,#13467d4a),transparent),
+      radial-gradient(ellipse 45% 46% at 31% 57%,light-dark(#e8edffaa,#303f7661),transparent);
   }
+  .illuminate-shell .conversation-main[data-empty=true] .conversation-light {
+    position:absolute;inset:0;width:100%;height:100%;display:block;z-index:-1;opacity:.52;pointer-events:none;
+    color:var(--system-blue);
+  }
+  [data-theme=dark] .illuminate-shell .conversation-main[data-empty=true] .conversation-light {opacity:.32;}
+  .illuminate-shell .conversation-light .conversation-light-high {opacity:.78;}
+  .illuminate-shell .conversation-main[data-empty=true][data-composing=true] .conversation-light {opacity:.2;}
   .illuminate-shell .conversation-main[data-empty=true] .conversation-composer form.glass-surface {
     background:linear-gradient(154deg,var(--glass-edge),transparent 77%),var(--glass-fill);
   }
@@ -160,6 +190,11 @@
   .illuminate-shell .conversation-shortcuts button:nth-child(2) {animation-delay:35ms;}
   .illuminate-shell .conversation-shortcuts button:nth-child(3) {animation-delay:70ms;}
   .illuminate-shell .conversation-shortcuts button:nth-child(4) {animation-delay:105ms;}
+  .illuminate-shell .conversation-shortcuts button:nth-child(5) {animation-delay:140ms;}
+  .illuminate-shell .conversation-light {transition:opacity .42s var(--ease-pop);}
+  .conversation-light-high {animation:light-arrive .75s var(--glass-ease) backwards;}
+  .conversation-light-low {animation:light-arrive .92s var(--glass-ease) backwards;}
+  @keyframes light-arrive {from{opacity:0;transform:translateY(9px);}}
   @keyframes quick-entry {from{opacity:0;transform:translateY(6px) scale(.985);}}
 }
 @media (forced-colors:active){

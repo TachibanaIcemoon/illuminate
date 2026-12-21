@@ -53,6 +53,7 @@ export class AtomicModelingService {
     }
     const script = [
       "import importlib.util,importlib.metadata,json,sys",
+      String.raw`sys.path[:] = ["\\\\?\\" + p if sys.platform == "win32" and len(sys.executable) > 110 and p[1:3] == ":\\" else p for p in sys.path]`,
       "names=['numpy','scipy','ase','rdkit','spglib','pymatgen']",
       "modules={name:importlib.util.find_spec(name) is not None for name in names}",
       "versions={name:importlib.metadata.version(name) for name in names if modules[name]}",
@@ -118,7 +119,7 @@ export class AtomicModelingService {
   ): Promise<Record<string, unknown>> {
     if (this.disposed) return Promise.reject(new Error("建模服务已关闭。"));
     return new Promise((resolve, reject) => {
-      const child = spawn(this.python, args, {
+      const child = spawn(this.python, ["-B", ...args], {
         cwd: this.workerDirectory,
         windowsHide: true,
         env: {

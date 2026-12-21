@@ -1,0 +1,38 @@
+.report-preview {
+  -webkit-app-region:no-drag;
+  color:var(--ink);background:var(--surface);
+  width:min(900px,94vw);height:min(810px,91vh);max-height:92vh;
+  padding:0;margin:auto;
+  border:1px solid var(--line);
+  border-radius:20px;box-shadow:var(--shadow-high);
+  overflow:hidden;
+}
+.report-preview[open]{display:flex;flex-direction:column;}
+.report-preview::backdrop {background:rgb(7 24 54 / 28%);backdrop-filter:blur(5px);}
+.report-preview>header,.report-options,.report-preview>footer>div,.report-preview label {
+  display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:13px;
+}
+.report-preview>header {padding:16px 22px 5px;justify-content:space-between;}
+.report-preview>header h2 {font-size:17px;margin:0;}
+.report-options {padding:10px 24px 14px;gap:10px 18px;color:var(--graphite);}
+.report-options button {margin-left:auto;}
+.report-preview input[type=checkbox] {accent-color:var(--system-blue);margin:0;}
+.report-paper {
+  flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
+  border-block:1px solid var(--line);background:var(--paper);padding:20px clamp(18px,4vw,38px);overflow-wrap:anywhere;
+  font-size:14px;line-height:1.75;
+}
+.report-paper pre {white-space:pre-wrap;font-size:13px;}
+.report-paper :is(h2,h3,h4) {line-height:1.6;margin:21px 0 10px;}
+.report-paper h2:first-child {margin-top:0;}
+.report-paper .markdown-text table {font-size:13px;}
+.report-preview>footer {display:grid;gap:10px;padding:15px 24px;}
+.report-preview>footer small {color:var(--muted);font-size:12px;}
+.report-preview>footer label {margin-right:auto;}
+.report-preview [role=alert] {color:var(--warning);font-size:13px;margin:0;}
+.round-comparison {border:1px solid var(--line);border-radius:13px;background:var(--surface);font-size:13px;}
+.round-comparison summary {color:var(--system-blue-strong);font-weight:650;cursor:pointer;padding:11px 14px;}
+.round-comparison .study-table {border-radius:0;max-height:280px;overflow:auto;}
+.round-comparison small {display:block;font-size:12px;color:var(--graphite);font-weight:400;}
+.round-comparison>small {padding:9px 13px;line-height:1.55;}
+.round-comparison td[data-comparable=true] {font-weight:650;color:var(--system-blue-strong);}

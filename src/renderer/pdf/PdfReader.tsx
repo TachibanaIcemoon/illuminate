@@ -1,18 +1,22 @@
+import { ReadingCompanion,type CompanionHandle } from "../reading/ReadingCompanion";
+import {showReadingRoom} from "../reading/roomRoute";
+import {readError} from "../reading/readingModel";
+import { ReadingContext } from "../reading/ReadingContext";
+import type { SelectionAction } from "../reading/translation";
+import {consumePage,pageEvent,requestedPage} from "../desk/evidence";
+import {passage, type Passage} from "../reading/passages";
 import { shortcutMatches } from "../app/shortcuts";
 import {
-  AnnotationType,
   GlobalWorkerOptions,
-  RenderingCancelledException,
-  TextLayer,
   getDocument,
   type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
   type PDFPageProxy,
-  type RenderTask,
 } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -23,24 +27,22 @@ import {
 import type { PDFHighlight } from "../../shared/ipc";
 import type { Paper } from "../../shared/models";
 import {
-  calculateFitWidthScale,
   clampPageNumber,
-  convertClientRectsToPdfRects,
-  convertPdfQuadPointsToViewportRects,
-  findPdfTextItemMatches,
   findPdfTextMatches,
   normalizeBookmarkPageIndexes,
   normalizeRotation,
   stepPdfZoom,
   stepSearchMatchIndex,
 } from "./pdfReaderUtils";
+import { Icon } from "../components/Icon";
+import { PdfPage, type PendingHighlightSelection } from "./PdfPage";
+import { startView, usePdfScroll } from "./usePdfScroll";
 import "./PdfReader.css";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 type LoadStatus = "loading" | "ready" | "error";
 type IndexStatus = "idle" | "indexing" | "ready" | "error";
-type PageRenderStatus = "idle" | "rendering" | "ready" | "error";
 type OutlineStatus = "idle" | "loading" | "ready" | "error";
 
 type RawOutlineItem = Awaited<ReturnType<PDFDocumentProxy["getOutline"]>>[number];
@@ -52,39 +54,8 @@ interface PdfOutlineEntry {
   depth: number;
 }
 
-interface TextLayerSnapshot {
-  pageNumber: number;
-  textDivs: readonly HTMLElement[];
-  textItems: readonly string[];
-}
-
-type PdfPageViewport = ReturnType<PDFPageProxy["getViewport"]>;
 type HighlightColor = NonNullable<PDFHighlight["color"]>;
 type AnnotationAction = "add" | "remove" | "export" | "open";
-
-interface PageViewportSnapshot {
-  pageNumber: number;
-  viewport: PdfPageViewport;
-}
-
-interface PendingHighlightSelection {
-  pageIndex: number;
-  rects: PDFHighlight["rects"];
-  text: string;
-  left: number;
-  top: number;
-}
-
-interface PdfJsHighlightAnnotation {
-  annotationType?: number;
-  color?: ArrayLike<number>;
-  contentsObj?: { str?: string };
-  hasAppearance?: boolean;
-  opacity?: number;
-  quadPoints?: ArrayLike<number>;
-  rect?: ArrayLike<number>;
-  titleObj?: { str?: string };
-}
 
 export interface PdfReaderProps {
   paper: Paper;
@@ -200,72 +171,15 @@ const loadOutlineEntries = async (
   return entries;
 };
 
-const isArrayLikeNumberCollection = (value: unknown): value is ArrayLike<number> =>
-  typeof value === "object" &&
-  value !== null &&
-  "length" in value &&
-  typeof (value as { length?: unknown }).length === "number";
-
-const appendPersistedHighlights = (
-  annotations: readonly unknown[],
-  viewport: PdfPageViewport,
-  container: HTMLElement,
-) => {
-  for (const rawAnnotation of annotations) {
-    const annotation = rawAnnotation as PdfJsHighlightAnnotation;
-    if (
-      annotation.annotationType !== AnnotationType.HIGHLIGHT ||
-      // PDF.js already paints annotations that provide their own appearance.
-      annotation.hasAppearance
-    ) {
-      continue;
-    }
-
-    let quadPoints = annotation.quadPoints;
-    if (
-      (!quadPoints || quadPoints.length < 8) &&
-      isArrayLikeNumberCollection(annotation.rect) &&
-      annotation.rect.length >= 4
-    ) {
-      const [left, bottom, right, top] = Array.from(annotation.rect, Number);
-      quadPoints = [left, top, right, top, left, bottom, right, bottom];
-    }
-    if (!quadPoints || quadPoints.length < 8) {
-      continue;
-    }
-
-    const color = isArrayLikeNumberCollection(annotation.color)
-      ? Array.from(annotation.color, Number).slice(0, 3)
-      : [255, 212, 51];
-    const [red = 255, green = 212, blue = 51] = color.map((channel) =>
-      Math.min(255, Math.max(0, Math.round(channel))),
-    );
-    const opacity = Math.min(0.65, Math.max(0.12, annotation.opacity ?? 0.35));
-    const isIlluminateHighlight = isApplicationBrand(annotation.titleObj?.str);
-
-    for (const rectangle of convertPdfQuadPointsToViewportRects(quadPoints, viewport)) {
-      const highlight = document.createElement("span");
-      highlight.className = `pdf-reader__annotation-highlight${
-        isIlluminateHighlight ? " is-illuminate" : ""
-      }`;
-      highlight.style.left = `${rectangle.left}px`;
-      highlight.style.top = `${rectangle.top}px`;
-      highlight.style.width = `${rectangle.width}px`;
-      highlight.style.height = `${rectangle.height}px`;
-      highlight.style.backgroundColor = `rgb(${red} ${green} ${blue} / ${opacity})`;
-      const description = annotation.contentsObj?.str?.trim();
-      if (description) {
-        highlight.title = description;
-      }
-      container.append(highlight);
-    }
-  }
-};
-
 const annotationErrorMessage = (error: unknown, fallback: string): string =>
   error instanceof Error && error.message.trim() ? error.message : fallback;
 
-export function PdfReader({
+export function PdfReader(props: PdfReaderProps) {
+  // Switching between the article and SI must not report the old page for the new document.
+  return <DocumentReader key={props.paper.id} {...props} />;
+}
+
+function DocumentReader({
   paper,
   attachment,
   className,
@@ -273,26 +187,27 @@ export function PdfReader({
   onToggleBookmark,
   onPageChange,
 }: PdfReaderProps) {
-  const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>("loading");
   const [loadError, setLoadError] = useState("");
-  const [pageNumber, setPageNumber] = useState(1);
+  const companionRef=useRef<CompanionHandle>(null);
+  const {identity,navigation,clipProject}=useContext(ReadingContext);
+  const [clipping,setClipping]=useState(false);
+  const [clipped,setClipped]=useState<{projectID:string;id:string;added:boolean}>();
+  const [companionVisible,setCompanionVisible]=useState(false);
+  const [readingWidth,setReadingWidth]=useState(true);
   const [pageInput, setPageInput] = useState("1");
   const [rotation, setRotation] = useState(0);
-  const [manualZoom, setManualZoom] = useState(1);
-  const [renderedScale, setRenderedScale] = useState(1);
-  const [fitWidth, setFitWidth] = useState(true);
-  const [containerWidth, setContainerWidth] = useState(0);
-  const fitContainerWidth = fitWidth ? containerWidth : null;
-  const [pageRenderStatus, setPageRenderStatus] =
-    useState<PageRenderStatus>("idle");
-  const [pageRenderError, setPageRenderError] = useState("");
+  const { workspaceRef, pdfDocument, pageNumber, setBook, measure, layout, sheets,
+    zoom, setZoom, renderedScale, changePage, revealMatch } = usePdfScroll(rotation,readingWidth);
+  const fitWidth = zoom === null && !readingWidth;
   const [pageTexts, setPageTexts] = useState<string[]>([]);
   const [indexStatus, setIndexStatus] = useState<IndexStatus>("idle");
   const [indexedPages, setIndexedPages] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const fileMenuRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [currentMatchIndex, setCurrentMatchIndex] = useState(-1);
-  const [textLayerRevision, setTextLayerRevision] = useState(0);
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [outlineEntries, setOutlineEntries] = useState<PdfOutlineEntry[]>([]);
   const [outlineStatus, setOutlineStatus] = useState<OutlineStatus>("idle");
@@ -302,21 +217,15 @@ export function PdfReader({
   const [annotationAction, setAnnotationAction] =
     useState<AnnotationAction | null>(null);
   const [annotationNotice, setAnnotationNotice] = useState("");
+  const [source,setSource]=useState<Passage>();
+  const trail=!attachment&&navigation&&navigation.current.ref.id===paper.id&&
+    (!source||source.pageNumber===navigation.current.page&&source.quote===navigation.current.quote)?navigation:undefined;
+  const [located,setLocated]=useState<{target:Passage;count:number}>();
+  const onLocated=useCallback((target:Passage,count:number)=>setLocated({target,count}),[]);
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const workspaceRef = useRef<HTMLDivElement | null>(null);
-  const pageSurfaceRef = useRef<HTMLDivElement | null>(null);
-  const annotationHighlightsRef = useRef<HTMLDivElement | null>(null);
-  const textLayerContainerRef = useRef<HTMLDivElement | null>(null);
-  const searchHighlightsRef = useRef<HTMLDivElement | null>(null);
   const selectionToolbarRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const renderTaskRef = useRef<RenderTask | null>(null);
-  const textLayerRef = useRef<TextLayer | null>(null);
-  const textLayerSnapshotRef = useRef<TextLayerSnapshot | null>(null);
-  const pageViewportSnapshotRef = useRef<PageViewportSnapshot | null>(null);
   const pendingReloadRef = useRef<{ paperID: string; pageNumber: number } | null>(null);
-  const selectionFrameRef = useRef(0);
   const lastReportedPageRef = useRef<string | null>(null);
 
   const pageCount = pdfDocument?.numPages ?? Math.max(0, paper.pageCount);
@@ -333,16 +242,35 @@ export function PdfReader({
     [bookmarks, pageCount, paper.bookmarks],
   );
   const currentPageBookmarked = normalizedBookmarks.includes(pageNumber - 1);
+  const locate=useCallback((page:number,quote?:string)=>{
+    if (!pdfDocument || page<1 || page>pdfDocument.numPages) {
+      setSource(undefined);
+      setAnnotationNotice("这条引用的页码已失效，请核对原 PDF。");
+      return;
+    }
+    const target=quote?.trim() ? passage(page,quote) : undefined;
+    setSource(target);
+    setSearchQuery("");
+    setSearchOpen(false);
+    setNavigationOpen(false);
+    setPendingHighlight(null);
+    setAnnotationNotice("");
+    changePage(page,target);
+  },[pdfDocument,changePage]);
 
-  const changePage = useCallback(
-    (requestedPage: number) => {
-      if (!pdfDocument) {
-        return;
+  useEffect(() => {
+    if (!pdfDocument) return;
+    const navigate=()=>{
+      const target=consumePage(paper.id);
+      if(target){
+        locate(target.page,target.quote);
+        if(target.bilingual)companionRef.current?.show("bilingual",target.bilingual);
       }
-      setPageNumber(clampPageNumber(requestedPage, pdfDocument.numPages));
-    },
-    [pdfDocument],
-  );
+    };
+    navigate();
+    window.addEventListener(pageEvent,navigate);
+    return ()=>window.removeEventListener(pageEvent,navigate);
+  },[locate,pdfDocument,paper.id]);
 
   useEffect(() => {
     let disposed = false;
@@ -354,31 +282,24 @@ export function PdfReader({
         : null;
     pendingReloadRef.current = null;
 
-    renderTaskRef.current?.cancel();
-    textLayerRef.current?.cancel();
-    textLayerRef.current = null;
-    textLayerSnapshotRef.current = null;
-    pageViewportSnapshotRef.current = null;
     setPendingHighlight(null);
-    setPdfDocument(null);
+    setBook(null);
+    setSource(undefined);
+    setLocated(undefined);
     setLoadStatus("loading");
     setLoadError("");
-    setPageRenderStatus("idle");
-    setPageRenderError("");
     setPageTexts([]);
     setIndexStatus("idle");
     setIndexedPages(0);
     setSearchQuery("");
     setCurrentMatchIndex(-1);
-    setTextLayerRevision((value) => value + 1);
     setOutlineEntries([]);
     setOutlineStatus("idle");
     if (!reloadRequest) {
       setNavigationOpen(false);
       setRotation(0);
-      setFitWidth(true);
-      setManualZoom(1);
-      setRenderedScale(1);
+      setReadingWidth(true);
+      setZoom(null);
       setAnnotationNotice("");
     }
 
@@ -402,13 +323,14 @@ export function PdfReader({
 
         activeDocument = loadedDocument;
         const restoredPage = clampPageNumber(
-          reloadRequest?.pageNumber ?? paper.lastPage + 1,
+          requestedPage(paper.id) ?? reloadRequest?.pageNumber ?? paper.lastPage + 1,
           loadedDocument.numPages,
         );
         lastReportedPageRef.current = `${paper.id}:${restoredPage}`;
-        setPageNumber(restoredPage);
         setPageInput(String(restoredPage));
-        setPdfDocument(loadedDocument);
+        const page = await loadedDocument.getPage(restoredPage).catch(() => null);
+        if (disposed) return;
+        setBook(startView(loadedDocument, restoredPage, page));
         setLoadStatus("ready");
 
         setOutlineStatus("loading");
@@ -427,6 +349,7 @@ export function PdfReader({
 
         setIndexStatus("indexing");
         const extractedText: string[] = [];
+        const measured: PDFPageProxy[] = [];
         for (let index = 1; index <= loadedDocument.numPages; index += 1) {
           if (disposed) {
             return;
@@ -437,8 +360,10 @@ export function PdfReader({
             return;
           }
           extractedText.push(pageTextFromItems(textContent.items));
+          measured.push(page);
           page.cleanup();
           if (index % 10 === 0 || index === loadedDocument.numPages) {
+            measure(loadedDocument, measured.splice(0));
             setIndexedPages(index);
           }
         }
@@ -466,17 +391,11 @@ export function PdfReader({
 
     return () => {
       disposed = true;
-      renderTaskRef.current?.cancel();
-      renderTaskRef.current = null;
-      textLayerRef.current?.cancel();
-      textLayerRef.current = null;
-      textLayerSnapshotRef.current = null;
-      pageViewportSnapshotRef.current = null;
       if (loadingTask) {
         void loadingTask.destroy();
       }
     };
-  }, [documentRevision, paper.id, attachment]);
+  }, [documentRevision, paper.id, attachment, setBook, measure, setZoom]);
 
   useEffect(() => {
     setPageInput(String(pageNumber));
@@ -487,16 +406,29 @@ export function PdfReader({
       if (document.querySelector("dialog[open]") || event.defaultPrevented) return;
       if (shortcutMatches("find",event,true)) {
         event.preventDefault();
-        searchInputRef.current?.focus();
-      } else if (event.key === "Escape") {
+        setFileMenuOpen(false);
         setNavigationOpen(false);
+        setSearchOpen(true);
+        searchInputRef.current?.select();
+      } else if (event.key === "Escape") {
+        if (pendingHighlight) { setPendingHighlight(null); return; }
+        if (companionVisible && !navigationOpen && !fileMenuOpen && !searchOpen) {
+          setCompanionVisible(false);
+          return;
+        }
+        setNavigationOpen(false);
+        setFileMenuOpen(false);
+        setSearchOpen(false);
+        setSearchQuery("");
+        setSource(undefined);
+        navigation?.close();
         setPendingHighlight(null);
       }
     };
 
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
-  }, []);
+  }, [navigation,companionVisible,navigationOpen,fileMenuOpen,searchOpen,pendingHighlight]);
 
   useEffect(() => {
     if (!pdfDocument) {
@@ -513,329 +445,12 @@ export function PdfReader({
   }, [onPageChange, pageNumber, paper.id, pdfDocument]);
 
   useEffect(() => {
-    const workspace = workspaceRef.current;
-    if (!workspace) {
-      return;
-    }
-
-    let lastWidth = 0;
-    let resizeFrame = 0;
-    let resizeTimer: number | undefined;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = Math.floor(entry.contentRect.width);
-      if (width <= 0 || width === lastWidth) return;
-
-      cancelAnimationFrame(resizeFrame);
-      window.clearTimeout(resizeTimer);
-      if (lastWidth === 0) {
-        setContainerWidth(width);
-      } else {
-        // Start the quiet period on the next frame. A busy renderer can drop
-        // frames during a panel transition without the panel actually stopping.
-        resizeFrame = requestAnimationFrame(() => {
-          resizeTimer = window.setTimeout(() => setContainerWidth(width), 90);
-        });
-      }
-      lastWidth = width;
-    });
-    observer.observe(workspace);
-
-    return () => {
-      cancelAnimationFrame(resizeFrame);
-      window.clearTimeout(resizeTimer);
-      observer.disconnect();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (
-      !pdfDocument ||
-      !canvasRef.current ||
-      !pageSurfaceRef.current ||
-      !annotationHighlightsRef.current ||
-      !textLayerContainerRef.current ||
-      !searchHighlightsRef.current ||
-      fitContainerWidth === 0
-    ) {
-      return;
-    }
-
-    let disposed = false;
-    let localRenderTask: RenderTask | null = null;
-    let localTextLayer: TextLayer | null = null;
-    renderTaskRef.current?.cancel();
-    renderTaskRef.current = null;
-    textLayerRef.current?.cancel();
-    textLayerRef.current = null;
-    textLayerSnapshotRef.current = null;
-    pageViewportSnapshotRef.current = null;
-    setPendingHighlight(null);
-    annotationHighlightsRef.current.replaceChildren();
-    textLayerContainerRef.current.replaceChildren();
-    searchHighlightsRef.current.replaceChildren();
-    setPageRenderStatus("rendering");
-    setPageRenderError("");
-
-    const renderPage = async () => {
-      try {
-        const page = await pdfDocument.getPage(pageNumber);
-        if (disposed) {
-          return;
-        }
-
-        const normalizedRotation = normalizeRotation(rotation);
-        const baseViewport = page.getViewport({
-          scale: 1,
-          rotation: normalizedRotation,
-        });
-        const scale = fitContainerWidth === null
-          ? manualZoom
-          : calculateFitWidthScale(fitContainerWidth, baseViewport.width);
-        const viewport = page.getViewport({
-          scale,
-          rotation: normalizedRotation,
-        });
-        const canvas = canvasRef.current;
-        const pageSurface = pageSurfaceRef.current;
-        const annotationHighlights = annotationHighlightsRef.current;
-        const textLayerContainer = textLayerContainerRef.current;
-        if (!canvas || !pageSurface || !annotationHighlights || !textLayerContainer) {
-          return;
-        }
-
-        pageSurface.style.width = `${Math.floor(viewport.width)}px`;
-        pageSurface.style.height = `${Math.floor(viewport.height)}px`;
-        pageSurface.style.setProperty("--total-scale-factor", String(scale));
-        pageSurface.style.setProperty("--scale-round-x", "1px");
-        pageSurface.style.setProperty("--scale-round-y", "1px");
-
-        const context = canvas.getContext("2d", { alpha: false });
-        if (!context) {
-          throw new Error("Canvas 2D context is unavailable");
-        }
-
-        // Retain crisp text on high-DPI displays without allowing an extreme
-        // OS scale factor to allocate an unbounded canvas for a large page.
-        const outputScale = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
-        canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
-        canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
-
-        localRenderTask = page.render({
-          canvas: null,
-          canvasContext: context,
-          viewport,
-          transform:
-            outputScale === 1
-              ? undefined
-              : [outputScale, 0, 0, outputScale, 0, 0],
-          background: "rgb(255, 255, 255)",
-        });
-        renderTaskRef.current = localRenderTask;
-        localTextLayer = new TextLayer({
-          textContentSource: page.streamTextContent({
-            includeMarkedContent: true,
-          }),
-          container: textLayerContainer,
-          viewport,
-        });
-        textLayerRef.current = localTextLayer;
-        setRenderedScale(scale);
-        const [canvasResult, textResult, annotationsResult] = await Promise.allSettled([
-          localRenderTask.promise,
-          localTextLayer.render(),
-          page.getAnnotations({ intent: "display" }),
-        ]);
-
-        if (disposed) {
-          return;
-        }
-        if (canvasResult.status === "rejected") {
-          throw canvasResult.reason;
-        }
-        if (annotationsResult.status === "fulfilled") {
-          appendPersistedHighlights(
-            annotationsResult.value,
-            viewport,
-            annotationHighlights,
-          );
-        }
-        if (textResult.status === "fulfilled") {
-          textLayerSnapshotRef.current = {
-            pageNumber,
-            textDivs: [...localTextLayer.textDivs],
-            textItems: [...localTextLayer.textContentItemsStr],
-          };
-          pageViewportSnapshotRef.current = { pageNumber, viewport };
-          setTextLayerRevision((value) => value + 1);
-        } else {
-          textLayerContainer.replaceChildren();
-          textLayerSnapshotRef.current = null;
-          pageViewportSnapshotRef.current = null;
-        }
-
-        setPageRenderStatus("ready");
-      } catch (error) {
-        if (
-          disposed ||
-          error instanceof RenderingCancelledException ||
-          (error instanceof Error &&
-            (error.name === "RenderingCancelledException" || error.name === "AbortException"))
-        ) {
-          return;
-        }
-        setPageRenderError("这一页无法显示。请切换页面后重试。");
-        setPageRenderStatus("error");
-      } finally {
-        if (renderTaskRef.current === localRenderTask) {
-          renderTaskRef.current = null;
-        }
-        if (textLayerRef.current === localTextLayer) {
-          textLayerRef.current = null;
-        }
-      }
-    };
-
-    void renderPage();
-
-    return () => {
-      disposed = true;
-      localRenderTask?.cancel();
-      localTextLayer?.cancel();
-      pageViewportSnapshotRef.current = null;
-      if (renderTaskRef.current === localRenderTask) {
-        renderTaskRef.current = null;
-      }
-      if (textLayerRef.current === localTextLayer) {
-        textLayerRef.current = null;
-      }
-    };
-  }, [fitContainerWidth, manualZoom, pageNumber, pdfDocument, rotation]);
-
-  const captureTextSelection = useCallback(() => {
-    const selection = window.getSelection();
-    const textLayer = textLayerContainerRef.current;
-    const pageSurface = pageSurfaceRef.current;
-    const viewportSnapshot = pageViewportSnapshotRef.current;
-    if (
-      !selection ||
-      selection.isCollapsed ||
-      selection.rangeCount === 0 ||
-      !selection.anchorNode ||
-      !selection.focusNode ||
-      !textLayer ||
-      !pageSurface ||
-      !viewportSnapshot ||
-      viewportSnapshot.pageNumber !== pageNumber ||
-      !textLayer.contains(selection.anchorNode) ||
-      !textLayer.contains(selection.focusNode)
-    ) {
-      return;
-    }
-
-    const range = selection.getRangeAt(0);
-    const clientRects = Array.from(range.getClientRects()).map((rectangle) => ({
-      left: rectangle.left,
-      top: rectangle.top,
-      right: rectangle.right,
-      bottom: rectangle.bottom,
-    }));
-    const surfaceRect = pageSurface.getBoundingClientRect();
-    const pdfRects = convertClientRectsToPdfRects(
-      clientRects,
-      {
-        left: surfaceRect.left,
-        top: surfaceRect.top,
-        right: surfaceRect.right,
-        bottom: surfaceRect.bottom,
-      },
-      viewportSnapshot.viewport,
-    );
-    const selectedText = selection.toString().trim().slice(0, 20_000);
-    if (pdfRects.length === 0 || !selectedText) {
-      return;
-    }
-
-    const visibleRects = clientRects.filter(
-      (rectangle) =>
-        rectangle.right > surfaceRect.left &&
-        rectangle.left < surfaceRect.right &&
-        rectangle.bottom > surfaceRect.top &&
-        rectangle.top < surfaceRect.bottom,
-    );
-    if (visibleRects.length === 0) {
-      return;
-    }
-    const selectionLeft = Math.min(...visibleRects.map((rectangle) => rectangle.left));
-    const selectionRight = Math.max(...visibleRects.map((rectangle) => rectangle.right));
-    const selectionTop = Math.min(...visibleRects.map((rectangle) => rectangle.top));
-    const selectionBottom = Math.max(...visibleRects.map((rectangle) => rectangle.bottom));
-    const surfaceWidth = surfaceRect.right - surfaceRect.left;
-    const surfaceHeight = surfaceRect.bottom - surfaceRect.top;
-    const preferredLeft = (selectionLeft + selectionRight) / 2 - surfaceRect.left;
-    const left = Math.min(
-      Math.max(74, preferredLeft),
-      Math.max(74, surfaceWidth - 74),
-    );
-    const relativeTop = selectionTop - surfaceRect.top;
-    const relativeBottom = selectionBottom - surfaceRect.top;
-    const top =
-      relativeTop >= 44
-        ? relativeTop - 40
-        : Math.min(Math.max(4, surfaceHeight - 36), relativeBottom + 7);
-
-    setPendingHighlight({
-      pageIndex: pageNumber - 1,
-      rects: pdfRects,
-      text: selectedText,
-      left,
-      top,
-    });
-  }, [pageNumber]);
-
-  useEffect(() => {
-    const textLayer = textLayerContainerRef.current;
-    if (!textLayer) {
-      return;
-    }
-
-    const scheduleCapture = () => {
-      cancelAnimationFrame(selectionFrameRef.current);
-      selectionFrameRef.current = requestAnimationFrame(captureTextSelection);
-    };
-    const captureChangedSelection = () => {
-      const selection = window.getSelection();
-      if (
-        selection &&
-        !selection.isCollapsed &&
-        selection.anchorNode &&
-        selection.focusNode &&
-        textLayer.contains(selection.anchorNode) &&
-        textLayer.contains(selection.focusNode)
-      ) {
-        scheduleCapture();
-      }
-    };
-
-    textLayer.addEventListener("pointerup", scheduleCapture);
-    textLayer.addEventListener("keyup", scheduleCapture);
-    document.addEventListener("selectionchange", captureChangedSelection);
-    return () => {
-      cancelAnimationFrame(selectionFrameRef.current);
-      textLayer.removeEventListener("pointerup", scheduleCapture);
-      textLayer.removeEventListener("keyup", scheduleCapture);
-      document.removeEventListener("selectionchange", captureChangedSelection);
-    };
-  }, [captureTextSelection, textLayerRevision]);
-
-  useEffect(() => {
     const dismissSelectionTools = (event: globalThis.PointerEvent) => {
       const target = event.target;
+      if (target instanceof Node && !fileMenuRef.current?.contains(target)) setFileMenuOpen(false);
       if (
         !(target instanceof Node) ||
-        selectionToolbarRef.current?.contains(target) ||
-        textLayerContainerRef.current?.contains(target)
+        selectionToolbarRef.current?.contains(target)
       ) {
         return;
       }
@@ -847,86 +462,13 @@ export function PdfReader({
   }, []);
 
   useEffect(() => {
-    const highlightLayer = searchHighlightsRef.current;
-    const pageSurface = pageSurfaceRef.current;
-    const snapshot = textLayerSnapshotRef.current;
-    if (!highlightLayer) {
-      return;
-    }
-
-    highlightLayer.replaceChildren();
-    if (
-      !pageSurface ||
-      !snapshot ||
-      snapshot.pageNumber !== pageNumber ||
-      !searchQuery.trim()
-    ) {
-      return;
-    }
-
-    const pageMatches = findPdfTextItemMatches(snapshot.textItems, searchQuery);
-    const selectedMatch = searchMatches[currentMatchIndex];
-    const selectedLocalIndex =
-      selectedMatch?.pageNumber === pageNumber
-        ? searchMatches
-            .slice(0, currentMatchIndex)
-            .filter((match) => match.pageNumber === pageNumber).length
-        : -1;
-    const surfaceRect = pageSurface.getBoundingClientRect();
-    let selectedHighlight: HTMLElement | null = null;
-
-    pageMatches.forEach((match, matchIndex) => {
-      match.segments.forEach((segment) => {
-        const textDiv = snapshot.textDivs[segment.itemIndex];
-        const textNode = textDiv?.firstChild;
-        const textLength = textNode?.textContent?.length ?? 0;
-        if (!textNode || textNode.nodeType !== Node.TEXT_NODE || textLength === 0) {
-          return;
-        }
-
-        const range = document.createRange();
-        range.setStart(textNode, Math.min(segment.startOffset, textLength));
-        range.setEnd(textNode, Math.min(segment.endOffset, textLength));
-        for (const rectangle of range.getClientRects()) {
-          if (rectangle.width <= 0 || rectangle.height <= 0) {
-            continue;
-          }
-          const highlight = document.createElement("span");
-          highlight.className = "pdf-reader__search-highlight";
-          if (matchIndex === selectedLocalIndex) {
-            highlight.classList.add("is-current");
-            selectedHighlight ??= highlight;
-          }
-          highlight.style.left = `${rectangle.left - surfaceRect.left}px`;
-          highlight.style.top = `${rectangle.top - surfaceRect.top}px`;
-          highlight.style.width = `${rectangle.width}px`;
-          highlight.style.height = `${rectangle.height}px`;
-          highlightLayer.append(highlight);
-        }
-        range.detach();
-      });
-    });
-
-    if (selectedHighlight) {
-      const animationFrame = requestAnimationFrame(() => {
-        selectedHighlight?.scrollIntoView({
-          block: "center",
-          inline: "center",
-          behavior: "auto",
-        });
-      });
-      return () => cancelAnimationFrame(animationFrame);
-    }
-  }, [currentMatchIndex, pageNumber, searchMatches, searchQuery, textLayerRevision]);
-
-  useEffect(() => {
     if (!searchQuery.trim() || indexStatus !== "ready" || searchMatches.length === 0) {
       setCurrentMatchIndex(-1);
       return;
     }
 
     setCurrentMatchIndex(0);
-    changePage(searchMatches[0].pageNumber);
+    changePage(searchMatches[0].pageNumber, searchMatches[0]);
   }, [changePage, indexStatus, searchMatches, searchQuery]);
 
   const moveSearchMatch = useCallback(
@@ -938,32 +480,51 @@ export function PdfReader({
       );
       setCurrentMatchIndex(nextIndex);
       if (nextIndex >= 0) {
-        changePage(searchMatches[nextIndex].pageNumber);
+        changePage(searchMatches[nextIndex].pageNumber, searchMatches[nextIndex]);
       }
     },
     [changePage, currentMatchIndex, searchMatches],
   );
 
-  const commitPageInput = () => {
-    const parsedPage = Number.parseInt(pageInput, 10);
+  const commitPageInput = (value: string) => {
+    const parsedPage = Number.parseInt(value, 10);
     if (!Number.isFinite(parsedPage)) {
       setPageInput(String(pageNumber));
       return;
     }
-    changePage(parsedPage);
+    const target = clampPageNumber(parsedPage, pageCount);
+    setPageInput(String(target));
+    if (target !== pageNumber) {
+      setSource(undefined);
+      changePage(target);
+    }
   };
+
+  useEffect(() => {
+    setPendingHighlight(null);
+  }, [rotation, zoom, layout?.width]);
+
+  useEffect(() => {
+    if (pendingHighlight && !sheets.some(s => s.pageNumber === pendingHighlight.pageIndex + 1)) {
+      setPendingHighlight(null);
+    }
+  }, [pendingHighlight, sheets]);
 
   const handlePageInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     setPageInput(event.target.value);
   };
 
   const handlePageInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      commitPageInput();
+      // An unfocused Electron window may not emit blur after a programmatic focus.
+      commitPageInput(event.currentTarget.value);
       event.currentTarget.blur();
     }
     if (event.key === "Escape") {
+      event.preventDefault();
+      // Reset the field before blur, which otherwise commits the stale draft.
+      event.currentTarget.value = String(pageNumber);
       setPageInput(String(pageNumber));
       event.currentTarget.blur();
     }
@@ -977,8 +538,7 @@ export function PdfReader({
   };
 
   const applyZoomStep = (direction: -1 | 1) => {
-    setManualZoom(stepPdfZoom(fitWidth ? renderedScale : manualZoom, direction));
-    setFitWidth(false);
+    setZoom(stepPdfZoom(renderedScale, direction));
   };
 
   const jumpFromNavigation = (targetPage: number) => {
@@ -990,6 +550,34 @@ export function PdfReader({
     pendingReloadRef.current = { paperID: paper.id, pageNumber: targetPage };
     setDocumentRevision((value) => value + 1);
   };
+
+  const readSelected=(action:SelectionAction)=>{
+    if(!pendingHighlight||!companionRef.current)return;
+    const {pageIndex,text,region}=pendingHighlight;
+    setPendingHighlight(null);
+    window.getSelection()?.removeAllRanges();
+    companionRef.current.fromSelection(action,{page:pageIndex+1,text,region});
+  };
+
+  const saveClip=async()=>{
+    if(!clipProject||!pendingHighlight||clipping)return;
+    const {text,pageIndex}=pendingHighlight;
+    setClipping(true);
+    setClipped(undefined);
+    try{
+      const {clipPassage}=await import("../reading/clippings");
+      const {clip,added}=await clipPassage(clipProject,paper,pageIndex+1,text);
+      setClipped({projectID:clipProject,id:clip.id,added});
+      setPendingHighlight(null);window.getSelection()?.removeAllRanges();
+    }catch(error){
+      setAnnotationNotice(readError(error,"此摘录暂时无法保存到本地项目。"));
+    }finally{setClipping(false);}
+  };
+  useEffect(()=>{
+    if(!clipped)return;
+    const hide=window.setTimeout(()=>setClipped(undefined),7500);
+    return ()=>window.clearTimeout(hide);
+  },[clipped]);
 
   const addSelectedHighlight = async (color: HighlightColor) => {
     if (!pendingHighlight || annotationAction) {
@@ -1100,12 +688,13 @@ export function PdfReader({
       <div className="pdf-reader__toolbar" aria-label="PDF 工具栏">
         <div className="pdf-reader__tool-group" aria-label="翻页">
           <button
-            className="pdf-reader__button"
+            className="pdf-reader__icon-button page-turn page-turn--up"
+            title="上一页"
             type="button"
             onClick={() => changePage(pageNumber - 1)}
             disabled={!pdfDocument || pageNumber <= 1}
           >
-            上一页
+            <Icon name="chevron" size={16} /><span className="pdf-reader__visually-hidden">上一页</span>
           </button>
           <label className="pdf-reader__page-field">
             <span className="pdf-reader__visually-hidden">当前页码</span>
@@ -1117,23 +706,25 @@ export function PdfReader({
               type="number"
               value={pageInput}
               onChange={handlePageInputChange}
-              onBlur={commitPageInput}
+              onBlur={event => commitPageInput(event.currentTarget.value)}
               onKeyDown={handlePageInputKeyDown}
               disabled={!pdfDocument}
             />
             <span aria-label={`共 ${pageCount || 0} 页`}>/ {pageCount || "—"}</span>
           </label>
           <button
-            className="pdf-reader__button"
+            className="pdf-reader__icon-button page-turn"
+            title="下一页"
             type="button"
             onClick={() => changePage(pageNumber + 1)}
             disabled={!pdfDocument || pageNumber >= pageCount}
           >
-            下一页
+            <Icon name="chevron" size={16} /><span className="pdf-reader__visually-hidden">下一页</span>
           </button>
           <button
             className={`pdf-reader__button${currentPageBookmarked ? " is-active" : ""}`}
             type="button"
+            aria-label={currentPageBookmarked ? "移除当前页书签" : "为当前页添加书签"}
             aria-pressed={currentPageBookmarked}
             title={
               onToggleBookmark
@@ -1145,18 +736,19 @@ export function PdfReader({
             onClick={() => onToggleBookmark?.(pageNumber - 1)}
             disabled={!pdfDocument || !onToggleBookmark}
           >
-            <span aria-hidden="true">{currentPageBookmarked ? "★" : "☆"}</span>{" "}
-            书签
+            <Icon name="star" size={16} filled={currentPageBookmarked} /><span className="pdf-label">书签</span>
           </button>
           <button
             className={`pdf-reader__button${navigationOpen ? " is-active" : ""}`}
             type="button"
+            title="书签和文档目录"
+            aria-label="导航"
             aria-expanded={navigationOpen}
             aria-controls={`pdf-navigation-${paper.id}`}
-            onClick={() => setNavigationOpen((value) => !value)}
+            onClick={() => { setFileMenuOpen(false); setNavigationOpen(value => !value); }}
             disabled={!pdfDocument}
           >
-            导航{normalizedBookmarks.length > 0 ? ` ${normalizedBookmarks.length}` : ""}
+            <Icon name="menu" size={16} /><span className="pdf-label">导航</span>
           </button>
         </div>
 
@@ -1189,66 +781,87 @@ export function PdfReader({
           <button
             className={`pdf-reader__button${fitWidth ? " is-active" : ""}`}
             type="button"
+            title={fitWidth?"恢复阅读宽度":"适合宽度"} aria-label="适合宽度"
             aria-pressed={fitWidth}
-            onClick={() => setFitWidth(true)}
+            onClick={() => {setReadingWidth(fitWidth);setZoom(null);}}
             disabled={!pdfDocument}
           >
-            适合宽度
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" stroke="currentColor"
+              fill="none" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 5v14M22 5v14M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3" />
+            </svg>
+            <span className="pdf-label">适合宽度</span>
           </button>
           <button
             className="pdf-reader__button"
             type="button"
+            title="顺时针旋转 90°" aria-label="旋转"
             onClick={() => setRotation((value) => normalizeRotation(value + 90))}
             disabled={!pdfDocument}
           >
-            旋转
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" stroke="currentColor"
+              fill="none" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 10a8 8 0 1 0-.4 5M20 5v5h-5" />
+            </svg>
           </button>
         </div>
 
         <div className="pdf-reader__separator" aria-hidden="true" />
 
-        {!attachment && <div className="pdf-reader__tool-group" aria-label="PDF 批注与文件">
-          <button
-            className="pdf-reader__button"
-            type="button"
-            title="仅清除由 illuminate 添加的高亮"
-            onClick={() => void removeApplicationHighlights()}
-            disabled={!pdfDocument || annotationAction !== null}
-          >
-            清除高亮
+        <div className="pdf-reader__tool-group pdf-reader__actions">
+          <button type="button" aria-label="双语阅读" title="双语阅读"
+            className={`pdf-reader__button pdf-bilingual-toggle${companionVisible?" is-active":""}`}
+            aria-pressed={companionVisible}
+            onClick={()=>{
+              setNavigationOpen(false);setFileMenuOpen(false);
+              if(companionVisible)setCompanionVisible(false);
+              else companionRef.current?.show("bilingual");
+            }} disabled={!pdfDocument}>
+            <span aria-hidden="true">文<sup>A</sup></span><span className="pdf-label">双语</span>
           </button>
-          <button
-            className="pdf-reader__button"
-            type="button"
-            onClick={() => void exportAnnotatedPdf()}
-            disabled={!pdfDocument || annotationAction !== null}
-          >
-            导出 PDF
+          <button type="button" title="搜索论文" aria-label="搜索论文" aria-expanded={searchOpen}
+            className={`pdf-reader__button${searchOpen ? " is-active" : ""}`}
+            onClick={() => {
+              setNavigationOpen(false);
+              setFileMenuOpen(false);
+              setSearchOpen(!searchOpen);
+              if (searchOpen) setSearchQuery("");
+            }} disabled={!pdfDocument}>
+            <Icon name="search" size={17} />
           </button>
-          <button
-            className="pdf-reader__button"
-            type="button"
-            title="在系统默认 PDF 阅读器中打开，可继续打印"
-            onClick={() => void openInSystemReader()}
-            disabled={!pdfDocument || annotationAction !== null}
-          >
-            外部打开
-          </button>
-        </div>}
-
-        <div className="pdf-reader__separator pdf-reader__separator--search" aria-hidden="true" />
-
-        <div className="pdf-reader__search" role="search">
+          {!attachment && <div className="pdf-reader__files" ref={fileMenuRef}
+            onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setFileMenuOpen(false);
+            }}>
+            <button type="button" className="pdf-reader__button" aria-expanded={fileMenuOpen}
+              aria-label="更多 PDF 操作" title="更多 PDF 操作" disabled={!pdfDocument || !!annotationAction}
+              onClick={() => { setNavigationOpen(false); setFileMenuOpen(!fileMenuOpen); }}>
+              <Icon name="more" size={18} />
+            </button>
+            {fileMenuOpen && <div className="pdf-reader__file-menu" role="group" aria-label="PDF 批注与文件">
+              <button type="button" onClick={() => { setFileMenuOpen(false); void exportAnnotatedPdf(); }}>
+                导出 PDF
+              </button>
+              <button type="button" title="在系统默认 PDF 阅读器中打开，可继续打印"
+                onClick={() => { setFileMenuOpen(false); void openInSystemReader(); }}>外部打开</button>
+              <button type="button" title="仅清除由 illuminate 添加的高亮"
+                onClick={() => { setFileMenuOpen(false); void removeApplicationHighlights(); }}>清除高亮</button>
+            </div>}
+          </div>}
+        </div>
+      </div>
+      {searchOpen && <div className="pdf-reader__search" role="search">
           <label className="pdf-reader__visually-hidden" htmlFor={`pdf-search-${paper.id}`}>
             在论文中搜索
           </label>
           <input
+            autoFocus
             ref={searchInputRef}
             id={`pdf-search-${paper.id}`}
             type="search"
             value={searchQuery}
             placeholder="搜索论文"
-            onChange={(event) => setSearchQuery(event.target.value)}
+            onChange={(event) => { setSource(undefined);setSearchQuery(event.target.value); }}
             onKeyDown={handleSearchKeyDown}
             disabled={!pdfDocument}
           />
@@ -1271,9 +884,44 @@ export function PdfReader({
           >
             下一处
           </button>
-        </div>
-      </div>
+          <button type="button" className="pdf-reader__icon-button" aria-label="关闭搜索"
+            onClick={() => { setSearchOpen(false); setSearchQuery(""); }}>
+            <Icon name="close" size={16} />
+          </button>
+      </div>}
 
+      {(source||trail) && (
+        <div role="status" className="pdf-source-status" data-trail={!!trail}
+          data-status={source&&located?.target===source&&!located.count?"miss":"found"}>
+          {trail&&<>
+            <button type="button" className="pdf-trail-back" onClick={trail.resume}>
+              <Icon name="arrow-right" size={14} style={{transform:"rotate(180deg)"}}/>{trail.label}
+            </button>
+            {trail.count>1&&<div className="pdf-trail-controls">
+              <button type="button" disabled={!trail.cursor} aria-label="上一条原文" title="上一条原文"
+                onClick={()=>trail.jump(-1)}><Icon name="chevron" size={14} style={{transform:"rotate(180deg)"}}/></button>
+              <span>{trail.cursor+1} / {trail.count}</span>
+              <button type="button" disabled={trail.cursor+1>=trail.count} aria-label="下一条原文" title="下一条原文"
+                onClick={()=>trail.jump(1)}><Icon name="chevron" size={14}/></button>
+            </div>}
+          </>}
+          {source?<button type="button" className="pdf-trail-locate" onClick={()=>locate(source.pageNumber,source.quote)} title={source.quote}>
+            <Icon name="book" size={14}/>第 {source.pageNumber} 页
+            {located?.target!==source ? " · 正在定位" : !located.count ? " · 原句未匹配，请核对" :
+              located.count>1 ? " · 匹配 "+located.count+" 处" : " · 已定位原句"}
+          </button>:trail&&<button type="button" disabled={!pdfDocument} className="pdf-trail-locate"
+            onClick={()=>locate(trail.current.page,trail.current.quote)}>定位第 {trail.current.page} 页</button>}
+          <button type="button" aria-label="关闭原句定位" onClick={()=>{setSource(undefined);trail?.close();}}><Icon name="close" size={13}/></button>
+        </div>
+      )}
+
+      {clipped&&clipped.projectID===clipProject&&!annotationNotice&&<div className="pdf-reader__annotation-notice pdf-clip-saved" role="status">
+        <Icon name="bookmark" size={13}/><span>{clipped.added?"已保存到项目摘录":"此原句已摘录"}</span>
+        <button type="button" className="pdf-open-clip" onClick={()=>{
+          showReadingRoom({projectID:clipped.projectID,clips:{id:clipped.id}});setClipped(undefined);
+        }}>查看摘录</button>
+        <button type="button" aria-label="关闭摘录状态" onClick={()=>setClipped(undefined)}><Icon name="close" size={13}/></button>
+      </div>}
       {annotationNotice && (
         <div className="pdf-reader__annotation-notice" role="status" aria-live="polite">
           <span>{annotationNotice}</span>
@@ -1384,7 +1032,9 @@ export function PdfReader({
         </aside>
       )}
 
-      <div ref={workspaceRef} className="pdf-reader__workspace">
+      <div className="pdf-reading-deck" data-companion={companionVisible && !!pdfDocument}>
+      <div ref={workspaceRef} className="pdf-reader__workspace" tabIndex={0}
+        role="region" aria-label="PDF 连续阅读">
         {loadStatus === "loading" && (
           <div className="pdf-reader__state" role="status" aria-live="polite">
             <span className="pdf-reader__spinner" aria-hidden="true" />
@@ -1400,86 +1050,71 @@ export function PdfReader({
           </div>
         )}
 
-        {loadStatus === "ready" && (
-          <div className="pdf-reader__page-stage">
-            <div ref={pageSurfaceRef} className="pdf-reader__page-surface">
-              <canvas
-                ref={canvasRef}
-                className="pdf-reader__canvas"
-                role="img"
-                aria-label={`第 ${pageNumber} 页，共 ${pageCount} 页`}
-              />
-              <div
-                ref={annotationHighlightsRef}
-                className="pdf-reader__annotation-highlights"
-                aria-hidden="true"
-              />
-              <div
-                ref={searchHighlightsRef}
-                className="pdf-reader__search-highlights"
-                aria-hidden="true"
-              />
-              <div
-                ref={textLayerContainerRef}
-                className="pdf-reader__text-layer"
-                aria-label={`第 ${pageNumber} 页可选择文本`}
-              />
-              {!attachment && pendingHighlight?.pageIndex === pageNumber - 1 && (
-                <div
-                  ref={selectionToolbarRef}
-                  className="pdf-reader__selection-toolbar"
-                  role="toolbar"
-                  aria-label="为选中文字添加高亮"
-                  style={{ left: `${pendingHighlight.left}px`, top: `${pendingHighlight.top}px` }}
-                  onPointerDown={(event) => event.preventDefault()}
-                >
-                  <span>高亮</span>
-                  {(["yellow", "green", "pink"] as const).map((color) => (
-                    <button
-                      key={color}
-                      className={`pdf-reader__highlight-color pdf-reader__highlight-color--${color}`}
-                      type="button"
-                      aria-label={
-                        color === "yellow"
-                          ? "添加黄色高亮"
-                          : color === "green"
-                            ? "添加绿色高亮"
-                            : "添加粉色高亮"
-                      }
-                      title={
-                        color === "yellow" ? "黄色" : color === "green" ? "绿色" : "粉色"
-                      }
-                      onClick={() => void addSelectedHighlight(color)}
-                      disabled={annotationAction !== null}
-                    />
-                  ))}
-                  <button
-                    className="pdf-reader__selection-close"
-                    type="button"
-                    aria-label="关闭高亮工具"
-                    onClick={() => setPendingHighlight(null)}
-                    disabled={annotationAction !== null}
+        {loadStatus === "ready" && pdfDocument && layout && (
+          <div className="pdf-reader__page-stage" style={{ width: layout.width, height: layout.height }}>
+            {sheets.map(sheet => (
+              <PdfPage key={sheet.pageNumber} pdfDocument={pdfDocument} sheet={sheet}
+                measure={measure} rotation={rotation} revealMatch={revealMatch} passage={source} onLocated={onLocated}
+                currentMatchIndex={currentMatchIndex} searchMatches={searchMatches} searchQuery={searchQuery}
+                onSelect={setPendingHighlight}>
+                {pendingHighlight?.pageIndex === sheet.pageNumber - 1 && (
+                  <div
+                    ref={selectionToolbarRef}
+                    className="pdf-reader__selection-toolbar"
+                    role="toolbar"
+                    aria-label="选段操作"
+                    style={{ left: `${pendingHighlight.left}px`, top: `${pendingHighlight.top}px` }}
+                    onPointerDown={(event) => event.preventDefault()}
                   >
-                    ×
-                  </button>
-                </div>
-              )}
-            </div>
-            {pageRenderStatus === "rendering" && (
-              <div className="pdf-reader__page-loading" role="status">
-                正在绘制第 {pageNumber} 页
-              </div>
-            )}
-            {pageRenderStatus === "error" && (
-              <div className="pdf-reader__page-error" role="alert">
-                {pageRenderError}
-              </div>
-            )}
+                    <button type="button" className="pdf-selection-action" aria-label="翻译选段"
+                      title="发送选段给当前模型进行翻译，可能计费" onClick={()=>readSelected("translate")}>
+                      <span aria-hidden="true">文<sup>A</sup></span>翻译</button>
+                    <button type="button" className="pdf-selection-action" aria-label="解释选段"
+                      title="发送选段给当前模型进行解释，可能计费" onClick={()=>readSelected("explain")}>解释</button>
+                    <button type="button" className="pdf-selection-action" aria-label="针对选段提问"
+                      onClick={()=>readSelected("question")}><Icon name="spark" size={12}/>提问</button>
+                    {!attachment&&clipProject&&<button type="button" className="pdf-selection-action" disabled={clipping} aria-label="保存到项目摘录"
+                      title="把所选原句和页码保存到当前项目" onClick={()=>void saveClip()}><Icon name="bookmark" size={12}/>摘录</button>}
+                    {!attachment&&<><span className="pdf-selection-divider" aria-hidden="true"></span>
+                    {(["yellow", "green", "pink"] as const).map((color) => (
+                      <button
+                        key={color}
+                        className={`pdf-reader__highlight-color pdf-reader__highlight-color--${color}`}
+                        type="button"
+                        aria-label={
+                          color === "yellow"
+                            ? "添加黄色高亮"
+                            : color === "green"
+                              ? "添加绿色高亮"
+                              : "添加粉色高亮"
+                        }
+                        title={
+                          color === "yellow" ? "黄色" : color === "green" ? "绿色" : "粉色"
+                        }
+                        onClick={() => void addSelectedHighlight(color)}
+                        disabled={annotationAction !== null}
+                      />
+                    ))}</>}
+                    <button
+                      className="pdf-reader__selection-close"
+                      type="button"
+                      aria-label="关闭选段操作"
+                      onClick={() => setPendingHighlight(null)}
+                      disabled={annotationAction !== null}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+              </PdfPage>
+            ))}
           </div>
         )}
+      </div>
+      {pdfDocument && <ReadingCompanion key={identity} ref={companionRef} attachment={!!attachment}
+        visible={companionVisible} changeVisible={setCompanionVisible} locate={locate}
+        pdf={pdfDocument} current={pageNumber} paper={paper}/>}
       </div>
     </section>
   );
 }
-import { isApplicationBrand } from "../../shared/legacy-format";
-

@@ -5,9 +5,13 @@ export const shortcuts = {
   search:["全局","搜索对话和工具","Ctrl+KeyK"],
   settings:["全局","打开设置","Ctrl+Comma"],
   importPDF:["全局","导入 PDF","Ctrl+KeyO"],
+  navigation:["全局","展开或收起主导航","Ctrl+KeyB"],
+  shelf:["全局","展开或收起论文或资料列表","Ctrl+KeyL"],
   assistant:["全局","展开或收起 AI 助手","Ctrl+Backslash"],
   back:["全局","后退","Alt+ArrowLeft"],
   forward:["全局","前进","Alt+ArrowRight"],
+  prevWorkspace:["全局","上一个工作标签页","Ctrl+BracketLeft"],
+  nextWorkspace:["全局","下一个工作标签页","Ctrl+BracketRight"],
   zoomIn:["全局","放大界面","Ctrl+Equal"],
   zoomOut:["全局","缩小界面","Ctrl+Minus"],
   zoomReset:["全局","实际大小","Ctrl+Digit0"],
@@ -63,7 +67,12 @@ export function sanitizeShortcuts(input:unknown):ShortcutMap {
 }
 export function bindingFor(id:ShortcutID,prefs:{voiceKey?:string;shortcuts?:ShortcutMap}){
   const value=id==="voice"?prefs.voiceKey:prefs.shortcuts?.[id];
-  return value==="off"||validBinding(value,id)?value:shortcuts[id][2];
+  if(value==="off"||validBinding(value,id))return value;
+  const fallback=shortcuts[id][2];
+  // An existing custom binding always takes priority over a newly introduced default.
+  if ((id==="navigation"||id==="shelf") &&
+      (prefs.voiceKey===fallback||Object.values(prefs.shortcuts??{}).includes(fallback)))return "off";
+  return fallback;
 }
 const captions:Record<string,string>={Space:"空格",ControlRight:"右 Ctrl",ShiftRight:"右 Shift",Comma:",",Period:".",Slash:"/",Backslash:"\\",Minus:"-",Equal:"=",Backquote:"~",BracketLeft:"[",BracketRight:"]",Semicolon:";",Quote:"'",ArrowLeft:"←",ArrowRight:"→",ArrowUp:"↑",ArrowDown:"↓",Meta:"Win",off:"未设置"};
 export function keyCaption(binding:string){

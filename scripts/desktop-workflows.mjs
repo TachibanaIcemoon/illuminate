@@ -9,11 +9,24 @@ import { PDFDocument } from "pdf-lib";
 export async function desktopChecks(env) {
   const {run,win,click,has,wait}=env;
   const snapshot=async(name,width=1410,height=900,theme="light")=>{
-    if(!process.env.ILLUMINATE_TOOLBOX_EVIDENCE_DIR)return;
+    // Viewport and theme are test inputs, including when screenshots are not saved.
     win.setContentSize(width,height);
     await run(theme=>{document.documentElement.dataset.theme=theme;},theme);
     await pause(500);
-    await writeFile(join(process.env.ILLUMINATE_TOOLBOX_EVIDENCE_DIR,name+".png"),(await win.webContents.capturePage()).toPNG());
+    if(!process.env.ILLUMINATE_TOOLBOX_EVIDENCE_DIR)return;
+    // On Windows, Viz may briefly lose the old surface after the window resizes.
+    // Wait for a fresh frame and retain the actual screenshot assertion on every attempt.
+    for(let attempt=0;;attempt++){
+      try{
+        const page=await win.webContents.capturePage();
+        if(page.isEmpty())throw Error("Empty screenshot");
+        await writeFile(join(process.env.ILLUMINATE_TOOLBOX_EVIDENCE_DIR,name+".png"),page.toPNG());
+        break;
+      }catch(error){
+        if(attempt>=2||!/UnknownVizError|Empty screenshot/.test(String(error)))throw error;
+        win.webContents.invalidate();await pause(250*(attempt+1));
+      }
+    }
   };
   const choose=async(selector,value)=>{
     await has(selector);
@@ -40,173 +53,22 @@ export async function desktopChecks(env) {
     await has(".sidebar-new-conversation button:enabled");await pause(280);
   };
   const actions={...env,choose,byText,snapshot,tools,reload};
-  if(env.uis)return env.uis(actions);
-  if(process.argv.includes("--campus-account")){
-    const {testSchoolAccount}=await import("./campus-account-smoke.mjs");
-    return testSchoolAccount(actions);
-  }
-  if(process.argv.includes("--federated"))return (await import("./federated-smoke.mjs")).testReading(actions);
-  if(process.argv.includes("--campus"))return campus(actions);
+  if(process.argv.includes("--launchpad"))return (await import("./launchpad-smoke.mjs")).launchpadChecks(actions);
+  if(process.argv.includes("--calculator"))return (await import("./calculator-smoke.mjs")).calculatorChecks(actions);
+  if(process.argv.includes("--calculator-sources"))return (await import("./calculator-sources-smoke.mjs")).sourceChecks(actions);
+  if(process.argv.includes("--calculator-interaction"))return (await import("./calculator-interaction-smoke.mjs")).interactionChecks(actions);
+  if(process.argv.includes("--edge-panels"))return (await import("./edge-panels-smoke.mjs")).panelChecks(actions);
+  if(process.argv.includes("--reading-scale"))return (await import("./reading-scale-smoke.mjs")).readingScale(actions);
+  if(process.argv.includes("--reading-http"))return (await import("./reading-http-smoke.mjs")).readingHttp(actions);
+  if(process.argv.includes("--reading-upgrade"))return (await import("./reading-upgrade-smoke.mjs")).readingUpgrade(actions);
+  if(process.argv.includes("--reading-room"))return (await import("./reading-room-smoke.mjs")).readingChecks(actions);
+  if(process.argv.includes("--concept-graph"))return (await import("./concept-graph-smoke.mjs")).graphChecks(actions);
+  if(process.argv.includes("--upgrade-prepare")||process.argv.includes("--upgrade-check"))
+    return (await import("./research-upgrade-smoke.mjs")).upgradeStudy(actions);
+  if(process.argv.includes("--task-recovery"))return (await import("./research-continuity-smoke.mjs")).recovery(actions);
+  if(process.argv.includes("--continuity"))return (await import("./research-continuity-smoke.mjs")).continuity(actions);
   if(process.argv.includes("--sections"))return sections(actions);
   return journey(actions);
-}
-
-async function campus({app,win,run,wait,input,click,has,choose,byText,tools,snapshot,directory,dialog,mock,send,done,fresh}){
-  const {BrowserWindow}=await import("electron");
-  const folder=join(directory,"QA-project");
-  await mkdir(folder);
-  dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});
-  mock("literature:environment",async()=>undefined);
-  const doc=await PDFDocument.create();doc.addPage().drawText("Synthetic institutional publication");
-  const pdf=await doc.save();
-  const visits=[];
-  const windows=[];
-  let partition,ready=false,verifiedMenu;
-  const tls=process.argv.includes("--fixture-tls") ?
-    await (await import("./fixture-school.mjs")).fixtureSchool({app,pdf,visits}):undefined;
-  const host=tls?.origin??"https://library.school.test";
-  const base=host+"/";
-  if(!tls)app.on("session-created",(_session)=>{
-    const ses=_session;
-    if(ses.isPersistent())return;
-    ses.protocol.handle("https",async req=>{
-      const url=new URL(req.url);
-      if(url.origin!==host)return new Response("test host only",{status:404});
-      visits.push(url.pathname);
-      if(url.pathname==="/"){
-        partition=ses;
-        return new Response("<!doctype html><title>Fake school</title><p>Simulated campus sign-in</p>",{headers:{"content-type":"text/html"}});
-      }
-      if(!ready||url.searchParams.get("doi")==="10.9999/denied")return new Response("login required",{status:401});
-      if(url.pathname==="/full"){
-        const doi=url.searchParams.get("doi");
-        return new Response('<html><meta name="citation_doi" content="'+doi+'"><meta name="citation_pdf_url" content="/article.pdf"></html>',{headers:{"content-type":"text/html"}});
-      }
-      if(url.pathname==="/article.pdf")return new Response(pdf,{headers:{"content-type":"application/pdf"}});
-      return new Response("unknown",{status:404});
-    });
-  });
-  app.on("browser-window-created",(_e,child)=>{
-    if(child===win)return;
-    windows.push(child);
-    const prev=child.setMenu.bind(child);
-    child.setMenu=m=>{verifiedMenu=m;return prev(m);};
-  });
-  await click(".composer-workspace .local-folder-trigger");
-  await has(".local-sheet");
-  await click(".local-sheet .icon-button[aria-label=关闭]");
-  await tools("literature");
-  await has(".campus-bar");await snapshot("literature");
-  await byText(".lit-tabs button","全文与 SI");
-  await has('[aria-label="待下载 DOI 列表"]');
-  await snapshot("download-form");
-  await click(".campus-bar .institution-trigger");
-  await snapshot("campus-login");
-  await choose(".institution-dialog select","custom");
-  await input('.institution-dialog input[type="url"]',base);
-  await click(".institution-dialog summary");
-  await input('.institution-dialog input[type="text"]',base+"full?doi={doi}");
-  await snapshot("campus-settings");
-  await click(".institution-dialog .primary-button");
-  await wait(()=>(tls?.partition()||partition) && verifiedMenu && windows.length && !windows[0].webContents.isLoading(),"isolated mock school page");
-  if(tls)partition=tls.partition();
-  const child=windows[0];
-  assert.equal(child.webContents.getURL(),base);
-  assert.notEqual(partition,win.webContents.session);
-  assert.equal(partition,child.webContents.session);
-  assert.equal(partition.isPersistent(),false);
-  const prefs=child.webContents.getLastWebPreferences();
-  assert(prefs.sandbox && prefs.contextIsolation && !prefs.nodeIntegration && !prefs.preload);
-  assert.equal(await child.webContents.executeJavaScript("typeof window.illuminate"),"undefined");
-  ready=true;verifiedMenu.items[0].click(verifiedMenu.items[0],child,{});
-  await has('.campus-identity[data-connected="true"]');
-  console.log("PASS isolated sandboxed login window, no preload, only test host");
-  const texts=["10.9999/first","10.9999/denied","10.9999/last"];
-  await input('[aria-label="待下载 DOI 列表"]',texts.join("\n"));
-  await run(()=>{for(const el of document.querySelectorAll('section[aria-label="全文与补充材料下载添加"] input[type=checkbox]'))if(el.checked)el.click();});
-  await byText('.lit-filter-bar button',"通过学校批量下载");
-  const queue=()=>run(()=>window.illuminate.literature.listDownloads());
-  await wait(async()=>{const all=await queue();return all.length===3 && all.every(j=>!["queued","running"].includes(j.status));},"3 results");
-  const jobs=await queue();
-  if(jobs.filter(task=>task.status==="succeeded").length!==2)console.log(jobs.map(t=>[t.status,t.error]),visits);
-  assert.equal(jobs.filter(task=>task.status==="succeeded").length,2);
-  assert.equal(jobs.find(task=>task.doi===texts[1]).failureClass,"needs_user");
-  for(const job of jobs.filter(task=>task.status==="succeeded")){
-    assert.equal(job.projectID,"default-workspace");
-    assert.equal(job.projectStorage,"local");
-    assert.equal(job.useCampus,true);
-    assert.equal(job.pdfPath,join(folder,job.projectFile));
-    assert((await readFile(job.pdfPath)).equals(pdf));
-  }
-  assert.equal((await readdir(join(folder,"论文"))).length,2);
-  await wait(async()=>(await queue()).filter(j=>j.status==="succeeded").every(j=>j.previewPaperID||j.previewIssue),"automatic reading index");
-  const indexed=(await queue()).filter(j=>j.status==="succeeded");
-  assert(indexed.every(j=>j.previewPaperID && !j.previewIssue));
-  assert.equal(new Set(indexed.map(j=>j.previewPaperID)).size,1,"identical PDF bytes should reuse the reader entry");
-  assert(indexed.some(j=>j.projectReadingFolder),"dedicated reading folder created");
-  console.log("PASS auto-import, duplicate PDF reuse, project reading folder");
-  await snapshot("downloads");
-  console.log("PASS batch PDF resolution and file bytes, per-DOI authentication failure, project directory");
-  await click('button[aria-label="项目"]');
-  await click(".rail-project-name");
-  await has(".project-paper button");
-  assert.equal(await run(()=>document.querySelectorAll(".project-paper").length),2);
-  await snapshot("project-library");
-  await click(".project-paper button");
-  await wait(()=>run(()=>!!document.querySelector(".pdf-reader,.pdf-viewer,.reader-main,.pdf-toolbar")),"open project paper");
-
-  // Only the search result and AI are synthetic. Text selection, project
-  // routing, cookie, task queue, PDF parsing and file writes are real.
-  const records=["光谱采集方法","谱峰的定量分析"].map((label,i)=>({
-    id:"chat-paper-"+i,doi:"10.9999/chat-"+i,title:"QxStudy · "+label,authors:[],year:2025,
-    abstract:"QxStudy methods and data",sources:["crossref"],supplements:[],
-  }));
-  mock("literature:search",async()=>({records,sourcesUsed:["crossref"]}));
-  mock("literature:verify-dois",async()=>({found:records,lookupFailed:[],notFound:[]}));
-  mock("research:search",async()=>[]);
-  mock("ai:generate",async()=>JSON.stringify({summary:"下列文献来自测试目录。",pending:[],findings:[],steps:[]}));
-  await fresh();await send("查找 QxStudy 相关文献");await done(1);
-  await has(".paper-number input");
-  assert.equal(await run(()=>document.querySelectorAll(".paper-number input").length),2);
-  assert.equal(await run(()=>document.querySelector(".study-proposal")),null);
-  await send("用学校账号下载以上全部论文到当前项目");await done(2);
-  await wait(async()=>{const all=await queue();return all.length===5 && all.every(j=>!["queued","running"].includes(j.status));},"chat download results");
-  const chat=(await queue()).filter(j=>j.doi.includes("/chat-"));
-  assert.equal(chat.length,2);
-  assert(chat.every(j=>j.status==="succeeded" && j.useCampus && j.projectID==="default-workspace"));
-  assert.equal((await readdir(join(folder,"论文"))).length,4);
-  await snapshot("chat-library");
-  console.log("PASS chat selection, two real session transfers into the active project, no unsolicited experiment");
-  await tools("literature");
-  await click(".campus-bar .institution-trigger");
-  await click(".institution-dialog footer .secondary-button");
-  await has('.campus-identity[data-connected="false"]');
-  assert.equal((await run(()=>window.illuminate.literature.campusStatus())).phase,"signed-out");
-  if(tls){
-    assert(!visits.includes("no-test-session"));
-    assert.equal(visits.filter(v=>v==="/article.pdf").length,4);
-    await byText(".lit-tabs button","全文与 SI");
-    await input('[aria-label="待下载 DOI 列表"]',"10.9999/again\n10.9999/final");
-    await run(()=>{for(const el of document.querySelectorAll('section[aria-label="全文与补充材料下载添加"] input[type=checkbox]'))if(el.checked)el.click();});
-    await byText(".lit-filter-bar button","登录学校并批量下载");
-    assert.equal(await run(()=>document.querySelector('.institution-dialog input[type="url"]')?.value),base);
-    await click(".institution-dialog .primary-button");
-    await wait(()=>windows.length===2 && !windows[1].webContents.isLoading() && windows[1].webContents.getURL()===base,"new session after logout");
-    assert.notEqual(partition,windows[1].webContents.session);
-    assert.equal((await queue()).length,5);
-    verifiedMenu.items[0].click(verifiedMenu.items[0],windows[1],{});
-    await wait(async()=>{const all=await queue();return all.length===7 && all.filter(j=>j.status==="succeeded").length===6;},"batch continued after login");
-    assert.equal((await readdir(join(folder,"论文"))).length,6);
-    assert.equal(visits.filter(v=>v==="/article.pdf").length,6);
-    assert(!visits.includes("no-test-session"));
-    await click(".campus-bar .institution-trigger");
-    await click(".institution-dialog footer .secondary-button");
-    await has('.campus-identity[data-connected="false"]');
-    console.log("PASS a new session after logout, queue starts only upon user confirmation");
-    console.log("PASS local HTTPS, session cookie required, DOI redirect and PDF, no outside services");
-    tls.close();
-  }
-  console.log("PASS project paper reader and clearing the campus session");
 }
 
 async function railDrag({win,run,wait,click}) {
@@ -334,6 +196,10 @@ async function sections({click,input,send,mock,wait,done,fresh,run,snapshot,has,
   await fresh();
   await snapshot("recent-dark",1260,790,"dark");
   await snapshot("recent-light");
+  await click(".conversation-shortcuts .home-library");
+  await has(".reading-room[open]");
+  await snapshot("library-empty",1300,830);
+  await click('[aria-label="关闭文献工作台"]');
   await click('[aria-label="收起侧栏"]');
   await has(".rail-mini");
   await snapshot("compact",1030,720);
@@ -349,13 +215,14 @@ async function sections({click,input,send,mock,wait,done,fresh,run,snapshot,has,
   assert.equal(await width(),Math.round(previous+12));
   await run(()=>document.querySelector(".rail-divider").dispatchEvent(new MouseEvent("dblclick",{bubbles:true})));
   await wait(async()=>await width()===previous,"reset rail");
-  await run(()=>{
-    const elem=document.querySelector(".rail-view"),rect=elem.getBoundingClientRect();
-    elem.dispatchEvent(new PointerEvent("pointermove",{clientX:rect.left+14,clientY:rect.top+5,bubbles:true,pointerType:"mouse"}));
-  });
   if(await run(()=>!window.matchMedia("(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (forced-colors: active)").matches)){
-    await has('.rail-view[data-light="true"]');
-    await wait(()=>run(()=>Number(getComputedStyle(document.querySelector(".rail-view"),"::after").opacity)>.9),"glass edge");
+    // Recreate a sustained pointer movement. A late scroll after restoring the
+    // sidebar can intentionally clear the highlight after a single event.
+    await wait(()=>run(()=>{
+      const elem=document.querySelector(".rail-view"),rect=elem.getBoundingClientRect();
+      elem.dispatchEvent(new PointerEvent("pointermove",{clientX:rect.left+14,clientY:rect.top+5,bubbles:true,pointerType:"mouse"}));
+      return elem.dataset.light==="true"&&Number(getComputedStyle(elem,"::after").opacity)>.9;
+    }),"glass edge follows pointer");
     await run(()=>document.dispatchEvent(new PointerEvent("pointerleave")));
     assert(await run(()=>!document.querySelector(".rail-view[data-light]")));
   }
@@ -379,6 +246,45 @@ async function sections({click,input,send,mock,wait,done,fresh,run,snapshot,has,
     inspector.detach();
   }
   console.log("PASS both tabs, group drag, menu, reload, nested projects, edit and ungroup without deleting records");
+  await click('.sidebar-footer button[aria-label="设置"]');
+  await byText('.settings-tabs button',"使用教程");await has(".tutorial-panel");
+  await choose('[aria-label="教程分类"]',"阅读与知识网络");
+  for(const id of ["reading-catalog","reading-bilingual","reading-clips","reading-joint","reading-comparison","knowledge"]){
+    await click('[data-lesson="'+id+'"]');
+    await wait(()=>run(id=>{
+      const image=document.querySelector(".tutorial-article .tutorial-thumbnail img");
+      return image?.complete && image.naturalWidth>500 && image.src.endsWith("/"+(id==="knowledge"?"reading-terms":id)+".png");
+    },id),"bundled tutorial illustration "+id);
+  }
+  await input('[aria-label="搜索教程"]',"联合问答");
+  await has('[data-lesson="reading-joint"][aria-current="page"]');
+  await snapshot("tutorial-reading",1390,890);
+  await click(".tutorial-thumbnail");await has(".tutorial-zoom[open]");
+  await click('.tutorial-zoom[open] [aria-label="关闭大图"]');
+  await input('[aria-label="搜索教程"]',"");
+  await choose('[aria-label="教程分类"]',"图形计算器");
+  const math=await run(()=>Array.from(document.querySelectorAll("[data-lesson]"),b=>b.dataset.lesson));
+  assert.equal(math.length,12);
+  const loaded=new Set();
+  for(const id of math){
+    assert(id.startsWith("calculator-"));
+    await click('[data-lesson="'+id+'"]');
+    await wait(()=>run(id=>{
+      const image=document.querySelector(".tutorial-article .tutorial-thumbnail img");
+      return document.querySelector('[data-lesson="'+id+'"]').getAttribute("aria-current")==="page"&&
+        image?.complete&&image.naturalWidth>1000&&image.src.includes("/calc-");
+    },id),"illustrated calculation lesson "+id);
+    loaded.add(await run(()=>document.querySelector(".tutorial-article .tutorial-thumbnail img").src));
+  }
+  assert.equal(loaded.size,math.length);
+  await input('[aria-label="搜索教程"]',"热传导");
+  await has('[data-lesson="calculator-models"][aria-current="page"]');
+  await snapshot("tutorial-calculator",1390,890);
+  await click(".tutorial-thumbnail");await has(".tutorial-zoom[open]");
+  await click('.tutorial-zoom[open] [aria-label="关闭大图"]');
+  console.log("PASS all 12 distinct calculator tutorial illustrations, searchable examples and enlarged preview");
+  await click(".settings-header .icon-button");
+  console.log("PASS six reading-room tutorial screenshots, keyword navigation and enlarged preview");
 }
 
 async function journey({run,wait,click,byText,snapshot,mock,has,input,tools,send,done,reload,choose,fresh}){
@@ -486,6 +392,8 @@ async function journey({run,wait,click,byText,snapshot,mock,has,input,tools,send
     await has('[aria-label="对应样品 R2-03"]');
     assert.equal(await run(()=>document.querySelector('[aria-label="对应样品 R2-03"]').value),"");
     await choose('[aria-label="对应样品 R2-03"]',batch.rows.find(r=>r.sample==="other-03").id);
+    assert(await run(()=>document.querySelector(".batch-linker .primary-button").disabled),"manual selection requires a distinct acknowledgement");
+    await click(".batch-manual input");
     await run(()=>document.querySelector(".batch-linker").scrollIntoView({block:"center"}));
     await snapshot("hplc-linker");
     await byText(".batch-linker button","确认回填 3 组并分析");

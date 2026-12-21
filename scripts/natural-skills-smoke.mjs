@@ -70,6 +70,7 @@ export async function auditNaturalSkills(env) {
     assert(entry,"missing imported "+ns);return entry.id;
   };
   await test("data","计算这张数据表的描述统计","analyze_data",{id:id("analysis"),mode:"statistics",x:0,ys:[1]});
+  await test("calculator","使用计算器求抛物线与横轴的交点","calculate_math",{action:"solve",expressions:["x^2-5x+6=0"]},/2.*3/);
   await test("spectrum","从拉曼谱图中查找峰位","analyze_spectrum",{id:id("spectroscopy"),spectrumIndex:0});
   await test("structure","计算轨迹的 RMSD 和回转半径","analyze_molecule",{id:id("molecules"),mode:"trajectory"},/points/);
   await test("wavefunction","计算当前网格沿 Z 轴的平面平均","analyze_volume",{id:id("wavefunction"),axis:2},/results/);
@@ -97,8 +98,13 @@ export async function auditNaturalSkills(env) {
   await ask("请用多智能体调研色谱方法");
   assert.deepEqual(roles,["literature","chemistry","design","results","optimization","coordinator"]);
   passed.add("research");
+  await fresh();await send("帮我深度调研小样本学习的局限");await has(".deep-composer textarea");
+  assert.equal(await run(()=>document.querySelector(".deep-composer textarea").value),"小样本学习的局限");
+  passed.add("deepresearch");
   await fresh();await send("请帮我打开设置");await has(".settings-footer");
   passed.add("settings");
-  assert.equal(passed.size,21);
+  assert.deepEqual([...passed].sort(),["calculator","data","deepresearch","design","docx","draw","experiment","hplc","knowledge",
+    "literature","model","ocr","optimization","preview","project","reaction","research","separate",
+    "settings","spectrum","structure","terminal","wavefunction"].sort());
   console.log("NATURAL SKILLS",passed.size,"routes verified",Array.from(passed).join(","));
 }

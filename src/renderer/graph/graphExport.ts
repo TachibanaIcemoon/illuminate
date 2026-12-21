@@ -67,8 +67,8 @@ function drawFlatGraph(
     context.beginPath();
     context.moveTo(source.x, source.y);
     context.lineTo(target.x, target.y);
-    context.strokeStyle = active ? palette.selection : hasFocus ? palette.edgeMuted : palette.edge;
-    context.globalAlpha = active ? 0.92 : hasFocus ? 0.42 : 0.7;
+    context.strokeStyle = active ? palette.selection : hasFocus ? palette.edgeMuted : graphNodeColor(source.name, options.theme, source.component);
+    context.globalAlpha = active ? 0.92 : hasFocus ? 0.42 : 0.46;
     context.lineWidth = active ? 1.6 : 1;
     context.stroke();
   }
@@ -77,7 +77,7 @@ function drawFlatGraph(
     const active = node.emphasis === "selected" || node.emphasis === "hovered";
     context.beginPath();
     context.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
-    context.fillStyle = active ? palette.selection : graphNodeColor(node.name, options.theme);
+    context.fillStyle = active ? palette.selection : graphNodeColor(node.name, options.theme, node.component);
     context.globalAlpha = node.emphasis === "background" ? 0.42 : 0.96;
     context.fill();
     context.strokeStyle = active ? palette.selection : palette.outline;

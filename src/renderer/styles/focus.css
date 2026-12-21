@@ -1,9 +1,6 @@
-/* Keep the task surface wide. The toolbar owns the assistant toggle. */
+/* Conversation navigation and toolbar actions. */
 .illuminate-shell[data-navigation="expanded"] {
   --navigation-width: clamp(218px, 16vw, 242px);
-}
-.illuminate-shell[data-workspace="papers"][data-dock="none"] {
-  grid-template-columns: var(--navigation-width) var(--library-width) minmax(0, 1fr);
 }
 .illuminate-shell .sidebar .sidebar-item-label {
   overflow: hidden;
@@ -20,23 +17,6 @@
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-}
-.window-toolbar .workspace-assistant-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  color: var(--system-blue-strong);
-  background: var(--surface);
-  font-size: 12px;
-  font-weight: 600;
-}
-.window-toolbar .workspace-assistant-toggle:is(:hover, [data-active="true"]) {
-  background: var(--glass-selected);
-  border-color: var(--system-blue);
 }
 .window-toolbar .blind-review-toolbar-pill:not([data-active="true"]) {
   background: transparent;
@@ -56,6 +36,42 @@
   box-shadow: none;
   backdrop-filter: none;
 }
+/* Keep the action group beside the tabs as a sidebar takes space.
+   Reflow just the labels on narrow content, independently of window size. */
+.illuminate-shell[data-docked] :is(.lit-header,.spec-unified-header) {
+  container:workspace-tabs / inline-size;
+  flex-wrap:nowrap;
+  padding:7px 12px;
+  gap:10px;
+}
+.illuminate-shell[data-docked] :is(.lit-tabs,.spec-subpage-tabs) {min-width:0;}
+.illuminate-shell[data-docked] :is(.lit-header-right,.spec-header-tools) {
+  flex:none;justify-content:flex-end;
+}
+@container workspace-tabs (max-width:1030px) {
+  .illuminate-shell :is(.lit-tab-btn,.spec-subpage-tab) {padding-inline:7px;min-height:29px;}
+  .illuminate-shell .spec-header-tools {max-width:178px;}
+}
+@container workspace-tabs (max-width:925px) {
+  .illuminate-shell :is(.lit-tab-btn,.spec-subpage-tab)>svg {display:none;}
+}
+@container workspace-tabs (max-width:760px) {
+  .illuminate-shell :is(.lit-tabs,.spec-subpage-tabs) {
+    display:grid;grid-template-columns:repeat(4,auto);
+    column-gap:2px;row-gap:3px;
+  }
+  .illuminate-shell :is(.lit-tab-btn,.spec-subpage-tab) {
+    justify-content:center;padding-inline:5px;font-size:12px;
+  }
+  .illuminate-shell .spec-header-tools {max-width:155px;}
+  .illuminate-shell .lit-header-right select {max-width:164px;}
+}
+@container workspace-tabs (max-width:565px) {
+  .illuminate-shell :is(.lit-tabs,.spec-subpage-tabs) {display:flex;flex-wrap:wrap;}
+  .illuminate-shell :is(.lit-header-right,.spec-header-tools) {max-width:120px;flex-wrap:wrap;}
+  .illuminate-shell .lit-header-right select {max-width:120px;}
+}
+
 .illuminate-shell :is(.focus-page-name, .experiment-brand-title-row h1) {
   margin: 0;
   font-size: 15px;

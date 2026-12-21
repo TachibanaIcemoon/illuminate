@@ -1,0 +1,86 @@
+.app-root .workspace-tabs {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 1px 3px 6px;
+  overflow-x: auto;
+  min-width: 0;
+  scrollbar-width: thin;
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+  user-select: none;
+}
+.workspace-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  max-width: 210px;
+  min-width: 105px;
+  gap: 3px;
+  height: 29px;
+  padding: 0 5px;
+  border-radius: 12px;
+  color: var(--graphite);
+  background: color-mix(in srgb, var(--glass-fill) 42%, transparent);
+  animation: tab-in 0.2s ease;
+  transition:
+    background 0.17s,
+    color 0.17s;
+}
+.workspace-tab:hover {
+  background: var(--glass-fill);
+}
+.workspace-tab[data-selected="true"] {
+  color: var(--system-blue-strong);
+  background: var(--sheet, var(--surface));
+  box-shadow:
+    0 1px 4px #1a4f8621,
+    inset 0 0 0 1px var(--glass-edge);
+}
+.workspace-tab button {
+  background: none;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 19px;
+  height: 19px;
+  border-radius: 8px;
+}
+.workspace-tab .tab-open {
+  display: block;
+  background: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  flex: 1;
+  text-align: center;
+  width: auto;
+  min-width: 0;
+  padding: 0 3px;
+}
+.workspace-tab button:not(.tab-open):hover {
+  background: var(--system-blue-soft);
+}
+.workspace-tab[data-selected="true"] .tab-open {
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .workspace-tab:not(:hover, :focus-within) .tab-stick[aria-pressed="false"],
+  .workspace-tab[data-selected="false"]:not(:hover, :focus-within) .tab-close {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes tab-in {
+    from {
+      transform: translateY(-3px);
+      opacity: 0;
+    }
+  }
+}

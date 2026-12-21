@@ -7,7 +7,7 @@ import {
   type Preferences,
   type Provider,
 } from "../../shared/models";
-import { updatePaper } from "../components/libraryState";
+import { reconcileDownload, updatePaper } from "../components/libraryState";
 import type { AppNotice } from "../components/StatusRegion";
 import { toErrorMessage } from "./appUtils";
 import { scopedAIClient } from "../ai/scopedClient";
@@ -132,9 +132,10 @@ export function useLibrary({ setNotice, onImportedPaper }: LibraryOptions) {
     return desktopAPI.library.onChanged((changed) => {
       if (loadStateRef.current !== "ready") return;
       const currentPapers = new Map(libraryRef.current.papers.map((paper) => [paper.id, paper]));
-      const next = { ...changed, papers: changed.papers.map((paper) => currentPapers.get(paper.id) ?? paper) };
+      const next = { ...changed, papers: changed.papers.map((paper) => reconcileDownload(currentPapers.get(paper.id),paper)) };
       replaceLibrary(next);
-      const imported = changed.papers.find((paper) => !currentPapers.has(paper.id));
+      // Enrich a background download in place. An explicit “阅读 PDF” already navigates when requested.
+      const imported = changed.papers.find(p=>!currentPapers.has(p.id)&&!p.literatureRecordId&&!p.parentPaperId);
       if (imported) onImportedPaper(imported.id);
     });
   }, [desktopAPI, onImportedPaper, replaceLibrary]);

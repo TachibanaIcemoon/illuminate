@@ -2,7 +2,6 @@ import { DrawingArtwork } from "./DrawingArtwork";
 import {
   useEffect,
   useImperativeHandle,
-  useMemo,
   useRef,
   useState,
   type Ref,
@@ -10,9 +9,7 @@ import {
 import {
   addBond,
   addRing,
-  kekuleOrders,
   nextEndpoint,
-  valence,
 } from "./editing";
 import {
   atom,
@@ -200,8 +197,7 @@ export function DrawingCanvas(props: Props) {
     }),
     [size, view],
   );
-  const doc = preview ?? props.drawing,
-    aromatic = useMemo(() => kekuleOrders(doc), [doc]);
+  const doc = preview ?? props.drawing;
   const visible = doc.atoms.filter(
     (a) =>
       props.showHydrogens ||
@@ -220,8 +216,7 @@ export function DrawingCanvas(props: Props) {
           b.stereo === "plain",
       ),
   );
-  const atomMap = new Map(doc.atoms.map((a) => [a.id, a])),
-    visibleIDs = new Set(visible.map((a) => a.id));
+  const visibleIDs = new Set(visible.map((a) => a.id));
   const point = (e: { clientX: number; clientY: number }) => {
     const r = host.current!.getBoundingClientRect();
     return {

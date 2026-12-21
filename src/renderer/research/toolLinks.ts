@@ -34,7 +34,6 @@ export function toolLink(activity:ResearchToolActivity):ToolLink|undefined {
       const id=key?receipt[key]?.[field]:receipt[field];
       if(typeof id==="string" && id.length) return {label,page:"experiment",id,namespace};
     }
-    if(tool==="paper_download" && receipt.enqueuedCount>0) return {label:"查看文献下载",page:"literature",namespace:"downloads"};
     if(tool==="paper_open_in_preview" && typeof receipt.paperId==="string")return {label:"阅读论文",page:"library",id:receipt.paperId};
   }catch{ /* Unstructured text is not a trusted artifact identifier. */ }
 }

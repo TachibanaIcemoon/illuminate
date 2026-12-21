@@ -1,0 +1,195 @@
+/* One shared window toolbar, with native title-bar drag space between the controls. */
+.panel-buttons {
+  display:inline-flex;
+  align-items:center;
+  flex:none;
+  gap:2px;
+  -webkit-app-region:no-drag;
+}
+.panel-buttons-left {padding-right:4px;margin-right:3px;position:relative;}
+.panel-buttons-left::after {
+  position:absolute;content:"";right:0;width:1px;height:15px;
+  background:var(--sheet-hairline);pointer-events:none;
+}
+.panel-toggle {
+  position:relative;
+  display:inline-flex;
+  justify-content:center;
+  align-items:center;
+  gap:6px;
+  min-width:30px;
+  height:26px;
+  padding:0 6px;
+  border:1px solid transparent;
+  border-radius:11px;
+  background:none;
+  color:var(--graphite);
+  font:600 12px var(--font-ui);
+  cursor:pointer;
+}
+.panel-toggle[data-edge-trigger=navigation] svg {transform:scaleX(-1);}
+.panel-toggle:hover {color:var(--ink);background:var(--glass-hover);}
+.panel-toggle[aria-expanded=true] {
+  color:var(--system-blue-strong);
+  background:var(--surface-raised);
+  border-color:var(--sheet-hairline);
+  box-shadow:0 1px 3px var(--cast);
+}
+.panel-toggle:focus-visible {outline:2px solid var(--system-blue);outline-offset:1px;}
+.panel-buttons-right .panel-toggle {
+  height:29px;padding-inline:11px;border-color:var(--glass-rim);
+  color:var(--system-blue-strong);background:var(--glass-fill);border-radius:15px;
+  box-shadow:var(--glass-shadow);white-space:nowrap;
+}
+.panel-buttons-right .panel-toggle:hover {background:var(--glass-hover);}
+.panel-buttons-right .panel-toggle[aria-expanded=true] {
+  background:var(--system-blue-soft);border-color:color-mix(in srgb,var(--system-blue) 30%,var(--line));
+}
+.panel-update {
+  position:absolute;top:2px;right:2px;width:6px;height:6px;
+  border-radius:50%;background:var(--system-blue);box-shadow:0 0 0 1.5px var(--surface);
+}
+@media(max-width:1130px) {
+  .panel-buttons-right .panel-toggle {padding-inline:6px;}
+  .panel-buttons-right .panel-toggle span {display:none;}
+}
+
+/* The moving inner edge of each side track is the only layout boundary.
+   A full-width panel travels with it and can extend only OUT of the window. */
+.illuminate-shell[data-docked] {
+  --left-track:0px;
+  --right-track:0px;
+  --shelf-width:var(--user-shelf,clamp(298px,23vw,342px));
+  --edge-sheet:light-dark(#f8fbffe6,#0d1c32ea);
+  --edge-shadow:0 18px 52px -16px light-dark(#183a6842,#000715a3),var(--glass-shadow);
+  --panel-duration:270ms;
+  grid-template-columns:var(--left-track) minmax(0,1fr) var(--right-track);
+  gap:0;
+  isolation:isolate;
+  overflow:clip;
+}
+.illuminate-shell[data-left=navigation] {--left-track:calc(var(--navigation-width) + var(--shell-gap));}
+.illuminate-shell[data-left=shelf] {--left-track:calc(var(--shelf-width) + var(--shell-gap));}
+.illuminate-shell[data-docked][data-assistant=open] {
+  --right-track:calc(var(--workspace-ai-dock-width,370px) + var(--shell-gap));
+}
+.illuminate-shell[data-docked]>.workspace-pane {grid-area:1 / 2 / 2 / 3;isolation:isolate;}
+.illuminate-shell[data-docked] > :is(.sidebar,.paper-list-pane,.tool-shelf,.workspace-ai-dock) {
+  position:absolute;
+  grid-area:1 / 1 / 2 / 2;
+  inset:0 var(--shell-gap) 0 auto;
+  height:auto;
+  max-width:none;
+  min-width:0;
+  box-sizing:border-box;
+  border:1px solid var(--glass-rim);
+  border-radius:var(--window-radius);
+  box-shadow:var(--glass-shadow);
+  background:linear-gradient(145deg,var(--glass-edge),transparent 54%),var(--glass-fill);
+  backdrop-filter:var(--glass-blur);
+  overscroll-behavior:contain;
+}
+.illuminate-shell[data-docked] > .sidebar {width:var(--navigation-width);}
+.illuminate-shell[data-docked] > :is(.paper-list-pane,.tool-shelf) {width:var(--shelf-width);}
+.illuminate-shell[data-docked] > .workspace-ai-dock {
+  grid-area:1 / 3 / 2 / 4;
+  inset:0 auto 0 var(--shell-gap);
+  width:var(--dock-width);
+  --dock-size:var(--dock-width);
+  align-items:stretch;
+}
+.illuminate-shell[data-docked] > :is(.sidebar,.paper-list-pane,.tool-shelf,.workspace-ai-dock)[inert] {
+  pointer-events:none;
+  visibility:hidden;
+  opacity:0;
+}
+.illuminate-shell[data-docked]>.workspace-ai-dock[inert] {display:none;}
+.illuminate-shell[data-docked]>.rail-divider {
+  grid-area:1 / 1 / 2 / 2;inset:10px 0 10px auto;width:var(--shell-gap);
+}
+.illuminate-shell[data-docked]>.rail-divider[inert] {visibility:hidden;pointer-events:none;}
+.illuminate-shell[data-docked] .edge-close {
+  flex:none;width:27px;height:27px;border-radius:50%;
+  margin-inline-start:auto;color:var(--graphite);background:var(--hover);
+}
+.illuminate-shell[data-docked] .edge-close:hover {background:var(--system-blue-soft);color:var(--system-blue-strong);}
+.illuminate-shell[data-docked] .sidebar .brand-lockup {padding-inline:16px 13px;}
+.illuminate-shell[data-docked] .sidebar .workspace-title {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.illuminate-shell[data-docked] .paper-list-header {background:none;border:none;min-height:53px;padding:14px 13px 8px 17px;}
+.illuminate-shell[data-docked] .paper-list-header h1 {font-size:16px;}
+.shelf-actions {display:flex;align-items:center;gap:7px;}
+.tool-shelf {
+  display:flex;flex-direction:column;overflow:hidden;
+  color:var(--ink);font:13px/1.45 var(--font-ui);
+}
+.tool-shelf>header {display:flex;align-items:center;gap:9px;font-size:15px;padding:13px 12px 12px 17px;}
+.tool-shelf>header>svg {color:var(--system-blue-strong);}
+.tool-shelf-body {min-height:0;flex:1;display:flex;flex-direction:column;overflow:auto;scrollbar-width:thin;}
+.tool-shelf-body> :is(nav,aside) {
+  display:flex;flex-direction:column;flex:1 1 auto;
+  max-height:none;min-height:0;max-width:100%;padding:5px 12px 12px;
+  border:0;box-shadow:none;background:transparent;overflow:auto;scrollbar-width:thin;
+}
+.tool-shelf-body :is(select,input[type=search]) {
+  width:100%;padding:8px 10px;color:var(--ink);background:var(--sheet);
+  border:1px solid var(--line);border-radius:10px;font:inherit;
+}
+.tool-shelf-body :is(.structure-documents,.wf-library,.research-activity-history)>:is(h2,h3) {display:none;}
+.tool-shelf-body .structure-documents>button {
+  border:0;flex:none;color:var(--ink);background:transparent;padding:10px;
+  font:inherit;border-radius:12px;
+}
+.tool-shelf-body .structure-documents>button:hover {background:var(--hover);}
+.tool-shelf-body .structure-documents>button.active,
+.tool-shelf-body .research-activity-history button[aria-current] {background:var(--system-blue-soft);color:var(--system-blue-strong);}
+.tool-shelf-body .structure-documents>button small {color:var(--graphite);}
+.tool-shelf-body .numeric-records {display:block;flex:1;min-height:0;padding:0;}
+.tool-shelf-body .numeric-library header {padding:0 0 9px;}
+.tool-shelf-body .numeric-library header h3 {display:none;}
+.tool-shelf-body .numeric-record button:first-child {
+  min-width:0;color:var(--ink);padding:10px 12px;border:0;border-radius:12px;
+}
+.tool-shelf-body .numeric-record button:first-child:hover {background:var(--hover);}
+.tool-shelf-body .numeric-record button:first-child[data-active=true] {background:var(--system-blue-soft);color:var(--system-blue-strong);}
+.tool-shelf-body .numeric-record button:first-child strong {font-size:13px;font-weight:600;}
+.tool-shelf-body .numeric-record button:last-child {width:25px;height:25px;border:0;border-radius:50%;font-size:15px;}
+.tool-shelf-body .numeric-record button:last-child:hover {background:var(--hover);color:var(--warning);}
+.tool-shelf-body .numeric-library footer p {padding-inline:2px;font-size:11px;line-height:1.55;}
+.tool-shelf-body .molecule-projects select {
+  padding:0 7px;min-width:0;min-height:30px;font-size:12px;line-height:normal;
+}
+.tool-shelf-body .molecule-projects__heading {padding:0 0 8px;}
+.tool-shelf-body .molecule-projects__heading h2 {font-size:13px;}
+.tool-shelf-body .wf-library {gap:10px;}
+.tool-shelf-body .wf-import-options {padding:0 0 6px;}
+.illuminate-shell[data-docked] .paper-manage-open {margin-block-start:5px;}
+.illuminate-shell[data-docked] .paper-list {padding:5px 10px 12px;scrollbar-width:thin;}
+.illuminate-shell[data-docked] .paper-row {border-radius:13px;}
+.illuminate-shell[data-docked] .paper-row[data-selected=true] {background:var(--system-blue-soft);border-color:transparent;box-shadow:none;}
+.illuminate-shell[data-docked] .paper-row-copy strong {font-size:13px;line-height:1.5;}
+.illuminate-shell[data-docked] .paper-management {background:transparent;}
+.illuminate-shell[data-docked] .workspace-ai-dock-header {padding:13px 13px 11px;}
+.illuminate-shell[data-docked] .workspace-ai-dock-composer {background:none;}
+
+@media (prefers-reduced-motion:no-preference) {
+  .panel-toggle {transition:background-color .15s,color .15s,box-shadow .15s;}
+  .illuminate-shell[data-docked] {
+    transition:grid-template-columns var(--panel-duration) cubic-bezier(.22,.8,.25,1);
+  }
+  .illuminate-shell[data-docked] > :is(.sidebar,.paper-list-pane,.tool-shelf,.workspace-ai-dock) {
+    transition:opacity .15s ease-out;
+    @starting-style {opacity:0;}
+  }
+  .illuminate-shell[data-docked] > :is(.sidebar,.paper-list-pane,.tool-shelf,.workspace-ai-dock)[inert] {
+    transition:opacity .2s ease-in,visibility 0s var(--panel-duration),display var(--panel-duration) allow-discrete;
+  }
+  .illuminate-shell[data-docked][data-left] > :is(.sidebar,.paper-list-pane,.tool-shelf)[inert] {
+    transition:none;
+  }
+}
+@media (prefers-reduced-transparency:reduce),(forced-colors:active) {
+  .panel-toggle,.illuminate-shell[data-docked] > :is(.sidebar,.paper-list-pane,.tool-shelf,.workspace-ai-dock) {
+    background:var(--surface);backdrop-filter:none;border-color:var(--line-strong);
+  }
+}
+@media (forced-colors:active){.panel-toggle[aria-expanded=true] {outline:2px solid Highlight;outline-offset:-2px;}}

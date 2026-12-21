@@ -74,6 +74,8 @@ export function useProjects() {
             !Number.isFinite(project.updatedAt) ||
             !Array.isArray(project.paperFolderIDs) ||
             project.paperFolderIDs.some((id) => typeof id !== "string") ||
+            (project.linkedPaperIDs!==undefined && (!Array.isArray(project.linkedPaperIDs) ||
+              project.linkedPaperIDs.some(id=>typeof id!=="string"||!id))) ||
             (project.localFolderPath !== undefined &&
               typeof project.localFolderPath !== "string"),
         )
@@ -278,6 +280,17 @@ export function useProjects() {
     [persist],
   );
 
+  const updatePaperLinks=useCallback(async(id:string,paperIDs:readonly string[],link:boolean)=>{
+    const project=projectsRef.current.find(item=>item.id===id&&!item.archivedAt);
+    if(!project||!paperIDs.length||paperIDs.some(value=>!value))throw Error("项目或所选论文已变化。");
+    const next=new Set(project.linkedPaperIDs);
+    for(const paper of paperIDs){
+      if(link)next.add(paper);
+      else next.delete(paper);
+    }
+    return persist({...project,linkedPaperIDs:[...next],updatedAt:Date.now()});
+  },[persist]);
+
   const setLocalFolderPath = useCallback(
     async (projectID: string, path?: string) => {
       const prior = projectsRef.current.find(
@@ -419,6 +432,7 @@ export function useProjects() {
     restore,
     setPaperFolders,
     togglePaperFolder,
+    updatePaperLinks,
     setLocalFolderPath,
     bindLocalFolder,
     unbindLocalFolder,

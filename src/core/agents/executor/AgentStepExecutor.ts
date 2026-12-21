@@ -556,6 +556,7 @@ export class AgentStepExecutor {
    * communication and automatic persistence of scientific domain artifacts.
    */
   async executeStep(params: {
+    onHandoff?(direction:"request"|"response"):void;
     taskId: string;
     stepId: string;
     agentId: SpecialistAgentID;
@@ -592,6 +593,7 @@ export class AgentStepExecutor {
       provenance: [],
     });
 
+    params.onHandoff?.("request");
     // Built-in synthesis step aggregates structured JSON outputs from upstream specialists
     if (agentId === "result_synthesis") {
       const startedAt = new Date().toISOString();
@@ -634,6 +636,7 @@ export class AgentStepExecutor {
         provenance,
       });
 
+      params.onHandoff?.("response");
       return {
         outputPayload,
         outputSummary: "已汇总各专职智能体结构化输出，生成可溯源综合研究结论。",
@@ -715,6 +718,7 @@ export class AgentStepExecutor {
       provenance: result.provenance,
     });
 
+    params.onHandoff?.("response");
     return {
       outputPayload: result.data,
       outputSummary: result.summary,

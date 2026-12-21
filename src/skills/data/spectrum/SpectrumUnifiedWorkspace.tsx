@@ -1346,6 +1346,28 @@ export function SpectrumUnifiedWorkspace({
 
                   {currentRun?.parsed.dad2d && (
                     <label className="spec-field">
+                      <span>DAD 纯度指数下限</span>
+                      <input type="number" className="spec-input" min="0" max="1" step="any"
+                        aria-label="DAD 纯度指数下限" title="取值 0 到 1，默认 0.985。按回车或移开焦点后重新计算。"
+                        defaultValue={dadPurityThreshold}
+                        onKeyDown={e => {
+                          if(e.key === "Enter"){e.preventDefault(); e.currentTarget.blur();}
+                          if(e.key === "Escape"){e.currentTarget.value=String(dadPurityThreshold); e.currentTarget.blur();}
+                        }}
+                        onBlur={e => {
+                          const value=e.currentTarget.valueAsNumber;
+                          if (!Number.isFinite(value) || value < 0 || value > 1) {
+                            e.currentTarget.value=String(dadPurityThreshold);
+                            setNotice({text:"DAD 纯度指数下限应在 0 到 1 之间，已保留原值。",error:true});
+                          } else {
+                            setDadPurityThreshold(value);
+                            setNotice(previous => previous?.text.startsWith("DAD 纯度指数下限") ? undefined : previous);
+                          }
+                        }}/>
+                    </label>
+                  )}
+                  {currentRun?.parsed.dad2d && (
+                    <label className="spec-field">
                       <span>2D DAD 提取波长通道</span>
                       <select
                         className="spec-select"
@@ -1409,7 +1431,7 @@ export function SpectrumUnifiedWorkspace({
                           DAD 上坡 / 峰顶 / 下坡归一化紫外光谱与峰纯度
                         </h3>
                         <p className="spec-card-subtitle">
-                          点击上方色谱峰或切换下拉框：余弦相似度 &lt; {dadPurityThreshold} 自动标记共洗脱不纯峰
+                          选择色谱峰查看光谱。纯度指数低于 {dadPurityThreshold} 时提示核对共洗脱。
                         </p>
                       </div>
                       <select

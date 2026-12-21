@@ -1,4 +1,4 @@
-import type { AIGenerateMessage, IlluminateAPI } from "../../shared/ipc";
+import type { IlluminateAPI } from "../../shared/ipc";
 import type { Paper } from "../../shared/models";
 import { maxOcrBytes } from "../../shared/ocr";
 import { extractDocx } from "./docx";
@@ -10,6 +10,7 @@ import { latestMeasurements, type ReactionProject, type ReactionProjectSummary }
 import { hplcSampleStatistics } from "../../shared/hplc/statistics";
 import type { HplcBatch, HplcBatchSummary } from "../../shared/hplc/types";
 import type { WorkspaceID } from "../components/libraryState";
+import { loadPage } from "../calculator/session";
 import {
   listDocuments,
   listProjectAssets,
@@ -29,6 +30,7 @@ import type {
 } from "./types";
 
 const namespaces = new Set([
+  "calculator",
   "analysis",
   "spectroscopy",
   "drawing",
@@ -49,6 +51,7 @@ export function namespaceForContext(
       {
         molecule: "molecules",
         data: "analysis",
+        calculator: "calculator",
         spectrum: "spectroscopy",
         drawing: "drawing",
         modeling: "modeling",
@@ -293,6 +296,7 @@ export async function inspectBoundContext(
   signal: AbortSignal,
   reactionSnapshot?: ReactionProject,
   hplcSnapshot?: HplcBatch,
+  paperRead?: {page?:number},
 ): Promise<string> {
   signal.throwIfAborted();
   const project = projects.find((item) => item.id === conversation.projectID);
@@ -325,7 +329,7 @@ export async function inspectBoundContext(
         papers
           .filter(
             (paper) =>
-              paper.folderID && project.paperFolderIDs.includes(paper.folderID),
+              project.linkedPaperIDs?.includes(paper.id) || (paper.folderID && project.paperFolderIDs.includes(paper.folderID)),
           )
           .map((paper) => ({ id: paper.id, title: paper.title })),
       )
@@ -369,7 +373,8 @@ export async function inspectBoundContext(
     const { extractPaperText, PdfTextUnavailableError } = await import("../ai/paperAI");
     let extracted;
     try {
-      extracted = await extractPaperText(paper, api, 42_000, signal);
+      extracted = await extractPaperText(paper,api,paperRead?240_000:42_000,signal,
+        paperRead?.page ? {from:paperRead.page,to:paperRead.page} : undefined);
     } catch (cause) {
       if (!(cause instanceof PdfTextUnavailableError)) throw cause;
       return prefix + `论文：${paper.title}\nPDF 缺少可读取的文字层。可以用 ocr_scan 按页识别。`;
@@ -426,6 +431,12 @@ export async function inspectBoundContext(
       )
     );
   }
+  if(context.kind==="calculator"){
+    const {calculatorContext}=await import("../calculator/tool");
+    const current=(await loadPage(conversation.projectID,context.sourceID)).current;
+    signal.throwIfAborted();
+    return prefix+"计算器当前表达式与参数\n"+boundedJSON(calculatorContext(current));
+  }
   let namespace = namespaceForContext(context);
   if (namespace === "drawing" && (await listProjectAssets(conversation.projectID))
     .some((item) => item.id === context.sourceID && item.namespace === REACTIO_NAMESPACE))
@@ -469,35 +480,12 @@ export async function inspectBoundContext(
   );
 }
 
-export function boundedHistory(
-  messages: readonly ResearchMessage[],
-): AIGenerateMessage[] {
-  const selected: AIGenerateMessage[] = [];
-  let total = 0;
-  const completed = messages.filter(
-    (message) =>
-      message.content.trim() &&
-      (message.role === "user" || message.state === "complete"),
-  );
-  for (
-    let index = completed.length - 1;
-    index >= 0 && selected.length < 24;
-    index -= 1
-  ) {
-    const message = completed[index];
-    const content = message.content.slice(0, 18_000);
-    if (total + content.length > 60_000 && selected.length) break;
-    selected.unshift({ role: message.role, content });
-    total += content.length;
-  }
-  return selected;
-}
-
 const researchToolDefinitions: Record<string, string> = {
   list_projects: "{} 列出应用中可用项目。",
   list_project_assets: "{namespace?,query?,offset?:0} 查找当前项目资料的 id、namespace 和 title，可按类型或标题筛选。超过30条按 nextOffset 翻页。色谱批次和反应项目另用 list_hplc_batches、list_reaction_projects。",
   inspect_asset: '{"namespace":"实际资料类型","id":"真实记录id"} 读取当前项目实际记录。长数组是标注采样。',
-  read_paper: '{"id":"资料库真实论文id"} 提取本地 PDF 文本，最多42000字。',
+  read_tool_result: '{"ref":"本对话实际给出的回执编号","query":"可选关键词","page":1,"offset":0,"limit":4000} 只读回执原文。page 仅用于有页码的论文，可省略。按 nextOffset 分段读取，每段最多8000字符。历史快照不得冒充最新实测。证据标注题名、页码或样品与批次修订，缺失不得编造。',
+  read_paper: '{"id":"资料库真实论文id","page":1} 读取本地 PDF。page 可选，从 1 开始。省略时最多提取 24 万字符，长回执可用 read_tool_result 按页复查。',
   read_knowledge: "{} 读取知识网络中已保存的论文概念与来源摘要。",
   citation_search: '{"query":"题名、关键词、DOI 或 arXiv","localOnly":false} 查询公开书目和当前项目的缓存。只提交用户要求的检索词。',
   citation_expand: '{"paper":"真实 DOI、arXiv、检索回执标识或精确标题","localOnly":false} 获取有向引用记录并保存引用图。省略 paper 时可使用绑定的本地论文。',
@@ -516,7 +504,7 @@ const researchToolDefinitions: Record<string, string> = {
   read_hplc_batch: '{"id":"可选HPLC批次id，省略时使用已绑定或最新批次","group":"可选实验组筛选","sampleQuery":"可选样品编号关键字","limit":35} 读取 HPLC 批次的化合物校准参数、内置分栏统计表与质量提示。',
   import_hplc_archive: '{"path":"项目内RAR/ZIP/7Z/PDF/XLSX相对路径"} 从当前项目文件导入并批量解析 HPLC 数据包。',
   plot_hplc_curve: '{"id":"可选HPLC批次id","prompt":"自然语言曲线指令，如：生成二苯甲醇的产率随着各个pdf编号的曲线","chartKind":"line|bar|scatter","xAxis":"sample|file|group","includeExcluded":false} 基于真实 HPLC 批次数据生成内嵌趋势/对比/相关性曲线卡片与解读。',
-  search_literature: '{"query":"检索词"} 检索真实公开文献摘要及元数据。',
+  search_literature: '{"query":"检索词","maxResults":12} 检索公开文献，指定篇数时传入 maxResults。',
   open_workspace: '{"workspace":"目标工作区","id":"可选真实资料id","namespace":"可选实际类型"} 打开工作区或具体资料。选择文件、交互编辑和人工审核在对应工作区进行。',
   create_project: '{"name":"项目名称"} 工作区内修改模式且用户明确要求创建时执行。',
   save_note: '{"title":"标题","markdown":"完整内容"} 工作区内修改模式且用户明确要求保存时执行。',
@@ -537,7 +525,7 @@ export function researchToolSpecification(allowed?: readonly string[]): string {
 }
 
 export const RESEARCH_TOOL_SPECIFICATION = researchToolSpecification() +
-  "\n可导航工作区：experiment、design、separate、optimization、literature、molecules、drawing、modeling、analysis、spectroscopy、wavefunction、projects、concepts、library、favorites、reaction、hplc、terminal、research-runs。";
+  "\n可导航工作区：experiment、design、separate、optimization、deepresearch、literature、molecules、drawing、modeling、analysis、calculator、spectroscopy、wavefunction、projects、concepts、library、favorites、reaction、hplc、terminal、research-runs。";
 
 export { parseToolCall } from "../ai/researchToolCalls";
 
@@ -573,6 +561,8 @@ export function resolveOpenWorkspaceTarget(
     drawing: "drawing",
     modeling: "modeling",
     analysis: "analysis",
+    calculator: "calculator",
+    deepresearch:"deep-research",
     spectroscopy: "spectroscopy",
     wavefunction: "wavefunction",
   };
@@ -694,12 +684,14 @@ export function resolveOpenWorkspaceTarget(
     (item) => item.id === id && item.namespace === namespace,
   );
   if (!asset) throw new Error("当前项目中没有此资源，未导航。");
+  if(workspace==="deepresearch")return {workspace,id,namespace};
   const kinds: Record<string, ConversationContext["kind"]> = {
     molecules: "molecule",
     drawing: "drawing",
     "reactio-draw": "drawing",
     modeling: "modeling",
     analysis: "data",
+    calculator: "calculator",
     spectroscopy: "spectrum",
     wavefunction: "wavefunction",
     files: "file",
@@ -723,8 +715,10 @@ export const researchToolTitle = (tool: string): string =>
     list_projects: "读取项目列表",
     list_project_assets: "读取项目资源",
     inspect_asset: "读取项目资料",
+    read_tool_result: "复查工具回执",
     read_paper: "读取论文文本",
     analyze_data: "计算完整数据统计",
+    calculate_math: "计算与绘图",
     analyze_spectrum: "处理完整数值谱",
     read_knowledge: "读取知识网络",
     citation_search: "检索论文书目",
@@ -772,12 +766,10 @@ export const researchToolTitle = (tool: string): string =>
     list_literature_folders: "读取文献文件夹列表",
     create_literature_folder: "新建文献文件夹",
     assign_folder_to_project: "关联文献文件夹到项目",
-    paper_search_query: "PaperSearch 多源文献检索",
-    paper_verify_doi: "PaperSearch 核验文献 DOI",
+    paper_search_query: "联网文献检索",
+    paper_verify_doi: "核验文献 DOI",
     paper_search_snippets: "检索论文正文片段",
-    paper_journal_metrics: "查询期刊影响因子与分区",
     paper_citations: "查询参考文献与施引文献",
-    paper_download: "下载文献全文与补充材料",
     paper_open_in_preview: "在 Preview 中打开文献阅读",
     create_photoreaction_bo_project: "创建光还原多目标贝叶斯优化项目",
     backfill_hplc_to_reaction: "从 HPLC 批次一键回填反应定量",

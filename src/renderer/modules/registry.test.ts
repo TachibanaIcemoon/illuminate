@@ -145,7 +145,7 @@ describe("3-level Registry-driven navigation & Unified Skills module registry", 
     );
   });
 
-  it("3. defines exact 5 数据 (data) modules synced 1:1 with skillRegistry.getNavigationGroups().data (standalone HPLC removed)", () => {
+  it("3. defines all 数据 modules in the same order as the central skill registry", () => {
     expect(
       DATA_MODULES.map((mod) => ({
         id: mod.id,
@@ -196,6 +196,9 @@ describe("3-level Registry-driven navigation & Unified Skills module registry", 
         workspace: "wavefunction",
         isSkill: true,
       },
+      {
+        id:"calculator", category:"data", title:"图形计算器", command:"/calculator", workspace:"calculator", isSkill:true,
+      },
     ]);
 
     expect(DATA_MODULES.some((mod) => mod.id === "hplc")).toBe(false);
@@ -204,18 +207,14 @@ describe("3-level Registry-driven navigation & Unified Skills module registry", 
     );
   });
 
-  it("4. preserves backward-compatible exports and maps all 10 ALL_SKILL_MODULES 1:1 to WORKSPACE_TITLES", () => {
+  it("4. preserves backward-compatible exports and maps all skill modules 1:1 to WORKSPACE_TITLES", () => {
     expect(LITERATURE_SUBMODULES.map((sub) => sub.id)).toEqual(
       LITERATURE_TAB_IDS,
     );
     expect(LITERATURE_SUBMODULES.map((sub) => sub.label)).toEqual([
       "Search",
       "Full Text",
-      "Metrics",
       "Citations",
-      "Downloads",
-      "Zotero",
-      "Literature Settings",
     ]);
 
     expect(LITERATURE_PLATFORM_MODULE).toMatchObject({
@@ -235,7 +234,7 @@ describe("3-level Registry-driven navigation & Unified Skills module registry", 
       command: "/preview",
     });
 
-    expect(ALL_SKILL_MODULES).toHaveLength(10);
+    expect(ALL_SKILL_MODULES).toHaveLength(EXPLORE_MODULES.length+DATA_MODULES.length+1);
     for (const mod of ALL_SKILL_MODULES) {
       expect(WORKSPACE_TITLES[mod.workspace]).toBe(mod.title);
       const skill = findConversationSkill(mod.skillID);
@@ -421,15 +420,13 @@ describe("3-level Registry-driven navigation & Unified Skills module registry", 
     });
   });
 
-  it("11. exposes comprehensive cross-module & verified PaperSearch tools in OPEN_SKILL_TOOLS", () => {
+  it("11. exposes comprehensive cross-module & web literature tools in OPEN_SKILL_TOOLS", () => {
     expect(OPEN_SKILL_TOOLS).toEqual(
       expect.arrayContaining([
         "paper_search_query",
         "paper_verify_doi",
         "paper_search_snippets",
-        "paper_journal_metrics",
         "paper_citations",
-        "paper_download",
         "paper_open_in_preview",
         "get_project_local_folder",
         "bind_project_local_folder",
@@ -488,7 +485,7 @@ describe("3-level Registry-driven navigation & Unified Skills module registry", 
     expect(() =>
       checkSkillToolAccess(
         previewSkill,
-        toolCall("paper_journal_metrics", { journals: ["JACS"] }),
+        toolCall("paper_citations", { doi: "10.9999/example" }),
       ),
     ).not.toThrow();
     expect(() =>

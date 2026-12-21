@@ -1,3 +1,4 @@
+import { registerExtensions } from "./extension-ipc.js";
 import { viewAction } from "./application-menu.js";
 import { app, dialog, ipcMain, Menu, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { lstat } from "node:fs/promises";
@@ -14,6 +15,7 @@ import type { ApplicationServices } from "./application-startup.js";
 import { fetchGitHubReadme, searchResearchPapers } from "./research-service.js";
 import { fetchCitationNeighborhood, searchCitationPapers } from "./citation-service.js";
 import type { AtomicModelingRequest } from "../src/shared/atomic.js";
+import type { CalculationRequest } from "../src/shared/calculator/protocol.js";
 import type { BaderEngineRequest, WavefunctionEngineRequest } from "../src/shared/wavefunction.js";
 import { registerProjectFileHandlers } from "./project-file-ipc.js";
 import { registerReactionHandlers } from "./reaction-ipc.js";
@@ -23,7 +25,7 @@ import { registerLiteratureHandlers } from "./literature-ipc.js";
 import { registerUnifiedExperimentHandlers } from "./unified-experiment-ipc.js";
 import { ocrChannels } from "../src/shared/ocr.js";
 import type { DocumentOcrService } from "./document-ocr.js";
-import { syncNativeTheme } from "./main-window.js";
+import { syncNativeTheme, prepareAssistantWindow } from "./main-window.js";
 
 export interface IPCHandlerOptions {
   updates?:ReturnType<typeof import("./application-updates.js").configureWindowsUpdates>;
@@ -48,7 +50,7 @@ export function registerIPCHandlers({
   registerTerminalHandlers({ getMainWindow, services });
   const literatureIPC = registerLiteratureHandlers({ getMainWindow, services });
   const unifiedExperimentIPC = registerUnifiedExperimentHandlers({ getMainWindow, services });
-  let activeAIController: AbortController | null = null;
+  const activeAI = new Map<string,AbortController>();
   let documentOcr: Promise<DocumentOcrService> | undefined;
   let recoveryPending = false;
 
@@ -92,6 +94,7 @@ export function registerIPCHandlers({
       return handler(event, ...args);
     };
 
+  const closeExtensions=registerExtensions({getMainWindow,services},trusted);
   ipcMain.handle(IPC_CHANNELS.voiceLocalAvailable, trusted(()=>hasLocalSpeechModel()));
   ipcMain.handle(IPC_CHANNELS.voiceArm, trusted((event, id: string, engine?: Preferences["voiceEngine"]) => {
     armVoice(event.sender, id);
@@ -268,21 +271,31 @@ export function registerIPCHandlers({
         maxTokens?: number,
         requestID?: string,
         responseFormat?: "json",
+        scope="interactive", metered=false,
       ) => {
         if (requestID !== undefined && (typeof requestID !== "string" || !/^[a-zA-Z0-9-]{1,80}$/.test(requestID)))
           throw new Error("AI 请求标识无效。");
         if (responseFormat !== undefined && responseFormat !== "json")
           throw new Error("AI 响应格式无效。");
-        if (activeAIController) throw new Error("另一个模型任务正在进行，请完成或停止后再试。" );
+        if (typeof scope!=="string" || (scope!=="interactive" && !/^desk-[a-f0-9-]{36}$/.test(scope)))throw Error("请求范围无效。");
+        if(scope!=="interactive" && [...activeAI.keys()].filter(k=>k!=="interactive").length>=2)throw Error("后台模型任务已满，请稍后重试。");
+        if (activeAI.has(scope)) throw new Error("另一个模型任务正在进行，请完成或停止后再试。" );
         const controller = new AbortController();
-        activeAIController = controller;
+        activeAI.set(scope,controller);
         const cancelOwner = () => controller.abort();
         event.sender.once("destroyed", cancelOwner);
         event.sender.once("render-process-gone", cancelOwner);
         try {
           const library = await services().store.load();
           const provider = library.preferences.provider;
-          return await generateAIResponse({
+          let input:number|undefined, output:number|undefined;
+          const text=await generateAIResponse({
+            onUsage(value){
+              const v=value as Record<string,unknown>|undefined;
+              const i=v?.prompt_tokens??v?.input_tokens, o=v?.completion_tokens??v?.output_tokens;
+              if(typeof i==="number"&&Number.isSafeInteger(i)&&i>=0)input=i;
+              if(typeof o==="number"&&Number.isSafeInteger(o)&&o>=0)output=o;
+            },
             provider,
             configuration: configurationFor(library.preferences, provider),
             apiKey: await services().vault.read(provider),
@@ -292,28 +305,34 @@ export function registerIPCHandlers({
             responseFormat,
             signal: controller.signal,
             onProgress: requestID ? (progress) => {
-              if (activeAIController === controller && !controller.signal.aborted && !event.sender.isDestroyed())
+              if (activeAI.get(scope)===controller && !controller.signal.aborted && !event.sender.isDestroyed())
                 event.sender.send(IPC_CHANNELS.aiProgress, requestID, progress);
             } : undefined,
           });
+          return metered ? {text,usage:input!==undefined&&output!==undefined?{input,output,estimated:false}:undefined} : text;
         } finally {
           event.sender.removeListener("destroyed", cancelOwner);
           event.sender.removeListener("render-process-gone", cancelOwner);
-          if (activeAIController === controller) activeAIController = null;
+          if (activeAI.get(scope)===controller) activeAI.delete(scope);
         }
       },
     ),
   );
   ipcMain.handle(
     IPC_CHANNELS.aiCancel,
-    trusted(() => {
-      activeAIController?.abort();
-      activeAIController = null;
+    trusted((_event,scope="interactive") => {
+      activeAI.get(scope)?.abort();
+      activeAI.delete(scope);
     }),
   );
   ipcMain.handle(
     IPC_CHANNELS.researchSearch,
-    trusted((_event, topic: string) => searchResearchPapers(topic)),
+    trusted(async (_event,topic:string,maxResults?:number,requestId?:string)=>{
+      const store=services().literature;
+      if(!store)return searchResearchPapers(topic,undefined,maxResults);
+      const result=await store.search({query:topic,maxResults,readOnly:true,requestId});
+      return result.records.map(({title,abstract,year,url,doi,paperId})=>({title,abstract,year,url,doi,paperId:paperId||doi}));
+    }),
   );
   ipcMain.handle(
     IPC_CHANNELS.researchGithubReadme,
@@ -321,6 +340,7 @@ export function registerIPCHandlers({
   );
   ipcMain.handle(IPC_CHANNELS.citationSearch, trusted((_event, query: unknown) => searchCitationPapers(query)));
   ipcMain.handle(IPC_CHANNELS.citationExpand, trusted((_event, identifier: unknown) => fetchCitationNeighborhood(identifier)));
+  ipcMain.handle(IPC_CHANNELS.sideWindow,trusted(()=>prepareAssistantWindow(getMainWindow()!)));
   ipcMain.handle(IPC_CHANNELS.appView,trusted((_event,action:unknown)=>viewAction(getMainWindow(),action)));
   ipcMain.handle(IPC_CHANNELS.updateStatus,trusted(()=>updates?.controller.status()??{phase:"disabled",channel:"stable",autoCheck:false}));
   ipcMain.handle(IPC_CHANNELS.updateAction,trusted((_event,action:unknown)=>{
@@ -353,6 +373,11 @@ export function registerIPCHandlers({
       menu.getMenuItemById(request.section)?.submenu?.popup({ window, x, y });
     }),
   );
+  ipcMain.handle(IPC_CHANNELS.calculatorCompute, trusted((event, request:CalculationRequest) => {
+    const owner=event.sender.id, calculator=services().calculator;
+    return withOwnerCleanup(event, () => calculator.cancel(owner, request?.jobID), () => calculator.compute(owner,request));
+  }));
+  ipcMain.handle(IPC_CHANNELS.calculatorCancel, trusted((event, jobID:string) => services().calculator.cancel(event.sender.id,jobID)));
   ipcMain.handle(IPC_CHANNELS.atomicPerform, trusted((event, request: AtomicModelingRequest) =>
     withOwnerCleanup(event, () => services().atomic.cancel(), () => services().atomic.perform(request))));
   ipcMain.handle(IPC_CHANNELS.atomicCapabilities, trusted(() => services().atomic.capabilities()));
@@ -368,9 +393,10 @@ export function registerIPCHandlers({
   return {
     chooseAndImportPDFs,
     dispose() {
+      closeExtensions();
       cancelVoice();
-      activeAIController?.abort();
-      activeAIController = null;
+      for (const controller of activeAI.values())controller.abort();
+      activeAI.clear();
       try {
         literatureIPC.dispose();
       } catch {

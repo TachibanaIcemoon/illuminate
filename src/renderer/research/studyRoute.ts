@@ -1,3 +1,6 @@
+import { requestedPaperCount } from "../../shared/literature/intent";
+import { reportTopic, stageReport, type ReportOptions } from "./stageReport";
+import { safeCsv, shareText } from "./shareText";
 import { hmfVersion, matchesHmfPilot, pilotMarkdown, type HmfVersion } from "./hmfPilot";
 import type { ResearchPaperSearchResult } from "../../shared/ipc";
 import type { ResearchConversation, ResearchMessage } from "./types";
@@ -44,6 +47,12 @@ export interface StudyRecord {
   brief?: ScreeningBrief;
   rationale?: string;
   batchID?: string;
+  /** A review without accepted observations still belongs to its originating experiment. */
+  relatedPlanID?: string;
+  /** Only an explicit report by the operator can mark a failed trial. */
+  failure?: {run:string; reason:string; round:number};
+  /** Reasons recorded at approval time. Only unaccepted sources, never observations. */
+  omitted?: {sample:string; reason:string}[];
   localOnly?: boolean;
   saved?: boolean;
   rounds?: StudyRounds;
@@ -60,6 +69,7 @@ export interface StudyRecord {
 }
 
 export interface StudyRequest {
+  count?:number;
   kind: StudyRecord["kind"];
   goal: string;
   query?: string;
@@ -72,8 +82,10 @@ export interface StudyRequest {
 
 const chemistry = /(?:我想|帮我|我要|计划|希望|想要|准备)(?:研究|探究|探索)|制备|反应|氧化|还原|催化|底物|偶联|合成|转化为|HMF|ABNO|酯化|水解|光解|聚合|加成|取代|reaction|oxidation|reduction|catalys|coupling|synthesis/i;
 const plan = /我想|打算|我要|计划|打算做|研究|探究|探索|开发|考察|实验设计|实验方案|设计.{0,8}实验|探究流程|研究流程|首轮|初探|帮我做|study|investigate|research|design|experimental plan/i;
-const literature = /查找|调研|检索|搜[索一下集]*|找.{0,8}(?:论文|文献|文章)|查.{0,6}(?:文献|论文)|文献综述|search|find .{0,10}(?:paper|article)|literature review/i;
+const literature = /查找|调研|检索|搜[索一下集]*|文献综述|search|find .{0,10}(?:paper|article)|literature review/i;
 const paper = /文献|论文|文章|DOI|literature|papers?|articles?/i;
+// Recognise the full query even when the chemical name separates "找" and "论文".
+const paperQuery = /(?:查找?|找|搜[索集]?|检索|推荐|收集|寻找)[^，。；！？\n]{0,100}?(?:论文|文献|文章|综述)|(?:papers?|articles?|literature)\s+(?:about|on)\s+[^,.;!?\n]*?(?=\s+and\s+(?:design|plan|draft|propose|give)\b|[,.;!?\n]|$)/gi;
 const noWeb = /不(?:要|用)?(?:访问外网|外传|上网|联网)|不使用网络|不要.{0,4}(联网|上网)|不联网|无需联网|离线|仅用.{0,4}本地|只用.{0,4}本地|local only|offline/i;
 const noSearch = /不(?:要|用|必)?(?:再)?(?:查|搜|检索)|无需(?:再)?(?:查|搜|检索)|只用已有|仅用已有|without search|do not search/i;
 const retrievalOnly = /(?:只|仅)(?:是|需要|想|要|用|做|为了|帮我)*(?:查|找|搜|看|检索|文献|论文)|(?:不要|不用|无需|不必|不需要|别|先不|暂不|不打算|不是为了).{0,10}(?:实验|方案|设计|计划|流程)|(?:papers?|literature|search)\s+only|(?:no|without|do not|don't)\s+(?:an? |any )?(?:experiment|plan|design)/i;
@@ -85,8 +97,8 @@ export function literatureOnlyIntent(topic:string, skill?:string) {
   if (skill==="design" || skill==="experiment") return false;
   // “给我找关于实验设计的文献” names a subject. Keep any separate request
   // before or after the paper query, e.g. “查文献并给我设计实验”.
-  const actions=topic.replace(/(?:查找?|找|搜[索集]?|检索|推荐|收集|寻找)[^，。；！？\n]{0,100}?(?:论文|文献|文章)|(?:papers?|articles?|literature)\s+(?:about|on)\s+[^,.;!?\n]*?(?=\s+and\s+(?:design|plan|draft|propose|give)\b|[,.;!?\n]|$)/gi,"，");
-  return (skill==="literature" || (paper.test(topic) && (literature.test(topic) ||
+  const actions=topic.replace(paperQuery,"，");
+  return (skill==="literature" || actions !== topic || (paper.test(topic) && (literature.test(topic) ||
     /查阅|推荐|收集|汇总|整理|寻找|相关的?|关于|有哪些|有没有|搜索|look up|references/i.test(topic)))) &&
     !explicitPlan.test(actions);
 }
@@ -123,10 +135,11 @@ export function studyRequest(topic: string, conversation: Pick<ResearchConversat
     return { kind: "review", goal: previous?.goal ?? topic, previous, instruction: topic, retrieve: false, localOnly: !!previous?.localOnly || noWeb.test(topic) };
   }
   if (!onlySearch && bound && !["project", "folder", "hplc"].includes(bound) && !skill && !previous) return;
-  if (/下载|期刊分区|影响因子|引用网络|Zotero|正文片段|导出|设置|打开|核验|verify/i.test(topic) && (!skill || skill==="literature")) return;
+  if (/下载|期刊分区|影响因子|引用网络|Zotero|正文片段|导出|设置(?!\s*(?:为|成)?\s*(?:\d+|[一二两三四五六七八九十]+)\s*组)|打开|核验|verify/i.test(topic) && (!skill || skill==="literature")) return;
   if (skill === "literature" && /全文/.test(topic)) return;
   const localOnly = noWeb.test(topic) || /只做本地|本地设计|不要上网|禁止联网|别联网|不调用.*(?:模型|AI)/i.test(topic);
-  const asksForPapers = skill === "literature" || (paper.test(topic) && (literature.test(topic) || onlySearch || /查阅|推荐|收集|寻找/.test(topic))) ||
+  const asksForPapers = (requestedPaperCount(topic)!==undefined&&/篇|papers?|articles?|studies|publications?/i.test(topic)&&/搜|找|查|检索|推荐|给我|来|列出|find|show|give|search/i.test(topic)) || skill === "literature" || (/综述/.test(topic) && (onlySearch || /查|找|搜|检索|推荐/.test(topic))) ||
+    (paper.test(topic) && (literature.test(topic) || onlySearch || /查阅|推荐|收集|寻找/.test(topic))) ||
     (chemistry.test(topic) && /帮我查|搜索|检索|查一下|找一下/.test(topic));
   const wantsPlan = /(?:可行|具体|即时|立刻|马上|直接|首轮|初步|起始|可执行|能做|完整|小试).{0,12}(?:方案|配方|实验|小试|做法|条件)|(?:给我|来个|给个|怎么做|怎么配|制定|生成).{0,12}(?:方案|配方|条件|用量)|^首轮小试/.test(topic);
   const asksForStudy = !onlySearch && ((asksForPapers && explicitPlan.test(topic)) || (wantsPlan && chemistry.test(topic)) || skill === "experiment" || skill === "design" ||
@@ -134,21 +147,22 @@ export function studyRequest(topic: string, conversation: Pick<ResearchConversat
     (!asksForPapers && /^(?:请)?(?:帮我|我想|想要|我要)?(?:规划|制定|设计|生成).{0,40}(?:实验方案|研究方案|探究流程|实验计划)/.test(topic)) ||
     (chemistry.test(topic) && plan.test(topic) && (!asksForPapers ||
       /实验|可行性|方案|流程|我想研究|探究|设计|experiment|feasibility/i.test(topic))));
+  const amountFollowup=previous?.brief&&!previous.brief.confirmedAt&&/(?:浓度|负载量|用量|当量)\s*(?:为|从|[:：])?\s*\d[\d.]*\s*(?:[、,，]|到|至|[-~～–])/i.test(topic);
   const continuing = previous && !/换个|换一个|另一个|新课题|改为研究|新的反应|重新研究/.test(topic) &&
-    ((wantsPlan && !/我想研究|另一个反应|新体系|切换到/.test(topic)) || /^(?:继续|基于(?:上面|这些|刚才|已有)|按(?:这个|这些|以上)|细化|补充|修改方案|把方案|根据(?:上面|这些|刚才)|(?:我的)?目标(?:是|为|产物)|希望得到|我希望|以.{1,25}为目标|想得到|优先生成|我选|选用|DFF|HMFCA|FFCA|FDCA|考察温度|温度|时间|反应温度|允许范围|重新检索|再查|生成首轮|设计首轮|给我首轮|接下来|下一步|下一轮|只看|优先考虑|目标产物|只做|生成实验矩阵|首轮设计|条件为)/i.test(topic.trim()) || (!/研究|探究|新反应/.test(topic) && /\d\s*(?:-|~|到|至|–)\s*\d+(?:\.\d+)?\s*(?:°C|℃|小时|min|h\b)/i.test(topic)));
+    (amountFollowup || (wantsPlan && !/我想研究|另一个反应|新体系|切换到/.test(topic)) || /^(?:继续|基于(?:上面|这些|刚才|已有)|按(?:这个|这些|以上)|细化|补充|修改方案|把方案|根据(?:上面|这些|刚才)|(?:我的)?目标(?:是|为|产物)|希望得到|我希望|以.{1,25}为目标|想得到|优先生成|我选|选用|DFF|HMFCA|FFCA|FDCA|考察温度|(?:改为|只|分别|优先)?(?:考察|改变|调节|调控|筛选|调整).{0,42}(?:浓度|用量|当量|负载|配比)|底物浓度|催化剂用量|温度|时间|反应温度|允许范围|重新检索|再查|生成首轮|设计首轮|给我首轮|接下来|下一步|下一轮|只看|优先考虑|目标产物|只做|生成实验矩阵|首轮设计|条件为)/i.test(topic.trim()) || (!/研究|探究|新反应/.test(topic) && /\d\s*(?:-|~|到|至|–)\s*\d+(?:\.\d+)?\s*(?:°C|℃|小时|min|h\b|[mμu]?M\b|(?:m|μ|u)?mol\s*\/\s*L|mol\s*%|eq(?:uiv)?\b|当量)/i.test(topic)));
   const refine = previous?.kind==="search" && /^(?:请|帮我)*(?:再(?:找|搜|查|来)|多[找来]|还有|只(?:要|看|查|搜)|仅(?:限|看)|近[一二三四五十\d]+年|最近|优先|筛选|按.{0,6}排序|缩小范围|增加关键词|换成|限定|聚焦)/.test(topic.trim());
   const fromPapers = previous?.kind==="search" && explicitPlan.test(topic) && !onlySearch && !asksForPapers;
   if ((continuing || refine || fromPapers) && previous) {
     const stayInSearch=previous.kind==="search" && !explicitPlan.test(topic) && !asksForStudy && !wantsPlan;
     const newSearch = !noSearch.test(topic) && (asksForPapers || stayInSearch || /重新检索|再查|重新联网/.test(topic));
-    return { kind: onlySearch || stayInSearch || (newSearch && !asksForStudy && !explicitPlan.test(topic)) ? "search" : "study", previous,
-      goal: previous.goal.slice(0, 3600) + "\n" + topic.slice(0, 1400),
+    return { instruction:topic,kind: onlySearch || stayInSearch || (newSearch && !asksForStudy && !explicitPlan.test(topic)) ? "search" : "study", previous,
+      count:requestedPaperCount(topic),goal: previous.goal.slice(0, 3600) + "\n" + topic.slice(0, 1400),
       localOnly: localOnly || (Boolean(previous.localOnly) && !/联网|上网/.test(topic)),
       retrieve: newSearch };
   }
   if (!asksForStudy && !asksForPapers) return;
-  return { kind: asksForStudy ? "study" : "search", goal: topic.slice(0, 5000), localOnly,
-    retrieve: !noSearch.test(topic) && !/只(?:想|要|做)?.{0,3}(?:设计实验|实验设计|设计矩阵|生成矩阵)/.test(topic) };
+  return { kind: asksForStudy ? "study" : "search", count:requestedPaperCount(topic),goal: topic.slice(0, 5000), localOnly,
+    retrieve: !noSearch.test(topic) && (onlySearch || !/只(?:想|要|做)?.{0,3}(?:设计实验|实验设计|设计矩阵|生成矩阵)/.test(topic)) };
 }
 
 export function pilotForStudy(study: StudyRecord) {
@@ -205,35 +219,25 @@ export function studyMarkdown(input: StudyRecord, answer: string, includeProposa
 
 /** Export a standalone stage snapshot. Follow the approved plan ID and stop
  * at this message so a later round or unrelated literature search never leaks in. */
-export function studyReport(thread: Pick<ResearchConversation,"messages">, message: ResearchMessage):string {
+export function studyReport(thread:Pick<ResearchConversation,"messages">&Partial<Pick<ResearchConversation,"projectID"|"id"|"archivedAt">>,
+  message:ResearchMessage,options:ReportOptions={}):string {
+  if(thread.archivedAt||thread.projectID&&message.sourceProjectID&&thread.projectID!==message.sourceProjectID)
+    throw Error("此记录不属于当前项目。");
   const study=message.study;
-  if(!study)return message.content;
-  const rounds=study.rounds;
-  if(!rounds)return studyMarkdown(study,message.content);
-  const index=thread.messages.findIndex(m=>m.id===message.id);
-  if(index<0)return studyMarkdown(study,message.content);
-  const history=thread.messages.slice(0,index+1).filter(m=>m.state==="complete");
-  const plan=history.find(m=>m.id===rounds.planID && m.study?.matrix)?.study;
-  const summary=studyMarkdown({...study,
-    brief:plan?.brief,query:plan?.query,sources:plan?.sources??study.sources,
-    notices:[...new Set([...(plan?.notices??[]),...study.notices])],
-  },message.content);
-  const decisions:string[]=[];
-  if(plan?.matrix)decisions.push("首轮 · "+plan.matrix.rows.length+" 组 · "+(plan.matrix.method??"首轮矩阵"));
-  for(const entry of history){
-    const round=entry.study?.rounds;
-    if(round?.planID!==rounds.planID || !round.proposed?.length)continue;
-    const method=round.strategy==="model" ? "高斯过程与预期改进（"+round.modelSize+" 组实测条件）":"覆盖性探索";
-    decisions.push("第 "+round.round+" 轮 · "+method+" · "+round.proposed.join("、"));
+  if(!study)return shareText(message.content);
+  if(study.rounds||study.matrix||study.brief||study.relatedPlanID){
+    const topic=reportTopic(thread,message);
+    if(!topic)return "未找到当前课题的有效记录，请重新核对来源。";
+    return stageReport(topic,options);
   }
-  return decisions.length?summary+"\n\n## 各轮选点记录\n\n"+decisions.map(s=>"- "+s).join("\n"):summary;
+  return shareText(studyMarkdown(study,message.content));
 }
 
 export function matrixCsv(matrix: StudyMatrix): string {
   // This export is an empty observation sheet, never a table of measured values.
   const rows = [["样品编号", ...matrix.columns, "HPLC 文件", "转化率 (%)", "产率 (%)", "选择性 (%)", "备注"],
     ...matrix.rows.map(r => [r.id, ...r.settings, "", "", "", "", ""])];
-  return "\ufeff" + rows.map(r => r.map(v => '"' + v.replaceAll('"','""') + '"').join(",")).join("\r\n");
+  return safeCsv(rows);
 }
 
 /** Only an explicit save request can approve a proposed grid. An unqualified "yes" is ambiguous. */

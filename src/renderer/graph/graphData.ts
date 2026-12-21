@@ -13,6 +13,7 @@ export type GraphPosition2D = readonly [x: number, y: number];
 
 export interface ConceptFilterOptions {
   query?: string;
+  aliases?: ReadonlyMap<string,readonly string[]>;
   coreOnly?: boolean;
   coreLimit?: number;
   maxNodes?: number;
@@ -130,7 +131,8 @@ export function filterConcepts(
     const matches = all.filter(
       (concept) =>
         concept.name.toLowerCase().includes(query) ||
-        concept.definition.toLowerCase().includes(query),
+        concept.definition.toLowerCase().includes(query) ||
+        options.aliases?.get(concept.name)?.some(alias=>alias.toLowerCase().includes(query)),
     );
     const matchNames = new Set(matches.map((concept) => concept.name));
     const allEdges = generateGraphEdges(all);

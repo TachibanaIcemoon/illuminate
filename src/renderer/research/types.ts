@@ -1,3 +1,4 @@
+import {shareText} from "./shareText";
 import { studyMarkdown, type StudyRecord } from "./studyRoute";
 import type { ScientificOutput } from "./chatFiles";
 import { APP_NAME } from "../../shared/brand";
@@ -8,6 +9,7 @@ import type { ConversationSkillID } from "./conversationSkills";
 import type { WorkspaceID } from "../components/libraryState";
 
 export type ConversationContextKind =
+  | "calculator"
   | "paper"
   | "molecule"
   | "data"
@@ -44,6 +46,9 @@ export interface ResearchToolActivity {
   title: string;
   arguments: string;
   result: string;
+  /** Snapshot of this tool's returned text. Kept out of Markdown and prompt history. */
+  archive?: Blob;
+  originalLength?: number;
   state: ResearchMessageState;
 }
 
@@ -60,9 +65,19 @@ export interface ResearchHplcBatchResult {
 export interface ResearchMessage {
   /** Saved artifacts stay in their original project when a chat moves. */
   sourceProjectID?: string;
+  /** Marks inherited snapshots. A branch becomes an independent track on the first new result. */
+  copiedFrom?: string;
+  contextExcluded?: boolean;
+  contextStats?: import("../../core/agents/runtime/context").ContextStats;
+  /** Stable local links only. Source text stays in the original record. */
+  continuity?: {threadID:string; through:string; start:string};
   id: string;
   role: "user" | "assistant";
   content: string;
+  jobID?:string;
+  attached?:boolean;
+  usageModel?:string;
+  usage?:import("../../shared/ipc").TokenUsage;
   reasoning?: string;
   createdAt: number;
   state: ResearchMessageState;
@@ -74,6 +89,10 @@ export interface ResearchMessage {
   drawing?: { id: string; title: string; namespace?: "reactio-draw" };
   citationNetwork?: { id: string; title: string };
   hplcBatchResult?: ResearchHplcBatchResult;
+  /** An import has no effect on experimental results until this preview is confirmed. */
+  batchPreview?:{sourceID:string;batchID:string};
+  studyQuery?:import("./studyInsights").StudyReply;
+  reading?:import("../reading/intent").ReadingLink;
   study?: StudyRecord;
   outputs?: ScientificOutput[];
   researchRun?: ResearchSkillRun;
@@ -92,6 +111,8 @@ export interface ResearchConversation {
   messages: ResearchMessage[];
   context?: ConversationContext;
   originContexts?: ConversationContext[];
+  contextStart?: number;
+  parentThread?: string;
   archivedAt?: number;
   importedReportID?: string;
   importedPaperID?: string;
@@ -111,6 +132,7 @@ export const contextKindTitle = (kind: ConversationContextKind): string =>
     paper: "论文",
     molecule: "结构分析",
     data: "数据分析",
+    calculator: "图形计算器",
     project: "项目",
     knowledge: "知识网络",
     spectrum: "谱图分析",
@@ -127,6 +149,7 @@ export const contextKindTitle = (kind: ConversationContextKind): string =>
 export function workspaceForContext(context: ConversationContext): WorkspaceID {
   return ({
     paper: "library", molecule: "molecules", data: "analysis", project: "projects",
+    calculator: "calculator",
     knowledge: "concepts", spectrum: "spectroscopy", drawing: "drawing", modeling: "modeling",
     wavefunction: "wavefunction", reaction: "reaction", hplc: "hplc", terminal: "terminal",
     folder: "library", file: "projects",
@@ -136,8 +159,9 @@ export function workspaceForContext(context: ConversationContext): WorkspaceID {
 export function conversationMarkdown(
   conversation: ResearchConversation,
 ): string {
+  const moved=conversation.messages.some(m=>m.sourceProjectID&&m.sourceProjectID!==conversation.projectID);
   const lines = [
-    `# ${conversation.title}`,
+    moved?"# 项目对话 · 仅含当前项目消息":`# ${conversation.title}`,
     "",
     `项目：${conversation.projectID}`,
     "",
@@ -153,6 +177,7 @@ export function conversationMarkdown(
       "",
     );
   for (const message of conversation.messages) {
+    if(message.sourceProjectID && message.sourceProjectID!==conversation.projectID)continue;
     lines.push(
       `## ${message.role === "user" ? "你" : APP_NAME}`,
       "",
@@ -197,5 +222,5 @@ export function conversationMarkdown(
     if (message.issue) lines.push(`> ${message.issue}`, "");
     lines.push("---", "");
   }
-  return lines.join("\n");
+  return shareText(lines.join("\n"));
 }

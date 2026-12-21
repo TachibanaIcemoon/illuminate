@@ -1,4 +1,6 @@
 import type { ResearchPaperSearchResult, IlluminateAPI } from "../../shared/ipc";
+import { readReceipt } from "../desk/receipts";
+import {loadPage} from "../calculator/session";
 import type { Paper, PaperFolder } from "../../shared/models";
 import type { WorkspaceID } from "../components/libraryState";
 import type { WorkspaceProject } from "../projects/types";
@@ -36,6 +38,8 @@ import { executeTerminalTool, isTerminalToolName } from "./terminalTools";
 import { contextKey, type ResearchConversation, type ResearchToolCall } from "./types";
 
 interface ResearchToolRunnerOptions {
+  assertPermission?:(call:ResearchToolCall)=>void;
+  calculatorAnchor?:import("../calculator/tool").CalculatorAnchor;
   onOutput?: (output:ScientificOutput)=>void;
   conversation: ResearchConversation;
   question: string;
@@ -70,6 +74,8 @@ interface ResearchToolRunnerOptions {
 
 /** Executes fixed tools for the originating conversation, independent of React state. */
 export function createResearchToolRunner({
+  assertPermission,
+  calculatorAnchor,
   onOutput,
   conversation,
   question: clean,
@@ -85,6 +91,7 @@ export function createResearchToolRunner({
 }: ResearchToolRunnerOptions): (call: ResearchToolCall) => Promise<string> {
   return async (call: ResearchToolCall): Promise<string> => {
     signal.throwIfAborted();
+    assertPermission?.(call);
     if (skill) checkSkillToolAccess(skill, call);
     if (isTerminalToolName(call.tool)) {
       const currentProject = getCurrentProjects().find(
@@ -114,6 +121,7 @@ export function createResearchToolRunner({
             !getCurrentProjects().some(p=>p.id===conversation.projectID && !p.archivedAt && p.localFolderPath===workspaceRoot) ||
             getConversation()?.mode!=="workspace") throw Error("工作目录或权限已变化，未运行命令。");
       }
+      assertPermission?.(call);
       return executeTerminalTool(call, {
         workspaceRoot,
         projectID: conversation.projectID,
@@ -203,6 +211,12 @@ export function createResearchToolRunner({
         const raw = argumentString(call, "namespace");
         const namespace = raw === "citations" ? CITATION_NAMESPACE : raw;
         const id = argumentString(call, "id");
+        if(namespace==="calculator"){
+          const {calculatorContext}=await import("../calculator/tool");
+          const page=await loadPage(conversation.projectID,id);
+          signal.throwIfAborted();
+          return boundedJSON(calculatorContext(page.current));
+        }
         if (namespace === "reaction" || namespace === "hplc") {
           const { executeSkillAnalysisTool } = await import("./skillAnalysisTools");
           return executeSkillAnalysisTool({ action: "tool", tool: namespace === "hplc" ? "read_hplc_batch" : "read_reaction_project",
@@ -233,7 +247,20 @@ export function createResearchToolRunner({
           throw new Error("当前项目没有此资料，先读取资源列表。");
         return boundedJSON(namespace === REACTIO_NAMESPACE ? summarizeReactioDrawing(record as unknown as ReactioDrawing) : record);
       }
-      case "read_paper":
+      case "read_tool_result": {
+        const current=getConversation();
+        if(!current||current.id!==conversation.id||current.projectID!==conversation.projectID||
+          !getCurrentProjects().some(p=>p.id===conversation.projectID&&!p.archivedAt))
+          throw Error("原对话或当前项目已不可用。");
+        return readReceipt(current,sessionID,clean,call.arguments,name=>{
+          signal.throwIfAborted();
+          assertPermission?.({tool:name,action:"tool",arguments:{}});
+        },async id=>(await api.hplc?.get(id))?.revision);
+      }
+      case "read_paper": {
+        const page=call.arguments.page;
+        if(page!==undefined && (typeof page!=="number"||!Number.isSafeInteger(page)||page<1))
+          throw Error("论文页码从 1 开始，请指定正整数。");
         return inspectBoundContext(
           {
             ...conversation,
@@ -246,8 +273,9 @@ export function createResearchToolRunner({
           currentOptions.projects.projects,
           currentOptions.papers,
           api,
-          signal,
+          signal,undefined,undefined,{page},
         );
+      }
       case "read_knowledge":
         return inspectBoundContext(
           { ...conversation, context: { kind: "knowledge", sourceID: "library", title: "知识网络" } },
@@ -289,6 +317,21 @@ export function createResearchToolRunner({
           },
         );
       }
+      case "calculate_math": {
+        const {executeCalculator}=await import("../calculator/tool");
+        signal.throwIfAborted();
+        const available=()=>getCurrentProjects().some(p=>p.id===conversation.projectID&&!p.archivedAt);
+        if(!available())throw Error("项目已不可用，未启动计算。");
+        return executeCalculator(call.arguments,{
+          projectID:conversation.projectID,context:conversation.context,question:clean,
+          api:api.calculator,signal,onOutput,anchor:calculatorAnchor,
+          canWrite:()=>{
+            const current=getConversation();
+            return available()&&current?.projectID===conversation.projectID&&!current.archivedAt&&
+              conversation.mode==="workspace"&&current.mode==="workspace";
+          },
+        });
+      }
       case "analyze_data":
       case "analyze_spectrum":
       case "spectrum_interpretation": {
@@ -308,7 +351,7 @@ export function createResearchToolRunner({
       }
       case "search_literature": {
         const results = await waitForOperation(
-          api.research.search(argumentString(call, "query", 500)),
+          api.research.search(argumentString(call,"query",500),typeof call.arguments.maxResults==="number"?call.arguments.maxResults:undefined),
           signal,
         );
         citations.push(

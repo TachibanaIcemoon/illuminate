@@ -1,3 +1,5 @@
+import {usableReading} from "./studyProgress";
+import {safeCsv} from "./shareText";
 import { useState, type ReactNode } from "react";
 import { Icon } from "../components/Icon";
 import { downloadText } from "../utils/download";
@@ -60,19 +62,19 @@ function MeasurementPlot({ state }: {state: StudyRounds}) {
   </figure>;
 }
 
-export function RoundResults({state,full=false,onContinue,guided=false,children}:{
-  state: StudyRounds; full?: boolean; guided?:boolean; onContinue?: (draft: string)=>void; children?:ReactNode;
+export function RoundResults({state,full=false,onContinue,guided=false,children,holdMeasurements=false}:{
+  state: StudyRounds; holdMeasurements?:boolean; full?: boolean; guided?:boolean; onContinue?: (draft: string)=>void; children?:ReactNode;
 }) {
   const rows=state.samples.map(sample=>({...sample, reading:state.observed.find(r=>r.id===sample.id)}));
-  const unmeasured=rows.filter(r=>!r.reading);
+  const unmeasured=rows.filter(r=>!r.reading||!usableReading(r.reading,state.objectives));
   const measured=rows.filter(r=>!!r.reading);
   const shown = keys.filter(k=>state.objectives.includes(k)||measured.some(r=>r.reading?.metrics[k]!==undefined));
   function table(data: typeof rows, withResults: boolean) {
     return <div className="study-table">
       <table><thead><tr><th>样品编号</th>{state.columns.map(c=><th key={c}>{c}</th>)}
         {withResults && shown.map(k=><th key={k}>{resultLabels[k]} (%)</th>)}</tr></thead>
-        <tbody>{data.map(row=><tr key={row.id} data-best={state.best===row.id}>
-          <th>{row.id}{row.id===state.best && <small> 目前最佳</small>}</th>
+        <tbody>{data.map(row=><tr key={row.id} data-best={!holdMeasurements&&state.best===row.id}>
+          <th>{row.id}{!holdMeasurements&&row.id===state.best && <small> 目前最佳</small>}</th>
           {row.settings.map((v,i)=><td key={i}>{v}</td>)}
           {withResults && shown.map(k=><td key={k}>
             {row.reading?.metrics[k]===undefined ? "—" : Number(row.reading.metrics[k]!.toFixed(4))}
@@ -83,13 +85,13 @@ export function RoundResults({state,full=false,onContinue,guided=false,children}
     </div>;
   }
   const download=(blank:boolean)=>{
-    const csv=roundSheet(state,blank).map(row=>row.map(field=>'"'+field.replaceAll('"','""')+'"').join(",")).join("\r\n");
-    downloadText(blank?"下一轮记录表.csv":"条件与实测结果.csv","\uFEFF"+csv,"text/csv;charset=utf-8");
+    const csv=safeCsv(roundSheet(state,blank));
+    downloadText(blank?"下一轮记录表.csv":"条件与实测结果.csv",csv,"text/csv;charset=utf-8");
   };
   const objective=state.objectives.map(k=>resultLabels[k]).join("、");
   return <div className="round-results">
     {!state.conclusion && unmeasured.length>0 && <div>
-      <h4>第 {state.round} 轮 · {state.strategy==="waiting" ? "待补测" : "建议条件"} <small>未测</small></h4>
+      <h4>第 {state.round} 轮 · {state.strategy==="waiting" ? "待补测" : "建议条件"} <small>{unmeasured.some(r=>r.reading)?"指标未填齐":"未测"}</small></h4>
       {table(unmeasured,false)}
       {state.strategy==="model"&&state.expectedImprovement&&<details className="round-caption"><summary>高斯过程 · {state.modelSize} 组训练条件</summary>
         <p>预期改进用于选点，数值越大优先级越高，不代表预测产率。</p>
@@ -97,20 +99,20 @@ export function RoundResults({state,full=false,onContinue,guided=false,children}
       </details>}
     </div>}
     {children}
-    {full && <MeasurementPlot state={state} />}
+    {full && !holdMeasurements && <MeasurementPlot state={state} />}
     <details open={full && !guided}>
       <summary>查看 {measured.length} 组实测数据 · {objective}</summary>
       {table(measured,true)}
       {measured.flatMap(({id,reading})=>shown.map(k=>reading?.replicates?.[k] &&
         <p className="round-caption" key={id+k}>{id} · {resultLabels[k]}各次读数（%） {reading.replicates[k]!.join("、")}</p>))}
-      <p className="round-caption">高亮当前可比组中的最佳值。结果受样本量与实验误差限制，建议独立复验。</p>
+      <p className="round-caption">{holdMeasurements?"当前显示历史快照，复核来源后可使用这些数据。":"高亮当前可比组中的最佳值。结果受样本量与实验误差限制，建议独立复验。"}</p>
     </details>
     <div className="study-actions">
       {!state.conclusion && !!unmeasured.length && onContinue && <button type="button" className="button secondary-button" onClick={()=>
         onContinue(unmeasured.map(r=>r.id+" "+state.objectives.map(k=>resultLabels[k]+" %").join("，")).join("\n"))}>填写实测结果</button>}
       {state.best && !state.conclusion && onContinue && <button type="button" className="button secondary-button"
         onClick={()=>onContinue("汇总当前实测最佳条件，生成阶段报告，说明复测情况和结论边界。")}>汇总最佳条件</button>}
-      <button type="button" className="button secondary-button" onClick={()=>download(false)}><Icon name="import" size={14}/>导出数据</button>
+      <button type="button" className="button secondary-button" disabled={holdMeasurements} onClick={()=>download(false)}><Icon name="import" size={14}/>导出数据</button>
       {(full||guided) && !!unmeasured.length && !state.conclusion && <button type="button" className="button secondary-button" onClick={()=>download(true)}>空白记录表</button>}
     </div>
   </div>;

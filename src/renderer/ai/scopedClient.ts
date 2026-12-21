@@ -28,7 +28,7 @@ export function scopedAIClient(
   if (existing) return existing;
   const state = coordinator;
   const client: AIClient = {
-    async generate(system, messages, maxTokens, onProgress, responseFormat) {
+    async generate(system, messages, maxTokens, onProgress, responseFormat, scopeID, onUsage) {
       if (state.active)
         throw new Error(
           "另一个分析任务正在使用模型，请完成或停止该任务后重试。",
@@ -38,7 +38,7 @@ export function scopedAIClient(
       try {
         return await backend.generate(system, messages, maxTokens, onProgress ? (progress) => {
           if (state.active === request && !request.cancelling) onProgress(progress);
-        } : undefined, responseFormat);
+        } : undefined, responseFormat,scopeID,onUsage);
       } finally {
         if (state.active === request && !request.cancelling)
           state.active = undefined;

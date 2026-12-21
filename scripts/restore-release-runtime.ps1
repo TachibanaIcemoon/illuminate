@@ -32,7 +32,7 @@ function Confirm-FileHash([string]$Path, [string]$Expected) {
 }
 
 function Test-ScientificPython([string]$Executable) {
-    & $Executable -B -c "import platform, sys, sqlite3, numpy, scipy, pandas, matplotlib, ase, rdkit, spglib; from pymatgen.symmetry.analyzer import SpacegroupAnalyzer; assert platform.machine() == 'AMD64' and platform.python_version() == sys.argv[1]; print('CPython, SQLite, NumPy, SciPy, pandas, Matplotlib, ASE, RDKit, spglib and pymatgen loaded')" $settings.python.version
+    & $Executable -B -c "import platform, sys, sqlite3, numpy, scipy, sympy, pandas, matplotlib, ase, rdkit, spglib; from pymatgen.symmetry.analyzer import SpacegroupAnalyzer; assert platform.machine() == 'AMD64' and platform.python_version() == sys.argv[1]; print('CPython, SQLite, NumPy, SciPy, SymPy, pandas, Matplotlib, ASE, RDKit, spglib and pymatgen loaded')" $settings.python.version
     if ($LASTEXITCODE) { throw 'The embedded scientific Python failed its import check.' }
 }
 

@@ -2,7 +2,6 @@ import {
   BOHR,
   HARTREE,
   MAX_BYTES,
-  MAX_POINTS,
   MAX_VALUES,
   ELEMENTS,
   fieldTitles,

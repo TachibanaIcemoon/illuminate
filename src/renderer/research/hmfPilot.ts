@@ -6,6 +6,7 @@ export function matchesHmfPilot(goal: string) {
   const t = goal.normalize("NFKC");
   if (!/(?:\bHMF\b|羟甲基糠醛|hydroxymethyl.?furfural)/i.test(t) ||
       !/(?:氧化|oxidation|\bDFF\b|二甲酰基呋喃)/i.test(t)) return false;
+  if(/浓度|负载量|投料量|用量|筛选.*组分|当量|配比|筛选变量|考察变量|催化体系[:：]|催化剂[:：]|调控|调节|梯度|\d\s*(?:mM|M|[μu]M|eq(?:uiv)?\b)|\d+\s*组/i.test(t))return false;
   // Do not substitute the lab's proposed recipe for a different system or a user-specified setting.
   if (/(?:keto[- ]?ABNO|TEMPO|CuCl|CuBr|CuSO4|Cu\(II\)|Cu\(NO|CuI\b|Cu\(MeCN\)4(?:BF4|PF6)|氯化铜|硝酸铜|溴化铜|醋酸铜|纯氧|氧气球|加压|密闭|氮气|厌氧|无氧|电催化|光催化|电化学|光氧化|NMI\b|DMF|DMSO|水相|水溶剂|溶剂为水|不加铜|不使用铜|不用铜|不用ABNO|不要.{0,4}方案|只.{0,3}文献)/i.test(t)) return false;
   if (/\d\s*(?:°\s*C|摄氏度|分钟|小时|min\b|h\b|mol\s*%|mmol|mL\b|rpm\b|毫升|毫摩尔)|(?:温度|时间|转速|浓度|投料量?)\s*[为是:约]?\s*\d/i.test(t)) return false;

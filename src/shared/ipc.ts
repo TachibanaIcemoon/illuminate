@@ -55,6 +55,8 @@ export const projectFileChannels = {
   readLocalChunk: "project-files:read-local-chunk",
   prepareLocalChange: "project-files:prepare-change",
   resolveLocalChange: "project-files:resolve-change",
+  recentTextEdits: "project-files:recent-text-edits",
+  undoTextEdit:"project-files:undo-text-edit",
 } as const;
 
 export const unifiedSkillsChannels = {
@@ -84,6 +86,8 @@ export interface AIGenerateMessage {
   role: "user" | "assistant";
   content: string;
 }
+
+export interface TokenUsage { input:number; output:number; estimated:boolean }
 
 export interface AIProgress {
   type: "text" | "reasoning";
@@ -138,6 +142,7 @@ export const IPC_CHANNELS = {
   researchGithubReadme: "research:github-readme",
   citationSearch: "citation:search",
   citationExpand: "citation:expand",
+  sideWindow:"app:prepare-assistant-window",
   appVersion: "app:version",
   appView: "app:view-action",
   updateStatus: "update:status",
@@ -145,6 +150,8 @@ export const IPC_CHANNELS = {
   updateChanged: "update:changed",
   appShowMenu: "app:show-menu",
   atomicPerform: "atomic:perform",
+  calculatorCompute: "calculator:compute",
+  calculatorCancel: "calculator:cancel",
   atomicCapabilities: "atomic:capabilities",
   atomicCancel: "atomic:cancel",
   wavefunctionStatus: "wavefunction:status",
@@ -155,6 +162,7 @@ export const IPC_CHANNELS = {
 } as const;
 
 export interface IlluminateAPI {
+  extensions?: import("./extensions.js").ExtensionAPI;
   voice?: {
     localAvailable?(): Promise<boolean>;
     arm(id: string, engine?: Preferences["voiceEngine"]): Promise<void>;
@@ -167,6 +175,7 @@ export interface IlluminateAPI {
   hplc?: HplcAPI;
   terminal?: TerminalAPI;
   atomic?: AtomicModelingAPI;
+  calculator?: import("./calculator/protocol.js").CalculatorAPI;
   wavefunction?: WavefunctionNativeAPI;
   projectFiles?: ProjectFilesAPI;
   ocr?: OcrAPI;
@@ -204,15 +213,18 @@ export interface IlluminateAPI {
       maxTokens?: number,
       onProgress?: (progress: AIProgress) => void,
       responseFormat?: "json",
+      scope?:string,
+      onUsage?:(usage:TokenUsage)=>void,
     ): Promise<string>;
-    cancel(): Promise<void>;
+    cancel(scope?:string): Promise<void>;
   };
   research: {
-    search(topic: string): Promise<ResearchPaperSearchResult[]>;
+    search(topic: string, maxResults?:number, requestId?:string): Promise<ResearchPaperSearchResult[]>;
     githubReadme(url: string): Promise<GitHubReadmeResult>;
   };
   app: {
     platform: NodeJS.Platform;
+    prepareAssistantWindow?():Promise<string>;
     version(): Promise<string>;
     view?(action:"zoomIn"|"zoomOut"|"zoomReset"|"fullscreen"|"reload"):Promise<void>;
     updateStatus?():Promise<import("./softwareUpdate.js").UpdateStatus>;

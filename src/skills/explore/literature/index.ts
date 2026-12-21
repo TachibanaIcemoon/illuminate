@@ -1,3 +1,4 @@
+import {paperCount} from "../../../shared/literature/intent";
 import type {
   SkillContext,
   SkillExecutorFn,
@@ -19,9 +20,10 @@ export interface LiteratureSkillOutput {
     doi?: string;
     year?: number;
     journal?: string;
+    url?:string;
     snippet?: string;
   }>;
-  sourceMode: "electron-papersearch" | "structured-stub";
+  sourceMode: "web-search" | "structured-stub";
 }
 
 export const executeLiteratureSkill: SkillExecutorFn<
@@ -39,16 +41,12 @@ export const executeLiteratureSkill: SkillExecutorFn<
       ? payload.query.trim()
       : typeof payload.topic === "string" && payload.topic.trim()
         ? payload.topic.trim()
-        : `Project ${context.projectId} literature context`;
+        : "";
   const doi =
     typeof payload.doi === "string" && payload.doi.trim()
       ? payload.doi.trim()
       : undefined;
-  const limit =
-    typeof payload.limit === "number" && payload.limit > 0
-      ? Math.min(25, Math.floor(payload.limit))
-      : 5;
-
+  const limit=paperCount(query,typeof payload.limit==="number"?payload.limit:typeof payload.maxResults==="number"?payload.maxResults:undefined);
   const records: LiteratureSkillOutput["records"] = [];
   let sourceMode: LiteratureSkillOutput["sourceMode"] = "structured-stub";
 
@@ -60,7 +58,7 @@ export const executeLiteratureSkill: SkillExecutorFn<
               search(input: {
                 query: string;
                 mode?: "natural" | "keyword" | "doi" | "title" | "author";
-                limit?: number;
+                maxResults?: number;
               }): Promise<{
                 records?: Array<{
                   id: string;
@@ -68,6 +66,7 @@ export const executeLiteratureSkill: SkillExecutorFn<
                   doi?: string;
                   year?: number;
                   journal?: string;
+                  url?:string;
                   abstract?: string;
                 }>;
               }>;
@@ -78,14 +77,16 @@ export const executeLiteratureSkill: SkillExecutorFn<
                   doi?: string;
                   year?: number;
                   journal?: string;
+                  url?:string;
                   abstract?: string;
                 }>
               >;
             };
             research?: {
-              search(topic: string): Promise<
+              search(topic: string,limit?:number): Promise<
                 Array<{
                   title: string;
+                  url?:string;
                   abstract?: string;
                   year?: number;
                   paperId?: string;
@@ -96,20 +97,11 @@ export const executeLiteratureSkill: SkillExecutorFn<
         })
       : undefined;
 
-  if (globalWindow?.illuminate?.literature?.search) {
+  if ((query||doi)&&globalWindow?.illuminate?.literature?.search) {
     try {
-      const response = await Promise.race([
-        globalWindow.illuminate.literature.search({
-          query: doi ?? query,
-          mode: doi ? "doi" : "natural",
-          limit,
-        }),
-        new Promise<never>((_resolve, reject) =>
-          setTimeout(() => reject(new Error("literature search timeout")), 15_000),
-        ),
-      ]);
+      const response=await globalWindow.illuminate.literature.search({query:doi??query,mode:doi?"doi":"natural",maxResults:limit});
       if (Array.isArray(response?.records) && response.records.length > 0) {
-        sourceMode = "electron-papersearch";
+        sourceMode = "web-search";
         for (const item of response.records.slice(0, limit)) {
           records.push({
             id: item.id,
@@ -117,6 +109,7 @@ export const executeLiteratureSkill: SkillExecutorFn<
             ...(item.doi ? { doi: item.doi } : {}),
             ...(item.year ? { year: item.year } : {}),
             ...(item.journal ? { journal: item.journal } : {}),
+            ...(item.url?{url:item.url}:{}),
             ...(item.abstract ? { snippet: item.abstract } : {}),
           });
         }
@@ -139,7 +132,7 @@ export const executeLiteratureSkill: SkillExecutorFn<
         return tokens.length === 0 || tokens.some((tok) => hay.includes(tok));
       });
       if (matched.length > 0) {
-        sourceMode = "electron-papersearch";
+        sourceMode = "web-search";
         for (const item of matched.slice(0, limit)) {
           records.push({
             id: item.id,
@@ -147,6 +140,7 @@ export const executeLiteratureSkill: SkillExecutorFn<
             ...(item.doi ? { doi: item.doi } : {}),
             ...(item.year ? { year: item.year } : {}),
             ...(item.journal ? { journal: item.journal } : {}),
+            ...(item.url?{url:item.url}:{}),
             ...(item.abstract ? { snippet: item.abstract } : {}),
           });
         }
@@ -156,10 +150,10 @@ export const executeLiteratureSkill: SkillExecutorFn<
     }
   }
 
-  if (records.length === 0 && globalWindow?.illuminate?.research?.search) {
+  if (!globalWindow?.illuminate?.literature?.search && records.length === 0 && globalWindow?.illuminate?.research?.search) {
     try {
-      const found = await globalWindow.illuminate.research.search(query);
-      sourceMode = "electron-papersearch";
+      const found = await globalWindow.illuminate.research.search(query,limit);
+      sourceMode = "web-search";
       for (const item of found.slice(0, limit)) {
         records.push({
           id: item.paperId ?? `lit-${records.length + 1}`,
@@ -192,7 +186,7 @@ export const executeLiteratureSkill: SkillExecutorFn<
         sourceId: doi ?? `literature:${action}`,
         label: `Literature (${action})`,
         timestamp: finishedAt,
-        engine: "papersearch",
+        engine: sourceMode,
         version: literatureManifest.version,
       }),
     ],

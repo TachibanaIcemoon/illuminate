@@ -1,3 +1,4 @@
+import {OrderedBus} from "../runtime/events";
 import { validateStructuredPayload } from "../../skills/schemas/skillSchemas";
 import type {
   DesignPlanPayload,
@@ -37,7 +38,7 @@ type AgentBusListener = (message: StructuredAgentMessage) => void;
  */
 export class StructuredAgentBus {
   private readonly history: StructuredAgentMessage[] = [];
-  private readonly listeners = new Set<AgentBusListener>();
+  private readonly messages = new OrderedBus<StructuredAgentMessage>();
   private readonly maxHistory: number;
 
   constructor(options: { maxHistory?: number } = {}) {
@@ -70,14 +71,7 @@ export class StructuredAgentBus {
       this.history.splice(0, this.history.length - this.maxHistory);
     }
 
-    for (const listener of this.listeners) {
-      try {
-        listener(envelope);
-      } catch {
-        // Keep bus resilient to observer errors
-      }
-    }
-
+    this.messages.emit(envelope);
     return envelope;
   }
 
@@ -90,10 +84,7 @@ export class StructuredAgentBus {
   }
 
   subscribe(listener: AgentBusListener): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return this.messages.subscribe(listener);
   }
 
   clear(): void {

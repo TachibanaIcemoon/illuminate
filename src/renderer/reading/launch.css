@@ -1,0 +1,12 @@
+.reading-launch {margin:9px 0 5px;min-width:0;}
+.reading-launch>button {display:flex;align-items:center;gap:12px;width:min(100%,460px);
+  border-radius:16px;background:var(--surface);border:1px solid var(--line);text-align:left;
+  padding:12px 14px;box-shadow:0 4px 15px rgb(18 52 95 / 5%);color:var(--ink);}
+.reading-launch>button:hover {border-color:color-mix(in srgb,var(--system-blue) 48%,var(--line));background:var(--paper);}
+.reading-launch>button>span:first-child {display:grid;place-items:center;flex:none;width:36px;height:36px;
+  background:var(--system-blue-soft);border-radius:11px;color:var(--system-blue-strong);}
+.reading-launch>button>span:nth-child(2) {display:grid;gap:4px;flex:1;min-width:0;}
+.reading-launch strong {font-size:13.5px;line-height:1.4;}
+.reading-launch small {font-size:12px;line-height:1.5;color:var(--graphite);}
+.reading-launch>button>svg {color:var(--system-blue-strong);flex:none;}
+.reading-launch>p {color:var(--danger,#b32427);font-size:12px;line-height:1.6;}

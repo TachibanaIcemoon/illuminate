@@ -19,6 +19,11 @@ import math
 import sys
 import uuid
 
+# Keep the embedded runtime's existing search roots, including when DLL names
+# extend a deep Windows installation directory beyond MAX_PATH.
+if sys.platform == "win32" and len(sys.executable) > 110:
+    sys.path[:] = ["\\\\?\\" + p if p[1:3] == ":\\" else p for p in sys.path]
+
 MAX_BYTES = 16 * 1024 * 1024
 
 

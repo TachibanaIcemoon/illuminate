@@ -23,6 +23,10 @@ export async function revealToolbox(window, pages) {
     }
     throw Error("Could not expand " + selector);
   };
+  if(await run(()=>!!document.querySelector('[data-edge-trigger="navigation"]'))) {
+    await open('[data-edge-trigger="navigation"]');
+    await delay(320);
+  }
   await open(".toolbox-trigger");
   assert(await run(() => !document.querySelector(".quick-find") && !document.querySelector("#sidebar-tools").inert));
   if (pages) await open('[data-skill-toggle="' + pages + '"]');

@@ -1,3 +1,4 @@
+import {agentKernel} from "../../core/agents/runtime/kernel";
 import { describe, expect, it, vi } from "vitest";
 import { agentKinds } from "../../shared/reaction/agents";
 import { demoProject, demoTemplate } from "../../shared/reaction/demo";
@@ -38,11 +39,14 @@ describe("the conversation research skill", () => {
       return reply(kind === "literature" ? "文献摘要" : kind!, kind === "literature" ? ["literature-1"] : []);
     });
     const result = await runResearchSkill({
-      run: createResearchSkillRun("测试主题", 1), source: "当前对话", history: [],
+      projectID:"journal-research",run: createResearchSkillRun("测试主题", 1), source: "当前对话", history: [],
       language: "zh", ai: { generate }, signal: new AbortController().signal,
       readTool, publish: async (run) => { published.push(run); },
     });
     expect(result.answer).toBe("综合调研结果");
+    const trace=agentKernel.list("journal-research")[0];
+    expect(trace.state).toMatchObject({status:"complete",path:"research",stages:6,requests:7,actions:1});
+    expect(JSON.stringify(trace)).not.toContain("真实检索记录");
     expect(result.run.state).toBe("complete");
     expect(result.run.stages.map((stage) => stage.kind)).toEqual(agentKinds);
     expect(invoked).toEqual(["literature", ...agentKinds]);

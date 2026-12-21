@@ -52,6 +52,7 @@ export function resolveActiveNavigationForWorkspace(
   if (workspace === "projects") {
     return { category: "projects" };
   }
+  if (workspace === "deepresearch") return { category: "explore" };
   if (workspace === "terminal") {
     return { category: "terminal" };
   }

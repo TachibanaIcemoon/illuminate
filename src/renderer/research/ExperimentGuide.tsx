@@ -24,11 +24,11 @@ export function ExperimentGuide({projectID,controller,openThread,toolbarThreadID
   const [creating,setCreating]=useState(false);
   const input=useRef<HTMLTextAreaElement>(null);
   const [chosen,setChosen]=useState<string|undefined>(()=>controller.selected?.projectID===projectID &&
-    controller.selected.messages.some(m=>m.study?.brief||m.study?.rounds) ? controller.selectedID : undefined);
+    controller.selected.messages.some(m=>(!m.sourceProjectID||m.sourceProjectID===projectID)&&(m.study?.brief||m.study?.rounds)) ? controller.selectedID : undefined);
   const [recordID,setRecordID]=useState<string>();
-  const threads=controller.conversations.filter(t=>t.projectID===projectID && t.messages.some(m=>m.study?.brief||m.study?.rounds));
+  const threads=controller.conversations.filter(t=>t.projectID===projectID && t.messages.some(m=>(!m.sourceProjectID||m.sourceProjectID===projectID)&&(m.study?.brief||m.study?.rounds)));
   const thread=controller.conversations.find(t=>t.projectID===projectID && t.id===chosen);
-  const records=thread?.messages.filter(m=>m.study && m.study.kind!=="search" && m.state==="complete")??[];
+  const records=thread?.messages.filter(m=>(!m.sourceProjectID||m.sourceProjectID===projectID)&&m.study && m.study.kind!=="search" && m.state==="complete")??[];
   const last=records.at(-1);
   const running=!!thread && thread.id===controller.busyConversationID;
   const writing=running && thread?.messages.at(-1)?.study && thread.messages.at(-1)?.study?.kind!=="search";

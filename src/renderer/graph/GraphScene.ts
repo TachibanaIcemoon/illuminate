@@ -7,6 +7,7 @@ import {
   graphNodeColor,
   type GraphTheme,
 } from "./graphTheme";
+import { fitCloud, fitSelection, type ConceptMark } from "./graphPresentation";
 import type { ProjectedGraphNode } from "./labelLayout";
 
 export type { GraphTheme } from "./graphTheme";
@@ -14,6 +15,7 @@ export type { GraphTheme } from "./graphTheme";
 export interface GraphSceneNode {
   name: string;
   position: GraphPosition;
+  mark: ConceptMark;
 }
 
 export interface GraphSceneCallbacks {
@@ -29,6 +31,9 @@ export interface GraphCameraState {
 
 interface NodeVisual {
   group: THREE.Group;
+  mark: ConceptMark;
+  halo: THREE.Sprite;
+  strength: number;
   fill: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
   outline: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
   hitTarget: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
@@ -73,6 +78,10 @@ export class GraphScene {
   private readonly edgeColorAttribute: THREE.BufferAttribute;
   private readonly edgeLines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   private readonly baseDistance: number;
+  private readonly glow: THREE.CanvasTexture;
+  private width = 0;
+  private height = 0;
+  private followSelection = false;
   private selectedName: string | null = null;
   private hoveredName: string | null = null;
   private pointerHoverName: string | null = null;
@@ -85,7 +94,7 @@ export class GraphScene {
 
   constructor(
     private readonly host: HTMLElement,
-    nodes: readonly GraphSceneNode[],
+    private readonly nodes: readonly GraphSceneNode[],
     edges: readonly GraphEdge[],
     theme: GraphTheme,
     private readonly callbacks: GraphSceneCallbacks,
@@ -97,7 +106,7 @@ export class GraphScene {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      alpha: false,
+      alpha: true,
       powerPreference: "high-performance",
       preserveDrawingBuffer: true,
     });
@@ -120,8 +129,21 @@ export class GraphScene {
     this.controls.zoomSpeed = 0.8;
     this.controls.autoRotateSpeed = 0.72;
 
-    const fillGeometry = new THREE.SphereGeometry(0.34, 16, 12);
-    const outlineGeometry = new THREE.SphereGeometry(0.44, 16, 12);
+    const texture = document.createElement("canvas");
+    texture.width = texture.height = 96;
+    const context = texture.getContext("2d")!;
+    const gradient = context.createRadialGradient(48,48,0,48,48,48);
+    gradient.addColorStop(0, "#fff");
+    gradient.addColorStop(.26, "rgba(255,255,255,.52)");
+    gradient.addColorStop(.28, "rgba(255,255,255,.95)");
+    gradient.addColorStop(.30, "rgba(255,255,255,.38)");
+    gradient.addColorStop(1, "rgba(255,255,255,0)");
+    context.fillStyle = gradient;
+    context.fillRect(0,0,96,96);
+    this.glow = new THREE.CanvasTexture(texture);
+
+    const fillGeometry = new THREE.SphereGeometry(.37, 24, 16);
+    const outlineGeometry = new THREE.SphereGeometry(0.44, 24, 16);
     const hitGeometry = new THREE.SphereGeometry(0.68, 10, 8);
     const hiddenHitMaterial = new THREE.MeshBasicMaterial({
       transparent: true,
@@ -144,11 +166,16 @@ export class GraphScene {
       const fill = new THREE.Mesh(fillGeometry, fillMaterial);
       const hitTarget = new THREE.Mesh(hitGeometry, hiddenHitMaterial);
       hitTarget.userData.conceptName = node.name;
-      group.add(outline, fill, hitTarget);
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: this.glow, depthWrite: false, transparent: true,
+      }));
+      halo.scale.setScalar(node.mark.degree >= 2 ? 4.8 : 3.4);
+      halo.renderOrder = -2;
+      group.add(halo, outline, fill, hitTarget);
       this.scene.add(group);
-      this.nodeVisuals.set(node.name, { group, fill, outline, hitTarget });
+      this.nodeVisuals.set(node.name, { group, fill, outline, hitTarget, halo, mark: node.mark, strength: 1 });
       this.hitTargets.push(hitTarget);
-      this.positions.set(node.name, group.position.clone());
+      this.positions.set(node.name, group.position);
     }
 
     const edgePositions = new Float32Array(edges.length * 6);
@@ -186,10 +213,33 @@ export class GraphScene {
     if (this.disposed) return;
     const width = Math.max(1, this.host.clientWidth);
     const height = Math.max(1, this.host.clientHeight);
+    if (width === this.width && height === this.height) return;
+    this.width = width;
+    this.height = height;
+    const frame = fitCloud(this.nodes.map(node => node.position), width, height, this.baseDistance, this.nodes.map(node => node.mark));
+    const oldFocus = this.selectedName ? this.positions.get(this.selectedName)?.clone() : null;
+    this.nodes.forEach(({name}, i) => this.positions.get(name)!.fromArray(frame.positions[i]));
+    const geometry = this.edgeLines.geometry;
+    const points = geometry.getAttribute("position");
+    this.edgeEndpoints.forEach(({source,target},i) => {
+      const a = this.positions.get(source)!;
+      const b = this.positions.get(target)!;
+      points.setXYZ(2*i, a.x, a.y, a.z);
+      points.setXYZ(2*i+1, b.x, b.y, b.z);
+    });
+    points.needsUpdate = true;
+    geometry.computeBoundingSphere();
+    if (oldFocus && this.selectedName) {
+      const delta = this.positions.get(this.selectedName)!.clone().sub(oldFocus);
+      this.camera.position.add(delta);
+      this.controls.target.add(delta);
+    }
+    this.camera.fov = frame.fov;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
-    this.render();
+    if(this.followSelection && this.selectedName)this.focus(this.selectedName,false);
+    else this.render();
   }
 
   setTheme(theme: GraphTheme): void {
@@ -258,13 +308,40 @@ export class GraphScene {
     const direction = this.camera.position.clone().sub(this.controls.target);
     if (direction.lengthSq() < 0.001) direction.set(0, 0, 1);
     direction.normalize();
-    const distance = target ? Math.max(8, this.baseDistance * 0.78) : this.baseDistance;
+    let distance=this.baseDistance;
+    this.followSelection=!!target;
+    if(target){
+      const local=this.camera.quaternion.clone().invert();
+      const names=new Set<string>();
+      for(const {source,target:end} of this.edgeEndpoints){
+        if(source===name)names.add(end);
+        if(end===name)names.add(source);
+      }
+      const cluster=this.positions.size<=10?[...this.positions.keys()]:[...names];
+      const offsets=cluster.map(neighbor=>
+        this.positions.get(neighbor)!.clone().sub(target).applyQuaternion(local).toArray() as GraphPosition);
+      const frame=fitSelection(offsets,this.width,this.height,this.camera.fov,this.baseDistance);
+      destinationTarget.add(new THREE.Vector3(frame.x,frame.y,0).applyQuaternion(this.camera.quaternion));
+      this.controls.maxDistance=Math.min(240,Math.max(80,frame.distance));
+      distance=Math.min(frame.distance,this.controls.maxDistance);
+    }
     const destinationCamera = destinationTarget.clone().addScaledVector(direction, distance);
     this.moveCamera(destinationCamera, destinationTarget, animate);
   }
 
+  zoomBy(factor: number): void {
+    if (this.disposed || !Number.isFinite(factor) || factor <= 0) return;
+    this.followSelection=false;
+    const target = this.controls.target.clone();
+    const direction = this.camera.position.clone().sub(target);
+    const distance = THREE.MathUtils.clamp(direction.length() / factor, this.controls.minDistance, this.controls.maxDistance);
+    this.moveCamera(direction.setLength(distance).add(target), target, false);
+  }
+
   reset(animate = true): void {
-    this.focus(null, animate);
+    this.followSelection=false;
+    this.controls.maxDistance=80;
+    this.moveCamera(new THREE.Vector3(0,0,this.baseDistance), new THREE.Vector3(), animate);
   }
 
   dispose(): void {
@@ -282,6 +359,7 @@ export class GraphScene {
     this.renderer.domElement.removeEventListener("pointerup", this.handlePointerUp);
     this.renderer.domElement.removeEventListener("pointermove", this.handlePointerMove);
     this.renderer.domElement.removeEventListener("pointerleave", this.handlePointerLeave);
+    this.glow.dispose();
     disposeObjectTree(this.scene);
     this.scene.clear();
     this.renderer.dispose();
@@ -292,6 +370,7 @@ export class GraphScene {
   private readonly handleControlsChange = (): void => this.render();
 
   private readonly handleControlsStart = (): void => {
+    this.followSelection=false;
     cancelAnimationFrame(this.tweenFrame);
     this.tweenFrame = 0;
   };
@@ -360,24 +439,28 @@ export class GraphScene {
     }
     const hasFocus = focusNames.length > 0;
 
-    this.scene.background = backgroundColor;
-    this.renderer.setClearColor(backgroundColor, 1);
+    this.renderer.setClearColor(backgroundColor, 0);
     for (const [name, visual] of this.nodeVisuals) {
       const selected = name === this.selectedName;
       const hovered = name === this.hoveredName;
       const neighbor = neighbors.has(name);
-      const baseColor = new THREE.Color(graphNodeColor(name, this.theme));
+      const baseColor = new THREE.Color(graphNodeColor(name, this.theme, visual.mark.component));
       visual.fill.material.color.copy(selected || hovered ? selectionColor : neighbor ? baseColor.clone().lerp(selectionColor, 0.35) : baseColor);
       visual.outline.material.color.copy(selected || hovered ? selectionColor : outlineColor);
       const opacity = selected || hovered ? 1 : neighbor ? 0.96 : hasFocus ? 0.42 : 0.94;
       visual.fill.material.opacity = opacity;
       visual.outline.material.opacity = selected || hovered ? 0.92 : hasFocus && !neighbor ? 0.38 : 0.9;
-      visual.group.scale.setScalar(selected ? 1.42 : hovered ? 1.32 : neighbor ? 1.15 : 1);
+      visual.strength = selected ? 1.36 : hovered ? 1.28 : neighbor ? 1.1 : 1;
+      visual.halo.material.color.copy(visual.fill.material.color);
+      visual.halo.material.opacity = selected || hovered ? .42 : hasFocus && !neighbor ? .03 :
+        visual.mark.degree >= 2 ? .26 : visual.mark.degree ? .16 : .065;
     }
 
     this.edgeEndpoints.forEach((edge, index) => {
       const active = focusNames.includes(edge.source) || focusNames.includes(edge.target);
-      const color = active ? selectionColor : hasFocus ? edgeMutedColor : edgeColor;
+      const source = this.nodeVisuals.get(edge.source);
+      const tint = new THREE.Color(graphNodeColor(edge.source,this.theme,source?.mark.component));
+      const color = active ? selectionColor : hasFocus ? edgeMutedColor : edgeColor.clone().lerp(tint,.55);
       this.edgeColors.set([color.r, color.g, color.b, color.r, color.g, color.b], index * 6);
     });
     this.edgeColorAttribute.needsUpdate = true;
@@ -404,7 +487,6 @@ export class GraphScene {
       this.camera.position.lerpVectors(startCamera, destinationCamera, eased);
       this.controls.target.lerpVectors(startTarget, destinationTarget, eased);
       this.controls.update();
-      this.render();
       if (progress < 1) this.tweenFrame = requestAnimationFrame(tick);
       else this.tweenFrame = 0;
     };
@@ -413,25 +495,30 @@ export class GraphScene {
 
   private render(): void {
     if (this.disposed) return;
-    this.renderer.render(this.scene, this.camera);
+    this.camera.updateMatrixWorld();
     const width = this.renderer.domElement.clientWidth;
     const height = this.renderer.domElement.clientHeight;
     if (width <= 0 || height <= 0) return;
-    const cameraPosition = this.camera.getWorldPosition(new THREE.Vector3());
+    const local = new THREE.Vector3();
     const verticalFactor = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
     const projected = [...this.nodeVisuals].map(([name, visual]) => {
-      const world = visual.group.getWorldPosition(new THREE.Vector3());
-      const clip = world.clone().project(this.camera);
-      const distance = Math.max(0.001, cameraPosition.distanceTo(world));
-      const scale = visual.group.scale.x;
+      const world = visual.group.position;
+      const depth = Math.max(.001, -local.copy(world).applyMatrix4(this.camera.matrixWorldInverse).z);
+      const clip = local.copy(world).project(this.camera);
+      const scale = THREE.MathUtils.clamp(Math.sqrt(this.baseDistance / depth), .72, 1.7);
+      const radius = visual.mark.radius * scale * visual.strength;
+      visual.group.scale.setScalar(radius * depth / (.44 * verticalFactor));
+      visual.hitTarget.scale.setScalar(Math.max(1, 8 / radius));
       return {
         name,
         x: (clip.x * 0.5 + 0.5) * width,
         y: (-clip.y * 0.5 + 0.5) * height,
         depth: clip.z,
-        radius: Math.max(3.2, (0.44 * verticalFactor * scale) / distance),
+        radius,
+        component: visual.mark.component,
       };
     });
+    this.renderer.render(this.scene, this.camera);
     this.callbacks.onProjection(projected);
   }
 }

@@ -1,0 +1,40 @@
+.paper-list-pane .paper-manage-open {
+  display:flex;
+  flex:none;
+  align-items:center;
+  gap:8px;
+  margin:11px 11px 0;
+  min-height:33px;
+  padding:6px 11px;
+  border:1px solid color-mix(in srgb,var(--system-blue) 14%,var(--line));
+  border-radius:11px;
+  background:linear-gradient(115deg,var(--system-blue-soft),color-mix(in srgb,var(--surface) 74%,transparent));
+  color:var(--system-blue-strong);
+  font-size:12.5px;
+  font-weight:590;
+}
+.paper-manage-open svg:last-child {margin-left:auto;}
+.paper-list-pane .paper-manage-open:hover {background:var(--system-blue-soft);border-color:var(--system-blue);}
+.illuminate-shell .paper-list-pane .paper-row {
+  min-height:0;
+  grid-template-columns: minmax(0,1fr) 24px;
+  column-gap:3px;
+  row-gap:0;
+  padding:10px 8px 10px 12px;
+  border-radius:13px;
+  margin-bottom:4px;
+}
+.paper-list-pane .paper-row-leading {display:none;}
+.paper-list-pane .paper-row[data-selected=true] {box-shadow:inset 3px 0 var(--system-blue);}
+.paper-list-pane .paper-row[data-selected=true] .paper-row-copy strong {color:var(--system-blue-strong);}
+.paper-list-pane .paper-row-copy strong {font-weight:590;overflow-wrap:anywhere;line-height:1.45;}
+.paper-list-pane .paper-row-copy .paper-byline {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.paper-list-pane .paper-row-copy .paper-tags {color:var(--system-blue-strong);margin-top:6px;}
+.paper-list-pane .paper-brief {display:flex;align-items:center;gap:7px;flex-wrap:wrap;}
+.paper-brief b {font-size:10px;color:var(--system-blue-strong);}
+.paper-brief [data-status=reading] {color:var(--system-blue-strong);}
+.paper-brief [data-status=done] {color:light-dark(#0c715c,#6ddcc1);}
+.illuminate-shell .paper-list-pane .paper-management {padding:9px 12px;background:var(--glass-fill);}
+.illuminate-shell .paper-list-pane .paper-management > div {justify-content:space-between;margin-top:5px;}
+.illuminate-shell .paper-list-pane .paper-management > div .button {border-color:transparent;background:transparent;}
+.illuminate-shell .paper-list-pane .paper-management > div .button:hover {background:var(--hover);}

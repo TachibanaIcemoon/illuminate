@@ -1,4 +1,4 @@
-import { runAgentGraph, type AgentPlan, type Decision, type Outcome } from "../../core/agents/agentGraph";
+import { runAgentGraph, turnLimits, type AgentPlan, type Decision, type Outcome } from "../../core/agents/agentGraph";
 import { z } from "zod";
 import type { AIGenerateMessage, IlluminateAPI } from "../../shared/ipc";
 import { type AgentKind } from "../../shared/reaction/agents";
@@ -38,7 +38,7 @@ const toolsByAgent: Record<AgentKind, readonly string[]> = {
 };
 
 const toolSpecifications: Record<string, string> = {
-  search_literature: '{"query":"公开检索关键词"}',
+  search_literature: '{"query":"公开检索关键词","maxResults":12} 按用户给出的篇数检索，未指定时取 12。',
   read_paper: '{"id":"已见的论文ID"}',
   read_docx: '{}（绑定的 DOCX）或 {"path":"当前项目内路径"}',
   ocr_scan: '{"from":1,"to":3}（绑定扫描件）',
@@ -49,7 +49,12 @@ const toolSpecifications: Record<string, string> = {
   rank_reaction: '{"count":4,"objectives":[{"metric":"yieldPct|selectivityPct|conversionPct|durationMin|cost","direction":"maximize|minimize","weight":1}],"analyte":"多产物时指定"}',
 };
 
+import { clipTokens, estimate, inputLimit, packTurn } from "../../core/agents/runtime/context";
+import { storeReceipt } from "../desk/receipts";
+
 interface RunOptions {
+  windowSize?:number;
+  projectID?:string;
   run: ResearchSkillRun;
   source: string;
   reaction?: ReactionProject;
@@ -65,13 +70,20 @@ interface ResearchResult { run:ResearchSkillRun; answer:string }
 
 export async function runResearchSkill(options:RunOptions):Promise<ResearchResult> {
   let output:ResearchResult | undefined;
-  await runAgentGraph(()=>researchPlan(options,async result=>{output=result;}),{signal:options.signal});
+  await runAgentGraph(execution=>researchPlan({...options,
+    ai:{generate:(...args)=>execution.activity("model",()=>options.ai.generate(...args))},
+    readTool:call=>execution.activity("tool",()=>options.readTool(call))
+  },async result=>{output=result;}),{
+    signal:options.signal,path:"research",
+    identity:options.projectID?{projectID:options.projectID,owner:"study",ownerID:crypto.randomUUID()}:undefined,
+    completed:()=>output?.run.state==="partial"?"partial":"complete",
+  });
   if(!output)throw Error("调研没有生成结果。");
   return output;
 }
 
 export function researchPlan({
-  run: initial, source, reaction, history, language, ai, signal, readTool, publish,
+  run: initial, source, reaction, history, language, ai, signal, readTool, publish, windowSize=65536,
 }:RunOptions, publishAnswer:(result:ResearchResult)=>Promise<void>):AgentPlan {
   let run = initial;
   const planning = shouldPlanReaction(run.topic, !!reaction);
@@ -115,7 +127,7 @@ export function researchPlan({
   };
 
   return {
-    path:"research", stages:initial.stages.length, maxTurns:3,
+    path:"research", stages:initial.stages.length, maxTurns:turnLimits.research,
     async prepare(index) {
       const {kind} = initial.stages[index];
       const agent = researchAgents[kind];
@@ -123,7 +135,7 @@ export function researchPlan({
       const prior = run.stages.filter((item) => item.state === "complete" || item.state === "failed")
         .map(({ kind: role, state, issue, result, tools: receipts }) => ({
           role, state, issue, result, receipts: receipts.filter((item) => item.state === "complete")
-            .map(({ id, title, result: text }) => ({ id, title, text: text.slice(0, 1900) })),
+            .map(({ id, title, result: text }) => ({ id, title, text: clipTokens(text,1200) })),
         }));
       const localReceipt = kind === "design" ? roundReceipt : undefined;
       if (localReceipt?.state === "complete") evidenceIds.add(localReceipt.id);
@@ -165,7 +177,15 @@ export function researchPlan({
       }];
       const decide = async (attempt:number):Promise<Decision> => {
         signal.throwIfAborted();
-        const output = await waitForOperation(ai.generate(system, input, kind === "coordinator" ? 6_000 : 3_800, undefined, "json"), signal);
+        const max=Math.min(kind==="coordinator"?6000:3800,Math.floor(windowSize*.25));
+        const budget=inputLimit(windowSize,max)-estimate(system)-64;
+        const floor=estimate("研究问题："+run.topic)+80;
+        if(floor>budget)throw Error("研究问题超出上下文预算，请缩短问题或调整模型上下文窗口。");
+        const cap=Math.max(floor,Math.floor(budget*(attempt ? .62 : .95)));
+        const heading="研究问题："+run.topic;
+        const question={...input[0],content:heading+clipTokens(input[0].content.slice(heading.length),cap-estimate(heading))};
+        const packed=packTurn({system,window:windowSize,output:max,previous:[],question,actions:input.slice(1)});
+        const output = await waitForOperation(ai.generate(system,packed.messages,max,undefined,"json"),signal);
         signal.throwIfAborted();
         const call = parseToolCall(output);
         if (!call) {
@@ -186,7 +206,7 @@ export function researchPlan({
             finishedAt: Date.now(), result: result.data }));
           return "next";
         }
-        if (attempt === 2) throw new Error("本阶段工具调用已达上限。");
+        if (attempt === turnLimits.research-1) throw new Error("本阶段工具调用已达上限。");
         if (!tools.includes(call.tool)) throw new Error("模型请求了当前阶段范围以外的工具。");
         const args = JSON.stringify(call.arguments);
         const existing = run.stages.find((stage) => stage.kind === kind)!.tools;
@@ -221,9 +241,9 @@ export function researchPlan({
             state = "failed";
             result = error instanceof Error ? error.message : "工具执行失败。";
           }
-          const report = result.slice(0, 12_000);
+          const report = clipTokens(result,7400);
           await updateStage(kind, (stage) => ({ ...stage, status: "整理工具结果", tools: stage.tools
-            .map((item) => item.id === receipt.id ? { ...item, state, finishedAt: Date.now(), result: report } : item) }));
+            .map((item) => item.id === receipt.id ? { ...item, state, finishedAt: Date.now(), ...storeReceipt(item.tool,result,state==="complete") } : item) }));
           input.push({ role: "assistant", content: JSON.stringify(call) },
             { role: "user", content: "工具回执 " + receipt.id + "（" + (state === "complete" ? "成功，可引用" : "失败") + "）：\n" + report });
           return "again";

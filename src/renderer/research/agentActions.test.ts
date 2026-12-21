@@ -109,7 +109,7 @@ describe("model and evidence boundaries",()=>{
     expect(allowToolForQuestion("terminal_run_command","总结这篇论文")).toBe(false);
     expect(allowToolForQuestion("terminal_run_command","不要执行终端命令")).toBe(false);
     expect(allowToolForQuestion("paper_download","列出可下载的文献，不要下载")).toBe(false);
-    expect(allowToolForQuestion("paper_download","帮我下载这篇文献")).toBe(true);
+    expect(allowToolForQuestion("paper_download","帮我下载这篇文献")).toBe(false);
   });
   it("does not retry rejected credentials or a stopped job",async()=>{
     const fail=vi.fn().mockRejectedValue(Error("API Key"));

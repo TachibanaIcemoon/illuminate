@@ -1,0 +1,130 @@
+.deep-page {
+  --deep-glass:color-mix(in srgb,var(--surface) 77%,transparent);
+  --deep-line:color-mix(in srgb,var(--line-strong) 77%,transparent);
+  --deep-blue: var(--system-blue-strong);
+  container-type:inline-size; display:flex; flex-direction:column; min-width:0; min-height:0; height:100%; width:100%;
+  color:var(--ink); overflow:hidden; font-size:14px;
+  background:radial-gradient(ellipse 57% 55% at 10% 4%,light-dark(#d3eeff90,#0b4d8a50),transparent),
+    radial-gradient(ellipse 52% 47% at 95% 95%,light-dark(#cef3ff73,#00467356),transparent),
+    linear-gradient(155deg,var(--paper),var(--surface) 62%,var(--paper));
+}
+.deep-page button,.deep-page input,.deep-page textarea,.deep-page select {font:inherit;color:inherit}
+.deep-page button,.deep-page a,.deep-page select,.deep-page summary {cursor:pointer}
+.deep-page button {display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;background:transparent;
+  color:var(--graphite);line-height:1.45;font-size:13px;border-radius:12px;padding:7px 12px}
+.deep-page :is(button,select,input,textarea):focus-visible,.deep-page summary:focus-visible {outline:2px solid var(--system-blue);outline-offset:2px}
+.deep-page button:not(:disabled):hover,.deep-page button[aria-pressed=true],.deep-page .deep-light {color:var(--deep-blue);background:var(--system-blue-soft)}
+.deep-page button:disabled {cursor:default;opacity:.53}
+.deep-page button.deep-primary {border-radius:14px;font-weight:600;padding:10px 16px;background:linear-gradient(165deg,#258aff,#1768ed 72%);color:white;box-shadow:inset 0 1px 0 #fff5,0 5px 12px #1c70de26}
+.deep-page button.deep-primary:not(:disabled):hover {background:#115edf;color:white;box-shadow:0 4px 16px #166bfe40}
+.deep-page button.deep-primary:disabled {background:var(--system-blue);box-shadow:none}
+.deep-bar,.deep-title,.deep-actions,.deep-options,.deep-status,.deep-tabs,.deep-history-line {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.deep-bar,.deep-title,.deep-history-line {justify-content:space-between}
+.deep-bar {padding:13px 18px 10px;flex:none}
+.deep-page button.deep-home {font-size:15px;letter-spacing:.01em;font-weight:650;color:var(--ink);gap:8px}
+.deep-home svg {width:23px;height:23px;color:var(--system-blue)}
+.deep-actions svg {width:16px;height:16px}
+.deep-scroll {flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable both-edges}
+.deep-landing {max-width:760px;width:calc(100% - 48px);margin:clamp(28px,13vh,180px) auto 48px;position:relative}
+.deep-intro {display:flex;align-items:center;justify-content:center;gap:14px;margin-bottom:32px;position:relative}
+.deep-intro svg {color:var(--system-blue);filter:drop-shadow(0 3px 9px #249afb38)}
+.deep-intro h1 {font-size:clamp(25px,4.5cqw,38px);font-weight:650;line-height:1.25;letter-spacing:-.045em;margin:0}
+.deep-composer {position:relative;border:1px solid var(--line-strong);border-radius:24px;
+  box-shadow:inset 0 1px 0 light-dark(#ffffff,#ffffff15),0 12px 40px #2445790e,0 2px 7px #22478809;
+  padding:18px 16px 14px;background:linear-gradient(140deg,var(--surface),var(--deep-glass));backdrop-filter:blur(18px)}
+.deep-composer:focus-within {border-color:color-mix(in srgb,var(--system-blue) 53%,transparent);box-shadow:0 0 0 3px var(--system-blue-soft),0 8px 36px #0062cf0f}
+.deep-page .deep-composer textarea {display:block;resize:vertical;width:100%;min-width:0;min-height:92px;max-height:36vh;padding:2px 6px;
+  border:none;background:none;outline:none;box-shadow:none;line-height:1.7;font-size:16px}
+.deep-composer textarea::placeholder {color:var(--muted)}
+.deep-options {margin-top:8px;gap:8px 14px}
+.deep-options label {display:flex;gap:5px;align-items:center;color:var(--graphite);padding:4px 6px;font-size:13px;min-height:33px}
+.deep-options select {padding:1px;border:0;background:transparent;min-width:0;}
+.deep-options option {background:var(--surface);color:var(--ink)}
+.deep-options .deep-primary {margin-left:auto}
+.deep-privacy {margin:12px 8px 0;color:var(--muted);font-size:12px;line-height:1.65}
+.deep-examples {margin:30px 6px 0;display:grid;gap:1px}
+.deep-page .deep-examples button {display:grid;justify-content:stretch;grid-template-columns:max-content minmax(0,1fr) 17px;gap:16px;text-align:left;padding:12px;line-height:1.6}
+.deep-examples button span:first-child {color:var(--deep-blue);font-weight:550}
+.deep-examples button svg {color:var(--muted);opacity:.68}
+.deep-examples button:hover svg {transform:translateX(3px);color:var(--deep-blue)}
+.deep-local {margin:12px 7px 0;font-size:13px}
+.deep-local summary {display:inline-flex;gap:5px;align-items:center;color:var(--graphite);padding:4px 0}
+.deep-local[open] summary svg:last-child {transform:rotate(90deg)}
+.deep-local>div {display:grid;max-height:190px;overflow:auto}
+.deep-local label {display:flex;align-items:baseline;gap:8px;padding:7px 5px;line-height:1.55;overflow-wrap:anywhere}
+.deep-local input[type=checkbox] {accent-color:var(--system-blue)}
+.deep-page input[type=search] {display:block;border-radius:12px;background:var(--deep-glass);border:1px solid var(--line-strong);padding:9px 12px;font-size:13px;max-width:100%}
+.deep-local input[type=search] {margin:10px 0 6px;width:100%}
+.deep-main {max-width:840px;width:calc(100% - 60px);margin:clamp(15px,5vh,60px) auto 80px;overflow-wrap:anywhere}
+.deep-main h1 {font-size:clamp(21px,3cqw,29px);font-weight:640;line-height:1.5;margin:14px 0;letter-spacing:-.018em}
+.deep-main h2 {font-size:20px;line-height:1.5;margin:22px 0 7px}
+.deep-main h3 {font-size:16px;font-weight:630;line-height:1.58;margin:0 0 5px}
+.deep-main :is(p,blockquote) {margin:8px 0;line-height:1.86}
+.deep-status,.deep-main small,.deep-main summary,.deep-note,.deep-empty {color:var(--muted);font-size:13px;line-height:1.7}
+.deep-empty {padding:50px 0;text-align:center}
+.deep-status {color:var(--graphite);gap:9px}
+.deep-dot {width:8px;height:8px;border-radius:50%;background:var(--system-blue);box-shadow:0 0 0 4px var(--system-blue-soft)}
+.deep-tabs {border-bottom:1px solid var(--deep-line);padding:14px 0 10px;margin-bottom:18px}
+.deep-page .deep-tabs button {font-size:14px}
+.deep-page .deep-tabs button[aria-pressed=true] {font-weight:600}
+.deep-history-line {border-bottom:1px solid var(--deep-line);padding:9px 0}
+.deep-page button.deep-job {text-align:left;display:grid;flex:1;justify-content:start;gap:6px;font-size:15px;min-width:0;color:var(--ink)}
+.deep-page button.deep-danger {color:var(--warning)}
+.deep-lead {display:grid;grid-template-columns:18px minmax(0,1fr) max-content;gap:12px;margin-top:12px;line-height:1.68}
+.deep-lead svg {margin-top:4px;color:var(--deep-blue)}
+.deep-lead small,.deep-sources small {display:block;margin-top:3px}
+.deep-log>article,.deep-sources article,.deep-note {border-radius:18px;padding:18px 21px;background:var(--deep-glass);border:1px solid var(--deep-line);margin-bottom:14px}
+.deep-gaps {font-size:13px;margin-top:13px;border-top:1px solid var(--deep-line);padding-top:12px;color:var(--graphite)}
+.deep-gaps p {margin:3px 0}
+.deep-sources article {display:grid;grid-template-columns:26px minmax(0,1fr);gap:9px;scroll-margin-top:18px}
+.deep-sources article[data-focus=true]{border-color:var(--system-blue);background:var(--system-blue-soft)}
+.deep-page .deep-ref,.deep-sources article>b {display:inline-grid;place-items:center;min-width:23px;height:23px;align-self:start;vertical-align:middle;
+  padding:0 5px;font-size:12px;margin:0 2px 1px 0;background:var(--system-blue-soft);color:var(--deep-blue);font-variant-numeric:tabular-nums;border-radius:7px}
+.deep-page .deep-ref:not(:disabled):hover {color:white;background:var(--system-blue)}
+.deep-page a,.deep-page .deep-sources h3 button {color:var(--deep-blue);padding:0;text-align:left;text-decoration:none;font:inherit}
+.deep-page a:hover {text-decoration:underline;text-underline-offset:3px}
+.deep-proof strong {color:var(--deep-blue);margin-right:8px;font-size:13px}
+.deep-proof blockquote {border-left:2px solid var(--system-blue);padding:3px 14px;color:var(--graphite)}
+.deep-report,.deep-sources {font-size:15px;line-height:1.8}
+.deep-report p {white-space:pre-line}
+.deep-sources details,.deep-sources .deep-back {margin-top:10px;font-size:13px}
+.deep-warning {background:var(--system-blue-soft);color:var(--ink);margin:8px 16px 0;border-radius:13px;padding:11px 16px;line-height:1.6}
+.deep-warning button {color:var(--deep-blue)}
+.deep-main .deep-warning {margin-inline:0}
+@media(prefers-reduced-motion:no-preference){
+  .deep-page button,.deep-composer,.deep-examples svg {transition:background-color .18s,transform .2s,color .15s,box-shadow .2s,border-color .18s}
+  .deep-page button:active:not(:disabled){transform:scale(.976)}
+  .deep-landing,.deep-main,.deep-log>article,.deep-report,.deep-sources {animation:deep-enter .32s cubic-bezier(.2,.8,.24,1)}
+  .deep-dot {animation:deep-beat 1.65s ease-in-out infinite}
+  @keyframes deep-enter{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes deep-beat{50%{box-shadow:0 0 0 7px transparent}}
+}
+@container(max-width:590px){
+  .deep-bar {padding:8px;gap:5px}
+  .deep-bar button {padding:7px}
+  .deep-actions {gap:2px}
+  .deep-landing,.deep-main {width:calc(100% - 22px);margin-top:18px}
+  .deep-options {gap:5px}
+  .deep-options label {font-size:12px;padding:2px}
+  .deep-intro {gap:10px;margin-bottom:18px}
+  .deep-intro svg {width:43px;height:43px}
+  .deep-composer {padding:12px}
+  .deep-page .deep-examples button {padding:8px 0;gap:10px}
+  .deep-sources article,.deep-log>article {padding:14px 10px}
+  .deep-lead {grid-template-columns:18px 1fr;gap:3px 7px}
+  .deep-lead>small {grid-column:2}
+}
+
+@media(max-height:720px){
+  .deep-landing{margin-top:clamp(15px,6vh,42px)}
+  .deep-intro{margin-bottom:20px}
+  .deep-intro svg{width:50px;height:50px}
+  .deep-examples{margin-top:17px}
+}
+.deep-page button[hidden]{display:none}
+.deep-page button:disabled.deep-primary{opacity:.66}
+
+.deep-export {display:inline-flex;align-items:center;border-radius:12px;background:var(--system-blue-soft);padding-right:8px;color:var(--deep-blue)}
+.deep-export button.deep-light {background:transparent}
+.deep-export select {border:0;border-left:1px solid var(--line-strong);background:none;padding:0 4px;color:inherit;font-size:13px}
+.deep-export option {background:var(--surface);color:var(--ink)}

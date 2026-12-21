@@ -1,0 +1,129 @@
+.projects-workspace .project-home {
+  container-type: inline-size;
+  display: grid;
+  gap: 14px;
+  border: 1px solid var(--line);
+  border-radius: 19px;
+  padding: 19px;
+  margin-bottom: 15px;
+  background: radial-gradient(65% 160px at 3% -15%, var(--system-blue-soft), transparent), var(--glass-fill);
+  font-size: 13px;
+  box-shadow: 0 5px 25px #254e8108;
+}
+.project-home :is(header, footer, .home-goal),
+.project-home button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.project-home header > div {
+  flex: 1;
+  min-width: 0;
+}
+.project-home header h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.project-home button {
+  background: none;
+  border: none;
+  padding: 6px 9px;
+  color: var(--system-blue-strong);
+  border-radius: 10px;
+  font: inherit;
+  transition:
+    background 0.18s,
+    color 0.18s;
+}
+.project-home button:hover {
+  background: var(--system-blue-soft);
+}
+.project-home p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.project-home small,
+.project-home header span {
+  color: var(--graphite);
+  font-size: 12px;
+}
+.project-home .home-goal,
+.project-home footer {
+  flex-wrap: wrap;
+}
+.project-home .home-goal textarea {
+  flex: 1 0 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 10px;
+  font: inherit;
+}
+.project-home .home-goal small {
+  margin-right: auto;
+}
+.project-home nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.project-home nav button {
+  justify-content: center;
+  background: var(--surface);
+  color: var(--graphite);
+  box-shadow: 0 1px 4px #103b7510;
+  min-height: 38px;
+  border: 1px solid var(--line);
+}
+.project-home nav button[aria-pressed="true"] {
+  background: var(--system-blue-soft);
+  color: var(--system-blue-strong);
+  border-color: color-mix(in srgb, var(--system-blue-strong) 24%, var(--line));
+}
+.project-home .home-rows {
+  max-height: 206px;
+  overflow: auto;
+  scrollbar-width: thin;
+  min-height: 32px;
+}
+.project-home .home-rows button {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  color: var(--ink);
+  line-height: 1.6;
+  padding: 8px;
+}
+.project-home .home-rows span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.project-home .home-rows small {
+  flex: none;
+}
+.project-home footer {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  gap: 4px;
+}
+.project-home footer button {
+  font-size: 12px;
+}
+@container (max-width:590px) {
+  .project-home nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .project-home .home-rows {
+    animation: tab-in 0.22s ease;
+  }
+}

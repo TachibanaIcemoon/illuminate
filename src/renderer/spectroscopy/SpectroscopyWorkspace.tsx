@@ -531,6 +531,7 @@ function SpectroscopyWorkspaceContent({
                 </p>
               )}
               <WorkspaceAssistant
+                projectID={projectID}
                 ai={ai}
                 context={context}
                 scope={`${library.key}:${selected?.id ?? "empty"}:${spectrum?.id ?? "empty"}`}

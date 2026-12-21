@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import {chromatographyTable} from "../calculator/transfer";
 import { groupStatistics, HPLC_TOTAL_PEAKS, hplcMetricLabels, metricValue, type HplcGroupKey, type HplcMetric } from "../../shared/hplc/analysis";
 import type { HplcAPI, HplcExportKind, HplcStatisticsAPI } from "../../shared/hplc/ipc";
 import { compoundKey, type HplcBatch, type HplcBatchSummary, type HplcConfig, type HplcResult } from "../../shared/hplc/types";
@@ -18,6 +19,7 @@ const plotModes = {
   yield: "样品产率", condition: "条件转化率", selectivity: "多产物选择性",
   composition: "跨批次产物组成", replicate: "平行实验与指标", area: "峰面积对比",
 } as const;
+const TransferDialog=lazy(()=>import("../calculator/TransferDialog").then(m=>({default:m.TransferDialog})));
 type PlotMode = keyof typeof plotModes;
 interface Series { name: string; compound: string }
 
@@ -48,7 +50,8 @@ function plotCategories(
   }) }));
 }
 
-export function HplcStatistics({ batch, batches, api, view, picker, saveFile, onTemplate, onQuantitation, onInspectReport, busy, ...ai }: {
+export function HplcStatistics({ batch, batches, api, view, picker, saveFile, onTemplate, onQuantitation, onInspectReport, busy, projectID, ...ai }: {
+  projectID?: string;
   batch: HplcBatch; batches: HplcBatchSummary[]; api: HplcStatisticsAPI & Partial<Pick<HplcAPI, "export">>;
   view: ResultView; picker: ReactNode;
   saveFile?(work: () => Promise<string | undefined>): Promise<void>;
@@ -58,6 +61,7 @@ export function HplcStatistics({ batch, batches, api, view, picker, saveFile, on
   busy?: boolean;
 } & HplcCurveAIProps) {
   const showTable = view === "table";
+  const [transfer,setTransfer]=useState(false);
   const [chosen, setChosen] = useState<string[]>([batch.id]);
   const [cache, setCache] = useState<Record<string, HplcBatch>>({});
   const [loading, setLoading] = useState(false);
@@ -171,16 +175,29 @@ export function HplcStatistics({ batch, batches, api, view, picker, saveFile, on
 
   const disabled=!!busy || loading || !!loadError || presetBusy || selected.length!==chosen.length;
   const title=selected.length>1 ? "HPLC 批次对比" : batch.name;
+  const transferAllowed=!!projectID&&selected.length===1&&(!batch.projectID||batch.projectID===projectID);
+  const source=useMemo(()=>transfer&&transferAllowed
+    ?chromatographyTable(batch,filtered.map(item=>item.sample),projectID!)
+    :undefined,[transfer,transferAllowed,batch,filtered,projectID]);
   return <section className={"hplc-card hplc-results"+(showTable ? " hplc-worksheet" : "")}>
     <HplcResultBar picker={picker}
       info={[selected.length>1 && selected.length+" 批",filtered.length+" 个样品",activePreset?.name].filter(Boolean).join(" · ")}
       filename={showTable ? title+"-样品统计" : undefined}
       createSheet={statistics && layout && matchingRows.length && !disabled && (selected.length>1 || settings || presetError) ?
         ()=>sampleExportSheet(statistics,layout,matchingRows,selected.length===1?batch.config.reaction.conditionNotes:undefined) : undefined}
-      extra={api.export && (["xlsx","csv","pdf"] as const).map(kind=>
+      extra={(api.export||transferAllowed)&&<>
+        {transferAllowed&&<button type="button" disabled={disabled||!filtered.length} onClick={()=>setTransfer(true)}>在计算器中打开</button>}
+        {api.export && (["xlsx","csv","pdf"] as const).map(kind=>
         <button key={kind} type="button" disabled={disabled} onClick={()=>exportSelection(chosen,kind)}>
           {kind==="xlsx"?"完整分析报告 (.xlsx)":kind==="csv"?"导出整批 CSV":"导出整批 PDF"}
-        </button>)}/>
+        </button>)}</>}/>
+    {source&&projectID&&<Suspense fallback={null}><TransferDialog projectID={projectID} table={source}
+      close={()=>setTransfer(false)} validate={async(_rows,signal)=>{
+        const record=await api.get(batch.id);
+        signal.throwIfAborted();
+        if(record.id!==batch.id||record.revision!==batch.revision||(record.projectID&&record.projectID!==projectID))
+          throw Error("批次或项目已变化，请重新选择。");
+      }}/></Suspense>}
     <div className="hplc-display-options">
       {showTable && suggestion && <button type="button" className="button hplc-small" disabled={busy} onClick={()=>onTemplate?.(suggestion)}>采用模板参数</button>}
       {showTable && !suggestion && !statistics?.compounds.length && batch.reports.length>0 && onQuantitation &&

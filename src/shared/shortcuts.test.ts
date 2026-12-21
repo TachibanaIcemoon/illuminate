@@ -15,3 +15,12 @@ it("detects conflicts in the same context and keeps separate tools independent",
   expect(conflict("search","F9",{voiceKey:"F9"})).toBe("voice");
   expect(conflict("settings","Ctrl+KeyK",{shortcuts:{search:"off"}})).toBeUndefined();
 });
+it("reserves edge shortcuts without stealing existing custom bindings",()=>{
+  expect(bindingFor("navigation",{})).toBe("Ctrl+KeyB");
+  expect(bindingFor("shelf",{})).toBe("Ctrl+KeyL");
+  expect(conflict("settings","Ctrl+KeyL",{})).toBe("shelf");
+  expect(bindingFor("navigation",{voiceKey:"Ctrl+KeyB"})).toBe("off");
+  expect(bindingFor("shelf",{shortcuts:{assistant:"Ctrl+KeyL"}})).toBe("off");
+  expect(bindingFor("shelf",{shortcuts:{shelf:"F8"}})).toBe("F8");
+  expect(bindingFor("navigation",{shortcuts:{navigation:"off"}})).toBe("off");
+});
