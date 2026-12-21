@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createReleasePathCheck } from "./release-path-check.mjs";
 
 const require = createRequire(import.meta.url);
 const { version, build } = require("../package.json");
@@ -136,13 +137,10 @@ try {
     // records as well as UTF-16 build logs. The ssh2 JS/Node crypto fallback is bundled.
     if([...owned,...bundled].some(file=>/(?:^|\/)ssh2\/lib\/protocol\/crypto\/build(?:\/|$)|\.(?:tlog|recipe|lastbuildstate|vcxproj|ipdb|iobj|pdb)$/i.test(file)))
       throw Error("Local compiler artifacts in public payload.");
-    const markers=[root,homedir()].filter(path=>path.length>4).flatMap(path=>
-      [...new Set([path,path.toUpperCase(),path.toLowerCase()])].flatMap(name=>
-        [name,name.replaceAll("\\","/"),name.replaceAll("\\","\\\\")].flatMap(value=>
-          [Buffer.from(value,"utf8"),Buffer.from(value,"utf16le")])) );
+    const checkPath = createReleasePathCheck(root, homedir());
     for(const name of owned.filter(file=>/\.(?:asar|node|dll|exe|pyd|js|json|ini|txt|config|xml|md|ps1|py)$/i.test(file))) {
       const contents=await readFile(join(portable,name));
-      if(markers.some(m=>contents.includes(m)))throw Error("Build path embedded in "+name);
+      checkPath(name, contents);
     }
     for(const file of bundled.filter(n=>/^(dist|dist-electron)\/.*\.(js|cjs|html|json|css)$/.test(n))){
       const body=extractFile(asar,join(...file.split("/"))).toString("utf8");
