@@ -1,7 +1,8 @@
 // Drive the production chat loop and IPC with a deterministic model and synthetic files.
 // External bibliographic responses, the native picker and the download queue are fixtures.
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as pause } from "node:timers/promises";
 import { PDFDocument } from "pdf-lib";
@@ -37,16 +38,43 @@ export async function auditFixtures({run,mock,directory,dialog}) {
     doi:"10.9999/qaprobe"+n,abstract:"Synthetic metadata",sources:["crossref"],source:"crossref", supplements:[]}));
   const [{doi,id:recordId}] = records;
   const papers = records.map(r=>({...r,id:"doi:"+r.doi}));
+  const publicItems = records.map(r=>({
+    id:"doi:"+r.doi,title:r.title,authors:r.authors,year:r.year,journal:"QA Journal",
+    doi:r.doi,abstract:r.abstract,isOpenAccess:true,accessTier:"oa_direct_pdf",
+    oaChannelLabel:"Crossref OA",openAccessPdfUrl:"https://example.org/"+r.id+".pdf",
+    isRetracted:false,editorialAlerts:[],fullTextSnippets:[],
+    matchedSources:["openalex","crossref"],matchedQueries:["QA probe"],relevanceScore:92,
+  }));
   const services = {
     "literature:search": {records,sourcesUsed:["crossref"]},
     "literature:verify-dois": {found:records,lookupFailed:[],notFound:[]},
     "literature:snippets": {items:[{paper:records[0],text:"QA probe",source:"abstract"}]},
     "literature:citations": {references:[records[1]],citations:[]},
     "literature:open-in-preview": {paperId:paper.id,record:records[0]},
+    "literature:public-lookup": {
+      query:"QA probe",executedQueries:["QA probe"],
+      sourcesQueried:["openalex","crossref","europepmc","pubmed","arxiv","semanticscholar","dblp"],
+      items:publicItems,
+      traces:[{source:"openalex",query:"QA probe",status:"ok",count:2,durationMs:12},{source:"crossref",query:"QA probe",status:"ok",count:2,durationMs:15}],
+      totalRawHits:4,deduplicatedCount:2,openAccessCount:2,retractedOrAlertCount:0,durationMs:18,
+    },
+    "literature:public-verify-bibliography": {
+      totalCount:1,verifiedCount:1,mismatchCount:0,notFoundCount:0,retractedCount:0,openAccessCount:1,durationMs:14,
+      results:[{index:0,candidate:{rawText:doi,parsedDoi:doi},verdict:"verified",verdictLabel:"已跨库核验",issues:[],matchedPaper:publicItems[0]}],
+    },
     "citation:search": papers,
     "research:search": records,
   };
   for(const [key,value] of Object.entries(services)) mock(key,async()=>value);
+  if (!existsSync(resolve("resources/atomic-runtime/python.exe"))) {
+    mock("calculator:compute", async (_, req) => ({
+      projectID: req.projectID,
+      documentID: req.documentID,
+      revision: req.revision,
+      jobID: req.jobID,
+      result: { kind: "slope", value: -1.125, slope: 3.75, derivative: "3*x^2 - 3" },
+    }));
+  }
   mock("citation:expand",async(_,root)=>({root,papers,incoming:true,outgoing:true,limited:false,notices:[],
     edges:[{from:papers[0].id,to:papers[1].id,evidence:[{source:"Crossref",url:"https://doi.org/"+doi}]}]}));
   return {paper,papers,doi,recordId};
@@ -74,6 +102,8 @@ export async function audit(env) {
     paper_verify_doi:"核验 DOI "+doi,paper_search_snippets:"寻找 probe 对应的正文片段",
     paper_citations:"列出 "+doi+" 的参考文献",
     paper_open_in_preview:"请在阅读器里打开 QA probe 0",
+    public_paper_lookup:"用七大公开学术源查阅 QA probe 最新文献并核验 OA 状态",
+    verify_bibliography_citations:"核验参考文献 DOI "+doi+" 是否存在幻觉或撤稿",
     calculate_math:"使用计算器验证三次函数在一点五处的切线斜率",analyze_data:"统计 series 的数据表",analyze_spectrum:"对拉曼光谱做寻峰",spectrum_interpretation:"解读拉曼谱图",
     analyze_molecule:"统计分子轨迹 RMSD",analyze_volume:"分析电子密度网格沿 Z 轴的平面平均",
     reactio_draw:"新建一份甲醇的二维图稿",reactio_import:"导入 drawing.cdxml 图稿",
@@ -205,6 +235,8 @@ export async function audit(env) {
   await test("paper_verify_doi",{dois:[doi]});
   await test("paper_search_snippets",{query:"probe"});
   await test("paper_citations",{doi});
+  await test("public_paper_lookup",{query:"QA probe"});
+  await test("verify_bibliography_citations",{entries:[doi]});
   for (const path of ["series.csv","Raman.csv","molecule.xyz","density.cube","drawing.cdxml"]) await test("analyze_project_file",{path},"分析 "+path);
   const assets = await test("list_project_assets");
   const rows=Array.isArray(assets)?assets:assets.entries ?? assets.firstValues ?? [];
@@ -261,7 +293,7 @@ export async function audit(env) {
   const missing=[...catalog].filter(tool=>!passed.has(tool));
   console.log("CHAT TOOL AUDIT",passed.size,"passed",catalog.size,"advertised",missing,"missing",failures,"failed");
   assert(catalog.has("calculate_math")&&catalog.size>=61);
-  for(const tool of ["search_literature","paper_search_query","paper_verify_doi","paper_citations","paper_search_snippets","paper_open_in_preview"])
+  for(const tool of ["search_literature","paper_search_query","paper_verify_doi","paper_citations","paper_search_snippets","paper_open_in_preview","public_paper_lookup","verify_bibliography_citations"])
     assert(catalog.has(tool)&&passed.has(tool),tool);
   for(const removed of ["paper_download","paper_journal_metrics"])assert(!catalog.has(removed),removed);
   assert.deepEqual(missing,[]);

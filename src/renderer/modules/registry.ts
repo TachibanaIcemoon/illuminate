@@ -59,6 +59,12 @@ export const LITERATURE_SUBMODULES: ReadonlyArray<{
     icon: "search",
   },
   {
+    id: "lookup",
+    label: "Paper Lookup",
+    subtitle: "七源公开学术查阅与全格式题录净化",
+    icon: "spark",
+  },
+  {
     id: "fulltext",
     label: "Full Text",
     subtitle: "正文片段与实验条件检索",

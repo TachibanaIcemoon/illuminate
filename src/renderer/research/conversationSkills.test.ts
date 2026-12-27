@@ -25,6 +25,7 @@ import * as moleculeStorage from "../molecule/projectStore";
 import { inspectBoundContext, researchToolSpecification, resolveOpenWorkspaceTarget } from "./context";
 import {
   OPEN_SKILL_TOOLS,
+  canonicalWorkspace,
   checkSkillToolAccess,
   conversationSkills,
   findConversationSkill,
@@ -134,8 +135,10 @@ describe("canonical 3-level module registry (4 Level-1 groups: 项目 / 探索 /
 
 describe("conversation skills (unified /experiment, /design, /separate, /optimization, /spectrum & hidden /hplc alias)", () => {
   it("registers /experiment, /design, /separate, /optimization, /spectrum and hides /hplc from visible picker while resolving it to /spectrum (hplc-analysis)", () => {
-    // /hplc is removed from visible picker list
+    // /hplc and /lookup are removed from visible picker list (preserving stock visible skill IDs)
     expect(conversationSkills.some((skill) => skill.id === "hplc" || skill.command === "/hplc")).toBe(false);
+    expect(conversationSkills.some((skill) => (skill.id as string) === "lookup" || skill.command === "/lookup")).toBe(false);
+    expect(conversationSkills).toHaveLength(21);
 
     expect(conversationSkills.map((skill) => skill.id)).toEqual(
       expect.arrayContaining([
@@ -215,9 +218,51 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
       "paper_search_snippets",
       "paper_citations",
       "paper_open_in_preview",
+      "public_paper_lookup",
+      "verify_bibliography_citations",
       "search_literature",
       "open_workspace",
     ]);
+    expect(litSkill.aliases).toEqual(
+      expect.arrayContaining([
+        "论文查阅",
+        "论文查阅台",
+        "七源查阅",
+        "公开学术检索",
+        "引文打假",
+      ]),
+    );
+
+    // Hidden backward-compatible /lookup alias resolves to Literature's lookup subpage
+    expect(canonicalWorkspace("lookup")).toBe("literature");
+    const lookupAlias = findConversationSkill("lookup")!;
+    expect(lookupAlias).toMatchObject({
+      id: "literature",
+      command: "/lookup",
+      workspace: "literature",
+      defaultSubpage: "lookup",
+    });
+    const parsedBareLookup = parseConversationSkill("/lookup")!;
+    expect(parsedBareLookup.skill).toMatchObject({
+      id: "literature",
+      command: "/lookup",
+      workspace: "literature",
+      defaultSubpage: "lookup",
+    });
+    expect(parsedBareLookup.topic).toBe("");
+    expect(isLocalSkillInvocation(parsedBareLookup)).toBe(true);
+
+    const parsedLookupTopic = parseConversationSkill("/lookup HMF 选择性氧化")!;
+    expect(parsedLookupTopic.skill).toMatchObject({
+      id: "literature",
+      command: "/lookup",
+      workspace: "literature",
+      defaultSubpage: "lookup",
+    });
+    expect(parsedLookupTopic.topic).toBe("HMF 选择性氧化");
+    expect(isLocalSkillInvocation(parsedLookupTopic)).toBe(false);
+    expect(searchConversationSkills("论文查阅台").map((s) => s.id)).toContain("literature");
+    expect(searchConversationSkills("引文打假").map((s) => s.id)).toContain("literature");
 
     const previewSkill = findConversationSkill("preview")!;
     expect(previewSkill).toMatchObject({
@@ -455,6 +500,26 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     );
     expect(citOut.citations.total).toBe(1);
 
+    // 6. public_paper_lookup & verify_bibliography_citations (including graceful fallback on partial mocks)
+    const fallbackLookupOut = JSON.parse(
+      await executeLiteratureAgentTool(
+        call("public_paper_lookup", { query: "benzophenone photoreduction", maxResults: 5 }),
+        { projectID: "proj-1", mode: "readOnly", literature: literatureAPI, citations, signal },
+      ),
+    );
+    expect(fallbackLookupOut.deduplicatedCount).toBe(1);
+    expect(fallbackLookupOut.records[0].doi).toBe(sampleRecord.doi);
+
+    const fallbackVerifyOut = JSON.parse(
+      await executeLiteratureAgentTool(
+        call("verify_bibliography_citations", { entries: [sampleRecord.doi, "10.9999/fake.doi"] }),
+        { projectID: "proj-1", mode: "readOnly", literature: literatureAPI, citations, signal },
+      ),
+    );
+    expect(fallbackVerifyOut.totalCount).toBe(2);
+    expect(fallbackVerifyOut.verifiedCount).toBe(1);
+    expect(fallbackVerifyOut.notFoundCount).toBe(1);
+
     for(const mode of ["readOnly","workspace"] as const) {
       await expect(executeLiteratureAgentTool(call("paper_download",{doi:sampleRecord.doi}),
         {projectID:"proj-1",mode,literature:literatureAPI,signal})).rejects.toThrow(/未知/);
@@ -519,6 +584,8 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
         "paper_search_query",
         "paper_verify_doi",
         "paper_open_in_preview",
+        "public_paper_lookup",
+        "verify_bibliography_citations",
         "analyze_data",
         "analyze_spectrum",
         "analyze_molecule",
@@ -534,6 +601,7 @@ describe("conversation skills (unified /experiment, /design, /separate, /optimiz
     expect(() => checkSkillToolAccess(dataSkill, call("terminal_run_command", { command: "dir" }))).not.toThrow();
     expect(() => checkSkillToolAccess(dataSkill, call("inspect_asset", { namespace: "wavefunction" }))).not.toThrow();
     expect(() => checkSkillToolAccess(dataSkill, call("open_workspace", { workspace: "literature" }))).not.toThrow();
+    expect(() => checkSkillToolAccess(dataSkill, call("open_workspace", { workspace: "lookup" }))).not.toThrow();
     expect(() => checkSkillToolAccess(dataSkill, call("open_workspace", { workspace: "preview" }))).not.toThrow();
 
     expect(() => checkSkillToolAccess(dataSkill, call("drawing_tool", {}))).toThrow("未注册的工具");

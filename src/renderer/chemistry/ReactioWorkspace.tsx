@@ -1,3 +1,8 @@
+import {
+  ILLUMINATE_LITERATURE_DRAW_HANDOFF_EVENT,
+  consumeLiteratureDrawHandoff,
+  type LiteratureDrawHandoffPayload,
+} from "../../shared/literature/pdfTableOcsr";
 import { shortcutMatches } from "../app/shortcuts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -31,6 +36,8 @@ export function ReactioWorkspace({ projectID = "default-workspace", className = 
   const [status, setStatus] = useState("");
   const [title, setTitle] = useState("");
   const [olderDrawings, setOlderDrawings] = useState<WorkspaceAsset[]>([]);
+  const [literatureHandoff, setLiteratureHandoff] = useState<LiteratureDrawHandoffPayload | null>(null);
+  const lastHandoffKey = useRef("");
   const selection = useRef(0);
   const requestedID = request?.projectID === projectID &&
     (request.namespace === REACTIO_NAMESPACE || request.namespace === LEGACY_DRAWING_NAMESPACE) ? request.id : undefined;
@@ -81,6 +88,59 @@ export function ReactioWorkspace({ projectID = "default-workspace", className = 
       window.removeEventListener(DOCUMENTS_CHANGED_EVENT, changed);
     };
   }, [projectID]);
+  const applyLiteratureHandoff = useCallback(async (payload: LiteratureDrawHandoffPayload) => {
+    const targetSmiles = (payload.reactionSmiles?.trim() || payload.smiles?.trim() || "");
+    if (!targetSmiles) return;
+    const dedupKey = `${payload.createdAt ?? 0}:${payload.label ?? ""}:${targetSmiles}`;
+    if (lastHandoffKey.current === dedupKey) return;
+    lastHandoffKey.current = dedupKey;
+    const cleanLabel = cleanTitle(payload.label || "");
+    const token = ++selection.current;
+    setBusy(true);
+    setStatus("正在从论文载入化学结构…");
+    store.current.setError("");
+    try {
+      const created = await createReactioDrawing(projectID, cleanLabel, { smiles: targetSmiles });
+      if (currentProject.current === projectID && token === selection.current) {
+        store.current.select(created.id);
+        setLiteratureHandoff({
+          ...payload,
+          label: cleanLabel,
+          smiles: targetSmiles,
+        });
+        setStatus("已从论文载入化学结构");
+      }
+    } catch (error) {
+      if (currentProject.current === projectID && token === selection.current) {
+        setStatus("");
+        store.current.setError(message(error));
+      }
+    } finally {
+      if (currentProject.current === projectID && token === selection.current) {
+        setBusy(false);
+      }
+    }
+  }, [projectID]);
+
+  useEffect(() => {
+    setLiteratureHandoff(null);
+  }, [projectID]);
+
+  useEffect(() => {
+    if (!documents.ready) return;
+    const pending = consumeLiteratureDrawHandoff();
+    if (pending) void applyLiteratureHandoff(pending);
+    const onHandoff = (event: Event) => {
+      const next = consumeLiteratureDrawHandoff()
+        ?? (event instanceof CustomEvent ? (event.detail as LiteratureDrawHandoffPayload | undefined) : undefined);
+      if (next) void applyLiteratureHandoff(next);
+    };
+    window.addEventListener(ILLUMINATE_LITERATURE_DRAW_HANDOFF_EVENT, onHandoff);
+    return () => {
+      window.removeEventListener(ILLUMINATE_LITERATURE_DRAW_HANDOFF_EVENT, onHandoff);
+    };
+  }, [documents.ready, applyLiteratureHandoff]);
+
   useEffect(() => {
     if (documents.ready && requestedID) void choose(requestedID);
   }, [requestedID, request?.token, documents.ready, choose]);
@@ -224,6 +284,66 @@ export function ReactioWorkspace({ projectID = "default-workspace", className = 
         </button>)}
       </div>}
     </div>
+    {literatureHandoff && <div
+      data-testid="draw-literature-handoff-banner"
+      role="status"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "10px",
+        padding: "6px 10px",
+        borderRadius: "8px",
+        border: "1px solid var(--line-strong)",
+        background: "var(--system-blue-soft)",
+        color: "var(--ink)",
+        fontSize: "12.5px",
+        lineHeight: 1.4,
+      }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", minWidth: 0 }}>
+        <strong style={{ color: "var(--system-blue-strong)", fontWeight: 600 }}>
+          {`已从论文载入化学结构：${literatureHandoff.label}`}
+        </strong>
+        <code style={{
+          padding: "1px 6px",
+          borderRadius: "5px",
+          border: "1px solid var(--line)",
+          background: "var(--surface)",
+          color: "var(--ink)",
+          fontFamily: "Consolas, 'Cascadia Mono', monospace",
+          fontSize: "12px",
+          overflowWrap: "anywhere",
+        }}>
+          {`SMILES: ${literatureHandoff.smiles}`}
+        </code>
+        {(literatureHandoff.sourceRef || literatureHandoff.paperTitle) && <span style={{
+          color: "var(--graphite)",
+          fontSize: "12px",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
+          maxWidth: "360px",
+        }}>
+          {literatureHandoff.sourceRef || literatureHandoff.paperTitle}
+        </span>}
+      </div>
+      <button
+        type="button"
+        data-testid="draw-literature-handoff-dismiss"
+        aria-label="关闭文献结构来源提示"
+        onClick={() => setLiteratureHandoff(null)}
+        style={{
+          flex: "0 0 auto",
+          border: 0,
+          borderRadius: "5px",
+          padding: "2px 6px",
+          background: "transparent",
+          color: "var(--graphite)",
+          fontSize: "15px",
+          lineHeight: 1,
+          cursor: "pointer",
+        }}>×</button>
+    </div>}
     {documents.error && <div className="structure-alert" role="alert">
       <Icon name="warning" size={16} /><span>{documents.error}</span>
       {drawing && !client.current && <button type="button" onClick={() => { documents.setError(""); setRetry((n) => n + 1); }}>重试加载</button>}

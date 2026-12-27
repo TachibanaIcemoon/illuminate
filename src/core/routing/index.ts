@@ -118,6 +118,26 @@ export function resolveLegacyRouteRedirect(input: {
     };
   }
 
+  // 1b. Paper Lookup (/lookup, lookup, /literature/lookup, paper-lookup) -> Literature (Paper Lookup)
+  if (
+    lowerWorkspace === "lookup" ||
+    lowerWorkspace === "paper-lookup" ||
+    lowerSkillId === "lookup" ||
+    lowerSkillId === "paper-lookup" ||
+    lowerRoute === "/lookup" ||
+    lowerRoute === "lookup" ||
+    lowerRoute === "/paper-lookup" ||
+    lowerRoute === "/literature/lookup"
+  ) {
+    return {
+      workspace: "literature",
+      skillId: "literature",
+      subpageId: "lookup",
+      canonicalRoute: "/literature/lookup",
+      isRedirected: true,
+    };
+  }
+
   // 2. Legacy Research / Reaction -> Experiment
   if (
     lowerWorkspace === "research-runs" ||

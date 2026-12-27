@@ -1,4 +1,15 @@
 import {shareText} from "../research/shareText";
+import {
+  formatAcademicCitationBatch,
+  formatEndNoteTaggedBatch,
+  normalizeBibtexPageRange,
+  type CitationSourceInput,
+} from "../../shared/literature/citationFormatter";
+import { abbreviateJournalIso4 } from "../../shared/literature/intel/journalAbbrevIso4";
+import {
+  latexToUnicodeAcademic,
+  unicodeToBibtexLatex,
+} from "../../shared/literature/intel/latexBibtexUnicode";
 import type { Paper, PaperFolder } from "../../shared/models";
 
 export type ReadingState = NonNullable<Paper["readingState"]>;
@@ -149,15 +160,262 @@ export function applyCatalogChange(papers:readonly Paper[], ids:ReadonlySet<stri
   });
 }
 
+export type CitationExportFormat =
+  | "bib"
+  | "ris"
+  | "enw"
+  | "gbt7714"
+  | "acs"
+  | "apa"
+  | "csljson";
+
+export interface BibliographyPolishOptions {
+  readonly iso4Abbrev?: boolean;
+  readonly cleanLatexAndChem?: boolean;
+}
+
+export type BibliographicPaper = Paper & {
+  readonly volume?: string;
+  readonly issue?: string;
+  readonly pages?: string;
+};
+
+export const CITATION_EXPORT_META: Readonly<
+  Record<
+    CitationExportFormat,
+    { readonly label: string; readonly ext: string; readonly mime: string }
+  >
+> = {
+  bib: {
+    label: "BibTeX",
+    ext: "bib",
+    mime: "application/x-bibtex;charset=utf-8",
+  },
+  ris: {
+    label: "RIS",
+    ext: "ris",
+    mime: "application/x-research-info-systems;charset=utf-8",
+  },
+  enw: {
+    label: "EndNote",
+    ext: "enw",
+    mime: "application/x-endnote-refer;charset=utf-8",
+  },
+  gbt7714: {
+    label: "GB/T 7714",
+    ext: "txt",
+    mime: "text/plain;charset=utf-8",
+  },
+  acs: {
+    label: "ACS",
+    ext: "txt",
+    mime: "text/plain;charset=utf-8",
+  },
+  apa: {
+    label: "APA",
+    ext: "txt",
+    mime: "text/plain;charset=utf-8",
+  },
+  csljson: {
+    label: "CSL-JSON",
+    ext: "json",
+    mime: "application/json;charset=utf-8",
+  },
+};
+
+const PREPRINT_VENUE_PATTERN =
+  /\b(?:arxiv|chemrxiv|biorxiv|medrxiv|ssrn|preprints?|research\s*square)\b|^corr\b/i;
+
+const HTML_NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
+  ndash: "–", mdash: "—", minus: "−", plusmn: "±", times: "×",
+  middot: "·", bull: "•", deg: "°", micro: "μ", permil: "‰", hellip: "…",
+  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”",
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", theta: "θ",
+  lambda: "λ", mu: "μ", pi: "π", rho: "ρ", sigma: "σ", tau: "τ", phi: "φ", omega: "ω",
+  Delta: "Δ", Gamma: "Γ", Lambda: "Λ", Omega: "Ω", Phi: "Φ", Pi: "Π", Sigma: "Σ", Theta: "Θ",
+};
+
+const SUB_DIGITS = "₀₁₂₃₄₅₆₇₈⁹";
+const SUP_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+const SUBSCRIPT_MAP: Readonly<Record<string, string>> = {
+  "+": "₊", "-": "₋", "−": "₋", "=": "₌", "(": "₍", ")": "₎", x: "ₓ", n: "ₙ", i: "ᵢ", j: "ⱼ",
+};
+const SUPERSCRIPT_MAP: Readonly<Record<string, string>> = {
+  "+": "⁺", "-": "⁻", "−": "⁻", "=": "⁼", "(": "⁽", ")": "⁾",
+};
+
+const IUPAC_ELEMENT_SYMBOLS = new Set(
+  (
+    "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn " +
+    "Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La " +
+    "Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po " +
+    "At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg " +
+    "Cn Nh Fl Mc Lv Ts Og D T"
+  ).split(" "),
+);
+
 function titleLine(text:string) {
   return shareText(text).replace(/[\x00-\x1f\x7f\u2028\u2029]+/g," ").replace(/\s+/g," ").trim();
 }
 
-export function shortCitation(p:Paper) {
-  const authors=(p.authors??[]).map(titleLine).filter(Boolean).join(", ");
+function decodeHtmlEntitiesOnce(input: string): string {
+  return input
+    .replace(/&#x([0-9a-fA-F]{1,6});/g, (full, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+    })
+    .replace(/&#([0-9]{1,7});/g, (full, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+    })
+    .replace(/&([A-Za-z][A-Za-z0-9]{1,15});/g, (full, name: string) => HTML_NAMED_ENTITIES[name] ?? full);
+}
+
+function stripGenericMarkupTags(input: string): string {
+  return input.replace(/<\/?[A-Za-z][A-Za-z0-9:_-]*(?:\s[^<>]*?)?>/g, "");
+}
+
+function stripHtmlAndJatsMarkup(raw: string): string {
+  if (!raw) return "";
+  let s = raw.replace(
+    /<(?:[A-Za-z0-9_-]+:)?scp\b[^>]*>\s*([dlrs])\s*<\/(?:[A-Za-z0-9_-]+:)?scp>(?=\s*[-–])/gi,
+    (_, letter: string) => letter.toUpperCase(),
+  );
+  for (let pass = 0; pass < 2; pass += 1) {
+    const next = s
+      .replace(
+        /<(?:[A-Za-z0-9_-]+:)?(?:sub|inf)\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?(?:sub|inf)>/gi,
+        (_, body: string) => {
+          const inner = decodeHtmlEntitiesOnce(stripGenericMarkupTags(body)).trim();
+          if (!inner) return "";
+          const mapped = [...inner].map((ch) =>
+            ch >= "0" && ch <= "9" ? SUB_DIGITS[ch.charCodeAt(0) - 48] : ch === "." ? "." : SUBSCRIPT_MAP[ch],
+          );
+          return mapped.every((c): c is string => c !== undefined) ? mapped.join("") : inner;
+        },
+      )
+      .replace(
+        /<(?:[A-Za-z0-9_-]+:)?sup\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?sup>/gi,
+        (_, body: string) => {
+          const inner = decodeHtmlEntitiesOnce(stripGenericMarkupTags(body)).trim();
+          if (!inner) return "";
+          if (inner === "•" || inner === ".") return "•";
+          if (inner === "‡" || inner === "†" || inner === "°" || inner === "*") return inner;
+          const mapped = [...inner].map((ch) =>
+            ch >= "0" && ch <= "9" ? SUP_DIGITS[ch.charCodeAt(0) - 48] : SUPERSCRIPT_MAP[ch],
+          );
+          return mapped.every((c): c is string => c !== undefined) ? mapped.join("") : inner;
+        },
+      );
+    if (next === s) break;
+    s = next;
+  }
+  s = stripGenericMarkupTags(s);
+  s = decodeHtmlEntitiesOnce(decodeHtmlEntitiesOnce(s));
+  return s.replace(/[\u00A0\s]+/g, " ").trim().normalize("NFC");
+}
+
+function cleanAcademicFieldToUnicode(raw: string, convertTypography = true): string {
+  const safe = titleLine(raw);
+  if (!safe) return "";
+  return latexToUnicodeAcademic(stripHtmlAndJatsMarkup(safe), { convertTypography })
+    .replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .normalize("NFC");
+}
+
+function resolveJournalName(
+  rawJournal: string | undefined,
+  polishOptions?: BibliographyPolishOptions,
+): string {
+  if (!rawJournal) return "";
+  let journal = polishOptions?.cleanLatexAndChem
+    ? cleanAcademicFieldToUnicode(rawJournal)
+    : titleLine(rawJournal);
+  if (journal && polishOptions?.iso4Abbrev && !PREPRINT_VENUE_PATTERN.test(journal)) {
+    const abbrev = abbreviateJournalIso4(journal);
+    if (abbrev) journal = titleLine(abbrev);
+  }
+  return journal;
+}
+
+function normalizeUnicodeChemicalSubscriptsToAscii(title: string): string {
+  return title.replace(
+    /([A-Za-z)\]])([₀₁₂₃₄₅₆₇₈⁹]+)/g,
+    (_, prefix: string, subDigits: string) =>
+      prefix + [...subDigits].map((d) => String(SUB_DIGITS.indexOf(d))).join(""),
+  );
+}
+
+function protectBibtexTitleTokens(bibtexEscapedTitle: string): string {
+  let out = "";
+  let braceDepth = 0;
+  let inMath = false;
+  let i = 0;
+  while (i < bibtexEscapedTitle.length) {
+    const ch = bibtexEscapedTitle[i]!;
+    if (ch === "\\") {
+      if (i + 1 < bibtexEscapedTitle.length && /[A-Za-z]/.test(bibtexEscapedTitle[i + 1]!)) {
+        let endCmd = i + 2;
+        while (endCmd < bibtexEscapedTitle.length && /[A-Za-z]/.test(bibtexEscapedTitle[endCmd]!)) endCmd += 1;
+        out += bibtexEscapedTitle.slice(i, endCmd);
+        i = endCmd;
+      } else {
+        out += bibtexEscapedTitle.slice(i, Math.min(i + 2, bibtexEscapedTitle.length));
+        i += 2;
+      }
+    } else if (ch === "$") {
+      inMath = !inMath;
+      out += ch;
+      i += 1;
+    } else if (ch === "{") {
+      braceDepth += 1;
+      out += ch;
+      i += 1;
+    } else if (ch === "}") {
+      if (braceDepth > 0) braceDepth -= 1;
+      out += ch;
+      i += 1;
+    } else if (braceDepth === 0 && !inMath && /[A-Za-z0-9]/.test(ch)) {
+      let endTok = i + 1;
+      while (endTok < bibtexEscapedTitle.length && /[A-Za-z0-9]/.test(bibtexEscapedTitle[endTok]!)) endTok += 1;
+      const word = bibtexEscapedTitle.slice(i, endTok);
+      const elemDigit = /^([A-Z][a-z]?)[0-9]+[A-Za-z0-9]*$/.exec(word);
+      const protect =
+        /[A-Z].*[A-Z]/.test(word) ||
+        /^[a-z]+[A-Z][A-Za-z0-9]*$/.test(word) ||
+        /^[0-9]+D$/.test(word) ||
+        Boolean(elemDigit && IUPAC_ELEMENT_SYMBOLS.has(elemDigit[1]!));
+      out += protect ? `{${word}}` : word;
+      i = endTok;
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+  return out;
+}
+
+function encodeBibtexSafeText(cleanUnicodeText: string): string {
+  return unicodeToBibtexLatex(cleanUnicodeText, {
+    diacriticStyle: "bibtex-braced",
+    convertChemicalFormulas: false,
+    escapeSpecialChars: true,
+    protectAcronyms: false,
+  });
+}
+
+export function shortCitation(p:Paper, polishOptions?:BibliographyPolishOptions) {
+  const cleanField = polishOptions?.cleanLatexAndChem
+    ? (s: string) => cleanAcademicFieldToUnicode(s)
+    : titleLine;
+  const authors=(p.authors??[]).map(cleanField).filter(Boolean).join(", ");
   const year=p.year?"("+p.year+")":"";
   const doi=doiKey(p);
-  return [[authors,year].filter(Boolean).join(" "),titleLine(p.title),titleLine(p.journal??""),
+  const journal=resolveJournalName(p.journal,polishOptions);
+  return [[authors,year].filter(Boolean).join(" "),cleanField(p.title),journal,
     doi&&"https://doi.org/"+doi].filter(Boolean).map(v=>/[.。?!]$/.test(v)||v.startsWith("https://")?v:v+".").join(" ");
 }
 
@@ -170,23 +428,124 @@ function citationKey(p:Paper) {
 }
 
 /** Only bibliographic metadata leaves this function. Never include notes, paths or chat history. */
-export function bibliography(papers:readonly Paper[], format:"bib"|"ris") {
-  const clean=titleLine;
+export function bibliography(
+  papers:readonly BibliographicPaper[],
+  format:CitationExportFormat,
+  polishOptions?:BibliographyPolishOptions,
+) {
   const used=new Map<string,number>();
-  const bib = (s:string)=>clean(s).replace(/[{}\\]/g,"").replace(/[&#%_$]/g,c=>"\\"+c);
-  return papers.map(p=>{
-    const authors=(p.authors??[]).map(clean).filter(Boolean);
-    const doi=doiKey(p);
-    const title=clean(p.title || "Untitled");
-    if(format==="ris")return ["TY  - "+(p.attachmentRole==="supplement"?"GEN":p.journal?"JOUR":"GEN"),
-      "TI  - "+title,...authors.map(a=>"AU  - "+a),p.journal&&"JO  - "+clean(p.journal),
-      p.year&&"PY  - "+p.year,doi&&"DO  - "+doi,"ER  - "].filter(Boolean).join("\r\n");
-    const fields=[["title",title],["author",authors.join(" and ")],["journal",p.journal??""],
-      ["year",p.year?String(p.year):""],["doi",doi]];
-    const key=citationKey(p);
-    const sequence=(used.get(key)??0)+1;
-    used.set(key,sequence);
-    return "@"+(p.journal&&p.attachmentRole!=="supplement"?"article":"misc")+"{"+key+(sequence>1?"_"+sequence:"")+",\n"+
-      fields.filter(([,v])=>v).map(([key,value])=>"  "+key+" = {"+bib(value)+"}").join(",\n")+"\n}";
-  }).join("\r\n\r\n")+"\r\n";
+  const cleanField = polishOptions?.cleanLatexAndChem
+    ? (s: string) => cleanAcademicFieldToUnicode(s)
+    : titleLine;
+  const bibPlain = (s:string)=>cleanAcademicFieldToUnicode(s,false).replace(/[{}\\]/g,"").replace(/[&#%_$]/g,c=>"\\"+c);
+
+  if (format === "bib" || format === "ris") {
+    return papers.map(p=>{
+      const authors=(p.authors??[]).map(cleanField).filter(Boolean);
+      const doi=doiKey(p);
+      const title=cleanField(p.title || "Untitled") || "Untitled";
+      const journal=resolveJournalName(p.journal,polishOptions);
+      const year=typeof p.year==="number"&&Number.isInteger(p.year)&&p.year>=1000&&p.year<3000?p.year:undefined;
+      const volume=p.volume?titleLine(p.volume):"";
+      const issue=p.issue?titleLine(p.issue):"";
+      const rawPages=p.pages?titleLine(p.pages):"";
+
+      if(format==="ris"){
+        const pageLines:string[]=[];
+        if(rawPages){
+          const [sp,ep]=rawPages.split(/[-–—]+/).map(s=>s.trim());
+          if(sp)pageLines.push("SP  - "+sp);
+          if(ep)pageLines.push("EP  - "+ep);
+        }
+        return [
+          "TY  - "+(p.attachmentRole==="supplement"?"GEN":journal?"JOUR":"GEN"),
+          "TI  - "+title,
+          ...authors.map(a=>"AU  - "+a),
+          journal&&"JO  - "+journal,
+          year&&"PY  - "+year,
+          volume&&"VL  - "+volume,
+          issue&&"IS  - "+issue,
+          ...pageLines,
+          doi&&"DO  - "+doi,
+          "ER  - ",
+        ].filter(Boolean).join("\r\n");
+      }
+
+      const normalizedPages=rawPages?normalizeBibtexPageRange(rawPages):"";
+      const key=citationKey(p);
+      const sequence=(used.get(key)??0)+1;
+      used.set(key,sequence);
+      const entryType=journal&&p.attachmentRole!=="supplement"?"article":"misc";
+
+      const titleVal = polishOptions?.cleanLatexAndChem
+        ? protectBibtexTitleTokens(
+            encodeBibtexSafeText(normalizeUnicodeChemicalSubscriptsToAscii(title)),
+          )
+        : bibPlain(title);
+      const authorVal = authors.length
+        ? polishOptions?.cleanLatexAndChem
+          ? authors.map(encodeBibtexSafeText).join(" and ")
+          : bibPlain(authors.join(" and "))
+        : "";
+      const journalVal = journal
+        ? polishOptions?.cleanLatexAndChem
+          ? encodeBibtexSafeText(journal)
+          : bibPlain(journal)
+        : "";
+
+      const fields:Array<[string,string]>=[
+        ["title",titleVal],
+        ["author",authorVal],
+        ["journal",journalVal],
+        ["year",year?String(year):""],
+        ["volume",volume?bibPlain(volume):""],
+        ["number",issue?bibPlain(issue):""],
+        ["pages",normalizedPages?bibPlain(normalizedPages):""],
+        ["doi",doi?doi.replace(/[{}]/g,""):""],
+      ];
+      return "@"+entryType+"{"+key+(sequence>1?"_"+sequence:"")+",\n"+
+        fields.filter(([,v])=>v).map(([k,value])=>"  "+k+" = {"+value+"}").join(",\n")+"\n}";
+    }).join("\r\n\r\n")+"\r\n";
+  }
+
+  const inputs: CitationSourceInput[] = papers.map((p) => {
+    const key = citationKey(p);
+    const sequence = (used.get(key) ?? 0) + 1;
+    used.set(key, sequence);
+    const uniqueKey = sequence > 1 ? `${key}_${sequence}` : key;
+    const title = cleanField(p.title || "Untitled") || "Untitled";
+    const authors = (p.authors ?? []).map(cleanField).filter(Boolean);
+    const journal =
+      p.attachmentRole === "supplement"
+        ? ""
+        : resolveJournalName(p.journal, polishOptions);
+    const year =
+      typeof p.year === "number" &&
+      Number.isInteger(p.year) &&
+      p.year > 1500 &&
+      p.year < 3000
+        ? p.year
+        : undefined;
+    const doi = doiKey(p);
+    const volume = p.volume ? titleLine(p.volume) : "";
+    const issue = p.issue ? titleLine(p.issue) : "";
+    const pages = p.pages ? titleLine(p.pages) : "";
+
+    return {
+      id: uniqueKey,
+      title,
+      authors: authors.length ? authors : undefined,
+      journal: journal || undefined,
+      year,
+      doi: doi || undefined,
+      volume: volume || undefined,
+      issue: issue || undefined,
+      pages: pages || undefined,
+    };
+  });
+
+  if (format === "enw") {
+    return formatEndNoteTaggedBatch(inputs);
+  }
+  return formatAcademicCitationBatch(inputs, format);
 }

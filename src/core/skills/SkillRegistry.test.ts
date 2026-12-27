@@ -163,6 +163,7 @@ describe("Unified SkillRegistry & 3-Level Navigation Auto-Generation", () => {
 
     expect(literature.children.map((c) => c.id)).toEqual([
       "search",
+      "lookup",
       "fulltext",
       "citations",
     ]);

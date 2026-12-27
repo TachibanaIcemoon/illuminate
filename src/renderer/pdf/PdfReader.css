@@ -765,3 +765,23 @@
 @media (prefers-reduced-motion:no-preference) {
   .pdf-reader__toolbar button {transition:background-color .14s ease,color .14s ease;}
 }
+
+.markdown-page-cite {
+  display: inline-flex;
+  align-items: center;
+  margin-inline: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgb(35 112 228 / 26%);
+  background: rgb(35 112 228 / 10%);
+  color: var(--accent, #2370e4);
+  font-size: 0.78em;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.markdown-page-cite:hover {
+  background: rgb(35 112 228 / 18%);
+  border-color: rgb(35 112 228 / 45%);
+}

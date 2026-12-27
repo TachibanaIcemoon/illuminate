@@ -213,6 +213,7 @@ describe("3-level Registry-driven navigation & Unified Skills module registry", 
     );
     expect(LITERATURE_SUBMODULES.map((sub) => sub.label)).toEqual([
       "Search",
+      "Paper Lookup",
       "Full Text",
       "Citations",
     ]);

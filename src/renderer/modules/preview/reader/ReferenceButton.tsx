@@ -1,20 +1,51 @@
-import {useEffect,useRef,useState} from "react";
+import {Fragment,type ReactNode,useEffect,useRef,useState} from "react";
 import type {Paper} from "../../../../shared/models";
 import {anonymizeText} from "../../../../shared/anonymize";
+import {tokenizeScientificRichText} from "../../../../shared/literature/chemicalFormulaTypography";
 import {Icon} from "../../../components/Icon";
-import {bibliography,doiKey,shortCitation} from "../../../reading/catalog";
+import {
+  CITATION_EXPORT_META,
+  bibliography,
+  doiKey,
+  shortCitation,
+  type CitationExportFormat,
+} from "../../../reading/catalog";
 import {downloadText} from "../../../utils/download";
 
-type Format="text"|"bib"|"ris";
-const labels:Record<Format,string>={text:"简明引用",bib:"BibTeX",ris:"RIS"};
+type Format="text"|CitationExportFormat;
+const formatOrder:readonly Format[]=["text","gbt7714","acs","apa","bib","enw","ris","csljson"];
+const labels:Record<Format,string>={
+  text:"简明引用",
+  gbt7714:"GB/T 7714",
+  acs:"ACS",
+  apa:"APA",
+  bib:"BibTeX",
+  enw:"EndNote",
+  ris:"RIS",
+  csljson:"CSL-JSON",
+};
+
+function renderScientificText(text:string):ReactNode{
+  if(!text)return text;
+  const tokens=tokenizeScientificRichText(text);
+  if(tokens.length===1&&tokens[0]?.kind==="text")return tokens[0].value;
+  return tokens.map((tok,i)=>
+    tok.kind==="sub"?<sub key={i} style={{lineHeight:0}}>{tok.value}</sub>:
+    tok.kind==="sup"?<sup key={i} style={{lineHeight:0}}>{tok.value}</sup>:
+    <Fragment key={i}>{tok.value}</Fragment>
+  );
+}
 
 function ReferenceCard({paper,main,close}:{paper:Paper;main?:Paper;close:()=>void}){
   const ref=useRef<HTMLDialogElement>(null);
   const [format,setFormat]=useState<Format>("text");
   const [status,setStatus]=useState("");
   const [useMain,setUseMain]=useState(!!main);
+  const [iso4Abbrev,setIso4Abbrev]=useState(false);
+  const [cleanLatexAndChem,setCleanLatexAndChem]=useState(true);
   const record=useMain&&main?main:paper;
-  const body=format==="text"?shortCitation(record):bibliography([record],format);
+  const polishOptions={iso4Abbrev,cleanLatexAndChem};
+  const body=format==="text"?shortCitation(record,polishOptions):bibliography([record],format,polishOptions);
   const doi=doiKey(record);
   useEffect(()=>{
     const dialog=ref.current!;
@@ -35,20 +66,32 @@ function ReferenceCard({paper,main,close}:{paper:Paper;main?:Paper;close:()=>voi
         <button type="button" aria-pressed={useMain} onClick={()=>{setUseMain(true);setStatus("");}}>引用正文</button>
         <button type="button" aria-pressed={!useMain} onClick={()=>{setUseMain(false);setStatus("");}}>当前补充材料</button>
       </div>}
-      <h3>{anonymizeText(record.title)}</h3>
+      <h3>{renderScientificText(anonymizeText(record.title))}</h3>
       {doi&&<button type="button" className="preview-reference__doi" aria-label="复制 DOI" title="复制 DOI"
         onClick={()=>void copy(doi)}>DOI <span>{doi}</span><Icon name="copy" size={13}/></button>}
       <div role="group" aria-label="题录格式">
-        {(Object.keys(labels) as Format[]).map(k=><button type="button" key={k} aria-pressed={format===k}
+        {formatOrder.map(k=><button type="button" key={k} aria-pressed={format===k}
            onClick={()=>{setStatus("");setFormat(k);}}>{labels[k]}</button>)}
+      </div>
+      <div role="group" aria-label="题录净化选项" style={{gap:14,fontSize:12,marginTop:4}}>
+        <label style={{display:"inline-flex",alignItems:"center",gap:5,cursor:"pointer",userSelect:"none"}}>
+          <input type="checkbox" checked={iso4Abbrev} onChange={e=>{setStatus("");setIso4Abbrev(e.target.checked);}}/>
+          <span>ISO-4 期刊缩写</span>
+        </label>
+        <label style={{display:"inline-flex",alignItems:"center",gap:5,cursor:"pointer",userSelect:"none"}}>
+          <input type="checkbox" checked={cleanLatexAndChem} onChange={e=>{setStatus("");setCleanLatexAndChem(e.target.checked);}}/>
+          <span>化学式/LaTeX 净化</span>
+        </label>
       </div>
       <pre>{body}</pre>
       <small>{!record.authors?.length||!record.year?"题录信息不完整，请补充核对作者或年份。":"根据本地题录生成，请核对作者、期刊和年份。"}</small>
     </div>
     <footer>
       <span role="status">{status}</span>
-      {format!=="text"&&<button type="button" onClick={()=>downloadText("illuminate-题录."+format,body,
-        format==="bib"?"application/x-bibtex;charset=utf-8":"application/x-research-info-systems;charset=utf-8")}>
+      {format!=="text"&&<button type="button" onClick={()=>{
+        const meta=CITATION_EXPORT_META[format];
+        downloadText("illuminate-题录."+meta.ext,body,meta.mime);
+      }}>
         <Icon name="download" size={14}/>导出 {labels[format]}</button>}
       <button type="button" className="preview-reference__primary" disabled={!body} onClick={()=>void copy(body)}>
         <Icon name="copy" size={14}/>复制引用</button>

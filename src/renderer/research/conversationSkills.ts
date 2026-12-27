@@ -32,7 +32,7 @@ export type ConversationSkillID =
 
 export interface ConversationSkill {
   id: ConversationSkillID;
-  command: `/${ConversationSkillID | "knowledge"}`;
+  command: `/${ConversationSkillID | "knowledge" | "lookup"}`;
   title: string;
   description: string;
   example?: string;
@@ -126,6 +126,7 @@ const workspaceAliases = new Map([
   ["data","analysis"], ["model","modeling"], ["structure","molecules"], ["draw","drawing"],
   ["project","projects"], ["knowledge","concepts"], ["preview","library"], ["research","research-runs"],
   ["spectrum","spectroscopy"],
+  ["lookup","literature"],
 ]);
 export function canonicalWorkspace(name: string) {
   return workspaceAliases.get(name) ?? name;
@@ -303,13 +304,22 @@ export const conversationSkills: readonly ConversationSkill[] = [
       "paper_search_snippets",
       "paper_citations",
       "paper_open_in_preview",
+      "public_paper_lookup",
+      "verify_bibliography_citations",
       "search_literature",
       "open_workspace",
     ],
     aliases: [
       "papers",
+      "/lookup",
+      "openalex",
       "文献检索",
       "查文献",
+      "论文查阅",
+      "论文查阅台",
+      "七源查阅",
+      "公开学术检索",
+      "引文打假",
     ],
   },
   {
@@ -535,10 +545,26 @@ export const conversationSkills: readonly ConversationSkill[] = [
 ];
 
 const HIDDEN_BACKWARD_COMPATIBLE_ALIASES: Readonly<
-  Record<string, { targetId: ConversationSkillID; defaultSubpage?: string }>
+  Record<
+    string,
+    {
+      targetId: ConversationSkillID;
+      defaultSubpage?: string;
+      command?: ConversationSkill["command"];
+    }
+  >
 > = {
   hplc: { targetId: "spectrum", defaultSubpage: "hplc-analysis" },
+  lookup: { targetId: "literature", defaultSubpage: "lookup", command: "/lookup" },
 };
+
+const LITERATURE_LOOKUP_ALIASES = new Set([
+  "论文查阅",
+  "论文查阅台",
+  "七源查阅",
+  "公开学术检索",
+  "引文打假",
+]);
 
 export const findConversationSkill = (
   id: string,
@@ -558,6 +584,7 @@ export const findConversationSkill = (
     return target
       ? {
           ...target,
+          ...(hidden.command ? { command: hidden.command } : {}),
           ...(hidden.defaultSubpage
             ? { defaultSubpage: hidden.defaultSubpage }
             : {}),
@@ -578,6 +605,13 @@ export const findConversationSkill = (
     ["uplc", "chromatography", "液相", "色谱"].includes(normalized)
   ) {
     return { ...direct, defaultSubpage: "hplc-analysis" };
+  }
+  if (
+    direct &&
+    direct.id === "literature" &&
+    LITERATURE_LOOKUP_ALIASES.has(normalized)
+  ) {
+    return { ...direct, command: "/lookup", defaultSubpage: "lookup" };
   }
   return direct;
 };

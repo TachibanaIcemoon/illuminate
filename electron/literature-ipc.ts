@@ -8,10 +8,16 @@ import {
   literatureChannels,
   type CampusProfile,
   type AttachSupplementRequest,
+  type LiteratureAdapterSettings,
   type LiteratureCitationLookupRequest,
   type LiteratureSearchRequest,
   type LiteratureSnippetRequest,
+  type LookupZoteroSyncRequest,
   type OpenInPreviewRequest,
+  type PublicBibliographyVerifyRequest,
+  type PublicPaperFetchPdfRequest,
+  type PublicPaperLookupRequest,
+  type PublicPaperSnowballRequest,
 } from "../src/shared/literature/types.js";
 import type { IPCHandlerOptions } from "./ipc-handlers.js";
 import type { LiteratureStore } from "./literature-store.js";
@@ -242,6 +248,85 @@ export function registerLiteratureHandlers({
     }
     return getLiteratureStore().openInPreview(request);
   });
+
+  handle(
+    literatureChannels.saveAdapterSettings,
+    (_event, patch: Partial<LiteratureAdapterSettings>) => {
+      if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+        throw new Error("设置参数格式无效。");
+      }
+      return getLiteratureStore().saveAdapterSettings(patch);
+    },
+  );
+
+  handle(
+    literatureChannels.publicLookup,
+    (_event, request: PublicPaperLookupRequest) => {
+      if (!request || typeof request !== "object" || typeof request.query !== "string") {
+        throw new Error("公开学术接口查阅参数无效。");
+      }
+      return getLiteratureStore().publicLookup(request);
+    },
+  );
+
+  handle(
+    literatureChannels.publicFetchPdf,
+    async (_event, request: PublicPaperFetchPdfRequest) => {
+      if (!request || typeof request !== "object" || typeof request.title !== "string") {
+        throw new Error("公开开放全文 PDF 拉取参数无效。");
+      }
+      const result = await getLiteratureStore().publicFetchPdf(request);
+      if (result.ok && request.importToPreview !== false && result.previewPaperId) {
+        await broadcastLibraryChanged();
+      }
+      return result;
+    },
+  );
+
+  handle(
+    literatureChannels.publicSnowball,
+    (_event, request: PublicPaperSnowballRequest) => {
+      if (!request || typeof request !== "object" || !Array.isArray(request.seeds)) {
+        throw new Error("公开引文滚雪球追踪参数无效。");
+      }
+      return getLiteratureStore().publicSnowball(request);
+    },
+  );
+
+  handle(
+    literatureChannels.publicVerifyBibliography,
+    (_event, request: PublicBibliographyVerifyRequest) => {
+      if (
+        !request ||
+        typeof request !== "object" ||
+        (request.rawInput !== undefined && typeof request.rawInput !== "string") ||
+        (request.candidates !== undefined && !Array.isArray(request.candidates))
+      ) {
+        throw new Error("批量引文核验请求参数无效。");
+      }
+      return getLiteratureStore().publicVerifyBibliography(request);
+    },
+  );
+
+  handle(
+    literatureChannels.lookupZoteroPreviewSync,
+    (_event, request: LookupZoteroSyncRequest) => {
+      if (!request || typeof request !== "object" || !Array.isArray(request.items)) {
+        throw new Error("Zotero 双向同步预览请求参数无效。");
+      }
+      return getLiteratureStore().lookupZoteroPreviewSync(request);
+    },
+  );
+
+  handle(
+    literatureChannels.lookupZoteroCommitSync,
+    (_event, approvalToken: string) => {
+      if (typeof approvalToken !== "string" || !approvalToken.trim()) {
+        throw new Error("缺少 Zotero 双向同步授权确认令牌。");
+      }
+      return getLiteratureStore().lookupZoteroCommitSync(approvalToken.trim());
+    },
+  );
 
   return {
     dispose() {

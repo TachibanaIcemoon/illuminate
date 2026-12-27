@@ -97,6 +97,7 @@ export interface WorkspaceProps {
   onToggleBookmark: (paperID: string, pageIndex: number) => void;
   onOpenPaper: (paperID: string) => void;
   onSelectPaper?: (paperID: string) => void;
+  onSaveNotes?: (paperID: string, notes: string) => void;
   onOpenInPreview?: (paperID: string, folderID?: string) => void;
   onOpenInLiterature?: (doiOrTitle: string) => void;
   onGenerateConcepts?: (paperIDs: string[]) => Promise<void>;
@@ -142,6 +143,7 @@ export function Workspace({
   onToggleBookmark,
   onOpenPaper,
   onSelectPaper,
+  onSaveNotes,
   onOpenInPreview,
   onOpenInLiterature,
   onGenerateConcepts,
@@ -169,6 +171,7 @@ export function Workspace({
     workspace,
     effectiveProjectID ?? "",
     paperWorkspace ? selectedPaper?.id ?? "" : "",
+    workspace === "literature" ? literatureTab ?? "" : "",
     openDocument?.namespace ?? "",
     openDocument?.id ?? "",
   ].join(":");
@@ -303,9 +306,15 @@ export function Workspace({
                     activeTab={literatureTab}
                     onTabChange={onLiteratureTabChange}
                     onOpenInPreview={
-                      onOpenInPreview ?? ((paperID) => onOpenPaper(paperID))
+                      onOpenInPreview ??
+                      ((paperID, _folderID) => onOpenPaper(paperID))
                     }
                     onOpenAppSettings={onOpenSettings}
+                    onImport={onImport}
+                    onSaveNotes={onSaveNotes}
+                    onNavigateWorkspace={onNavigateSkillWorkspace}
+                    selectedPaper={selectedPaper}
+                    desktopAvailable={desktopAvailable}
                     {...mergedChrome}
                   />
                 )

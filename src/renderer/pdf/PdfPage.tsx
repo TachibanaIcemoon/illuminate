@@ -309,7 +309,7 @@ export function PdfPage({
     const frame=pageSurface.closest(".pdf-reader__workspace")?.getBoundingClientRect()??surfaceRect;
     const edgeLeft=Math.max(frame.left-surfaceRect.left,0);
     const edgeRight=Math.min(frame.right-surfaceRect.left,surfaceWidth);
-    const half=Math.min(182,(edgeRight-edgeLeft)/2);
+    const half=Math.min(214,(edgeRight-edgeLeft)/2);
     const left = Math.min(Math.max(edgeLeft+half,preferredLeft),edgeRight-half);
     const relativeTop = selectionTop - surfaceRect.top;
     const relativeBottom = selectionBottom - surfaceRect.top;

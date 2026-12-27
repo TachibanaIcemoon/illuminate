@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  LITERATURE_DESIGN_HANDOFF_EVENT,
+  consumeLiteratureDesignHandoff,
+  type LiteratureDesignHandoffPayload,
+} from "../../../shared/literature/designHandoff";
+import {
   DESIGN_PRESET_TEMPLATES,
   exportDesignToCsv,
   exportDesignToJson,
@@ -95,6 +100,24 @@ function normalizeCoordForPlot(
   return idx / (levels.length - 1);
 }
 
+function buildRequestFromHandoff(
+  handoff: LiteratureDesignHandoffPayload,
+  projectId: string,
+  experimentId?: string,
+): DesignPlanRequest {
+  const incomingReq = handoff.designRequest ?? handoff.requestDraft;
+  return {
+    ...incomingReq,
+    projectId,
+    experimentId: incomingReq.experimentId ?? experimentId,
+    title: incomingReq.title || handoff.title,
+    objectiveText: incomingReq.objectiveText ?? handoff.objectiveText,
+    factors: incomingReq.factors,
+    fixedConditions: incomingReq.fixedConditions,
+    reagents: incomingReq.reagents,
+  };
+}
+
 export function DesignWorkspace({
   projectId = "default",
   experimentId,
@@ -105,37 +128,83 @@ export function DesignWorkspace({
 }: DesignWorkspaceProps): React.ReactElement {
   const defaultPreset = DESIGN_PRESET_TEMPLATES[0];
 
-  const [activePresetId, setActivePresetId] = useState<string>(initialDesign ? "" : defaultPreset.id);
-  const [nlPrompt, setNlPrompt] = useState<string>(initialDesign?.objectiveSummary ?? defaultPreset.promptText);
+  const [literatureHandoff, setLiteratureHandoff] =
+    useState<LiteratureDesignHandoffPayload | null>(() =>
+      initialDesign ? null : (consumeLiteratureDesignHandoff() ?? null),
+    );
+
+  const [activePresetId, setActivePresetId] = useState<string>(() =>
+    initialDesign || literatureHandoff ? "" : defaultPreset.id,
+  );
+  const [nlPrompt, setNlPrompt] = useState<string>(
+    () =>
+      initialDesign?.objectiveSummary ??
+      (literatureHandoff
+        ? ((literatureHandoff.designRequest ?? literatureHandoff.requestDraft)
+            .objectiveText ?? literatureHandoff.objectiveText)
+        : undefined) ??
+      defaultPreset.promptText,
+  );
   const [parsingAI, setParsingAI] = useState<boolean>(false);
 
-  const [requestDraft, setRequestDraft] = useState<DesignPlanRequest>(() => initialDesign ? ({
-    projectId,experimentId:initialDesign.experimentId, title:initialDesign.title, objectiveText:initialDesign.objectiveSummary,
-    factors:initialDesign.factors, fixedConditions:initialDesign.fixedConditions, method:initialDesign.method,
-    reagents:initialDesign.reagents, referenceScaleMmol:initialDesign.referenceScaleMmol, totalVolumeUl:initialDesign.totalVolumeUl,
-    sampleCount:initialDesign.rows.length,
-  }) : ({
-    ...defaultPreset.request,
-    projectId,
-    experimentId,
-  }));
+  const [requestDraft, setRequestDraft] = useState<DesignPlanRequest>(() =>
+    initialDesign
+      ? {
+          projectId,
+          experimentId: initialDesign.experimentId,
+          title: initialDesign.title,
+          objectiveText: initialDesign.objectiveSummary,
+          factors: initialDesign.factors,
+          fixedConditions: initialDesign.fixedConditions,
+          method: initialDesign.method,
+          reagents: initialDesign.reagents,
+          referenceScaleMmol: initialDesign.referenceScaleMmol,
+          totalVolumeUl: initialDesign.totalVolumeUl,
+          sampleCount: initialDesign.rows.length,
+        }
+      : literatureHandoff
+        ? buildRequestFromHandoff(literatureHandoff, projectId, experimentId)
+        : {
+            ...defaultPreset.request,
+            projectId,
+            experimentId,
+          },
+  );
 
   const [plan, setPlan] = useState<DesignPlanPayload>(() =>
     initialDesign ??
-    generateDesignPlan({
-      ...defaultPreset.request,
-      projectId,
-      experimentId,
-    }),
+    generateDesignPlan(
+      literatureHandoff
+        ? buildRequestFromHandoff(literatureHandoff, projectId, experimentId)
+        : {
+            ...defaultPreset.request,
+            projectId,
+            experimentId,
+          },
+    ),
   );
 
   const [activeViewTab, setActiveViewTab] = useState<"matrix" | "sop">("matrix");
-  const [scatterXKey, setScatterXKey] = useState<string>(
-    (initialDesign ?? defaultPreset.request).factors[0]?.key ?? "temperature",
-  );
-  const [scatterYKey, setScatterYKey] = useState<string>(
-    (initialDesign ?? defaultPreset.request).factors[1]?.key ?? "time",
-  );
+  const [scatterXKey, setScatterXKey] = useState<string>(() => {
+    const initFactors = (
+      initialDesign ??
+      (literatureHandoff
+        ? (literatureHandoff.designRequest ?? literatureHandoff.requestDraft)
+        : undefined) ??
+      defaultPreset.request
+    ).factors;
+    return initFactors[0]?.key ?? "temperature";
+  });
+  const [scatterYKey, setScatterYKey] = useState<string>(() => {
+    const initFactors = (
+      initialDesign ??
+      (literatureHandoff
+        ? (literatureHandoff.designRequest ?? literatureHandoff.requestDraft)
+        : undefined) ??
+      defaultPreset.request
+    ).factors;
+    return (initFactors[1] ?? initFactors[0])?.key ?? "time";
+  });
   const [hoveredSampleId, setHoveredSampleId] = useState<string | null>(null);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
   const [savedDesignsCount, setSavedDesignsCount] = useState<number>(0);
@@ -159,6 +228,45 @@ export function DesignWorkspace({
       cancelled = true;
     };
   }, [projectId]);
+
+  useEffect(() => {
+    const applyHandoff = (handoff: LiteratureDesignHandoffPayload) => {
+      const nextReq = buildRequestFromHandoff(handoff, projectId, experimentId);
+      const nextPlan = generateDesignPlan(nextReq);
+      setLiteratureHandoff(handoff);
+      setActivePresetId("");
+      setNlPrompt(nextReq.objectiveText ?? handoff.objectiveText);
+      setRequestDraft(nextReq);
+      setPlan(nextPlan);
+      if (nextPlan.factors[0]) {
+        setScatterXKey(nextPlan.factors[0].key);
+      }
+      if (nextPlan.factors[1] ?? nextPlan.factors[0]) {
+        setScatterYKey((nextPlan.factors[1] ?? nextPlan.factors[0]).key);
+      }
+      setSaveBanner(null);
+    };
+
+    const pending = consumeLiteratureDesignHandoff();
+    if (pending) {
+      applyHandoff(pending);
+    }
+
+    if (typeof window === "undefined") return;
+    const handleEvent = (event: Event) => {
+      const incoming =
+        consumeLiteratureDesignHandoff() ??
+        (event as CustomEvent<LiteratureDesignHandoffPayload | undefined>)
+          .detail;
+      if (incoming) {
+        applyHandoff(incoming);
+      }
+    };
+    window.addEventListener(LITERATURE_DESIGN_HANDOFF_EVENT, handleEvent);
+    return () => {
+      window.removeEventListener(LITERATURE_DESIGN_HANDOFF_EVENT, handleEvent);
+    };
+  }, [experimentId, projectId]);
 
   useEffect(() => {
     if (plan.factors.length > 0) {
@@ -474,6 +582,97 @@ export function DesignWorkspace({
           </button>
         </div>
       </header>
+
+      {literatureHandoff && (
+        <section
+          className="design-card design-literature-handoff-banner"
+          data-testid="design-literature-handoff-banner"
+          role="region"
+          aria-label="文献实验条件溯源横幅"
+          style={{
+            borderColor: "color-mix(in srgb, var(--doe-accent) 30%, var(--line))",
+            background: "color-mix(in srgb, var(--doe-accent-soft) 50%, var(--surface))",
+          }}
+        >
+          <div
+            className="design-card-header"
+            style={{ alignItems: "flex-start" }}
+          >
+            <div className="design-title-row">
+              <strong>文献实验条件溯源已载入 · {literatureHandoff.title}</strong>
+              {literatureHandoff.sourcePaperRefs.length > 0 && (
+                <span className="design-pill">
+                  溯源证据 {literatureHandoff.sourcePaperRefs.join(", ")}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="design-btn"
+              aria-label="关闭文献溯源横幅"
+              onClick={() => setLiteratureHandoff(null)}
+            >
+              关闭提示 ×
+            </button>
+          </div>
+
+          <p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: "var(--graphite)" }}>
+            {literatureHandoff.provenanceNotice}
+          </p>
+
+          {literatureHandoff.extractedConditions.length > 0 && (
+            <details
+              className="focus-details"
+              open={literatureHandoff.extractedConditions.length <= 4}
+            >
+              <summary>
+                查看文献反应条件提取明细（
+                {literatureHandoff.extractedConditions.length} 条原文证据）
+              </summary>
+              <div className="design-table-wrap" style={{ marginTop: 8 }}>
+                <table className="design-table">
+                  <thead>
+                    <tr>
+                      <th>溯源角标</th>
+                      <th>文献标题</th>
+                      <th>催化剂与用量</th>
+                      <th>溶剂</th>
+                      <th>温度</th>
+                      <th>时间</th>
+                      <th>气氛/光源</th>
+                      <th>产率/选择性</th>
+                      <th>原文证据句</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {literatureHandoff.extractedConditions.map((cond, cIdx) => (
+                      <tr key={`${cond.sourceRef}-${cIdx}`}>
+                        <td>
+                          <code>{cond.sourceRef}</code>
+                        </td>
+                        <td>{cond.paperTitle}</td>
+                        <td>
+                          {[cond.catalyst, cond.catalystLoading]
+                            .filter(Boolean)
+                            .join(" · ") || "—"}
+                        </td>
+                        <td>{cond.solvent ?? "—"}</td>
+                        <td>{cond.temperatureRaw ?? "—"}</td>
+                        <td>{cond.timeRaw ?? "—"}</td>
+                        <td>{cond.lightOrOxidant ?? "—"}</td>
+                        <td>{cond.yieldOrSelectivity ?? "—"}</td>
+                        <td style={{ maxWidth: 320, whiteSpace: "normal", fontSize: 11.5 }}>
+                          {cond.evidenceSnippet || "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+        </section>
+      )}
 
       {saveBanner && (
         <div className="design-resolution-box" role="status">

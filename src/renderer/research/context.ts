@@ -771,6 +771,8 @@ export const researchToolTitle = (tool: string): string =>
     paper_search_snippets: "检索论文正文片段",
     paper_citations: "查询参考文献与施引文献",
     paper_open_in_preview: "在 Preview 中打开文献阅读",
+    public_paper_lookup: "七源公开学术查阅",
+    verify_bibliography_citations: "核验引文真伪与撤稿",
     create_photoreaction_bo_project: "创建光还原多目标贝叶斯优化项目",
     backfill_hplc_to_reaction: "从 HPLC 批次一键回填反应定量",
   })[tool] ?? tool;

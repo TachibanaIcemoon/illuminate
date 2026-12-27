@@ -51,6 +51,11 @@ export interface LiteratureWorkspaceBaseProps {
   onTabChange?: (tab: LiteratureTabID) => void;
   onOpenInPreview: (paperId: string, folderId?: string) => void;
   onOpenAppSettings?: () => void;
+  onImport?: () => void;
+  onSaveNotes?: (paperId: string, notes: string) => void;
+  onNavigateWorkspace?: (workspace: string, subpage?: string) => void;
+  selectedPaper?: Paper;
+  desktopAvailable?: boolean;
 }
 
 const LazyLiteratureWorkspace = lazy(
@@ -74,6 +79,11 @@ export function LiteratureHubModuleWorkspace({
   onTabChange,
   onOpenInPreview,
   onOpenAppSettings,
+  onImport,
+  onSaveNotes,
+  onNavigateWorkspace,
+  selectedPaper,
+  desktopAvailable,
   ...chrome
 }: LiteratureHubModuleWorkspaceProps) {
   return createElement(WorkspaceModuleShell, {
@@ -106,6 +116,11 @@ export function LiteratureHubModuleWorkspace({
         onTabChange,
         onOpenInPreview,
         onOpenAppSettings,
+        onImport,
+        onSaveNotes,
+        onNavigateWorkspace,
+        selectedPaper,
+        desktopAvailable,
       }),
     }),
   });

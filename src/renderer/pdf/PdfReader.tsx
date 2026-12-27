@@ -1,4 +1,5 @@
 import { ReadingCompanion,type CompanionHandle } from "../reading/ReadingCompanion";
+import { dispatchSkillRouteNavigate } from "../../core/navigation";
 import {showReadingRoom} from "../reading/roomRoute";
 import {readError} from "../reading/readingModel";
 import { ReadingContext } from "../reading/ReadingContext";
@@ -559,6 +560,18 @@ function DocumentReader({
     companionRef.current.fromSelection(action,{page:pageIndex+1,text,region});
   };
 
+  const lookupSelectedReference=()=>{
+    if(!pendingHighlight)return;
+    const query=pendingHighlight.text.slice(0,240);
+    if(!query.trim())return;
+    setPendingHighlight(null);
+    window.getSelection()?.removeAllRanges();
+    window.dispatchEvent(new CustomEvent("illuminate:literature-navigate",{
+      detail:{tab:"lookup",query},
+    }));
+    dispatchSkillRouteNavigate({skillId:"literature",subpageId:"lookup"});
+  };
+
   const saveClip=async()=>{
     if(!clipProject||!pendingHighlight||clipping)return;
     const {text,pageIndex}=pendingHighlight;
@@ -1073,6 +1086,9 @@ function DocumentReader({
                       title="发送选段给当前模型进行解释，可能计费" onClick={()=>readSelected("explain")}>解释</button>
                     <button type="button" className="pdf-selection-action" aria-label="针对选段提问"
                       onClick={()=>readSelected("question")}><Icon name="spark" size={12}/>提问</button>
+                    <button type="button" className="pdf-selection-action" data-testid="pdf-selection-lookup-ref"
+                      aria-label="在查阅台检索所选引文" title="在论文查阅台检索所选引文 (/lookup)"
+                      onClick={lookupSelectedReference}><Icon name="search" size={12}/>查引文</button>
                     {!attachment&&clipProject&&<button type="button" className="pdf-selection-action" disabled={clipping} aria-label="保存到项目摘录"
                       title="把所选原句和页码保存到当前项目" onClick={()=>void saveClip()}><Icon name="bookmark" size={12}/>摘录</button>}
                     {!attachment&&<><span className="pdf-selection-divider" aria-hidden="true"></span>
@@ -1113,6 +1129,7 @@ function DocumentReader({
       </div>
       {pdfDocument && <ReadingCompanion key={identity} ref={companionRef} attachment={!!attachment}
         visible={companionVisible} changeVisible={setCompanionVisible} locate={locate}
+        activeSelection={pendingHighlight ? { page: pendingHighlight.pageIndex + 1, text: pendingHighlight.text, topRatio: pendingHighlight.region.top } : undefined}
         pdf={pdfDocument} current={pageNumber} paper={paper}/>}
       </div>
     </section>

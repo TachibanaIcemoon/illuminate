@@ -1,9 +1,30 @@
 import type {DeepLookup,DeepResponse} from "../deep-research.js";
+export * from "./publicLookupTypes.js";
+export * from "./advancedLookupContracts.js";
+import type {
+  LookupZoteroSyncCommitResult,
+  LookupZoteroSyncDryRunResult,
+  LookupZoteroSyncRequest,
+} from "./advancedLookupContracts.js";
+import type {
+  PublicBibliographyVerifyRequest,
+  PublicBibliographyVerifyResponse,
+  PublicPaperFetchPdfRequest,
+  PublicPaperFetchPdfResult,
+  PublicPaperLookupRequest,
+  PublicPaperLookupResponse,
+  PublicPaperSnowballRequest,
+  PublicPaperSnowballResponse,
+} from "./publicLookupTypes.js";
 /** Literature records, web research and legacy library data. */
 
+export type PublicPaperFetchPdfResponse = PublicPaperFetchPdfResult;
+export type LookupZoteroDryRunPreview = LookupZoteroSyncDryRunResult;
+export type LookupZoteroCommitResult = LookupZoteroSyncCommitResult;
 
 export type LiteratureTabID =
   | "search"
+  | "lookup"
   | "fulltext"
   | "metrics"
   | "citations"
@@ -11,7 +32,7 @@ export type LiteratureTabID =
   | "zotero"
   | "settings";
 
-export const LITERATURE_TAB_IDS: readonly LiteratureTabID[]=["search","fulltext","citations"];
+export const LITERATURE_TAB_IDS: readonly LiteratureTabID[] = ["search", "lookup", "fulltext", "citations"];
 
 export type LiteratureDownloadStatus =
   | "none"
@@ -731,10 +752,15 @@ export const literatureChannels = {
   forgetCampusAccount: "literature:forget-campus-account",
 
   revealTaskFile: "literature:reveal-task-file",
+  saveAdapterSettings: "literature:save-adapter-settings",
   listRecords: "literature:list-records",
   searchHistory: "literature:search-history",
   clearSearchHistory: "literature:clear-search-history",
   search: "literature:search",
+  publicLookup: "literature:public-lookup",
+  publicFetchPdf: "literature:public-fetch-pdf",
+  publicSnowball: "literature:public-snowball",
+  publicVerifyBibliography: "literature:public-verify-bibliography",
   verifyDois: "literature:verify-dois",
   snippets: "literature:snippets",
 
@@ -745,7 +771,8 @@ export const literatureChannels = {
   attachSupplements: "literature:attach-supplements",
   revealFile: "literature:reveal-file",
   openInPreview: "literature:open-in-preview",
-
+  lookupZoteroPreviewSync: "literature:lookup-zotero-preview-sync",
+  lookupZoteroCommitSync: "literature:lookup-zotero-commit-sync",
 } as const;
 
 export interface LiteratureAPI {
@@ -761,10 +788,15 @@ export interface LiteratureAPI {
   forgetCampusAccount?(): Promise<CampusStatus>;
 
   revealTaskFile?(taskId:string):Promise<void>;
+  saveAdapterSettings?(patch: Partial<LiteratureAdapterSettings>): Promise<LiteratureAdapterSettings>;
   listRecords(): Promise<UnifiedLiteratureRecord[]>;
   searchHistory(): Promise<LiteratureSearchHistoryEntry[]>;
   clearSearchHistory(): Promise<void>;
   search(request: LiteratureSearchRequest): Promise<LiteratureSearchResponse>;
+  publicLookup(request: PublicPaperLookupRequest): Promise<PublicPaperLookupResponse>;
+  publicFetchPdf(request: PublicPaperFetchPdfRequest): Promise<PublicPaperFetchPdfResponse>;
+  publicSnowball(request: PublicPaperSnowballRequest): Promise<PublicPaperSnowballResponse>;
+  publicVerifyBibliography(request: PublicBibliographyVerifyRequest): Promise<PublicBibliographyVerifyResponse>;
   verifyDois(dois: string[]): Promise<LiteratureDoiVerifyResponse>;
   snippets(request: LiteratureSnippetRequest): Promise<LiteratureSnippetResponse>;
 
@@ -775,5 +807,6 @@ export interface LiteratureAPI {
   attachSupplements(request: AttachSupplementRequest): Promise<UnifiedLiteratureRecord>;
   revealFile(filePath: string): Promise<void>;
   openInPreview(request: OpenInPreviewRequest): Promise<OpenInPreviewResult>;
-
+  lookupZoteroPreviewSync(request: LookupZoteroSyncRequest): Promise<LookupZoteroDryRunPreview>;
+  lookupZoteroCommitSync(approvalToken: string): Promise<LookupZoteroCommitResult>;
 }

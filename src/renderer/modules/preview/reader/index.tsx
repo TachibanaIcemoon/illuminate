@@ -157,18 +157,6 @@ export function PreviewReaderWorkspace({
       (selectedPaper.journal || mainPaper?.journal)?.trim() || undefined;
     const effectiveYear = selectedPaper.year ?? mainPaper?.year;
 
-    const shouldRender = Boolean(
-      effectiveDoi ||
-        effectiveJournal ||
-        effectiveYear ||
-        selectedPaper.authors?.length ||
-        supplementPdfs.length > 0 ||
-        nonPdfOrExternalPaths.length > 0 ||
-        selectedPaper.parentPaperId,
-    );
-
-    if (!shouldRender) return undefined;
-
     return {
       mainPaper,
       supplementPdfs,
@@ -220,6 +208,33 @@ export function PreviewReaderWorkspace({
       return;
     }
     void getLiteratureBridge()?.revealFile(filePath).catch(() => undefined);
+  };
+
+  const handleOpenInLookup = () => {
+    if (!selectedPaper || typeof window === "undefined") return;
+    const effectiveDoi = linkage?.effectiveDoi;
+    const query =
+      effectiveDoi ||
+      selectedPaper.title ||
+      linkage?.mainPaper?.title ||
+      selectedPaper.filename;
+    window.dispatchEvent(
+      new CustomEvent("illuminate:literature-navigate", {
+        detail: {
+          tab: "lookup",
+          query,
+          doi: effectiveDoi,
+        },
+      }),
+    );
+    window.dispatchEvent(
+      new CustomEvent("illuminate:skill-route-navigate", {
+        detail: {
+          skillId: "literature",
+          subpageId: "lookup",
+        },
+      }),
+    );
   };
 
   const handleOpenLiterature = () => {
@@ -362,7 +377,21 @@ export function PreviewReaderWorkspace({
               </div>
             )}
 
-            <div className="preview-linkage-bar__actions">
+            <div
+              className="preview-linkage-bar__actions"
+              style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+            >
+              <button
+                type="button"
+                className="preview-linkage-jump-btn"
+                data-testid="preview-open-in-lookup-btn"
+                aria-label="在论文查阅台追踪引文与核验题录"
+                title="在论文查阅台追踪引文与核验题录 (/lookup)"
+                onClick={handleOpenInLookup}
+              >
+                <Icon name="spark" size={14} />
+                <span>查阅台</span>
+              </button>
               <button
                 type="button"
                 className="preview-linkage-jump-btn"
