@@ -1,5 +1,6 @@
 import {anonymizeText as mask} from "../../shared/anonymize";
-import {lazy,Suspense,useEffect,useMemo,useRef,useState} from "react";
+import {tokenizeScientificRichText} from "../../shared/literature/chemicalFormulaTypography";
+import {Fragment,lazy,Suspense,useEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {literatureTable} from "../calculator/transfer";
 import { Icon } from "../components/Icon";
 import { downloadBlob } from "../utils/download";
@@ -19,6 +20,15 @@ type Props=SessionProps & {controller:ResearchController;close:()=>void;active:b
 
 function chooseSchema(text:string):Schema {
   return /计算|DFT|AIMD|VASP|CP2K|基组|赝势|泛函|截断能|模拟/.test(text)?"compute":"reaction";
+}
+
+function renderChemText(text:string):ReactNode {
+  if(!text)return "";
+  const tokens=tokenizeScientificRichText(text);
+  if(tokens.length===0)return text;
+  if(tokens.length===1&&tokens[0].kind==="text")return tokens[0].value;
+  return tokens.map((tok,i)=>tok.kind==="sub"?<sub key={i}>{tok.value}</sub>:
+    tok.kind==="sup"?<sup key={i}>{tok.value}</sup>:<Fragment key={i}>{tok.value}</Fragment>);
 }
 
 function ReviewDrawer({row,fields,onClose,onSave,onOpen,readOnly}:{
@@ -48,20 +58,20 @@ function ReviewDrawer({row,fields,onClose,onSave,onOpen,readOnly}:{
       <button type="button" className="rr-exclude" onClick={onClose}>放弃更正</button>
     </div>}
     <div className="rr-detail-body">
-      <h4>{mask(row.ref.title)}</h4>
+      <h4>{renderChemText(mask(row.ref.title))}</h4>
       <small>{row.ref.doi?"DOI "+row.ref.doi+" · ":""}{row.ref.attachmentRole==="supplement"?"补充材料":"正文"} 第 {row.page} 页</small>
-      <blockquote>{mask(row.quote)}</blockquote>
+      <blockquote>{renderChemText(mask(row.quote))}</blockquote>
       <button type="button" className="rr-link" onClick={onOpen} disabled={changed} title={changed?"请先保存修改":undefined}>
         <Icon name="book" size={15}/>打开 PDF 原句 <Icon name="arrow-right" size={13}/></button>
       <div className="rr-fields">{fields.map(field=>{
         const value=values[field]??"";
         const source=row.original[field]??"";
         return <label key={field}>
-          <span>{field}</span>
+          <span>{renderChemText(mask(field))}</span>
           <input aria-label={"核对 "+field} readOnly={readOnly} maxLength={300} value={value}
             placeholder="未提取" data-edited={value!==source}
             onChange={e=>{setError("");setValues({...values,[field]:e.target.value});}}/>
-          {source!==value&&<small>原始摘录　{source||"未提取"}</small>}
+          {source!==value&&<small>原始摘录　{renderChemText(mask(source))||"未提取"}</small>}
         </label>;
       })}</div>
       <label className="rr-note">核对说明
@@ -229,7 +239,7 @@ export function ComparisonPane({active,papers,library,job,index,request,model,re
           <Icon name="download" size={14}/>导出 Excel</button>
       </>}
     </header>
-    {result.warning&&<p className="rr-warning">{result.warning}</p>}
+    {result.warning&&<p className="rr-warning">{renderChemText(mask(result.warning))}</p>}
     {request&&active&&!request.readOnly&&transferTable&&<Suspense fallback={null}>
       <TransferDialog projectID={request.projectID} table={transferTable}
         close={()=>transfer(false)} leave={close} validate={async(indices,signal)=>{
@@ -248,7 +258,7 @@ export function ComparisonPane({active,papers,library,job,index,request,model,re
         <thead><tr>
           <th>文献与页码</th>
           <th>状态</th>
-          {viewFields.map(f=><th key={f}>{f}</th>)}
+          {viewFields.map(f=><th key={f}>{renderChemText(mask(f))}</th>)}
           {preview&&includeQuotes&&<th>原文摘录</th>}
           {preview&&<th>核对说明</th>}
         </tr></thead>
@@ -256,17 +266,17 @@ export function ComparisonPane({active,papers,library,job,index,request,model,re
           <tr key={item.id} data-verdict={item.verdict} onClick={()=>{if(!busy&&!preview)setCurrent(item);}}>
             <td>
               <button type="button" disabled={busy} onClick={event=>{event.stopPropagation();if(preview)jump(item,shown.map(r=>r.id));else setCurrent(item);}}>
-                <strong title={mask(item.ref.title)}>{mask(item.ref.title)}</strong>
+                <strong title={mask(item.ref.title)}>{renderChemText(mask(item.ref.title))}</strong>
                 <small>{item.ref.attachmentRole==="supplement"?"补充材料 · ":""}第 {item.page} 页{preview?" ↗":" · 查看依据"}</small>
               </button>
             </td>
             <td><span className="rr-verdict">{verdictLabels[item.verdict]}</span></td>
             {viewFields.map(f=><td key={f} data-edited={Object.hasOwn(item.edits,f)}>
-              {mask(valueOf(item,f))||<span className="rr-muted">—</span>}
-              {preview&&Object.hasOwn(item.edits,f)&&<small>原值 {mask(item.original[f]??"")||"未提取"}</small>}
+              {renderChemText(mask(valueOf(item,f)))||<span className="rr-muted">—</span>}
+              {preview&&Object.hasOwn(item.edits,f)&&<small>原值 {renderChemText(mask(item.original[f]??""))||"未提取"}</small>}
             </td>)}
-            {preview&&includeQuotes&&<td className="rr-evidence-col">{mask(item.quote)}</td>}
-            {preview&&<td className="rr-evidence-col">{mask(item.note)||"—"}</td>}
+            {preview&&includeQuotes&&<td className="rr-evidence-col">{renderChemText(mask(item.quote))}</td>}
+            {preview&&<td className="rr-evidence-col">{renderChemText(mask(item.note))||"—"}</td>}
           </tr>)}</tbody>
       </table>:!busy&&<div className="rr-blank"><strong>
         {result.rows.length?"当前筛选下没有数据行":"未找到可逐字核对的数据"}

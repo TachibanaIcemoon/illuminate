@@ -9,7 +9,7 @@ import { VoiceInput } from "./VoiceInput";
 import { flushReadingNote } from "../reading/ReadingContext";
 import { requestPage } from "../desk/evidence";
 import { paperPageHints } from "../reading/passages";
-import { MarkdownText } from "./MarkdownText";
+import { MarkdownText, renderTextWithPageCitations } from "./MarkdownText";
 import type { PaperChatProgress } from "../app/usePaperTasks";
 
 export type AssistantToolKey = "methods" | "evidence" | "reproducibility" | "math" | "repo";
@@ -268,12 +268,14 @@ export function AssistantPane({
             title="同行评审"
             empty="完成论文分析后，这里会显示创新性、严谨性、局限和可复现性评估。"
             text={paper.analysis?.review}
+            onJumpPage={(page) => requestPage(paper.id, page)}
           />
         ) : tab === "figures" ? (
           <AnalysisTextPanel
             title="关键图表"
             empty="完成论文分析后，这里会根据图表标题和正文整理关键图表说明。"
             text={paper.analysis?.figures}
+            onJumpPage={(page) => requestPage(paper.id, page)}
           />
         ) : tab === "chat" ? (
           <ChatPanel
@@ -365,13 +367,27 @@ function OverviewPanel({
           </button>
         </div>
       </div>
-      <section><MarkdownText text={paper.analysis.summary} /></section>
+      <section>
+        <MarkdownText
+          text={paper.analysis.summary}
+          onPageCitationClick={(page) => requestPage(paper.id, page)}
+        />
+      </section>
       <section>
         <h2>核心概念</h2>
         {paper.analysis.concepts.length > 0 ? (
           <ul className="concept-list">
             {paper.analysis.concepts.slice(0, 10).map((concept) => (
-              <li key={concept.name}><strong>{concept.name}</strong><span>{concept.definition}</span></li>
+              <li key={concept.name}>
+                <strong>{concept.name}</strong>
+                <span>
+                  {renderTextWithPageCitations(
+                    concept.definition,
+                    `concept-${concept.name}`,
+                    (page) => requestPage(paper.id, page),
+                  )}
+                </span>
+              </li>
             ))}
           </ul>
         ) : <p className="muted-copy">这篇论文尚未提取概念。</p>}
@@ -390,25 +406,60 @@ function MindMapPanel({ paper }: { paper: Paper }) {
   if (!root) {
     return <PanelEmpty title="暂无导图" description="完成论文分析后，这里会显示研究问题、方法、结果和局限之间的层级关系。" />;
   }
-  return <div className="assistant-document-panel"><h2>论文导图</h2><div className="mindmap-tree"><MindMapNodeView node={root} depth={0} /></div></div>;
+  return (
+    <div className="assistant-document-panel">
+      <h2>论文导图</h2>
+      <div className="mindmap-tree">
+        <MindMapNodeView node={root} depth={0} onJumpPage={(page) => requestPage(paper.id, page)} />
+      </div>
+    </div>
+  );
 }
 
-function MindMapNodeView({ node, depth }: { node: MindNode; depth: number }) {
+function MindMapNodeView({
+  node,
+  depth,
+  onJumpPage,
+}: {
+  node: MindNode;
+  depth: number;
+  onJumpPage?: (page: number) => void;
+}) {
   return (
     <div className="mindmap-node" data-depth={Math.min(depth, 4)}>
-      <div className="mindmap-node-copy"><strong>{node.label}</strong>{node.detail && <span>{node.detail}</span>}</div>
+      <div className="mindmap-node-copy">
+        <strong>{renderTextWithPageCitations(node.label, `mm-lbl-${node.id}`, onJumpPage)}</strong>
+        {node.detail && <span>{renderTextWithPageCitations(node.detail, `mm-dtl-${node.id}`, onJumpPage)}</span>}
+      </div>
       {depth < 6 && node.children && node.children.length > 0 && (
         <div className="mindmap-children">
-          {node.children.map((child) => <MindMapNodeView key={child.id} node={child} depth={depth + 1} />)}
+          {node.children.map((child) => (
+            <MindMapNodeView key={child.id} node={child} depth={depth + 1} onJumpPage={onJumpPage} />
+          ))}
         </div>
       )}
     </div>
   );
 }
 
-function AnalysisTextPanel({ title, text, empty }: { title: string; text?: string; empty: string }) {
+function AnalysisTextPanel({
+  title,
+  text,
+  empty,
+  onJumpPage,
+}: {
+  title: string;
+  text?: string;
+  empty: string;
+  onJumpPage?: (page: number) => void;
+}) {
   if (!text?.trim()) return <PanelEmpty title={`暂无${title}`} description={empty} />;
-  return <div className="assistant-document-panel"><h2>{title}</h2><MarkdownText text={text} /></div>;
+  return (
+    <div className="assistant-document-panel">
+      <h2>{title}</h2>
+      <MarkdownText text={text} onPageCitationClick={onJumpPage} />
+    </div>
+  );
 }
 
 function ChatPanel({

@@ -5,6 +5,9 @@
 - 首轮条件区分共同加入的反应物、催化剂、配体与其他试剂。物质清单默认按配方处理，只有明确选择时才比较种类。
 - 可逐个调整组分作用、浓度、负载量、当量或用量，指定参照物、范围、步长和离散值。调整同步到条件文本。
 - 首轮矩阵与后续优化均使用具名变量。保留固定组分与原有实验记录，改进含括号或下标的表头回填校验。
+- 文献检索新增「论文查阅台」（`/lookup`）及对话工具 `public_paper_lookup`、`verify_bibliography_citations`：并发检索 OpenAlex、Crossref、Europe PMC（含开放 JATS XML 实验片段）、PubMed、arXiv、Semantic Scholar、DBLP 七大免密钥公开源（兼容 Windows 系统代理），支持跨年预印本↔正式期刊合并、化学式上下标折叠去重、撤稿预警、四级访问状态与学校 WebVPN 一键互通。
+- 文献页、阅读器「引文与指标」及文献库工作台补齐 GB/T 7714、ACS、APA、BibTeX（`--` 页码规范）、EndNote（`.enw`）、RIS、CSL-JSON 七格式导出，内嵌预印本升级、ISO-4 期刊缩写、LaTeX 化学式净化、批量引文幻觉核验与本地 Zotero Dry-Run 授权同步。
+- 连续滚动版 PDF 阅读器、双语伴读面板（`ReadingCompanion`）与文献工作台（`ReadingDesk`）升级双栏跨图分带阅读序、IUPAC 化学式/同位素/量纲 `<sub>`/`<sup>` 排版、跨页拆分化学式检索与页内「表格/结构」提取，支持按需将筛选表条件、270+ 化合物 SMILES、SI 谱图指纹及 SOTA 基准无痕送入多组分 `/design`、`/draw`、`/spectrum` 与 `/optimization`。
 
 ## 0.31.0-alpha · 2026-12-21
 

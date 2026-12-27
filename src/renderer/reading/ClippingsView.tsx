@@ -1,5 +1,6 @@
-import {useEffect,useMemo,useRef,useState} from "react";
+import {Fragment,useEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {anonymizeText} from "../../shared/anonymize";
+import {tokenizeScientificRichText} from "../../shared/literature/chemicalFormulaTypography";
 import type {LibraryState} from "../app/useLibrary";
 import {Icon} from "../components/Icon";
 import {downloadText} from "../utils/download";
@@ -16,6 +17,15 @@ interface Props {
   open:(id:string,page:number,quote:string,trail:SourceTrail)=>void;
   back:()=>void;
   onDirty:(dirty:boolean)=>void;
+}
+
+function renderChemText(text:string):ReactNode {
+  if(!text)return "";
+  const tokens=tokenizeScientificRichText(text);
+  if(tokens.length===0)return text;
+  if(tokens.length===1&&tokens[0].kind==="text")return tokens[0].value;
+  return tokens.map((tok,i)=>tok.kind==="sub"?<sub key={i}>{tok.value}</sub>:
+    tok.kind==="sup"?<sup key={i}>{tok.value}</sup>:<Fragment key={i}>{tok.value}</Fragment>);
 }
 export function ClippingsView({library,request,open,back,onDirty}:Props){
   const {projectID,readOnly}=request;
@@ -139,8 +149,8 @@ export function ClippingsView({library,request,open,back,onDirty}:Props){
               onChange={e=>setSelected(e.target.checked?[...selected,item.id]:selected.filter(id=>id!==item.id))}/>}
             <button type="button" disabled={locked} aria-current={item===current}
               onClick={()=>setCurrent(item.id)}>
-              <strong>{anonymizeText(item.ref.title)}</strong>
-              <span>{anonymizeText(item.quote)}</span>
+              <strong>{renderChemText(anonymizeText(item.ref.title))}</strong>
+              <span>{renderChemText(anonymizeText(item.quote))}</span>
               <small>第 {item.page} 页 · {available(item)?item.note?"有批注":"原文":"来源已变化"}</small>
             </button>
           </div>)}
@@ -149,9 +159,9 @@ export function ClippingsView({library,request,open,back,onDirty}:Props){
       {!current?<div className="rr-blank">未找到匹配的摘录</div>:
         <article className="rr-clip-reader" key={current.id}>
           <div><small>{current.ref.attachmentRole==="supplement"?"补充材料":"正文"} · 第 {current.page} 页</small>
-          <h3>{anonymizeText(current.ref.title)}</h3>
+          <h3>{renderChemText(anonymizeText(current.ref.title))}</h3>
           {current.ref.doi&&<p className="rr-muted">DOI {anonymizeText(current.ref.doi)}</p>}
-          <blockquote>{anonymizeText(current.quote)}</blockquote>
+          <blockquote>{renderChemText(anonymizeText(current.quote))}</blockquote>
           {available(current)?<button type="button" className="rr-link" disabled={locked} onClick={locate}>
             <Icon name="book" size={15}/>在 PDF 中查看<Icon name="arrow-right" size={14}/></button>:
             <p className="rr-warning">来源已移除或标识变化，仍可查看保存时的原句。</p>}
@@ -164,7 +174,7 @@ export function ClippingsView({library,request,open,back,onDirty}:Props){
               disabled={busy} onChange={e=>setDraft(e.target.value)}/>
               <div><button type="button" onClick={()=>setEditing(false)} disabled={busy}>取消</button>
               <button type="button" className="rr-primary" disabled={busy||!dirty} onClick={()=>modify(draft)}>保存批注</button></div></>:
-              current.note?<p>{anonymizeText(current.note)}</p>:<small>尚未添加</small>}
+              current.note?<p>{renderChemText(anonymizeText(current.note))}</p>:<small>尚未添加</small>}
           </section>
           {!editing&&!readOnly&&<footer>
             {removing?<><span>仅移除此摘录和批注</span>

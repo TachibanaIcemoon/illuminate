@@ -1,13 +1,14 @@
 import {LibraryCare} from "./LibraryCare";
 import {collapseEditions} from "./versions";
 import {anonymizeText as mask} from "../../shared/anonymize";
-import {useEffect, useMemo, useRef, useState} from "react";
+import {tokenizeScientificRichText} from "../../shared/literature/chemicalFormulaTypography";
+import {Fragment, type ReactNode, useEffect, useMemo, useRef, useState} from "react";
 import type {Paper, PaperFolder} from "../../shared/models";
 import {Icon, type IconName} from "../components/Icon";
 import {downloadText} from "../utils/download";
 import {
-  NO_FOLDER,bibliography,catalogPapers,duplicateHints,normalizeTerm,paperMatches,parseTags,stateOf,statusNames,suggestedTags,
-  type CatalogFilter,type PaperChange,type ReadingState,type Shelf,type Sort,
+  CITATION_EXPORT_META,NO_FOLDER,bibliography,catalogPapers,duplicateHints,normalizeTerm,paperMatches,parseTags,stateOf,statusNames,suggestedTags,
+  type CatalogFilter,type CitationExportFormat,type PaperChange,type ReadingState,type Shelf,type Sort,
 } from "./catalog";
 import {SmartTags} from "./SmartTags";
 import {smartPapers,expandSearch} from "./intelligence";
@@ -42,6 +43,17 @@ const shelves: readonly [Shelf,string,IconName][]=[
   ["supplement","补充材料","paperclip"],["duplicates","重复线索","copy"],
 ];
 const pageSize=60;
+
+function renderScientificText(text:string):ReactNode{
+  if(!text)return text;
+  const tokens=tokenizeScientificRichText(text);
+  if(tokens.length===1&&tokens[0]?.kind==="text")return tokens[0].value;
+  return tokens.map((tok,i)=>
+    tok.kind==="sub"?<sub key={i} style={{lineHeight:0}}>{tok.value}</sub>:
+    tok.kind==="sup"?<sup key={i} style={{lineHeight:0}}>{tok.value}</sup>:
+    <Fragment key={i}>{tok.value}</Fragment>
+  );
+}
 
 export function LibraryTable(props:LibraryTableProps) {
   const {papers,folders,projectIDs,filter,updateFilter,picked,pick,openPaper,changeView,readOnly}=props;
@@ -139,9 +151,9 @@ export function LibraryTable(props:LibraryTableProps) {
       void submit({kind:action==="untag"?"untag":"tag",tags});
     }catch(e){setError(e instanceof Error?e.message:"请检查标签。");}
   };
-  const exportReferences=(format:"bib"|"ris")=>{
-    downloadText("illuminate-参考文献."+format,bibliography(picked,format),
-      format==="bib"?"application/x-bibtex;charset=utf-8":"application/x-research-info-systems;charset=utf-8");
+  const exportReferences=(format:CitationExportFormat)=>{
+    const meta=CITATION_EXPORT_META[format];
+    downloadText("illuminate-参考文献."+meta.ext,bibliography(picked,format),meta.mime);
     show("");
   };
   if(!papers.length)return <div className="rr-starter">
@@ -231,7 +243,7 @@ export function LibraryTable(props:LibraryTableProps) {
               <td>
                 <button type="button" className="rr-paper-title" title={title} onClick={()=>openPaper(p.id)}>
                   <span className="rr-paper-icon" data-si={!!supplement}>{supplement?"SI":<Icon name="document" size={17}/>}</span>
-                  <span><strong>{title}</strong>
+                  <span><strong>{renderScientificText(title)}</strong>
                     <small title={meta}>{meta || (p.pageCount+" 页 · "+(p.analysis?"已分析":"未分析"))}</small>
                     {!reviewing&&matchedTerms.has(p.id)&&<small className="rr-hits">命中　{matchedTerms.get(p.id)?.join(" · ")}</small>}
                     {direct.has(p.id)&&<small className="rr-pinned"><Icon name="folder" size={12}/>已关联本项目</small>}
@@ -296,8 +308,11 @@ export function LibraryTable(props:LibraryTableProps) {
           <button className="rr-primary" type="button" disabled={saving} onClick={()=>void submit({kind:"suggest"})}>采用推荐标签</button>
         </>}
         {action==="export"&&<>
-          <button type="button" onClick={()=>exportReferences("bib")}>BibTeX</button>
-          <button type="button" onClick={()=>exportReferences("ris")}>RIS</button>
+          <button type="button" onClick={()=>exportReferences("bib")}>导出 BibTeX</button>
+          <button type="button" onClick={()=>exportReferences("ris")}>导出 RIS</button>
+          <button type="button" onClick={()=>exportReferences("enw")}>导出 EndNote (.enw)</button>
+          <button type="button" onClick={()=>exportReferences("gbt7714")}>导出 GB/T 7714</button>
+          <button type="button" onClick={()=>exportReferences("csljson")}>导出 CSL-JSON</button>
         </>}
         <button type="button" disabled={saving} onClick={()=>{if(action==="associate")setReviewSelection(false);show("");}}>取消</button>
       </div>}

@@ -23,6 +23,13 @@ import type { HplcBatch, HplcBatchSummary } from "../../../shared/hplc/types";
 import type { IlluminateAPI } from "../../../shared/ipc";
 import type { Preferences } from "../../../shared/models";
 import {
+  ILLUMINATE_LITERATURE_SPECTRUM_HANDOFF_EVENT,
+  consumeLiteratureSpectrumHandoff,
+  type CompoundSpectralFingerprint,
+  type LiteratureSpectrumHandoffPayload,
+  type MeasuredPeakComparisonInput,
+} from "../../../shared/literature/siSpectrumFingerprints";
+import {
   SPECTRUM_PIPELINE_STAGES,
   convertHplcBatchToSpectrumPayload,
   convertInstrumentFile,
@@ -48,6 +55,7 @@ import {
   type SpectrumQuantPayload,
   type SpectrumSubpageID,
 } from "../../../shared/unified-skills/types";
+import { LiteratureFingerprintPanel } from "./LiteratureFingerprintPanel";
 import "./spectrum-unified.css";
 
 const SUBPAGE_META: ReadonlyArray<{
@@ -127,6 +135,35 @@ function parseConditionsInline(raw: string): Record<string, number | string> | u
     entries.push([key, Number.isFinite(num) ? num : valStr]);
   }
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+function resolveMeasuredPeakUnit(
+  modality?: SpectrumQuantPayload["modality"],
+  xUnit?: string,
+): MeasuredPeakComparisonInput["unit"] {
+  const normUnit = (xUnit ?? "").trim().toLowerCase();
+  if (normUnit.includes("ppm")) return "ppm";
+  if (normUnit.includes("m/z") || normUnit === "mz") return "m/z";
+  if (
+    normUnit.includes("cm-1") ||
+    normUnit.includes("cm⁻¹") ||
+    normUnit.includes("wavenumber")
+  ) {
+    return "cm-1";
+  }
+  if (normUnit.includes("min")) return "min";
+
+  switch (modality) {
+    case "nmr":
+      return "ppm";
+    case "ms":
+      return "m/z";
+    case "ir":
+    case "raman":
+      return "cm-1";
+    default:
+      return "min";
+  }
 }
 
 export interface SpectrumUnifiedWorkspaceProps {
@@ -325,6 +362,74 @@ export function SpectrumUnifiedWorkspace({
   const [syncing, setSyncing] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // On-demand Literature SI Spectral Fingerprint Handoff (strict anti-clutter: null unless handoff received)
+  const [literatureHandoff, setLiteratureHandoff] =
+    useState<LiteratureSpectrumHandoffPayload | null>(
+      () => consumeLiteratureSpectrumHandoff() ?? null,
+    );
+
+  useEffect(() => {
+    const pending = consumeLiteratureSpectrumHandoff();
+    if (pending && Array.isArray(pending.fingerprints)) {
+      setLiteratureHandoff(pending);
+    }
+    if (typeof window === "undefined") return;
+    const handleLiteratureSpectrumHandoff = (event: Event) => {
+      const detail = (
+        event as CustomEvent<LiteratureSpectrumHandoffPayload | undefined>
+      ).detail;
+      const consumed = consumeLiteratureSpectrumHandoff() ?? detail;
+      if (consumed && Array.isArray(consumed.fingerprints)) {
+        setLiteratureHandoff(consumed);
+      }
+    };
+    window.addEventListener(
+      ILLUMINATE_LITERATURE_SPECTRUM_HANDOFF_EVENT,
+      handleLiteratureSpectrumHandoff,
+    );
+    return () => {
+      window.removeEventListener(
+        ILLUMINATE_LITERATURE_SPECTRUM_HANDOFF_EVENT,
+        handleLiteratureSpectrumHandoff,
+      );
+    };
+  }, []);
+
+  const handleAppendLiteratureFingerprints = useCallback(
+    (added: readonly CompoundSpectralFingerprint[], sourceLabel: string) => {
+      setLiteratureHandoff((prev) => {
+        if (!prev) return prev;
+        const deduped = new Map<string, CompoundSpectralFingerprint>();
+        for (const fp of prev.fingerprints) {
+          deduped.set(fp.id, fp);
+        }
+        for (const fp of added) {
+          deduped.set(fp.id, fp);
+        }
+        return {
+          ...prev,
+          fingerprints: Array.from(deduped.values()),
+          sourceSummary: prev.sourceSummary
+            ? `${prev.sourceSummary} · ${sourceLabel}`
+            : sourceLabel,
+        };
+      });
+    },
+    [],
+  );
+
+  const handleClearLiteratureFingerprints = useCallback(() => {
+    setLiteratureHandoff((prev) =>
+      prev
+        ? {
+            ...prev,
+            fingerprints: [],
+            sourceSummary: "",
+          }
+        : prev,
+    );
+  }, []);
+
   // Load saved Electron HPLC batches when available
   useEffect(() => {
     if (!effectiveHplcApi || embeddedHplc || loadedHplcBatch) return;
@@ -446,6 +551,42 @@ export function SpectrumUnifiedWorkspace({
   );
   const currentRun = pipelineOutput?.processedRuns[safeSampleIdx];
   const currentQuantSample = pipelineOutput?.payload.samples[safeSampleIdx];
+
+  const activePayloadSample = useMemo(() => {
+    if (!activePayload || activePayload.samples.length === 0) {
+      return currentQuantSample;
+    }
+    const idx = Math.min(
+      Math.max(0, selectedSampleIndex),
+      activePayload.samples.length - 1,
+    );
+    return activePayload.samples[idx] ?? currentQuantSample;
+  }, [activePayload, selectedSampleIndex, currentQuantSample]);
+
+  const measuredPeaksForFingerprint = useMemo<MeasuredPeakComparisonInput[]>(() => {
+    const activeRun = batchSourceMode === "pipeline" ? currentRun : undefined;
+    const unit = resolveMeasuredPeakUnit(
+      activePayload?.modality ?? activeRun?.parsed.modality,
+      activeRun?.parsed.xUnit,
+    );
+    const peaks = activePayloadSample?.peaks ?? activeRun?.peaks ?? [];
+    return peaks
+      .filter((pk) => Number.isFinite(pk.retentionTimeMin))
+      .map((pk) => ({
+        position: pk.retentionTimeMin,
+        unit,
+        label: pk.compoundName
+          ? `${pk.peakId} (${pk.compoundName})`
+          : pk.peakId,
+        ...(Number.isFinite(pk.areaPct) ? { areaPercent: pk.areaPct } : {}),
+      }));
+  }, [activePayload?.modality, activePayloadSample, batchSourceMode, currentRun]);
+
+  const activeFingerprintSampleName =
+    activePayloadSample?.sampleName ||
+    activePayloadSample?.sampleId ||
+    currentRun?.parsed.sampleName ||
+    currentRun?.parsed.sampleId;
 
   // Auto-select peak when switching sample
   useEffect(() => {
@@ -817,6 +958,26 @@ export function SpectrumUnifiedWorkspace({
       {/* Subpage 2: Full Embedded HPLC Workspace (100% Zero Feature Loss) */}
       {currentSubpage === "hplc-analysis" ? (
         <div className="spec-embedded-full">
+          {literatureHandoff !== null && (
+            <div
+              style={{
+                flex: "0 0 auto",
+                maxHeight: "46vh",
+                overflowY: "auto",
+                padding: "8px 12px 0",
+              }}
+            >
+              <LiteratureFingerprintPanel
+                fingerprints={literatureHandoff.fingerprints}
+                measuredPeaks={measuredPeaksForFingerprint}
+                sourceSummary={literatureHandoff.sourceSummary}
+                activeSampleName={activeFingerprintSampleName}
+                onAppendFingerprints={handleAppendLiteratureFingerprints}
+                onClearFingerprints={handleClearLiteratureFingerprints}
+                onDismiss={() => setLiteratureHandoff(null)}
+              />
+            </div>
+          )}
           <div className="spec-embedded-stage">
             <HplcWorkspace
               api={effectiveHplcApi}
@@ -834,6 +995,26 @@ export function SpectrumUnifiedWorkspace({
       ) : currentSubpage === "data-import" && importSubMode === "spectroscopy" ? (
         /* Subpage 3 Mode B: Full UV-Vis / IR / Raman / NMR / MS Spectroscopy Workbench */
         <div className="spec-embedded-full">
+          {literatureHandoff !== null && (
+            <div
+              style={{
+                flex: "0 0 auto",
+                maxHeight: "46vh",
+                overflowY: "auto",
+                padding: "8px 12px 0",
+              }}
+            >
+              <LiteratureFingerprintPanel
+                fingerprints={literatureHandoff.fingerprints}
+                measuredPeaks={measuredPeaksForFingerprint}
+                sourceSummary={literatureHandoff.sourceSummary}
+                activeSampleName={activeFingerprintSampleName}
+                onAppendFingerprints={handleAppendLiteratureFingerprints}
+                onClearFingerprints={handleClearLiteratureFingerprints}
+                onDismiss={() => setLiteratureHandoff(null)}
+              />
+            </div>
+          )}
           <div className="spec-embedded-toolbar">
             <div className="spec-btn-row">
               <button
@@ -866,6 +1047,19 @@ export function SpectrumUnifiedWorkspace({
         </div>
       ) : (
         <div className="spec-unified-body">
+          {literatureHandoff !== null && (
+            <div className="spec-stack" style={{ marginBottom: "12px" }}>
+              <LiteratureFingerprintPanel
+                fingerprints={literatureHandoff.fingerprints}
+                measuredPeaks={measuredPeaksForFingerprint}
+                sourceSummary={literatureHandoff.sourceSummary}
+                activeSampleName={activeFingerprintSampleName}
+                onAppendFingerprints={handleAppendLiteratureFingerprints}
+                onClearFingerprints={handleClearLiteratureFingerprints}
+                onDismiss={() => setLiteratureHandoff(null)}
+              />
+            </div>
+          )}
           {/* Subpage 1: OVERVIEW */}
           {currentSubpage === "overview" && (
             <div className="spec-stack focus-spectrum">

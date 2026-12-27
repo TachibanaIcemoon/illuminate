@@ -20,6 +20,11 @@ import {
   LITERATURE_TAB_IDS,
   type LiteratureTabID,
 } from "../shared/literature/types";
+import {
+  ILLUMINATE_OPEN_PAPER_AT_PAGE_EVENT,
+  ILLUMINATE_PAPER_LOOKUP_NAV_EVENT,
+  type OpenPaperAtPageDetail,
+} from "../shared/literature/pdfEvents";
 import { nowAsSwiftReferenceDate, type PaperFolder } from "../shared/models";
 import {
   EXPERIMENT_SUBPAGE_IDS,
@@ -136,6 +141,31 @@ function railPreference(narrow:boolean) {
   return value===undefined?narrow:value==="compact";
 }
 
+function asLiteratureTab(tab: LiteratureTabID | "lookup"): LiteratureTabID {
+  return tab as LiteratureTabID;
+}
+
+function isSupportedLiteratureTab(
+  value: string | null | undefined,
+): value is LiteratureTabID {
+  return Boolean(
+    value &&
+      ((LITERATURE_TAB_IDS as readonly string[]).includes(value) ||
+        value === "lookup"),
+  );
+}
+
+function normalizeAppWorkspace(
+  value: string | null | undefined,
+  fallback: WorkspaceID = "research",
+): WorkspaceID {
+  const trimmed = value?.trim().toLowerCase().replace(/^\/+/, "");
+  if (trimmed === "lookup" || trimmed === "literature/lookup") {
+    return "literature";
+  }
+  return normalizeWorkspaceID(value, fallback);
+}
+
 export default function App({ slots }: AppProps) {
   useGlassMotion();
   const isDataPreview =
@@ -150,7 +180,7 @@ export default function App({ slots }: AppProps) {
         workspace: requested,
         skillId: requestedSkill,
       });
-      return normalizeWorkspaceID(redirected.workspace, "research");
+      return normalizeAppWorkspace(redirected.workspace, "research");
     }
     // Cold launches start in the conversation. A reload preserves the page being debugged or read.
     const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
@@ -159,7 +189,7 @@ export default function App({ slots }: AppProps) {
     const value =
       restored?.workspace ?? readSelection("active-workspace", "research");
     if (readSelection("conversation-layout") !== "1") return "research";
-    return normalizeWorkspaceID(value, "research");
+    return normalizeAppWorkspace(value, "research");
   });
   const [activeSkillSubpages, setActiveSkillSubpages] = useState<
     Record<string, string>
@@ -167,6 +197,7 @@ export default function App({ slots }: AppProps) {
     const restored = restoreSkillRouteState();
     const params = new URLSearchParams(window.location.search);
     const requested = params.get("workspace");
+    const requestedSkill = params.get("skill");
     const requestedSubpage = params.get("subpage");
     const base: Record<string, string> = {
       experiment: "overview",
@@ -175,10 +206,15 @@ export default function App({ slots }: AppProps) {
     };
     if (requested === "hplc") {
       base.spectrum = "hplc-analysis";
-    } else if (requestedSubpage) {
+    } else if (
+      requested?.toLowerCase() === "lookup" ||
+      requestedSkill?.toLowerCase().replace(/^\/+/, "") === "lookup"
+    ) {
+      base.literature = requestedSubpage ?? "lookup";
+    } else if (requested || requestedSkill || requestedSubpage) {
       const redirected = resolveLegacyRouteRedirect({
         workspace: requested,
-        skillId: params.get("skill"),
+        skillId: requestedSkill,
         subpageId: requestedSubpage,
       });
       if (redirected.skillId && redirected.subpageId) {
@@ -190,13 +226,27 @@ export default function App({ slots }: AppProps) {
   const [activeLiteratureTab, setActiveLiteratureTab] =
     useState<LiteratureTabID>(() => {
       const params = new URLSearchParams(window.location.search);
+      const requestedWorkspace = params.get("workspace");
+      const requestedSkill = params.get("skill");
+      const isLookupParam =
+        requestedWorkspace?.toLowerCase() === "lookup" ||
+        requestedSkill?.toLowerCase().replace(/^\/+/, "") === "lookup";
+      const redirected =
+        requestedWorkspace || requestedSkill
+          ? resolveLegacyRouteRedirect({
+              workspace: requestedWorkspace,
+              skillId: requestedSkill,
+              subpageId: params.get("subpage"),
+            })
+          : undefined;
       const requestedTab =
         params.get("literatureTab") ??
-        (params.get("skill") === "literature" ? params.get("subpage") : null) ??
+        (isLookupParam ? params.get("subpage") ?? "lookup" : null) ??
+        (redirected?.skillId === "literature" ? redirected.subpageId : null) ??
+        (requestedSkill === "literature" ? params.get("subpage") : null) ??
         restoreSkillRouteState()?.activeSubpages?.literature;
-      return requestedTab &&
-        (LITERATURE_TAB_IDS as readonly string[]).includes(requestedTab)
-        ? (requestedTab as LiteratureTabID)
+      return isSupportedLiteratureTab(requestedTab)
+        ? requestedTab
         : "search";
     });
   const [activeFolderID, setActiveFolderID] = useState<string>();
@@ -344,27 +394,35 @@ export default function App({ slots }: AppProps) {
         folderID && (!targetPaper || targetPaper.folderID === folderID)
           ? folderID
           : undefined;
+      dismiss();
       setWorkspace("library");
       setActiveFolderID(resolvedFolderID);
       setQuery("");
       setOpenDocument(undefined);
       if (paperID) setSelectedPaperID(paperID);
     },
-    [libraryState.libraryRef, loadDesktopLibrary],
+    [dismiss, libraryState.libraryRef, loadDesktopLibrary],
   );
+
+  const syncLiteratureTab = useCallback((tab: LiteratureTabID) => {
+    setActiveLiteratureTab(tab);
+    setActiveSkillSubpages((prev) =>
+      prev.literature === tab ? prev : { ...prev, literature: tab },
+    );
+  }, []);
 
   const handleSelectLiteratureTab = useCallback(
     (tab: LiteratureTabID) => {
-      setActiveLiteratureTab(tab);
+      syncLiteratureTab(tab);
       navigate("literature");
     },
-    [navigate],
+    [navigate, syncLiteratureTab],
   );
 
   const handleOpenInLiterature = useCallback(
     (doiOrTitle: string) => {
       const trimmed = doiOrTitle.trim();
-      setActiveLiteratureTab("search");
+      syncLiteratureTab("search");
       navigate("literature");
       if (!trimmed || typeof window === "undefined") return;
       const detail = { tab: "search" as LiteratureTabID, query: trimmed };
@@ -373,7 +431,7 @@ export default function App({ slots }: AppProps) {
         window.dispatchEvent(new CustomEvent(LITERATURE_NAV_EVENT, { detail }));
       }, 40);
     },
-    [navigate],
+    [navigate, syncLiteratureTab],
   );
 
   const selectProjectWorkspace = useCallback(
@@ -480,21 +538,38 @@ export default function App({ slots }: AppProps) {
             skill.id === "optimization" ||
             skill.workspace === "experiment"
               ? "experiment"
-              : skill.id;
+              : skill.workspace === "literature" ||
+                  (skill.workspace as string) === "lookup"
+                ? "literature"
+                : skill.id;
           setActiveSkillSubpages((prev) => ({
             ...prev,
             [targetKey]: skill.defaultSubpage!,
           }));
+          if (
+            targetKey === "literature" &&
+            isSupportedLiteratureTab(skill.defaultSubpage)
+          ) {
+            setActiveLiteratureTab(skill.defaultSubpage);
+          }
           dispatchSkillRouteNavigate({
             skillId: targetKey,
             subpageId: skill.defaultSubpage,
           });
+        } else if ((skill.workspace as string) === "lookup") {
+          syncLiteratureTab(asLiteratureTab("lookup"));
         }
         if (skill.workspace === "projects") setProjectOverview(false);
-        navigate(normalizeWorkspaceID(skill.workspace, "research"));
+        navigate(normalizeAppWorkspace(skill.workspace, "research"));
       }
     },
-    [navigate, navigateDocument, projects.projects, projects.select],
+    [
+      navigate,
+      navigateDocument,
+      projects.projects,
+      projects.select,
+      syncLiteratureTab,
+    ],
   );
 
   const createLiteratureFolder = useCallback(
@@ -583,7 +658,13 @@ export default function App({ slots }: AppProps) {
   function openChatResult(next: WorkspaceID, id?: string, namespace?: string,
     projectID = projects.selectedID, threadID = research.selectedID): void {
     const thread = research.conversations.find(c=>c.id===threadID && c.projectID===projectID);
-    const page = next === "hplc" ? "spectroscopy" : next;
+    const isLookupPage = (next as string) === "lookup";
+    const page =
+      next === "hplc"
+        ? "spectroscopy"
+        : isLookupPage
+          ? "literature"
+          : next;
     const readingCitation=page==="library"&&namespace==="study-source";
     if (!projects.projects.some(p=>p.id===projectID && !p.archivedAt)) {
       setNotice({kind:"error",message:"无法打开已归档项目的结果。"});
@@ -597,7 +678,14 @@ export default function App({ slots }: AppProps) {
       // Keep the originating thread attached without covering the result.
       dismiss();
     }
-    if(page==="literature")setActiveLiteratureTab(namespace==="fulltext"||namespace==="citations"?namespace:"search");
+    if (page === "literature") {
+      const nextLitTab = isLookupPage
+        ? asLiteratureTab("lookup")
+        : isSupportedLiteratureTab(namespace)
+          ? namespace
+          : "search";
+      syncLiteratureTab(nextLitTab);
+    }
     if (namespace?.startsWith("curve:")) namespace="hplc";
     if (page === "experiment" && namespace && (EXPERIMENT_SUBPAGE_IDS as readonly string[]).includes(namespace))
       setActiveSkillSubpages(current=>({...current,experiment:namespace}));
@@ -755,12 +843,19 @@ export default function App({ slots }: AppProps) {
   useEffect(() => {
     return subscribeSkillRouteNavigate((detail) => {
       dismiss();
+      const rawSkill = detail.skillId.trim().toLowerCase().replace(/^\/+/, "");
+      const isDirectLookup =
+        rawSkill === "lookup" || rawSkill === "literature/lookup";
       const redirected = resolveLegacyRouteRedirect({
         skillId: detail.skillId,
         subpageId: detail.subpageId,
       });
-      const resolvedSkillId = redirected.skillId ?? detail.skillId;
-      const resolvedSubpageId = redirected.subpageId ?? detail.subpageId;
+      const resolvedSkillId = isDirectLookup
+        ? "literature"
+        : (redirected.skillId ?? detail.skillId);
+      const resolvedSubpageId = isDirectLookup
+        ? (detail.subpageId ?? "lookup")
+        : (redirected.subpageId ?? detail.subpageId);
 
       if (
         resolvedSkillId === "design" ||
@@ -786,11 +881,8 @@ export default function App({ slots }: AppProps) {
       }
 
       if (resolvedSkillId === "literature") {
-        if (
-          resolvedSubpageId &&
-          (LITERATURE_TAB_IDS as readonly string[]).includes(resolvedSubpageId)
-        ) {
-          setActiveLiteratureTab(resolvedSubpageId as LiteratureTabID);
+        if (isSupportedLiteratureTab(resolvedSubpageId)) {
+          setActiveLiteratureTab(resolvedSubpageId);
         }
         setWorkspace("literature");
         setActiveFolderID(undefined);
@@ -810,10 +902,16 @@ export default function App({ slots }: AppProps) {
         return;
       }
 
-      const targetWorkspace = normalizeWorkspaceID(
+      const targetWorkspace = normalizeAppWorkspace(
         redirected.workspace,
         "research",
       );
+      if (
+        targetWorkspace === "literature" &&
+        isSupportedLiteratureTab(resolvedSubpageId)
+      ) {
+        setActiveLiteratureTab(resolvedSubpageId);
+      }
       setWorkspace((current) =>
         current === targetWorkspace ? current : targetWorkspace,
       );
@@ -928,17 +1026,18 @@ export default function App({ slots }: AppProps) {
   useEffect(() => {
     const handleLiteratureNavigate = (event: Event) => {
       const detail = (
-        event as CustomEvent<{
-          tab?: LiteratureTabID;
-          query?: string;
-          doi?: string;
-        }>
+        event as CustomEvent<
+          | {
+              tab?: LiteratureTabID | "lookup";
+              query?: string;
+              doi?: string;
+            }
+          | undefined
+        >
       ).detail;
-      if (
-        detail?.tab &&
-        (LITERATURE_TAB_IDS as readonly string[]).includes(detail.tab)
-      ) {
-        setActiveLiteratureTab(detail.tab);
+      dismiss();
+      if (isSupportedLiteratureTab(detail?.tab)) {
+        syncLiteratureTab(detail.tab);
       }
       setWorkspace("literature");
       setActiveFolderID(undefined);
@@ -950,7 +1049,56 @@ export default function App({ slots }: AppProps) {
         LITERATURE_NAV_EVENT,
         handleLiteratureNavigate,
       );
-  }, []);
+  }, [dismiss, syncLiteratureTab]);
+
+  useEffect(() => {
+    const handlePaperLookupNavigate = () => {
+      dismiss();
+      syncLiteratureTab(asLiteratureTab("lookup"));
+      setWorkspace("literature");
+      setActiveFolderID(undefined);
+      setOpenDocument(undefined);
+    };
+    window.addEventListener(
+      ILLUMINATE_PAPER_LOOKUP_NAV_EVENT,
+      handlePaperLookupNavigate,
+    );
+    return () =>
+      window.removeEventListener(
+        ILLUMINATE_PAPER_LOOKUP_NAV_EVENT,
+        handlePaperLookupNavigate,
+      );
+  }, [dismiss, syncLiteratureTab]);
+
+  useEffect(() => {
+    const handleOpenPaperAtPage = (event: Event) => {
+      const detail = (
+        event as CustomEvent<OpenPaperAtPageDetail | undefined>
+      ).detail;
+      if (!detail?.paperId) return;
+      if (
+        typeof detail.pageNumber === "number" &&
+        Number.isInteger(detail.pageNumber) &&
+        detail.pageNumber >= 1
+      ) {
+        requestPage(
+          detail.paperId,
+          detail.pageNumber,
+          detail.searchQuery?.trim() || undefined,
+        );
+      }
+      void handleOpenInPreview(detail.paperId, detail.folderId);
+    };
+    window.addEventListener(
+      ILLUMINATE_OPEN_PAPER_AT_PAGE_EVENT,
+      handleOpenPaperAtPage,
+    );
+    return () =>
+      window.removeEventListener(
+        ILLUMINATE_OPEN_PAPER_AT_PAGE_EVENT,
+        handleOpenPaperAtPage,
+      );
+  }, [handleOpenInPreview]);
 
   useEffect(() => {
     const handleProjectEditorRequest = (event: Event) => {
@@ -1264,13 +1412,26 @@ export default function App({ slots }: AppProps) {
     ],
   );
 
-  const openPaper = (paperID: string) => {
-    dismiss();
-    setWorkspace("library");
-    setActiveFolderID(undefined);
-    setQuery("");
-    setSelectedPaperID(paperID);
-  };
+  const openPaper = useCallback(
+    (paperID: string) => {
+      if (
+        paperID &&
+        !libraryState.libraryRef.current.papers.some(
+          (item) => item.id === paperID,
+        )
+      ) {
+        void handleOpenInPreview(paperID);
+        return;
+      }
+      dismiss();
+      setWorkspace("library");
+      setActiveFolderID(undefined);
+      setQuery("");
+      setOpenDocument(undefined);
+      setSelectedPaperID(paperID);
+    },
+    [dismiss, handleOpenInPreview, libraryState.libraryRef],
+  );
 
   const trace=useSourceTrail(projects.selectedID,workspace==="library"?selectedPaperID:undefined,library.papers,openPaper,room);
   const location = useMemo<WorkspaceLocation>(
@@ -1663,7 +1824,7 @@ export default function App({ slots }: AppProps) {
             ai={desktopAPI?.ai}
             literature={desktopAPI?.literature}
             literatureTab={activeLiteratureTab}
-            onLiteratureTabChange={setActiveLiteratureTab}
+            onLiteratureTabChange={syncLiteratureTab}
             experimentGuide={<ExperimentGuide key={projects.selectedID} projectID={projects.selectedID}
               controller={research} openThread={visitThread} toolbarThreadID={currentOutput?.id}
               onPaper={(id,thread)=>openChatResult("library",id,undefined,projects.selectedID,thread)}
@@ -1693,20 +1854,27 @@ export default function App({ slots }: AppProps) {
               setActiveSkillSubpages((prev) => ({ ...prev, spectrum: sub }))
             }
             onNavigateSkillWorkspace={(nextWs, subId) => {
-              const normalized = normalizeWorkspaceID(nextWs, "experiment");
-              if (normalized === "spectroscopy" && subId) {
-                setActiveSkillSubpages((prev) => ({ ...prev, spectrum: subId }));
-              } else if (normalized === "experiment" && subId) {
+              const trimmedWs = nextWs.trim().toLowerCase().replace(/^\/+/, "");
+              const effectiveSubId =
+                trimmedWs === "lookup" || trimmedWs === "literature/lookup"
+                  ? (subId ?? "lookup")
+                  : subId;
+              const normalized = normalizeAppWorkspace(nextWs, "experiment");
+              if (normalized === "spectroscopy" && effectiveSubId) {
                 setActiveSkillSubpages((prev) => ({
                   ...prev,
-                  experiment: subId,
+                  spectrum: effectiveSubId,
+                }));
+              } else if (normalized === "experiment" && effectiveSubId) {
+                setActiveSkillSubpages((prev) => ({
+                  ...prev,
+                  experiment: effectiveSubId,
                 }));
               } else if (
                 normalized === "literature" &&
-                subId &&
-                (LITERATURE_TAB_IDS as readonly string[]).includes(subId)
+                isSupportedLiteratureTab(effectiveSubId)
               ) {
-                setActiveLiteratureTab(subId as LiteratureTabID);
+                syncLiteratureTab(effectiveSubId);
               }
               navigate(normalized);
             }}
@@ -1875,6 +2043,7 @@ export default function App({ slots }: AppProps) {
             onToggleBookmark={toggleBookmark}
             onOpenPaper={openPaper}
             onSelectPaper={setSelectedPaperID}
+            onSaveNotes={saveNotes}
             onOpenInPreview={(paperID, folderID) => {
               void handleOpenInPreview(paperID, folderID);
             }}
@@ -1987,6 +2156,7 @@ export default function App({ slots }: AppProps) {
         <StatusRegion notice={notice} onDismiss={() => setNotice(undefined)} />
       {quickFind && <QuickFind commands={[
           {title:"新对话",icon:"chat-add",pick:()=>void newConversation()},
+          {title:"论文查阅台 (/lookup)",icon:"spark",pick:()=>{setActiveLiteratureTab(asLiteratureTab("lookup"));setActiveSkillSubpages(prev=>({...prev,literature:"lookup"}));navigate("literature");}},
           {title:"项目工作台",icon:"folder",pick:()=>selectProjectWorkspace(projects.selectedID)},
           {title:"运行记录",icon:"history",pick:()=>research.desk.open(projects.selectedID,"runtime")},
           {title:"打开任务中心",icon:"tasks",pick:()=>research.desk.open(projects.selectedID)},

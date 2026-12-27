@@ -1,5 +1,6 @@
 import {anonymizeText as mask} from "../../shared/anonymize";
-import {useEffect,useRef,useState} from "react";
+import {tokenizeScientificRichText} from "../../shared/literature/chemicalFormulaTypography";
+import {Fragment,useEffect,useRef,useState,type ReactNode} from "react";
 import { Icon } from "../components/Icon";
 import {downloadText} from "../utils/download";
 import {jointReading,readingCalls,jointProofs,jointMarkdown,type ReadKind,type JointResult,type Claim} from "./joint";
@@ -14,6 +15,15 @@ const examples:readonly [ReadKind,string][]=[
   ["answer","比较研究方法、适用范围和局限。"],
   ["review","按研究主题撰写综述，区分共识与尚待验证的判断。"],
 ];
+
+function renderChemText(text:string):ReactNode {
+  if(!text)return "";
+  const tokens=tokenizeScientificRichText(text);
+  if(tokens.length===0)return text;
+  if(tokens.length===1&&tokens[0].kind==="text")return tokens[0].value;
+  return tokens.map((tok,i)=>tok.kind==="sub"?<sub key={i}>{tok.value}</sub>:
+    tok.kind==="sup"?<sup key={i}>{tok.value}</sup>:<Fragment key={i}>{tok.value}</Fragment>);
+}
 export function JointPane({active,papers,index,library,job,request,model,result,update,jump}:SessionProps&{
   active:boolean;result?:JointResult;update:(r:JointResult)=>void;
 }){
@@ -89,14 +99,14 @@ export function JointPane({active,papers,index,library,job,request,model,result,
         data-resumed={request?.resume?.id===r.id&&request.resume.proof===proofKey(proof)}>
       <button type="button" className="rr-link" title={mask(proof.ref.title)} onClick={()=>jump(proof)} disabled={busy}>
         <Icon name="book" size={14}/><b>文献 {scopeCount(r,proof)} · 第 {proof.page} 页</b>
-        <span>{mask(proof.ref.title)}</span><Icon name="arrow-right" size={14}/></button>
-      <p className={inline?"rr-excerpt":""}>{mask(proof.quote)}</p>
+        <span>{renderChemText(mask(proof.ref.title))}</span><Icon name="arrow-right" size={14}/></button>
+      <p className={inline?"rr-excerpt":""}>{renderChemText(mask(proof.quote))}</p>
     </div>)}
   </div>;
   const claims=(r:JointResult,rows:Claim[])=>rows.map((item,i)=>
     <article className="rr-claim" key={i}>
-      <h4 data-topic={item.topic}>{item.topic}</h4>
-      <p>{mask(item.text)}</p>
+      <h4 data-topic={item.topic}>{renderChemText(mask(item.topic))}</h4>
+      <p>{renderChemText(mask(item.text))}</p>
       <details open={i===0}>
         <summary><Icon name="library" size={13}/>原文依据 · {item.proofs.length} 处
           <Icon name="chevron" size={13}/></summary>
@@ -127,7 +137,7 @@ export function JointPane({active,papers,index,library,job,request,model,result,
         <p>围绕一个问题比较结论，或直接查找原文。</p>
         <div className="rr-chosen">{papers.slice(0,3).map((p,i)=>
           <button type="button" key={p.id} onClick={()=>jump({ref:p,page:1,quote:""})} title={mask(p.title)} disabled={busy}>
-            <small>{i+1}</small><span>{mask(p.title)}</span><Icon name="arrow-right" size={14}/>
+            <small>{i+1}</small><span>{renderChemText(mask(p.title))}</span><Icon name="arrow-right" size={14}/>
           </button>)}{papers.length>3&&<span>等 {papers.length} 篇</span>}</div>
         {!request?.offline&&<div className="rr-prompts">{examples.map(([mode,q])=>
           <button type="button" key={q} onClick={()=>{choose(mode);setQuestion(q);input.current?.focus();}} disabled={busy}>
@@ -146,13 +156,13 @@ export function JointPane({active,papers,index,library,job,request,model,result,
           {!request?.readOnly&&<button type="button" className="rr-quiet" disabled={busy||!ready}
             onClick={()=>{setInclude(true);setConfirm(false);setPreview(true);}}><Icon name="download" size={14}/>导出</button>}
         </div>
-        <h3>{mask(result.question)}</h3>
+        <h3>{renderChemText(mask(result.question))}</h3>
         <div className="rr-result-meta">
           {result.kind==="local"&&<span>本地匹配 {result.matches.length} 处</span>}
           {result.kind!=="local"&&<span>原句已逐条比对，解释需人工核实</span>}
           {result.rejected>0&&<span className="rr-warning">省略 {result.rejected} 条依据不足的陈述</span>}
         </div>
-        {result.warning&&<p className="rr-warning">{result.warning}</p>}
+        {result.warning&&<p className="rr-warning">{renderChemText(mask(result.warning))}</p>}
         {result.summary.length>0&&<><h4>综合阅读</h4>{claims(result,result.summary)}<h4>分批证据</h4></>}
         {claims(result,result.claims)}
         {result.matches.length>0&&snippets(result,result.matches,true)}

@@ -60,10 +60,15 @@ const literatureChannelMap = {
   campusLogout: "literature:campus-logout",
   forgetCampusAccount: "literature:forget-campus-account",
   revealTaskFile: "literature:reveal-task-file",
+  saveAdapterSettings: "literature:save-adapter-settings",
   listRecords: "literature:list-records",
   searchHistory: "literature:search-history",
   clearSearchHistory: "literature:clear-search-history",
   search: "literature:search",
+  publicLookup: "literature:public-lookup",
+  publicFetchPdf: "literature:public-fetch-pdf",
+  publicSnowball: "literature:public-snowball",
+  publicVerifyBibliography: "literature:public-verify-bibliography",
   verifyDois: "literature:verify-dois",
   snippets: "literature:snippets",
   citations: "literature:citations",
@@ -71,7 +76,8 @@ const literatureChannelMap = {
   attachSupplements: "literature:attach-supplements",
   revealFile: "literature:reveal-file",
   openInPreview: "literature:open-in-preview",
-
+  lookupZoteroPreviewSync: "literature:lookup-zotero-preview-sync",
+  lookupZoteroCommitSync: "literature:lookup-zotero-commit-sync",
 } as const satisfies typeof literatureChannels;
 
 const unifiedSkillsChannelMap = {
@@ -127,10 +133,16 @@ const api: IlluminateAPI = {
     campusLogout: () => ipcRenderer.invoke(literatureChannelMap.campusLogout),
     forgetCampusAccount: () => ipcRenderer.invoke(literatureChannelMap.forgetCampusAccount),
     revealTaskFile: id => ipcRenderer.invoke(literatureChannelMap.revealTaskFile,id),
+    saveAdapterSettings: (patch) => ipcRenderer.invoke(literatureChannelMap.saveAdapterSettings, patch),
     listRecords: () => ipcRenderer.invoke(literatureChannelMap.listRecords),
     searchHistory: () => ipcRenderer.invoke(literatureChannelMap.searchHistory),
     clearSearchHistory: () => ipcRenderer.invoke(literatureChannelMap.clearSearchHistory),
     search: (request) => ipcRenderer.invoke(literatureChannelMap.search, request),
+    publicLookup: (request) => ipcRenderer.invoke(literatureChannelMap.publicLookup, request),
+    publicFetchPdf: (request) => ipcRenderer.invoke(literatureChannelMap.publicFetchPdf, request),
+    publicSnowball: (request) => ipcRenderer.invoke(literatureChannelMap.publicSnowball, request),
+    publicVerifyBibliography: (request) =>
+      ipcRenderer.invoke(literatureChannelMap.publicVerifyBibliography, request),
     verifyDois: (dois) => ipcRenderer.invoke(literatureChannelMap.verifyDois, dois),
     snippets: (request) => ipcRenderer.invoke(literatureChannelMap.snippets, request),
     citations: (request) => ipcRenderer.invoke(literatureChannelMap.citations, request),
@@ -138,7 +150,10 @@ const api: IlluminateAPI = {
     attachSupplements: (request) => ipcRenderer.invoke(literatureChannelMap.attachSupplements, request),
     revealFile: (filePath) => ipcRenderer.invoke(literatureChannelMap.revealFile, filePath),
     openInPreview: (request) => ipcRenderer.invoke(literatureChannelMap.openInPreview, request),
-
+    lookupZoteroPreviewSync: (request) =>
+      ipcRenderer.invoke(literatureChannelMap.lookupZoteroPreviewSync, request),
+    lookupZoteroCommitSync: (approvalToken) =>
+      ipcRenderer.invoke(literatureChannelMap.lookupZoteroCommitSync, approvalToken),
   },
   extensions:{
     list:project=>ipcRenderer.invoke("extensions:list",project),
